@@ -211,12 +211,14 @@ test('GPU1 claimer: gemini.refresh runs gemini_usage.py once for all claimed req
   const code = [
     'import sys, types',
     "sys.path.insert(0, 'collectors/lib'); sys.path.insert(0, 'collectors/gpu1')",
+    "sys._base_executable = 'BASE-PY'",
     'import run',
     'done, calls = [], []',
     'run.complete = lambda base, token, aid, ok, result: done.append((aid, ok, result))',
     "fake = lambda cmd, **kw: (calls.append(cmd), types.SimpleNamespace(returncode=0, stdout=b'secret-ish', stderr=b''))[1]",
     "print(run.gemini_refresh('b', 't', [{'id': 'a1'}, {'id': 'a2'}], run=fake))",
     "print(len(calls), calls[0][-1].endswith('gemini_usage.py'), calls[0][1])",
+    "print(calls[0][0] == 'BASE-PY')",  // the venv's base Python (has tzdata), never the venv's own
     'print(done)',
     "print(run.gemini_refresh('b', 't', [], run=fake), len(calls))",
     "bad = lambda cmd, **kw: types.SimpleNamespace(returncode=2, stdout=b'', stderr=b'')",
@@ -227,6 +229,7 @@ test('GPU1 claimer: gemini.refresh runs gemini_usage.py once for all claimed req
   assert.deepEqual(r.stdout.trim().split(/\r?\n/), [
     'True',
     '1 True -I',
+    'True',
     "[('a1', True, {'exit': 0}), ('a2', True, {'exit': 0})]",
     'None 1',
     "('a3', False, {'exit': 2})",
