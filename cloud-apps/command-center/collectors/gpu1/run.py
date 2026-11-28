@@ -90,6 +90,8 @@ def _fail(base, token, action_id, message):
         sys.stderr.write('fail-report %s\n' % type(err).__name__)
 
 GEMINI_USAGE = os.environ.get('GEMINI_USAGE_PY') or r'D:\AgentTeam\tools\gemini_usage.py'
+# The claimer runs in the loop-studio venv, which has no tzdata (gemini_usage.py needs America/Vancouver): use its base Python.
+GEMINI_PYTHON = os.environ.get('GEMINI_PYTHON') or getattr(sys, '_base_executable', '') or sys.executable
 
 
 def gemini_refresh(base, token, actions, run=subprocess.run):
@@ -98,7 +100,7 @@ def gemini_refresh(base, token, actions, run=subprocess.run):
     if not actions:
         return None
     try:
-        r = run([sys.executable, '-I', GEMINI_USAGE], capture_output=True, timeout=120,
+        r = run([GEMINI_PYTHON, '-I', GEMINI_USAGE], capture_output=True, timeout=120,
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         ok, result = r.returncode == 0, {'exit': r.returncode}
     except Exception as err:
