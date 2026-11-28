@@ -6,6 +6,8 @@ import { handleApi } from '../src/api.js';
 import { sha256Hex } from '../src/bots.js';
 import { signSession, COOKIE } from '../src/auth.js';
 import { sqliteD1 } from './sqlited1.mjs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const SECRET = 'test-session-secret-32-bytes-ok!';
@@ -82,7 +84,7 @@ test('rail has one Gemini link, app.js routes #gemini to renderGemini with GET /
   assert.equal((index.match(/data-nav="gemini"/g) || []).length, 1);
   assert.match(index, /<a href="#gemini" data-nav="gemini">.*<\/svg>Gemini<\/a>/);
   const app = read('../public/d3/js/app.js');
-  assert.match(app, /import \{ renderGemini \} from '\.\/gemini\.js';/);
+  assert.match(app, /import \{ renderGemini, feedStamp \} from '\.\/gemini\.js';/);
   assert.match(app, /gemini: 'Gemini'/);
   assert.match(app, /getJson\('\/dashboard\/api\/v1\/feeds\/gemini_usage'\)/);
   const css = read('../public/d3/css/d3.css');
@@ -113,10 +115,10 @@ test('gemini_usage feed API: allows developer and ana to PUT, Jon to GET, reject
 
 test('renderGemini: renders 6 accounts, Active badge, 5h & weekly limits, fallback state, and graceful empty/loading states', async () => {
   const { renderGemini } = await import('../public/d3/js/gemini.js');
-  const html = renderGemini(null, { ok: true, feed: { data: SAMPLE_FEED, createdAt: '2026-11-28T18:30:00.000Z' } });
+  const html = renderGemini(null, { ok: true, feed: { data: SAMPLE_FEED, createdAt: '2026-11-28T18:30:00.000Z' } }, { now: Date.parse('2026-11-28T18:40:00Z') });
   assert.match(html, /<h1>Gemini<\/h1>/);
   assert.match(html, /6 accounts/);
-  assert.match(html, /Last updated/i);
+  assert.match(html, /Data from Nov 28, 11:30 AM/);
   const expectedVan = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Vancouver', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(SAMPLE_FEED.updatedAt));
   assert.ok(html.includes(expectedVan), `expected America/Vancouver time "${expectedVan}"`);
   for (const acc of SAMPLE_FEED.accounts) {
@@ -143,4 +145,90 @@ test('renderGemini: renders 6 accounts, Active badge, 5h & weekly limits, fallba
     feed: { data: { accounts: [{ id: '<img onerror=1>', email: '<script>x</script>', status: 'error', active: false, error: '<b>bad</b>' }] } },
   });
   assert.doesNotMatch(xss, /<script>|<img|<b>bad<\/b>/);
+});
+
+// ---- Refresh button (Jon, 2026-11-28): a click queues gemini.refresh for GPU1, whose claimer runs gemini_usage.py ----
+
+test('gemini.refresh: Jon queues it for gpu1 (not done on the Worker), a second click joins it, gpu1 claims it, no session is refused', async () => {
+  const { env, tokens } = await makeEnv();
+  env.MACHINE_TOKEN_GPU1 = 'gpu1-machine-token-for-tests-0123456789';
+  const first = await call(env, tokens, 'POST', '/actions', { jon: true, body: { kind: 'gemini.refresh', payload: {}, idemKey: 'gemini:1' } });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.status, 'queued');
+  const row = await env.DB.prepare('SELECT target, status FROM actions WHERE id = ?').bind(first.body.id).first();
+  assert.deepEqual({ ...row }, { target: 'gpu1', status: 'queued' });
+  const again = await call(env, tokens, 'POST', '/actions', { jon: true, body: { kind: 'gemini.refresh', payload: {}, idemKey: 'gemini:2' } });
+  assert.equal(again.body.id, first.body.id);
+  const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM actions WHERE kind = 'gemini.refresh'").first();
+  assert.equal(n.n, 1);
+  const anon = await handleApi(new Request('https://jonmac.ai/dashboard/api/actions', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CC': '1' }, body: JSON.stringify({ kind: 'gemini.refresh', payload: {} }),
+  }), env);
+  assert.equal(anon.status, 401);
+  const claim = await handleApi(new Request('https://jonmac.ai/dashboard/api/actions/claim', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.MACHINE_TOKEN_GPU1}` }, body: JSON.stringify({ machine: 'gpu1' }),
+  }), env);
+  const got = (await claim.json()).actions.map((a) => a.kind);
+  assert.deepEqual(got, ['gemini.refresh']);
+  const done = await handleApi(new Request(`https://jonmac.ai/dashboard/api/actions/${first.body.id}/complete`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.MACHINE_TOKEN_GPU1}` }, body: JSON.stringify({ ok: true, result: { exit: 0 } }),
+  }), env);
+  assert.equal(done.status, 200);
+  const third = await call(env, tokens, 'POST', '/actions', { jon: true, body: { kind: 'gemini.refresh', payload: {}, idemKey: 'gemini:3' } });
+  assert.notEqual(third.body.id, first.body.id); // finished, so a new click queues a new run
+});
+
+test('renderGemini: a reset time in the past shows "Reset, refresh pending" instead of the stale %, plus data age and the Refresh button states', async () => {
+  const { renderGemini, feedStamp } = await import('../public/d3/js/gemini.js');
+  const resp = { ok: true, feed: { data: SAMPLE_FEED, createdAt: '2026-11-28T18:30:00.000Z' } };
+  const late = renderGemini(null, resp, { now: Date.parse('2026-11-28T22:20:00Z') }); // past the second account's 5h reset (14:15 -08:00 = 22:15Z), before the first's (23:00Z)
+  const row1 = late.split('<tr').find((r) => r.includes('a01084834101@gmail.com'));
+  assert.match(row1, /Reset, refresh pending/);
+  assert.doesNotMatch(row1, /78%/); // the old 5h number is gone
+  assert.match(row1, /60%/); // weekly reset still ahead: its % stays
+  assert.match(late, /data-gmrefresh/);
+  assert.match(late, />Refresh</);
+  assert.match(late, /Data from Nov 28, 11:30 AM/);
+  const busy = renderGemini(null, resp, { now: Date.parse('2026-11-28T18:40:00Z'), refresh: { state: 'busy' } });
+  assert.match(busy, /data-gmrefresh disabled/);
+  assert.match(busy, /Refreshing…/);
+  assert.match(busy, /gmspin/);
+  assert.doesNotMatch(busy, /Reset, refresh pending/);
+  assert.match(renderGemini(null, resp, { refresh: { state: 'done' } }), /Updated/);
+  assert.match(renderGemini(null, resp, { refresh: { state: 'fail', msg: 'No new data after 90 s' } }), /No new data after 90 s/);
+  assert.equal(feedStamp(resp), '2026-11-28T18:30:00.000Z');
+  assert.equal(feedStamp(null), '');
+  const app = read('../public/d3/js/app.js');
+  assert.match(app, /kind: 'gemini\.refresh'/);
+  assert.match(app, /data-gmrefresh/);
+  assert.match(app, /GM_WAIT_MS = 90000/);
+  assert.match(app, /renderGemini\(S\.d2, S\.gemini, \{ refresh: S\.ui\.gmRefresh/);
+});
+
+test('GPU1 claimer: gemini.refresh runs gemini_usage.py once for all claimed requests and completes each with the exit code only', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const py = process.platform === 'win32' ? 'python' : 'python3';
+  const code = [
+    'import sys, types',
+    "sys.path.insert(0, 'collectors/lib'); sys.path.insert(0, 'collectors/gpu1')",
+    'import run',
+    'done, calls = [], []',
+    'run.complete = lambda base, token, aid, ok, result: done.append((aid, ok, result))',
+    "fake = lambda cmd, **kw: (calls.append(cmd), types.SimpleNamespace(returncode=0, stdout=b'secret-ish', stderr=b''))[1]",
+    "print(run.gemini_refresh('b', 't', [{'id': 'a1'}, {'id': 'a2'}], run=fake))",
+    "print(len(calls), calls[0][-1].endswith('gemini_usage.py'), calls[0][1])",
+    'print(done)',
+    "print(run.gemini_refresh('b', 't', [], run=fake), len(calls))",
+    "bad = lambda cmd, **kw: types.SimpleNamespace(returncode=2, stdout=b'', stderr=b'')",
+    "run.gemini_refresh('b', 't', [{'id': 'a3'}], run=bad); print(done[-1])",
+  ].join('\n');
+  const r = spawnSync(py, ['-I', '-c', code], { encoding: 'utf8', cwd: root });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.trim().split(/\r?\n/), [
+    'True',
+    '1 True -I',
+    "[('a1', True, {'exit': 0}), ('a2', True, {'exit': 0})]",
+    'None 1',
+    "('a3', False, {'exit': 2})",
+  ]);
 });

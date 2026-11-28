@@ -1,6 +1,7 @@
 """Claim GPU1 video jobs and run the pinned Loop Studio cutter. CPU only."""
 import json
 import os
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -88,9 +89,30 @@ def _fail(base, token, action_id, message):
     except Exception as err:
         sys.stderr.write('fail-report %s\n' % type(err).__name__)
 
+GEMINI_USAGE = os.environ.get('GEMINI_USAGE_PY') or r'D:\AgentTeam\tools\gemini_usage.py'
+
+
+def gemini_refresh(base, token, actions, run=subprocess.run):
+    """Gemini page Refresh (Jon, 2026-11-28): one gemini_usage.py run (it posts the gemini_usage feed itself) answers every
+    gemini.refresh claimed this round. Only the exit code and a short reason go back, never its output (no token text)."""
+    if not actions:
+        return None
+    try:
+        r = run([sys.executable, '-I', GEMINI_USAGE], capture_output=True, timeout=120,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        ok, result = r.returncode == 0, {'exit': r.returncode}
+    except Exception as err:
+        ok, result = False, {'error': type(err).__name__}
+    for action in actions:
+        _net(lambda: complete(base, token, action['id'], ok, result))
+    return ok
+
+
 def run_once():
     base, token = cfg('gpu1')
-    for action in _net(lambda: claim(base, token, 'gpu1')):
+    claimed = _net(lambda: claim(base, token, 'gpu1'))
+    gemini_refresh(base, token, [a for a in claimed if a.get('kind') == 'gemini.refresh'])
+    for action in claimed:
         if action.get('kind') != 'video.start_edit':
             continue
         payload = json.loads(action.get('payload') or '{}')

@@ -20,7 +20,7 @@ import { renderPersonal, mnavHtml, moneyBizHtml, personalClick, personalChange, 
 import { renderFactory, syncFactory } from './factory.js';
 import { renderTrack, trackSub } from './track.js';
 import { renderEos, eosKeep, eosAfter } from './eos.js';
-import { renderGemini } from './gemini.js';
+import { renderGemini, feedStamp } from './gemini.js';
 import { renderHome, homeClick, homeChange, homeInput, homeSubmit, homeKeep, homeAfter, homeHints, setColour, savedColours, nowOf } from './home.js';
 // The old Track page's own renderer and sort state, loaded from /dashboard (as Dashboard 2 does) the first time Track opens.
 const OLD_TRACK = '/dashboard/js/pages/track.js';
@@ -126,7 +126,7 @@ function render() {
     main.innerHTML = `${note}${renderCards(S.d2, S.cards, S.ui)}`;
     return;
   }
-  if (p === 'gemini') { main.innerHTML = S.signedOut ? `${headerOnly(S.d2, 'Gemini')}${note}` : `${note}${renderGemini(S.d2, S.gemini)}`; return; }
+  if (p === 'gemini') { main.innerHTML = S.signedOut ? `${headerOnly(S.d2, 'Gemini')}${note}` : `${note}${renderGemini(S.d2, S.gemini, { refresh: S.ui.gmRefresh || {} })}`; return; }
   if (p === 'eos') { const keep = eosKeep(main); main.innerHTML = `${note}${renderEos(S.d2, S.eos, route()[1], Date.now())}`; eosAfter(main, keep); return; }
   if (p === 'track') { main.innerHTML = `${note}${renderTrack(S.track, trackSub(location.hash), oldTrack?.track)}`; return; }
   if (p === 'hyper') { // drawn once: a redraw would reload the app in its frame
@@ -267,6 +267,30 @@ async function loadGemini() {
   } catch (err) { if (!S.gemini) S.gemini = { error: err.message }; }
 }
 
+// Gemini Refresh button (Jon, 2026-11-28): queue gemini.refresh for GPU1 (its claimer runs gemini_usage.py), then re-read the
+// feed every 5 s until its time moves (max 90 s). The button spins meanwhile; "Updated" or the reason it did not.
+const GM_WAIT_MS = 90000;
+async function refreshGemini() {
+  if (S.ui.gmRefresh?.state === 'busy') return;
+  const before = feedStamp(S.gemini);
+  S.ui.gmRefresh = { state: 'busy' };
+  if (page() === 'gemini') render();
+  const r = await send('POST', '/actions', { kind: 'gemini.refresh', payload: {}, idemKey: `gemini:${Date.now()}` });
+  if (!r.ok) { S.ui.gmRefresh = { state: 'fail', msg: `Refresh not sent (${r.error})` }; if (page() === 'gemini') render(); return; }
+  const until = Date.now() + GM_WAIT_MS;
+  while (Date.now() < until) {
+    await new Promise((ok) => setTimeout(ok, 5000));
+    await loadGemini();
+    if (feedStamp(S.gemini) && feedStamp(S.gemini) !== before) {
+      S.ui.gmRefresh = { state: 'done' };
+      setTimeout(() => { if (S.ui.gmRefresh?.state === 'done') { S.ui.gmRefresh = {}; if (page() === 'gemini') render(); } }, 15000);
+      break;
+    }
+  }
+  if (S.ui.gmRefresh.state === 'busy') S.ui.gmRefresh = { state: 'fail', msg: 'No new data after 90 s, GPU1 may be off' };
+  if (page() === 'gemini') render();
+}
+
 // Home's saved tasks, Jon's own goals and his calendar week. A failed read keeps the last ones; the page says so when there are none.
 async function loadHome() {
   try {
@@ -390,6 +414,7 @@ main.addEventListener('click', async (e) => {
     if (go && /^track(\/|$)/.test(go.dataset.page)) { location.hash = go.dataset.page; return; }
     return;
   }
+  if (page() === 'gemini' && e.target.closest('[data-gmrefresh]')) { refreshGemini(); return; } // Gemini: ask GPU1 for fresh numbers
   if (page() === 'budget' && budgetClick(e, S.ui)) { render(); return; } // Budget: Travel switch, a card's categories and transactions (budget.js)
   const incGo = page() === 'money' ? e.target.closest('[data-incmonth]') : null; // Money: the income month switcher
   if (incGo) {
