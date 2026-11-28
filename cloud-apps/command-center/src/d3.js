@@ -697,6 +697,7 @@ export function todayOf(D, today, blockers) {
 // 10 minutes, the video program's board after 3, everything else after 24 hours (sourceOf). Unknown names are listed as they are, never hidden.
 const SOURCE_NAMES = {
   dispatch_live: ['Dispatcher live state', 'Dispatcher script'], claude_usage: ["Ana's Claude usage check", 'Ana'],
+  gemini_usage: ['Gemini usage check', 'Developer / Ana'],
   morning_summary: ["Ana's morning summary", 'Ana'], calendar_today: ["Ana's calendar push", 'Ana'],
   ebook_sales: ['Ebook sales', 'Home Guide Press, Accounting'], daily_checklists: ['Daily checklists', 'Bots'],
   video_line: ['Video program board', 'Video program script'],

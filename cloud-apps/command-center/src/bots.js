@@ -1237,6 +1237,52 @@ export const FEEDS = {
     writers: ['ana'],
     parse: (b) => ({ weekPct: numberOf(b, 'weekPct', 0, 1000, true), resetsAt: isoOf(b.resetsAt, 'resetsAt'), note: text(b, 'note', 500) }),
   },
+  // Gemini account usage (card t_0ee83229d3e644dd): { updatedAt, activeId, accounts: [...] }.
+  gemini_usage: {
+    writers: ['developer', 'ana'],
+    keepDays: 2,
+    parse: (b) => {
+      const cut = (v, n) => (v == null ? null : String(v).trim().slice(0, n) || null);
+      const pct = (v, k) => {
+        if (v == null) return null;
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1000) throw new Bad(400, `${k} must be a number between 0 and 1000 or null`);
+        return v;
+      };
+      const win = (v, k) => {
+        if (v == null) return null;
+        if (typeof v !== 'object' || Array.isArray(v)) throw new Bad(400, `${k} must be an object or null`);
+        return {
+          usedPct: pct(v.usedPct, `${k}.usedPct`),
+          remainingPct: pct(v.remainingPct, `${k}.remainingPct`),
+          resetsAt: v.resetsAt == null || v.resetsAt === '' ? null : isoOf(v.resetsAt, `${k}.resetsAt`),
+        };
+      };
+      if (!Array.isArray(b.accounts) || b.accounts.length > 50) throw new Bad(400, 'accounts must be a list of at most 50');
+      const seen = new Set();
+      const accounts = b.accounts.map((a, i) => {
+        const k = `accounts[${i}]`;
+        if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Bad(400, `${k} must be an object`);
+        const id = text(a, 'id', 80, true);
+        if (seen.has(id)) throw new Bad(400, `accounts lists ${id} twice`);
+        seen.add(id);
+        return {
+          id,
+          email: cut(a.email, 160),
+          status: cut(a.status, 40) || 'unknown',
+          active: a.active === true,
+          source: cut(a.source, 40),
+          fiveHour: win(a.fiveHour, `${k}.fiveHour`),
+          weekly: win(a.weekly, `${k}.weekly`),
+          error: cut(a.error, 400),
+        };
+      });
+      return {
+        updatedAt: b.updatedAt == null || b.updatedAt === '' ? null : isoOf(b.updatedAt, 'updatedAt'),
+        activeId: cut(b.activeId, 80),
+        accounts,
+      };
+    },
+  },
   ebook_sales: {
     writers: ['home-guide-press', 'accounting'],
     parse: (b) => {
