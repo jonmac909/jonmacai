@@ -445,13 +445,13 @@ const H = (h) => new Date(TUESDAY - h * 3600000).toISOString();
 function teamDb() {
   const db = sqliteD1();
   const t = (id, owner, status, at, extra = {}) => ins(db, 'bot_tasks', { id, title: `Card ${id}`, owner, status, created_by: 'ana', updated_by: owner, created_at: at, updated_at: at, ...extra });
-  t('w1', 'home-guide-press', 'waiting_on_jon', H(28), { note: 'What happened:\n- Thumbnail done\nYour move: Approve the thumbnail\nNext: upload' });
+  t('w1', 'accounting', 'waiting_on_jon', H(28), { note: 'What happened:\n- Thumbnail done\nYour move: Approve the thumbnail\nNext: upload' });
   t('d1', 'developer', 'doing', H(0.5), { note: 'Building the Team page.', due: '2026-11-10' });
   t('d2', 'developer', 'todo', H(5));
   t('late', 'sponsors', 'doing', H(3));
-  t('stuck', 'video-editor', 'doing', H(1));
-  t('rev', 'qc', 'review', H(1));
-  t('old', 'qc', 'done', H(40));
+  t('stuck', 'spotify', 'doing', H(1));
+  t('rev', 'ana', 'review', H(1));
+  t('old', 'ana', 'done', H(40));
   t('mc', 'moneyclaw', 'doing', H(1)); // a retired bot's card: not on Team
   t('jon1', 'jon', 'doing', H(10)); // Jon's own card: never late
   const proof = (id, task, status, at) => ins(db, 'bot_proofs', { id, task_id: task, kind: 'render', link: `https://x/${id}`, status, created_by: 'qc', created_at: at, checked_at: at });
@@ -459,7 +459,7 @@ function teamDb() {
   proof('p3', 'rev', 'failed', H(30)); proof('p4', 'rev', 'failed', H(20)); proof('p5', 'rev', 'passed', H(1));
   proof('p6', 'old', 'failed', H(45)); proof('p7', 'old', 'failed', H(44));
   ins(db, 'bot_task_events', { id: 'e1', task_id: 'rev', at: H(1), by: 'qc', kind: 'status', detail: 'status qc → review (QC passed)' });
-  ins(db, 'bot_questions', { id: 'q1', asked_by: 'home-guide-press', question: 'Which thumbnail?', task_id: 'w1', status: 'open', created_at: H(5), updated_at: H(5) }); // same card as w1: shown once
+  ins(db, 'bot_questions', { id: 'q1', asked_by: 'accounting', question: 'Which thumbnail?', task_id: 'w1', status: 'open', created_at: H(5), updated_at: H(5) }); // same card as w1: shown once
   ins(db, 'bot_questions', { id: 'q2', asked_by: 'sponsors', question: 'Which company invoices sponsors?', status: 'open', created_at: H(50), updated_at: H(50) });
   ins(db, 'bot_questions', { id: 'q3', asked_by: 'ana', question: 'Bot health', status: 'open', idem_key: 'team-guard:x', created_at: H(5), updated_at: H(5) });
   ins(db, 'bot_approvals', { id: 'a1', action: 'publish_draft', title: 'Munch reply', requested_by: 'sponsors', status: 'pending', created_at: H(4), updated_at: H(4) });
@@ -479,15 +479,15 @@ test('GET /dashboard/api/d3: Team rows from the roster and D1 cards, proofs and 
   assert.equal(by.developer.card.due, 'today');
   assert.equal(by.developer.tone, 'g');
   assert.deepEqual(by.developer.counts, { doing: 1, todo: 1 });
-  assert.equal(by['home-guide-press'].tone, 'y');
-  assert.equal(by['home-guide-press'].card.stage, 'Waiting on you');
-  assert.deepEqual(by.qc.finishedToday, ['Card rev']);
-  assert.equal(by['video-editor'].failedToday, 1); // p2 failed today
-  assert.equal(by['video-editor'].tone, 'r');
+  assert.equal(by.accounting.tone, 'y');
+  assert.equal(by.accounting.card.stage, 'Waiting on you');
+  assert.deepEqual(by.ana.finishedToday, ['Card rev']);
+  assert.equal(by.spotify.failedToday, 1); // p2 failed today
+  assert.equal(by.spotify.tone, 'r');
   assert.equal(by.sponsors.running, '18 m');
   assert.equal(by.developer.running, null); // posts no runs: No feed
   for (const b of T.bots) assert.equal(b.tokens, null); // nothing posts tokens
-  assert.equal(T.working, 3); // developer, sponsors, video-editor have a card in Doing
+  assert.equal(T.working, 3); // developer, sponsors, spotify have a card in Doing
   assert.deepEqual(T.waiting, { count: 1, oldest: '28 hr' });
   assert.equal(T.failedToday, 1);
   assert.ok(!('cost' in T)); // no cost source: the field is gone, not shown as No feed
@@ -502,14 +502,14 @@ test('GET /dashboard/api/d3: Blockers from D1, with Stuck = 2+ failed proofs on 
   assert.equal(by['t:w1'].kind, 'p');
   assert.equal(by['t:w1'].you, true);
   assert.equal(by['t:w1'].blocks, 'Approve the thumbnail');
-  assert.equal(by['t:w1'].owner, 'Elle');
+  assert.equal(by['t:w1'].owner, 'Florence');
   assert.equal(by['t:w1'].age, '28 hr');
   assert.equal(by['q:q2'].review, true);
   assert.equal(by['a:a1'].review, true);
   assert.equal(by['t:stuck'].kind, 'f');
   assert.equal(by['t:stuck'].you, false);
   assert.equal(by['t:stuck'].fails, 2);
-  assert.equal(by['t:stuck'].owner, 'Olivia, Emma, Indy');
+  assert.equal(by['t:stuck'].owner, 'Daisy');
   assert.equal(by['t:late'].kind, 's');
   assert.match(by['t:late'].blocks, /no card update for 3 hr/);
   // No cards table: no blockers at all, so the rail count hides instead of saying 0.
@@ -528,7 +528,7 @@ test('Blockers: same-title rows get the owner (and card id when owners match); e
   const B = (await d3Of(db)).d3.blockers;
   const same = B.filter((b) => b.title.startsWith('Same title')).map((b) => b.title).sort();
   assert.equal(new Set(same).size, 3);
-  assert.ok(same.some((s) => /^Same title \(Lucy[^)]*, t_aaaaaaaaaaaaaaaa\)$/.test(s)), same.join(' | '));
+  assert.ok(same.some((s) => /^Same title \(Olivia[^)]*, t_aaaaaaaaaaaaaaaa\)$/.test(s)), same.join(' | '));
   assert.ok(same.some((s) => /^Same title \([^,)]+\)$/.test(s)), same.join(' | ')); // the sponsors card: owner only
   const by = Object.fromEntries(B.map((b) => [b.id, b]));
   assert.equal(by['t:t_aaaaaaaaaaaaaaaa'].card, 't_aaaaaaaaaaaaaaaa');
@@ -544,7 +544,7 @@ test('Team page: design sections in order, live rows, No feed where nothing repo
   const d2 = SAMPLE();
   const d3 = await d3Of(teamDb());
   const html = renderTeam(d2, d3, {});
-  const order = ['<h1>Team</h1>', 'Working', 'Waiting on you', 'Failed', 'Tokens', '<h2>Bots</h2>', 'Working on', 'Lucy', '<h2>Video board</h2>', "Limits: Jon's stage budgets."];
+  const order = ['<h1>Team</h1>', 'Working', 'Waiting on you', 'Failed', 'Tokens', '<h2>Bots</h2>', 'Working on', 'Olivia', '<h2>Video board</h2>', "Limits: Jon's stage budgets."];
   let at = -1;
   for (const s of order) { const i = html.indexOf(s, at + 1); assert.ok(i > at, `${s} after the one before`); at = i; }
   assert.equal((html.match(/class="brow"/g) || []).length, TEAM.bots.length);
@@ -554,8 +554,8 @@ test('Team page: design sections in order, live rows, No feed where nothing repo
   assert.equal((html.match(/<span class="mut" style="font-size: 12px">None<\/span>/g) || []).length, 8); // each stage of the video board
   for (const s of ['Dale Whitaker', '$746', '$4,194', '90K', 'Peter Collins', 'Mila', 'Ivy', 'Sample activity', 'batches at', 'Munch']) assert.ok(!html.includes(s), s);
   assert.doesNotMatch(html, /Finished today/); // rows closed
-  const open = renderTeam(d2, d3, { openBot: 'qc' });
-  assert.match(open, /aria-expanded="true" data-bot="qc"/);
+  const open = renderTeam(d2, d3, { openBot: 'ana' });
+  assert.match(open, /aria-expanded="true" data-bot="ana"/);
   assert.match(open, /Finished today<\/span><div class="hd" style="gap: 8px"><span class="dot g"><\/span><span>Card rev<\/span>/);
   assert.match(open, /Work so far/);
   assert.match(renderTeam(d2, d3, { openBot: 'developer' }), /Building the Team page\.[\s\S]*Open cards: 1 doing, 1 to do/);
@@ -569,6 +569,7 @@ test('Team page: design sections in order, live rows, No feed where nothing repo
 
 test('Team cards by bot: every open card (past 400) by owner and status, Others for Jon and retired bots, chips, All view, kanban', async () => {
   const db = teamDb();
+  db.sqlite.prepare("UPDATE bot_tasks SET status = 'done' WHERE owner = 'ana'").run(); // Ana has no open card: her chip is greyed
   const STATUSES = ['todo', 'doing', 'qc', 'waiting_on_jon', 'review'];
   const owners = ['developer', 'sponsors', 'qc', 'jon', 'moneyclaw'];
   for (let i = 0; i < 450; i++) {
@@ -642,7 +643,7 @@ test('Blockers page: filters, rows open to what they block, review items link to
   const you = renderBlockers(d2, d3, { blFilter: 'you' });
   assert.equal((you.match(/class="blrow/g) || []).length, rows.filter((b) => b.you).length);
   const ap = renderBlockers(d2, d3, { openBl: 'a:a1' });
-  assert.match(ap, /Blocks<\/span><span>Florence · Approval to publish draft<\/span>/);
+  assert.match(ap, /Blocks<\/span><span>Scarlett · Approval to publish draft<\/span>/);
   assert.doesNotMatch(ap, /Ana<\/span><span class="nf">/); // no source for what Ana did: row left out
   assert.match(ap, /<a class="btn pri" href="#review" data-rvgo="a:a1">Open in Review<\/a>/);
   assert.doesNotMatch(renderBlockers(d2, d3, { openBl: 't:stuck' }).split('<h2>Open blockers</h2>')[1], /Open in Review/); // Needs you above has its own
@@ -655,7 +656,7 @@ test('Owners not on the roster (retired bots) read "Former bot", never a slug or
   const { ownerName } = await import('../src/d3.js');
   assert.equal(ownerName('moneyclaw'), 'Former bot');
   assert.equal(ownerName('ivy'), 'Former bot');
-  assert.equal(ownerName('developer'), 'Lucy');
+  assert.equal(ownerName('developer'), 'Olivia');
   assert.equal(ownerName('jon'), 'Jon');
   const db = teamDb();
   ins(db, 'bot_questions', { id: 'q9', asked_by: 'moneyclaw', question: 'Old MoneyClaw question', status: 'open', created_at: H(6), updated_at: H(6) });
@@ -688,7 +689,7 @@ test('d3.css: narrow screens stack the Team and Blockers rows, desktop rules unc
 
 test('Video board: open cards with a stage, by stage, with count, oldest age, late past the limit, QC columns', async () => {
   const db = teamDb();
-  const t = (id, stage, status, since, extra = {}) => ins(db, 'bot_tasks', { id, title: `Video ${id}`, owner: 'video-editor', status, stage, stage_since: since, created_by: 'ana', updated_by: 'ana', created_at: H(50), updated_at: H(0.5), ...extra });
+  const t = (id, stage, status, since, extra = {}) => ins(db, 'bot_tasks', { id, title: `Video ${id}`, owner: 'spotify', status, stage, stage_since: since, created_by: 'ana', updated_by: 'ana', created_at: H(50), updated_at: H(0.5), ...extra });
   t('v1', 'edit', 'doing', H(9)); // past the 1 h 10 m limit
   t('v2', 'edit', 'doing', H(1));
   t('v3', 'script', 'qc', H(30), { updated_at: H(1) }); // Script QC, timed from the move to QC
@@ -706,7 +707,7 @@ test('Video board: open cards with a stage, by stage, with count, oldest age, la
   assert.equal(L.late, 5); // v1, v3, p2-p4 (pack 1 h 15 m)
   assert.deepEqual([by['sponsor review'].name, by['sponsor review'].limit, by['sponsor review'].cards[0].tone], ['Sponsor review', '', 'g']);
   assert.equal(L.total, 8);
-  const editor = d3.d3.team.bots.find((b) => b.slug === 'video-editor');
+  const editor = d3.d3.team.bots.find((b) => b.slug === 'spotify');
   assert.match(editor.card.stage, /^(Edit|Pack|Script|Sponsor review) · /);
   const html = renderTeam(SAMPLE(), d3, {});
   assert.match(html, /<span class="pill bad sp">5 late<\/span>/);
@@ -1227,8 +1228,8 @@ test('Pipeline revenue (Jon, 2026-11-13): to close = priced Deals and Deposit In
 test('Team page: each bot shows its profile picture from /dash/img/bots, rows with several bots stack them, others keep the letter', async () => {
   const { avatars, BOT_PICS } = await import('../public/d3/js/team.js');
   // Every roster name has a small picture file, and every picture in the list exists.
-  // Marketing (added 2026-11-15) has no OpenBot pictures yet, so its five keep the letter circle.
-  const noPic = new Set(TEAM.bots.find((b) => b.slug === 'marketing').names);
+  // Every roster bot has a picture today (2026-11-28 roster); add a name here only if a bot has none yet.
+  const noPic = new Set();
   for (const n of TEAM.bots.flatMap((b) => b.names)) if (!noPic.has(n)) assert.ok(BOT_PICS.has(n.toLowerCase()), `picture for ${n}`);
   for (const n of noPic) assert.ok(!BOT_PICS.has(n.toLowerCase()), `${n}: add to the roster check once a picture exists`);
   for (const k of BOT_PICS) {
@@ -1237,12 +1238,12 @@ test('Team page: each bot shows its profile picture from /dash/img/bots, rows wi
     assert.ok(readFileSync(f).length < 10000, `${k}.webp is small`);
   }
   const html = renderTeam(SAMPLE(), await d3Of(teamDb()), {});
-  assert.match(html, /<img class="av pic" src="img\/bots\/lucy\.webp" alt="" title="Lucy"[^>]* width="32" height="32"/);
-  assert.match(html, /<span class="avs"><img [^>]*olivia\.webp[^>]*><img [^>]*emma\.webp[^>]*><img [^>]*indy\.webp[^>]*><\/span>/);
-  // Every roster bot has a picture, except Marketing's letter circles.
+  assert.match(html, /<img class="av pic" src="img\/bots\/olivia\.webp" alt="" title="Olivia"[^>]* width="32" height="32"/);
+  assert.match(avatars(['Olivia', 'Emma', 'Indy']), /<span class="avs"><img [^>]*olivia\.webp[^>]*><img [^>]*emma\.webp[^>]*><img [^>]*indy\.webp[^>]*><\/span>/);
+  // Every roster bot has a picture: no letter circles.
   const letters = [...html.matchAll(/<span class="av"[^>]*>([A-Z])<\/span>/g)].map((m) => m[1]);
   const mk = new Set([...noPic].map((n) => n[0]));
-  assert.ok(letters.every((l) => mk.has(l)), `only Marketing keeps letters: ${letters}`);
+  assert.ok(letters.every((l) => mk.has(l)), `no roster bot keeps a letter: ${letters}`);
   // A bot with no picture keeps its letter circle, also inside a stack; nothing from a name reaches the src.
   assert.equal(avatars(['Zed']), '<span class="av" style="width: 32px; height: 32px; font-size: 13px">Z</span>');
   assert.match(avatars(['Ana', 'Zed']), /^<span class="avs"><img [^>]*ana\.webp[^>]*><span class="av"[^>]*>Z<\/span><\/span>$/);

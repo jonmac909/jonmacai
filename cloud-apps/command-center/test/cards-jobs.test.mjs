@@ -55,7 +55,7 @@ test('a running helper job shows under its bot with "running Nm"; Ana is the def
   const db = sqliteD1();
   feed(db, 1, { jobs: [job(), job({ name: 'call-reply', title: 'Live calls: Ana must answer', started: min(2), bot: 'developer' })] });
   const c = await cardsData({ DB: db }, NOW);
-  assert.deepEqual(c.jobs.map((j) => [j.name, j.owner, j.names, j.mins]), [['hyper-thumbs', 'ana', ['Ana'], 21], ['call-reply', 'developer', ['Lucy'], 2]]);
+  assert.deepEqual(c.jobs.map((j) => [j.name, j.owner, j.names, j.mins]), [['hyper-thumbs', 'ana', ['Ana'], 21], ['call-reply', 'developer', ['Olivia'], 2]]);
   const block = blockOf(render(c));
   assert.equal((block.match(/class="ckact ckjob"/g) || []).length, 2);
   assert.match(block, /<b class="ckname">Ana<\/b>/);

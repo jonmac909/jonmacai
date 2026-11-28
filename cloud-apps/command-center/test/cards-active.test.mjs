@@ -76,14 +76,14 @@ test('planted fault: Doing cards the owner touched lately (note, proof, comment,
 
 test('a run going now (fresh feed) is listed even on a card nobody touched for hours, and outside Doing; listed once, oldest first', async () => {
   const { db, ids } = sample();
-  live(db, 2, [{ slot: 1, bot: 'developer', card: ids.run, since: min(4) }, { slot: 2, bot: 'qc', card: ids.qcRun, since: min(30) },
+  live(db, 2, [{ slot: 1, bot: 'developer', card: ids.run, since: min(4) }, { slot: 2, bot: 'spotify', card: ids.qcRun, since: min(30) },
     { slot: 3, bot: 'sponsors', card: ids.fresh, since: min(1) }, { slot: 4, bot: 'ana', card: 't_nope', since: min(1) },
     { slot: 5, bot: 'developer', card: ids.run, since: min(2) }]);
   const c = await cardsData({ DB: db }, NOW);
   const by = Object.fromEntries(c.active.map((r) => [r.id, r]));
   assert.equal(by[ids.run].running, true);
   assert.equal(by[ids.qcRun].running, true);
-  assert.deepEqual(by[ids.qcRun].names, ['Jessica', 'Nina']);
+  assert.deepEqual(by[ids.qcRun].names, ['Daisy']);
   assert.equal(by[ids.fresh].running, true);
   assert.equal(c.active.filter((r) => r.id === ids.run).length, 1);
   assert.ok(!c.active.some((r) => r.id === 't_nope'), 'a run on a card that is not open adds nothing');
@@ -132,8 +132,8 @@ test('Working now block: one row per card with name, link and status; titles esc
   const block = blockOf(html);
   assert.equal((block.match(/class="ckact"/g) || []).length, 2); // the two runs
   assert.match(block, /<span class="mut">2<\/span>/);
-  assert.match(block, /<b class="ckname">Lucy<\/b>/);
-  assert.match(block, /<b class="ckname">Florence<\/b>/);
+  assert.match(block, /<b class="ckname">Olivia<\/b>/);
+  assert.match(block, /<b class="ckname">Scarlett<\/b>/);
   assert.match(block, new RegExp(`data-ck-open="${ids.fresh}">Updated 20 min ago</button>`));
   assert.match(block, /Run going &lt;b&gt;x&lt;\/b&gt;/);
   assert.doesNotMatch(block, /<b>x<\/b>/);
