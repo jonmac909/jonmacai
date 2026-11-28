@@ -39,11 +39,11 @@ export function noLoneWords(roots) {
   for (const [n, t] of edits) n.nodeValue = t;
 }
 
-// The team by first name: Jon reads names, not bot slugs.
+// The team by first name: Jon reads names, not bot slugs. Deleted bots (2026-11-28) show their role, so no name shows twice.
 export const BOT_NAMES = {
-  jon: 'You', ana: 'Ana', sponsors: 'Florence', 'video-editor': 'Olivia', 'viral-view': 'Scarlett', 'jon-mac-youtube': 'Sydney',
-  'home-guide-press': 'Elle', 'short-form': 'Samantha', accounting: 'Elizabeth', developer: 'Lucy', qc: 'Jessica', inbox: 'Zendaya',
-  spotify: 'Daisy', moneyclaw: 'Mila', historient: 'Emma', marketing: 'Marketing', harper: 'Harper', piper: 'Piper',
+  jon: 'You', ana: 'Ana', sponsors: 'Scarlett', 'video-editor': 'Video Editor', 'viral-view': 'Viral View', 'jon-mac-youtube': 'Jon Mac YouTube',
+  'home-guide-press': 'Home Guide Press', 'short-form': 'Samantha', accounting: 'Florence', developer: 'Olivia', qc: 'QC', inbox: 'Zendaya',
+  spotify: 'Daisy', moneyclaw: 'Mila', historient: 'Emma', marketing: 'Sydney', harper: 'Elle', piper: 'Samara',
 };
 export const botName = (slug) => { const k = String(slug ?? '').toLowerCase(); return Object.hasOwn(BOT_NAMES, k) ? BOT_NAMES[k] : String(slug ?? ''); };
 

@@ -14,9 +14,9 @@ const TZ = 'America/Vancouver';
 const DAY = 86400000;
 // Bot slugs as first names, as BOT_NAMES in public/js/ui.js (Jon reads names, never slugs).
 const NAMES = {
-  jon: 'Jon', ana: 'Ana', sponsors: 'Florence', 'video-editor': 'Olivia', 'viral-view': 'Scarlett', 'jon-mac-youtube': 'Sydney',
-  'home-guide-press': 'Elle', 'short-form': 'Samantha', accounting: 'Elizabeth', developer: 'Lucy', qc: 'Jessica', inbox: 'Zendaya',
-  spotify: 'Daisy', moneyclaw: 'Mila', historient: 'Emma', 'yt-strategy': 'Indy', marketing: 'Marketing', harper: 'Harper', piper: 'Piper',
+  jon: 'Jon', ana: 'Ana', sponsors: 'Scarlett', 'video-editor': 'Video Editor', 'viral-view': 'Viral View', 'jon-mac-youtube': 'Jon Mac YouTube',
+  'home-guide-press': 'Home Guide Press', 'short-form': 'Samantha', accounting: 'Florence', developer: 'Olivia', qc: 'QC', inbox: 'Zendaya',
+  spotify: 'Daisy', moneyclaw: 'Mila', historient: 'Emma', 'yt-strategy': 'Indy', marketing: 'Sydney', harper: 'Elle', piper: 'Samara',
 };
 export const nameOf = (slug) => NAMES[slug] || String(slug || '');
 const STAGE = { todo: 'Not started', doing: 'In production', waiting_on_jon: 'Waiting on you', qc: 'In QC', review: 'In Review', done: 'Done' };

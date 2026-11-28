@@ -3449,9 +3449,9 @@
    {
     "key": "sponsors",
     "title": "Sponsors",
-    "owner": "Florence",
+    "owner": "Scarlett",
     "team": [
-     "Florence"
+     "Scarlett"
     ],
     "project": "sponsors",
     "channels": [],
@@ -3467,7 +3467,7 @@
       "text": "On pace",
       "cls": "ok"
      },
-     "owner": "Florence",
+     "owner": "Scarlett",
      "source": {
       "label": "Sponsor cash · RBC USD feed through Nov 7",
       "at": "2026-11-08T20:00:00Z",
@@ -3497,7 +3497,7 @@
        "text": "Off pace",
        "cls": "crit"
       },
-      "owner": "Florence",
+      "owner": "Scarlett",
       "source": {
        "label": "Sponsor video cards (first card per sponsor; the deal board keeps no signed date)",
        "at": "2026-11-08T21:05:00.000Z",
@@ -3558,7 +3558,7 @@
        "text": "Done",
        "cls": "ok"
       },
-      "owner": "Florence",
+      "owner": "Scarlett",
       "source": {
        "label": "Sponsor video cards",
        "at": "2026-11-08T21:05:00.000Z",
@@ -3569,19 +3569,19 @@
       "behind": [
        {
         "title": "Invideo video 2",
-        "owner": "Florence",
+        "owner": "Scarlett",
         "why": "In production, due Nov 7",
         "open": "t_0000000000000089"
        },
        {
         "title": "Notion video 1",
-        "owner": "Florence",
+        "owner": "Scarlett",
         "why": "Waiting on you: Approve the script so editing can start",
         "open": "t_0000000000000091"
        },
        {
         "title": "Poppy video 1",
-        "owner": "Florence",
+        "owner": "Scarlett",
         "why": "Not started",
         "open": "t_0000000000000092"
        }
@@ -3638,7 +3638,7 @@
        "text": "Behind",
        "cls": "risk"
       },
-      "owner": "Florence",
+      "owner": "Scarlett",
       "source": {
        "label": "Sponsor deal board",
        "at": "2026-11-08T21:00:00Z",
@@ -3649,7 +3649,7 @@
       "behind": [
        {
         "title": "Invideo",
-        "owner": "Florence",
+        "owner": "Scarlett",
         "why": "Video is live, invoice not sent"
        }
       ],
@@ -3671,9 +3671,9 @@
        "text": "Done",
        "cls": "ok"
       },
-      "owner": "Florence",
+      "owner": "Scarlett",
       "source": {
-       "label": "Florence's daily checklist",
+       "label": "Scarlett's daily checklist",
        "at": "2026-11-08T21:05:00.000Z",
        "ageLabel": "live",
        "stale": false
@@ -3696,14 +3696,14 @@
        "text": "Behind",
        "cls": "risk"
       },
-      "owner": "Florence",
+      "owner": "Scarlett",
       "source": {
        "label": "Bot questions",
        "at": "2026-11-08T21:05:00.000Z",
        "ageLabel": "live",
        "stale": false
       },
-      "note": "Open questions Florence asked you.",
+      "note": "Open questions Scarlett asked you.",
       "behind": [],
       "rows": [],
       "days": [],
@@ -3758,11 +3758,11 @@
    {
     "key": "hgp",
     "title": "Home Guide Press",
-    "owner": "Elle",
+    "owner": "Home Guide Press",
     "team": [
-     "Elle",
-     "Scarlett",
-     "Olivia"
+     "Home Guide Press",
+     "Viral View",
+     "Video Editor"
     ],
     "project": "home-guide-press",
     "channels": [
@@ -3877,7 +3877,7 @@
       "text": "Off pace",
       "cls": "crit"
      },
-     "owner": "Elle",
+     "owner": "Home Guide Press",
      "source": {
       "label": "Channel calendars",
       "at": "2026-11-08T18:00:00Z",
@@ -3888,25 +3888,25 @@
      "behind": [
       {
        "title": "Naomi Takeda Japan",
-       "owner": "Elle",
+       "owner": "Home Guide Press",
        "why": "0 of 30 published",
        "page": "pipeline/hgp/naomi-takeda-japan/calendar"
       },
       {
        "title": "Giovanni Moretti",
-       "owner": "Elle",
+       "owner": "Home Guide Press",
        "why": "3 of 30 published",
        "page": "pipeline/hgp/giovanni-moretti/calendar"
       },
       {
        "title": "Nora Fairweather Cats",
-       "owner": "Elle",
+       "owner": "Home Guide Press",
        "why": "1 of 30 published",
        "page": "pipeline/hgp/nora-fairweather-cats/calendar"
       },
       {
        "title": "Rosa's House Hacks",
-       "owner": "Elle",
+       "owner": "Home Guide Press",
        "why": "0 of 30 published",
        "page": "pipeline/hgp/rosas-house-hacks/calendar"
       }
@@ -3921,7 +3921,7 @@
         "text": "Off pace",
         "cls": "crit"
        },
-       "owner": "Elle",
+       "owner": "Home Guide Press",
        "note": ""
       },
       {
@@ -3933,7 +3933,7 @@
         "text": "Off pace",
         "cls": "crit"
        },
-       "owner": "Elle",
+       "owner": "Home Guide Press",
        "note": ""
       },
       {
@@ -3945,7 +3945,7 @@
         "text": "Off pace",
         "cls": "crit"
        },
-       "owner": "Elle",
+       "owner": "Home Guide Press",
        "note": ""
       },
       {
@@ -3957,7 +3957,7 @@
         "text": "Off pace",
         "cls": "crit"
        },
-       "owner": "Elle",
+       "owner": "Home Guide Press",
        "note": ""
       }
      ],
@@ -3977,7 +3977,7 @@
        "text": "Off pace",
        "cls": "crit"
       },
-      "owner": "Elle",
+      "owner": "Home Guide Press",
       "source": {
        "label": "Channel calendars",
        "at": "2026-11-08T18:00:00Z",
@@ -3988,25 +3988,25 @@
       "behind": [
        {
         "title": "Naomi Takeda Japan",
-        "owner": "Elle",
+        "owner": "Home Guide Press",
         "why": "0 of 7 published",
         "page": "pipeline/hgp/naomi-takeda-japan/calendar"
        },
        {
         "title": "Giovanni Moretti",
-        "owner": "Elle",
+        "owner": "Home Guide Press",
         "why": "3 of 7 published",
         "page": "pipeline/hgp/giovanni-moretti/calendar"
        },
        {
         "title": "Nora Fairweather Cats",
-        "owner": "Elle",
+        "owner": "Home Guide Press",
         "why": "1 of 7 published",
         "page": "pipeline/hgp/nora-fairweather-cats/calendar"
        },
        {
         "title": "Rosa's House Hacks",
-        "owner": "Elle",
+        "owner": "Home Guide Press",
         "why": "0 of 7 published",
         "page": "pipeline/hgp/rosas-house-hacks/calendar"
        }
@@ -4021,7 +4021,7 @@
          "text": "Off pace",
          "cls": "crit"
         },
-        "owner": "Elle",
+        "owner": "Home Guide Press",
         "note": ""
        },
        {
@@ -4033,7 +4033,7 @@
          "text": "Off pace",
          "cls": "crit"
         },
-        "owner": "Elle",
+        "owner": "Home Guide Press",
         "note": ""
        },
        {
@@ -4045,7 +4045,7 @@
          "text": "Off pace",
          "cls": "crit"
         },
-        "owner": "Elle",
+        "owner": "Home Guide Press",
         "note": ""
        },
        {
@@ -4057,7 +4057,7 @@
          "text": "Off pace",
          "cls": "crit"
         },
-        "owner": "Elle",
+        "owner": "Home Guide Press",
         "note": ""
        }
       ],
@@ -4128,9 +4128,9 @@
        "text": "Off pace",
        "cls": "crit"
       },
-      "owner": "Elle",
+      "owner": "Home Guide Press",
       "source": {
-       "label": "Elle's daily checklist",
+       "label": "Home Guide Press's daily checklist",
        "at": "2026-11-08T21:05:00.000Z",
        "ageLabel": "live",
        "stale": false
@@ -4139,7 +4139,7 @@
       "behind": [
        {
         "title": "Site and checkouts checked",
-        "owner": "Elle",
+        "owner": "Home Guide Press",
         "why": "Not ticked Wed 4, Fri 6"
        }
       ],
@@ -4188,7 +4188,7 @@
        },
        {
         "label": "Missed",
-        "value": "Elle: Wed 4, Fri 6"
+        "value": "Home Guide Press: Wed 4, Fri 6"
        }
       ]
      }
@@ -4206,7 +4206,7 @@
        "text": "Off pace",
        "cls": "crit"
       },
-      "owner": "Elle",
+      "owner": "Home Guide Press",
       "source": {
        "label": "QC checks on Olivia's Home Guide Press cards",
        "at": "2026-11-08T21:05:00.000Z",
@@ -4268,9 +4268,9 @@
    {
     "key": "jonmac",
     "title": "Jon Mac",
-    "owner": "Sydney",
+    "owner": "Jon Mac YouTube",
     "team": [
-     "Sydney"
+     "Jon Mac YouTube"
     ],
     "project": "jon-mac",
     "channels": [
@@ -4292,7 +4292,7 @@
       "text": "Behind",
       "cls": "risk"
      },
-     "owner": "Sydney",
+     "owner": "Jon Mac YouTube",
      "source": {
       "label": "Channel calendars",
       "at": "2026-11-08T18:00:00Z",
@@ -4303,7 +4303,7 @@
      "behind": [
       {
        "title": "Jon Mac",
-       "owner": "Sydney",
+       "owner": "Jon Mac YouTube",
        "why": "3 of 13 published, 1 scheduled",
        "page": "pipeline/jonmac/jon-mac/calendar"
       }
@@ -4318,7 +4318,7 @@
         "text": "Behind",
         "cls": "risk"
        },
-       "owner": "Sydney",
+       "owner": "Jon Mac YouTube",
        "note": "1 scheduled this month"
       }
      ],
@@ -4338,7 +4338,7 @@
        "text": "Behind",
        "cls": "risk"
       },
-      "owner": "Sydney",
+      "owner": "Jon Mac YouTube",
       "source": {
        "label": "Channel calendars",
        "at": "2026-11-08T18:00:00Z",
@@ -4349,7 +4349,7 @@
       "behind": [
        {
         "title": "Jon Mac",
-        "owner": "Sydney",
+        "owner": "Jon Mac YouTube",
         "why": "2 of 3 published, 1 scheduled",
         "page": "pipeline/jonmac/jon-mac/calendar"
        }
@@ -4364,7 +4364,7 @@
          "text": "Behind",
          "cls": "risk"
         },
-        "owner": "Sydney",
+        "owner": "Jon Mac YouTube",
         "note": "1 scheduled this week"
        }
       ],
@@ -4468,9 +4468,9 @@
    {
     "key": "jonmacai",
     "title": "@JonMacAI",
-    "owner": "Sydney",
+    "owner": "Jon Mac YouTube",
     "team": [
-     "Sydney"
+     "Jon Mac YouTube"
     ],
     "project": "jonmacai",
     "channels": [
@@ -4492,7 +4492,7 @@
       "text": "Off pace",
       "cls": "crit"
      },
-     "owner": "Sydney",
+     "owner": "Jon Mac YouTube",
      "source": {
       "label": "Channel calendars",
       "at": "2026-11-08T18:00:00Z",
@@ -4503,7 +4503,7 @@
      "behind": [
       {
        "title": "@JonMacAI",
-       "owner": "Sydney",
+       "owner": "Jon Mac YouTube",
        "why": "1 of 13 published",
        "page": "pipeline/jonmacai/jonmacai/calendar"
       }
@@ -4518,7 +4518,7 @@
         "text": "Off pace",
         "cls": "crit"
        },
-       "owner": "Sydney",
+       "owner": "Jon Mac YouTube",
        "note": ""
       }
      ],
@@ -4538,7 +4538,7 @@
        "text": "Off pace",
        "cls": "crit"
       },
-      "owner": "Sydney",
+      "owner": "Jon Mac YouTube",
       "source": {
        "label": "Channel calendars",
        "at": "2026-11-08T18:00:00Z",
@@ -4549,7 +4549,7 @@
       "behind": [
        {
         "title": "@JonMacAI",
-        "owner": "Sydney",
+        "owner": "Jon Mac YouTube",
         "why": "1 of 3 published",
         "page": "pipeline/jonmacai/jonmacai/calendar"
        }
@@ -4564,7 +4564,7 @@
          "text": "Off pace",
          "cls": "crit"
         },
-        "owner": "Sydney",
+        "owner": "Jon Mac YouTube",
         "note": ""
        }
       ],
@@ -4668,9 +4668,9 @@
    {
     "key": "viral",
     "title": "Viral View and webinar",
-    "owner": "Scarlett",
+    "owner": "Viral View",
     "team": [
-     "Scarlett"
+     "Viral View"
     ],
     "project": "viral-view",
     "channels": [],
@@ -4686,7 +4686,7 @@
       "text": "Behind",
       "cls": "risk"
      },
-     "owner": "Scarlett",
+     "owner": "Viral View",
      "source": {
       "label": "Dashboard 2 settings (webinar date)",
       "at": null,
@@ -4712,7 +4712,7 @@
        "text": "Done",
        "cls": "ok"
       },
-      "owner": "Scarlett",
+      "owner": "Viral View",
       "source": {
        "label": "Clone funnel snapshot",
        "at": "2026-11-08T21:00:00Z",
@@ -4737,7 +4737,7 @@
        "text": "Not tracked yet",
        "cls": "idle"
       },
-      "owner": "Scarlett",
+      "owner": "Viral View",
       "source": {
        "label": "Clone funnel snapshot",
        "at": "2026-11-08T21:00:00Z",
@@ -4764,7 +4764,7 @@
        "text": "Not tracked yet",
        "cls": "idle"
       },
-      "owner": "Scarlett",
+      "owner": "Viral View",
       "source": {
        "label": "No source yet",
        "at": null,
@@ -5086,7 +5086,7 @@
    {
     "key": "rbc",
     "title": "RBC expenses",
-    "owner": "Elizabeth",
+    "owner": "Florence",
     "today": {
      "ok": false,
      "status": {
@@ -5183,7 +5183,7 @@
       "A",
       "B"
      ],
-     "from": "Florence",
+     "from": "Scarlett",
      "at": "2026-11-07T16:00:00Z",
      "answerUrl": "/dashboard/api/v1/questions/q_0000000000000113/answer",
      "ageLabel": "29 hr ago",
@@ -5202,7 +5202,7 @@
       "A",
       "B"
      ],
-     "from": "Elle",
+     "from": "Home Guide Press",
      "at": "2026-11-04T16:00:00Z",
      "answerUrl": "/dashboard/api/v1/questions/q_0000000000000114/answer",
      "ageLabel": "4 days ago",
@@ -5219,7 +5219,7 @@
      "rank": 1,
      "cls": "risk",
      "title": "Make Jon Mac video public",
-     "from": "Sydney",
+     "from": "Jon Mac YouTube",
      "at": "2026-11-06T16:00:00Z",
      "detail": "Runs publish draft.",
      "notes": [],
@@ -5283,7 +5283,7 @@
     "blockers": [
      {
       "title": "Peter Collins first video - Peter Collins",
-      "owner": "Elle",
+      "owner": "Home Guide Press",
       "goal": "hgp",
       "ageLabel": "25 hr ago",
       "why": "Approve the thumbnail thumb.png",
@@ -5291,7 +5291,7 @@
      },
      {
       "title": "Notion video 1: dedicated",
-      "owner": "Florence",
+      "owner": "Scarlett",
       "goal": "sponsors",
       "ageLabel": "29 hr ago",
       "why": "Approve the script so editing can start",
@@ -5306,14 +5306,14 @@
      },
      {
       "title": "RBC expenses missed Wed 4",
-      "owner": "Elizabeth",
+      "owner": "Florence",
       "goal": null,
       "ageLabel": "4 days ago",
       "why": "Receipts not matched"
      },
      {
       "title": "RBC expenses missed today",
-      "owner": "Elizabeth",
+      "owner": "Florence",
       "goal": null,
       "ageLabel": "today",
       "why": "Receipts not matched, bank scan failed"
@@ -5395,9 +5395,9 @@
       "text": "Done",
       "cls": "ok"
      },
-     "owner": "Florence",
+     "owner": "Scarlett",
      "source": {
-      "label": "Florence's daily checklist",
+      "label": "Scarlett's daily checklist",
       "at": "2026-11-08T21:05:00.000Z",
       "ageLabel": "live",
       "stale": false
@@ -5414,7 +5414,7 @@
       "text": "Behind",
       "cls": "risk"
      },
-     "owner": "Florence",
+     "owner": "Scarlett",
      "source": {
       "label": "Bot questions",
       "at": "2026-11-08T21:05:00.000Z",
@@ -5433,7 +5433,7 @@
       "text": "Off pace",
       "cls": "crit"
      },
-     "owner": "Elle",
+     "owner": "Home Guide Press",
      "source": {
       "label": "QC checks on Olivia's Home Guide Press cards",
       "at": "2026-11-08T21:05:00.000Z",
@@ -5452,7 +5452,7 @@
       "text": "Not tracked yet",
       "cls": "idle"
      },
-     "owner": "Scarlett",
+     "owner": "Viral View",
      "source": {
       "label": "No source yet",
       "at": null,
@@ -5483,7 +5483,7 @@
    "blockers": [
     {
      "title": "Peter Collins first video - Peter Collins",
-     "owner": "Elle",
+     "owner": "Home Guide Press",
      "goal": "hgp",
      "ageLabel": "25 hr ago",
      "why": "Approve the thumbnail thumb.png",
@@ -5491,7 +5491,7 @@
     },
     {
      "title": "Notion video 1: dedicated",
-     "owner": "Florence",
+     "owner": "Scarlett",
      "goal": "sponsors",
      "ageLabel": "29 hr ago",
      "why": "Approve the script so editing can start",
@@ -5499,7 +5499,7 @@
     },
     {
      "title": "Jon Mac upload - Jon Mac",
-     "owner": "Sydney",
+     "owner": "Jon Mac YouTube",
      "goal": "jonmac",
      "ageLabel": "2 days ago",
      "why": "Waiting on you",
@@ -5507,7 +5507,7 @@
     },
     {
      "title": "Poppy video 1: integration",
-     "owner": "Florence",
+     "owner": "Scarlett",
      "goal": "sponsors",
      "ageLabel": "29 hr ago",
      "why": "Waiting on your answer: Poppy offers $2,000. Accept?",
@@ -5522,14 +5522,14 @@
     },
     {
      "title": "RBC expenses missed Wed 4",
-     "owner": "Elizabeth",
+     "owner": "Florence",
      "goal": null,
      "ageLabel": "4 days ago",
      "why": "Receipts not matched"
     },
     {
      "title": "RBC expenses missed today",
-     "owner": "Elizabeth",
+     "owner": "Florence",
      "goal": null,
      "ageLabel": "today",
      "why": "Receipts not matched, bank scan failed"
@@ -6498,7 +6498,7 @@
     {
      "key": "jonmac",
      "title": "Jon Mac",
-     "owner": "Sydney",
+     "owner": "Jon Mac YouTube",
      "sources": [
       {
        "label": "Channel calendars",
@@ -6526,7 +6526,7 @@
     {
      "key": "jonmacai",
      "title": "@JonMacAI",
-     "owner": "Sydney",
+     "owner": "Jon Mac YouTube",
      "sources": [
       {
        "label": "Channel calendars",
@@ -6554,7 +6554,7 @@
     {
      "key": "hgp",
      "title": "Home Guide Press",
-     "owner": "Elle",
+     "owner": "Home Guide Press",
      "sources": [
       {
        "label": "Channel calendars",

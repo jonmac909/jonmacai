@@ -32,7 +32,7 @@ function seed() {
   card(db, { title: "Jon's ask: webinar seat email", owner: 'moneyclaw', status: 'waiting_on_jon', due: '2026-11-10', note: 'What happened:\n- Built\nYour move:\n- Pick the sender address D:\\AgentTeam\\x\\y.txt\nNext:\n- Send' });
   const asked = card(db, { title: "Jon's ask: price page", owner: 'home-guide-press', status: 'doing', due: '2026-11-12' });
   db.sqlite.prepare("INSERT INTO bot_questions (id, asked_by, project, question, options, status, task_id, created_at, updated_at) VALUES ('q_1', 'home-guide-press', 'home-guide-press', 'Which price?', '[]', 'open', ?, '2026-11-09T20:00:00Z', '2026-11-09T20:00:00Z')").run(asked);
-  card(db, { title: "Jon's ask: source download", owner: 'viral-view', status: 'todo', due: '2026-11-13', note: 'What happened:\n- Tried\nBlocked: needs Lucy to open the YouTube source route\nNext:\n- Retry' });
+  card(db, { title: "Jon's ask: source download", owner: 'viral-view', status: 'todo', due: '2026-11-13', note: 'What happened:\n- Tried\nBlocked: needs Olivia to open the YouTube source route\nNext:\n- Retry' });
   card(db, { title: "Jon's ask: dropped", status: 'cancelled' });
   card(db, { title: 'Ordinary card, nobody asked', status: 'doing' });
   card(db, { title: 'Jonas ask: not a match', status: 'doing' });
@@ -46,14 +46,14 @@ test("Pending groups only the cards marked as Jon's ask: Done, In progress, Bloc
   assert.deepEqual(titles(p.progress), ["Jon's ask: late one", "Jon's ask: look check blocks QC", "Jon's ask: no due"], 'by due day, no due last');
   assert.deepEqual(titles(p.blocked), ["Jon's ask: webinar seat email", "Jon's ask: price page", "Jon's ask: source download"]);
   const [done] = p.done;
-  assert.deepEqual([done.owner, done.status, done.due.label, done.due.late, done.updated.label], ['Lucy', { text: 'Done', cls: 'ok' }, 'Due Nov 9', false, 'Done 2 hr ago']);
+  assert.deepEqual([done.owner, done.status, done.due.label, done.due.late, done.updated.label], ['Olivia', { text: 'Done', cls: 'ok' }, 'Due Nov 9', false, 'Done 2 hr ago']);
   const [late, review, none] = p.progress;
   assert.deepEqual([late.owner, late.status.text, late.due.label, late.due.late], ['Ana', 'Not started', 'Due Nov 8', true]);
   assert.deepEqual([review.owner, review.status.text, review.due.late, none.due.label, none.status.text], ['Mila', 'In Review', false, 'No due time set', 'In QC']);
   const [seat, price, source] = p.blocked;
   assert.deepEqual([seat.needs, seat.from], ['Pick the sender address y.txt', 'You']);
   assert.deepEqual([price.needs, price.from, price.status.text], ['Your answer to "Which price?"', 'You', 'Blocked']);
-  assert.deepEqual([source.needs, source.from], ['needs Lucy to open the YouTube source route', 'Lucy']);
+  assert.deepEqual([source.needs, source.from], ['needs Olivia to open the YouTube source route', 'Olivia']);
 });
 
 test('Pending page: ticks on done rows, what each blocked row needs and from whom, no raw ids or paths', async () => {
@@ -63,8 +63,8 @@ test('Pending page: ticks on done rows, what each blocked row needs and from who
   assert.equal((html.match(/<span class="d2mark ok"[^>]*>✓<\/span>/g) || []).length, 2, 'both done rows are ticked');
   assert.equal((html.match(/<span class="d2mark "[^>]*>○<\/span>/g) || []).length, 6, 'the rest are not');
   assert.match(t, /Needs from you: Pick the sender address y\.txt/);
-  assert.match(t, /Needs from Lucy: needs Lucy to open the YouTube source route/);
-  assert.match(t, /Lucy Due Nov 9 Done 2 hr ago/);
+  assert.match(t, /Needs from Olivia: needs Olivia to open the YouTube source route/);
+  assert.match(t, /Olivia Due Nov 9 Done 2 hr ago/);
   assert.match(t, /Ana Due Nov 8 Late Updated 1 hr ago/);
   assert.doesNotMatch(t, /\bt_\d{16}\b|[A-Za-z]:\\|undefined|NaN|\[object Object\]/);
   assert.ok(html.indexOf('>Done<') < html.indexOf('>In progress<') && html.indexOf('>In progress<') < html.indexOf('>Blocked<'));
@@ -125,11 +125,11 @@ test('Pending: markup in a title, note or question is shown as text, never as HT
 
 test('Pending: the Blocked line names who is waited on, you only when it says so, and 500 is the cap', async () => {
   const db = sqliteD1();
-  card(db, { title: "Jon's ask: a", status: 'todo', note: 'Blocked: Lucy must fix the route so you can approve' });
+  card(db, { title: "Jon's ask: a", status: 'todo', note: 'Blocked: Olivia must fix the route so you can approve' });
   card(db, { title: "Jon's ask: b", status: 'todo', note: 'Blocked: needs you to pick a price' });
   card(db, { title: "Jon's ask: c", status: 'todo', note: 'Blocked: the render queue is full' });
   const by = Object.fromEntries(buildPending(await pendingData(db), NOW).blocked.map((r) => [r.title.split(': ')[1], r.from]));
-  assert.deepEqual(by, { a: 'Lucy', b: 'You', c: 'Not named on the card' });
+  assert.deepEqual(by, { a: 'Olivia', b: 'You', c: 'Not named on the card' });
   const big = sqliteD1();
   for (let i = 0; i < 501; i++) card(big, { title: `Jon's ask: card ${i}`, status: 'todo' });
   const p = buildPending(await pendingData(big), NOW);

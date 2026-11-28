@@ -197,7 +197,7 @@ test('board: a Review column between QC and Done, counted as waiting on Jon; Rev
 test('card modal: deliverable on top, Approve and Send back in review; Done only on Jon\'s own open task', () => {
   const base = { id: 't_0123456789abcdef', title: 'Cut "4"', owner: 'sponsors', project: 'sponsors', proofs: [], history: [], comments: [], asks: [] };
   const html = taskModal({ ...base, status: 'review', deliverable: { link: 'https://x.example/review/4', kind: 'url', web: true } }, 'Sponsors');
-  assert.match(html, /^<h2>Cut &quot;4&quot;<\/h2><p class="cmmeta">Florence · Ready for your review · Sponsors<\/p><section class="cmact"><h3>Your move<\/h3><div class="qopts"><a class="pjdeliv btn line" href="https:\/\/x.example\/review\/4" target="_blank" rel="noopener">Open page<\/a>/);
+  assert.match(html, /^<h2>Cut &quot;4&quot;<\/h2><p class="cmmeta">Scarlett · Ready for your review · Sponsors<\/p><section class="cmact"><h3>Your move<\/h3><div class="qopts"><a class="pjdeliv btn line" href="https:\/\/x.example\/review\/4" target="_blank" rel="noopener">Open page<\/a>/);
   assert.match(html, /data-ttick="\/dashboard\/api\/v1\/tasks\/t_0123456789abcdef" data-confirm="Approve &quot;Cut &quot;4&quot;&quot;\? It moves to Done\.">Approve/);
   assert.match(html, /data-tback="\/dashboard\/api\/v1\/tasks\/t_0123456789abcdef">Send back/);
   assert.doesNotMatch(html, /type="checkbox"|>Done</);
@@ -280,5 +280,5 @@ test('card modal: Close card on unfinished tasks only; Jon reads You; proof is a
   assert.match(html, /<li><div class="cmrow"><span class="pill ok">QC passed<\/span><a class="btn line cmopen" [^>]*>Open doc<\/a><\/div><p class="cmsmall cmone"><strong>Script<\/strong> v2: hook rewritten<\/p><details class="cmdet"><summary>Details<\/summary>.*3 beats.*<strong>QC:<\/strong> All 12 references checked\. Report: REPORT\.md<\/div><\/details><\/li>/s);
   assert.match(html, /<span class="cmfile">Local file: cut\.mp4<\/span><\/div><p class="cmsmall cmone">Short one<\/p><\/li>/, 'one line, no Details');
   assert.doesNotMatch(html, /D:\\/, 'no local paths');
-  assert.match(html, /owner Florence → Olivia .*In QC → Ready for your review/s, 'history in words');
+  assert.match(html, /owner Scarlett → Video Editor .*In QC → Ready for your review/s, 'history in words');
 });

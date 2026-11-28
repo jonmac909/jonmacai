@@ -18,7 +18,7 @@ function call(env, method, path, token, body) {
     .then(async (r) => ({ status: r.status, body: await r.json() }));
 }
 
-for (const [slug, name] of [['harper', 'Harper'], ['piper', 'Piper']]) {
+for (const [slug, name] of [['harper', 'Elle'], ['piper', 'Samara']]) {
   test(`${slug}: unknown owner before its token, accepted after; its token signs in as ${slug}`, async () => {
     const db = sqliteD1();
     await db.prepare('INSERT INTO bot_tokens (token_hash, bot, created_at) VALUES (?, ?, ?)')

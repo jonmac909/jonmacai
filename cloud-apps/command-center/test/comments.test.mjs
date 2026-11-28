@@ -257,7 +257,7 @@ test('card modal: escaped, only http(s) proof links clickable, the thread with w
   const html = taskModal(TASK, 'YT-JM');
   assert.doesNotMatch(html, /<script|<b>Edit|<img|<i>ok/);
   assert.match(html, /<h2>&lt;b&gt;Edit&lt;\/b&gt; ep 4<\/h2>/);
-  assert.match(html, /<p class="cmmeta">Olivia · Waiting on you · YT-JM · due 2026-10-30 · 15 min of your time<\/p>/);
+  assert.match(html, /<p class="cmmeta">Video Editor · Waiting on you · YT-JM · due 2026-10-30 · 15 min of your time<\/p>/);
   assert.match(html, /<a class="btn line cmopen" href="\/dashboard\/review\/4" target="_blank" rel="noopener">Watch video<\/a>/, 'proof as a labelled button; a review video opens the dashboard Review page');
   assert.doesNotMatch(html, />https?:\/\//, 'no raw URL as text');
   assert.match(html, /<details class="cmhist"><summary>History \(2\)<\/summary>/, 'history collapsed');
@@ -266,9 +266,9 @@ test('card modal: escaped, only http(s) proof links clickable, the thread with w
   assert.match(html, /<span class="cmfile">Local file: ep4\.mp4<\/span>/);
   assert.doesNotMatch(html, /D:\\/, 'no local paths');
   assert.match(html, /<strong>QC:<\/strong> &lt;i&gt;ok&lt;\/i&gt;/);
-  assert.ok(html.indexOf('created <span class="cmby">· Ana') < html.indexOf('Doing → In QC <span class="cmby">· Jessica'), 'history oldest first, by name');
+  assert.ok(html.indexOf('created <span class="cmby">· Ana') < html.indexOf('Doing → In QC <span class="cmby">· QC'), 'history oldest first, by name');
   assert.ok(html.indexOf('Use &lt;img') < html.indexOf('And this') && html.indexOf('And this') < html.indexOf('>Done<'), 'comments oldest first');
-  assert.match(html, /sent to Olivia/);
+  assert.match(html, /sent to Video Editor/);
   assert.match(html, /couldn&#39;t notify \(503\)/);
   assert.equal((html.match(/sent to|sending|couldn|owner is/g) || []).length, 2, "Jon's woken comments have a wake line; bots' and his own card's don't");
   assert.match(html, /data-csend="\/dashboard\/api\/v1\/tasks\/t_0123456789abcdef\/comments"/);
@@ -328,7 +328,7 @@ test('card modal note: Markdown with What happened / Your move / Next headings, 
   const note = '**What happened**\n- Neeti offers **affiliate only** (20%)\n- Draft: https://mail.google.com/mail/u/1/#drafts\n\n**Your move**\n- Send the draft\n\nNext\n- Close as lost if silent by Nov 6';
   const html = taskModal({ id: 't_0123456789abcdef', title: 'HeyGen (Neeti)', owner: 'sponsors', status: 'waiting_on_jon', note, proofs: [], history: [], comments: [], asks: [],
     deliverable: { link: 'https://mail.google.com/mail/u/1/#drafts', kind: 'url', web: true } }, 'Sponsors');
-  assert.match(html, /<p class="cmmeta">Florence · Waiting on you · Sponsors<\/p>/);
+  assert.match(html, /<p class="cmmeta">Scarlett · Waiting on you · Sponsors<\/p>/);
   assert.match(html, /<section class="cmact"><h3>Your move<\/h3><div class="qopts"><a class="pjdeliv btn line" href="https:\/\/mail.google.com\/mail\/u\/1\/#drafts"[^>]*>Open draft in Gmail<\/a>/);
   assert.match(html, /<h4>What happened<\/h4><ul><li>Neeti offers <strong>affiliate only<\/strong> \(20%\)<\/li><li>Draft: <a href="https:\/\/mail.google.com\/mail\/u\/1\/#drafts" target="_blank" rel="noopener">Open draft in Gmail<\/a><\/li><\/ul>/);
   assert.match(html, /<h4>Your move<\/h4>.*<h4>Next<\/h4>/s);

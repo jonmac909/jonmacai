@@ -171,7 +171,7 @@ test('feed page: first names, friendly times, escaped rows with link labels, and
   const r = (more) => ({ id: 'e_0123456789abcdef', at: '2026-10-30T17:50:00Z', who: 'qc', owner: 'sponsors', kind: 'status', taskId: 't_0123456789abcdef', title: 'Pitch list', body: 'status qc → review (QC passed)', link: null, pending: false, ...more });
   const moved = rowHtml(r(), now);
   assert.match(moved, /<li class="fdrow" tabindex="0" data-open="t_0123456789abcdef">/);
-  assert.match(moved, /<b>Jessica<\/b><span>moved QC → Review \(QC passed\)<\/span><time datetime="2026-10-30T17:50:00Z">today 10:50<\/time>/);
+  assert.match(moved, /<b>QC<\/b><span>moved QC → Review \(QC passed\)<\/span><time datetime="2026-10-30T17:50:00Z">today 10:50<\/time>/);
   const comment = rowHtml(r({ who: 'jon', kind: 'comment', title: 'Fix <b>this</b> https://t.test/x', body: 'Use <img src=x onerror=alert(1)> see https://www.loom.com/share/abc?a=1&b=2.' , at: '2026-10-29T23:00:00Z' }), now);
   assert.match(comment, /<b>You<\/b><span>commented<\/span><time [^>]*>yesterday 16:00<\/time>/);
   assert.match(comment, /Fix &lt;b&gt;this&lt;\/b&gt; <a href="https:\/\/t.test\/x"/);
@@ -184,15 +184,15 @@ test('feed page: first names, friendly times, escaped rows with link labels, and
   assert.match(review, /Review page: waiting for QC/);
   assert.doesNotMatch(review, /href=/, 'no review link before QC passes it');
   const ask = (more) => rowHtml(r({ id: 'q_0123456789abcdef', who: 'home-guide-press', kind: 'question', taskId: null, title: 'Which cover?', body: null, ...more }), now);
-  assert.match(ask({ pending: true }), /data-open="q_0123456789abcdef".*<b>Elle<\/b><span>asked<\/span>/s, 'an open question opens its card');
+  assert.match(ask({ pending: true }), /data-open="q_0123456789abcdef".*<b>Home Guide Press<\/b><span>asked<\/span>/s, 'an open question opens its card');
   assert.doesNotMatch(ask({ pending: false }), /data-open/, 'an answered one without a task has no card');
   assert.match(rowHtml(r({ who: 'jon', kind: 'decision', taskId: null, title: 'Post clips', body: 'rejected: too many' }), now), /<span>rejected: too many<\/span>/);
   assert.match(rowHtml(r({ who: 'ana', kind: 'check', body: 'proof failed', at: '2026-10-26T17:00:00Z' }), now), /<b>Ana<\/b><span>proof failed<\/span><time [^>]*>Mon 10:00<\/time>/);
 
   const page = renderFeed({}, {}, 'video-editor');
-  assert.match(page, /class="chip on" data-page="feed\/video-editor" aria-current="page">Olivia</);
+  assert.match(page, /class="chip on" data-page="feed\/video-editor" aria-current="page">Video Editor</);
   assert.match(page, /data-bot="video-editor"/);
-  for (const name of ['All', 'Florence', 'Olivia', 'Scarlett', 'Sydney', 'Elle', 'Samantha', 'Elizabeth', 'Lucy', 'Jessica', 'Ana', 'Zendaya', 'Daisy', 'You']) assert.match(page, new RegExp(`>${name}</button>`));
+  for (const name of ['All', 'Scarlett', 'Video Editor', 'Viral View', 'Jon Mac YouTube', 'Home Guide Press', 'Samantha', 'Florence', 'Olivia', 'QC', 'Ana', 'Zendaya', 'Daisy', 'Sydney', 'Elle', 'Samara', 'You']) assert.match(page, new RegExp(`>${name}</button>`));
   assert.match(renderFeed({}, {}, '"><script>'), /class="chip on" data-page="feed" aria-current="page">All</, 'an unknown filter shows all');
   assert.doesNotMatch(renderFeed({}, {}, '"><script>'), /<script>/);
 });
@@ -201,7 +201,7 @@ test('friendly dates and first names', () => {
   assert.deepEqual(['2026-10-30T17:50:00Z', '2026-10-30T07:05:00Z', '2026-10-30T06:59:00Z', '2026-10-25T18:00:00Z', '2026-10-23T18:00:00Z', '2025-12-01T18:00:00Z', 'nope']
     .map((at) => whenLabel(at, NOW)), ['today 10:50', 'today 00:05', 'yesterday 23:59', 'Sun 11:00', 'Oct 23', 'Dec 1, 2025', '']);
   assert.deepEqual(['2026-10-30', '2026-10-29', '2026-10-31', '2026-10-01', '2027-01-02', 'x'].map((d) => dayLabel(d, NOW)), ['today', 'yesterday', 'tomorrow', 'Oct 1', 'Jan 2, 2027', '']);
-  assert.deepEqual(['sponsors', 'video-editor', 'jon', 'developer', 'someone-new'].map(botName), ['Florence', 'Olivia', 'You', 'Lucy', 'someone-new']);
+  assert.deepEqual(['sponsors', 'video-editor', 'jon', 'developer', 'someone-new'].map(botName), ['Scarlett', 'Video Editor', 'You', 'Olivia', 'someone-new']);
   assert.equal(linkify('a <b> https://x.test/p?q=1&r=2) b'), 'a &lt;b&gt; <a href="https://x.test/p?q=1&amp;r=2" target="_blank" rel="noopener">x.test</a>) b');
 });
 
@@ -254,12 +254,12 @@ test("todo page: the board's own buttons, deliverable link, first names, no chec
   const html = renderTodo(out.pages.todo, {}, undefined, NOW);
   assert.match(html, /<h1>Todo<\/h1><p>7 things · about 107 min<\/p>/);
   assert.equal((html.match(/<li class="qcard nyi[^"]*" tabindex="0" data-open="/g) || []).length, 7, 'every row opens its card');
-  assert.match(html, /<li class="qcard nyi crit" tabindex="0" data-open="t2">\s*<div class="qmeta"><span class="pill crit">Overdue<\/span> <span class="jttag">Florence<\/span><i>·<\/i><span>Sponsors<\/span><i>·<\/i><span>60 min<\/span><i>·<\/i><span>due Oct 28<\/span><\/div>\s*<h3 class="qq">&lt;img src=x onerror=alert\(1\)&gt;<\/h3>/);
+  assert.match(html, /<li class="qcard nyi crit" tabindex="0" data-open="t2">\s*<div class="qmeta"><span class="pill crit">Overdue<\/span> <span class="jttag">Scarlett<\/span><i>·<\/i><span>Sponsors<\/span><i>·<\/i><span>60 min<\/span><i>·<\/i><span>due Oct 28<\/span><\/div>\s*<h3 class="qq">&lt;img src=x onerror=alert\(1\)&gt;<\/h3>/);
   assert.match(html, /<span>due yesterday<\/span>/);
   assert.match(html, /data-ttick="\/dashboard\/api\/v1\/tasks\/t2">Done<\/button>/);
-  assert.match(html, /<span class="jttag">Olivia<\/span>.*<a class="pjdeliv" href="\/dashboard\/review\/7"[^>]*>Open review<\/a>.*data-ttick="\/dashboard\/api\/v1\/tasks\/t7" data-confirm="Approve &quot;Task t7&quot;\? It moves to Done.">Approve<\/button><button type="button" class="btn line" data-sendback="t7">Send back<\/button>/s);
-  assert.match(html, /<span class="jttag">Elle<\/span>.*<span>2 min · today 09:00<\/span>.*data-qopt="A".*data-tsend="\/dashboard\/api\/v1\/questions\/q1\/answer"/s);
-  assert.match(html, /<span class="jttag">Scarlett<\/span>.*data-tdecide="\/dashboard\/api\/v1\/approvals\/a1\/decide" data-decision="approve".*data-decision="reject"/s);
+  assert.match(html, /<span class="jttag">Video Editor<\/span>.*<a class="pjdeliv" href="\/dashboard\/review\/7"[^>]*>Open review<\/a>.*data-ttick="\/dashboard\/api\/v1\/tasks\/t7" data-confirm="Approve &quot;Task t7&quot;\? It moves to Done.">Approve<\/button><button type="button" class="btn line" data-sendback="t7">Send back<\/button>/s);
+  assert.match(html, /<span class="jttag">Home Guide Press<\/span>.*<span>2 min · today 09:00<\/span>.*data-qopt="A".*data-tsend="\/dashboard\/api\/v1\/questions\/q1\/answer"/s);
+  assert.match(html, /<span class="jttag">Viral View<\/span>.*data-tdecide="\/dashboard\/api\/v1\/approvals\/a1\/decide" data-decision="approve".*data-decision="reject"/s);
   assert.doesNotMatch(html, /type="checkbox"/, 'no checkbox approves anything');
   assert.ok(html.indexOf('data-open="t2"') < html.indexOf('data-open="q1"') && html.indexOf('data-open="t1"') < html.indexOf('data-open="a1"'), 'in the built order');
   assert.match(renderTodo({ items: [], available: true }), /All clear.*Nothing for you today\./s);

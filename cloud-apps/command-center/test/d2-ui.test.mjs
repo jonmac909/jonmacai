@@ -129,7 +129,7 @@ test('Today: at most 3 things for Jon, each with what it unblocks, minutes, link
   assert.match(html, /data-tdecide="\/dashboard\/api\/v1\/approvals\/a_51c0e2\/decide" data-decision="approve"/);
   assert.match(html, /data-tsend="\/dashboard\/api\/v1\/questions\/q_8e2a41\/answer"/);
   assert.equal(count(text(html), /Notion AI offers \$4,000 for 2 videos/g), 1, 'shown once');
-  assert.match(html, /<span class="jttag">Florence<\/span>/, 'names, never bot slugs');
+  assert.match(html, /<span class="jttag">Scarlett<\/span>/, 'names, never bot slugs');
   d.d2.today.jon = [...d.d2.today.jon, ...d.d2.today.toAna.items];
   assert.equal(count(today(d), /<li class="d2jon">/g), 3, 'never more than 3, whatever the server sends');
 });

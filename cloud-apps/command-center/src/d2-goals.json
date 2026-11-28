@@ -2,7 +2,7 @@
   "webinar": { "date": null, "runDate": null },
   "goals": [
     {
-      "key": "sponsors", "title": "Sponsors", "owner": "Florence", "team": ["Florence"], "project": "sponsors",
+      "key": "sponsors", "title": "Sponsors", "owner": "Scarlett", "team": ["Scarlett"], "project": "sponsors",
       "month": { "key": "collected", "label": "Collected this month (about 5 deals)", "metric": "sponsorCash", "unit": "usd", "target": 10000 },
       "week": [
         { "key": "signed", "label": "Deals signed", "metric": "dealsSigned", "unit": "count", "target": 2 },
@@ -15,7 +15,7 @@
       ]
     },
     {
-      "key": "hgp", "title": "Home Guide Press", "owner": "Elle", "team": ["Elle", "Scarlett", "Olivia"], "project": "home-guide-press",
+      "key": "hgp", "title": "Home Guide Press", "owner": "Home Guide Press", "team": ["Home Guide Press", "Viral View", "Video Editor"], "project": "home-guide-press",
       "group": "Home Guide Press",
       "focus": ["naomi-takeda-japan", "giovanni-moretti", "nora-fairweather-cats", "rosas-house-hacks"],
       "month": { "key": "videos", "label": "Videos published (1 a day per focus channel)", "metric": "videos", "unit": "count", "perChannel": 7 },
@@ -28,19 +28,19 @@
       ]
     },
     {
-      "key": "jonmac", "title": "Jon Mac", "owner": "Sydney", "team": ["Sydney"], "project": "jon-mac", "channels": ["jon-mac"],
+      "key": "jonmac", "title": "Jon Mac", "owner": "Jon Mac YouTube", "team": ["Jon Mac YouTube"], "project": "jon-mac", "channels": ["jon-mac"],
       "month": { "key": "videos", "label": "Videos published", "metric": "videos", "unit": "count", "perChannel": 3 },
       "week": [{ "key": "videos", "label": "Videos published", "metric": "videos", "unit": "count", "perChannel": 3 }],
       "day": []
     },
     {
-      "key": "jonmacai", "title": "@JonMacAI", "owner": "Sydney", "team": ["Sydney"], "project": "jonmacai", "channels": ["jonmacai"],
+      "key": "jonmacai", "title": "@JonMacAI", "owner": "Jon Mac YouTube", "team": ["Jon Mac YouTube"], "project": "jonmacai", "channels": ["jonmacai"],
       "month": { "key": "videos", "label": "Videos published", "metric": "videos", "unit": "count", "perChannel": 3 },
       "week": [{ "key": "videos", "label": "Videos published", "metric": "videos", "unit": "count", "perChannel": 3 }],
       "day": []
     },
     {
-      "key": "viral", "title": "Viral View and webinar", "owner": "Scarlett", "team": ["Scarlett"], "project": "viral-view", "channels": ["viral-view"],
+      "key": "viral", "title": "Viral View and webinar", "owner": "Viral View", "team": ["Viral View"], "project": "viral-view", "channels": ["viral-view"],
       "month": { "key": "webinar", "label": "Webinar date set and run once", "metric": "webinarRun", "unit": "yesno", "target": 1 },
       "week": [
         { "key": "live", "label": "Funnel live", "metric": "funnelLive", "unit": "yesno", "target": 1 },
@@ -60,6 +60,6 @@
   ],
   "checks": [
     { "key": "histories", "title": "Complete Histories", "owner": "Daisy", "bot": "spotify", "deadline": "18:00" },
-    { "key": "rbc", "title": "RBC expenses", "owner": "Elizabeth", "project": "accounting", "items": ["08:00 RBC import run", "Receipts matched"], "deadline": "10:00" }
+    { "key": "rbc", "title": "RBC expenses", "owner": "Florence", "project": "accounting", "items": ["08:00 RBC import run", "Receipts matched"], "deadline": "10:00" }
   ]
 }

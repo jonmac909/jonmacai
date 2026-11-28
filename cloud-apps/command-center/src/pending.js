@@ -7,7 +7,7 @@ import { agoLabel } from './today.js';
 // A card is Jon's ask when its title says so ("Jon's ask: ...", "... (Jon's ask via Ana)"), straight or curly apostrophe.
 const MARK = /\bjon['’]s ask\b/i;
 const STAGE = { todo: 'Not started', doing: 'In production', qc: 'In QC', review: 'In Review', waiting_on_jon: 'Waiting on you', done: 'Done' };
-const FIRST_NAMES = ['Ana', 'Florence', 'Olivia', 'Scarlett', 'Sydney', 'Elle', 'Samantha', 'Elizabeth', 'Lucy', 'Jessica', 'Zendaya', 'Daisy', 'Mila', 'Emma', 'Indy', 'Ivy', 'Jon'];
+const FIRST_NAMES = ['Ana', 'Florence', 'Olivia', 'Scarlett', 'Sydney', 'Elle', 'Samara', 'Samantha', 'Elizabeth', 'Lucy', 'Jessica', 'Zendaya', 'Daisy', 'Mila', 'Emma', 'Indy', 'Ivy', 'Jon'];
 
 export async function pendingData(db) {
   if (!db) return null;

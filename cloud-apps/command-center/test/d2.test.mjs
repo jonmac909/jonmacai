@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import GOALS from '../src/d2-goals.json' with { type: 'json' };
 import { DatabaseSync } from 'node:sqlite';
+import { nameOf } from '../src/d2.js';
 import { sqliteD1 } from './sqlited1.mjs';
 import { handleApi, PAGES, liveNav } from '../src/api.js';
 import worker from '../src/worker.js';
@@ -29,7 +30,7 @@ const SAMPLE_MTIME = statSync(SAMPLE).mtimeMs;
 const SECRET = 'test-session-secret-32-bytes-ok!';
 const SUNDAY = Date.parse('2026-11-08T21:05:00Z'); // Sunday Nov 8, 2:05 PM in Kelowna
 const FRIDAY = Date.parse('2026-11-06T14:00:00Z'); // Friday Nov 6, 7:00 AM
-const NAMES = ['Florence', 'Elle', 'Sydney', 'Scarlett', 'Samantha', 'Olivia', 'Daisy', 'Elizabeth', 'Mila', 'Jon'];
+const NAMES = ['Scarlett', 'Elle', 'Sydney', 'Samantha', 'Olivia', 'Daisy', 'Florence', 'Mila', 'Jon', 'Home Guide Press', 'Jon Mac YouTube', 'Viral View', 'Video Editor', 'QC'];
 const STATUS = ['On pace', 'Behind', 'Off pace', 'Done', 'No data', 'Not tracked yet', 'None due yet'];
 
 function ins(db, table, row) {
@@ -146,10 +147,10 @@ function seed() {
   ins(db, 'bot_approvals', { id: id('a'), action: 'publish_draft', title: 'Make Jon Mac video public', payload: { review_link: 'https://jonmac.ai/review/jm-5' }, task_id: jmTask, project: 'jon-mac', requested_by: 'jon-mac-youtube', status: 'pending', created_at: '2026-11-06T16:00:00Z', updated_at: '2026-11-06T16:00:00Z' });
   ins(db, 'bot_approvals', { id: id('a'), action: 'post_clips', title: 'Post 3 clips', payload: { platforms: ['tiktok'] }, project: 'short-form', requested_by: 'short-form', status: 'pending', minutes: 3, created_at: '2026-11-03T16:00:00Z', updated_at: '2026-11-03T16:00:00Z' });
 
-  // Daily ticks. Florence cleared partners@ today; Elle checked the site Mon, Tue, Thu and Sat.
+  // Daily ticks. Scarlett cleared partners@ today; Home Guide Press checked the site Mon, Tue, Thu and Sat.
   tick(db, '2026-11-08', 'sponsors', 'Sort partners@ and draft replies', '2026-11-08T16:30:00Z');
   for (const d of ['2026-11-02', '2026-11-03', '2026-11-05', '2026-11-07']) tick(db, d, 'home-guide-press', 'Site and checkouts checked');
-  // Elizabeth: both every day but Wednesday (no receipts) and today (import only, past the 10:00 deadline).
+  // Florence: both every day but Wednesday (no receipts) and today (import only, past the 10:00 deadline).
   for (const d of ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08']) tick(db, d, 'accounting', '08:00 RBC import run', `${d}T15:30:00Z`);
   for (const d of ['2026-11-02', '2026-11-03', '2026-11-05', '2026-11-06', '2026-11-07']) tick(db, d, 'accounting', 'Receipts matched', `${d}T16:30:00Z`);
 
@@ -216,6 +217,8 @@ test('d2 answers the contract for all five sections', async () => {
   assert.deepEqual(Object.keys(body.pages), ['today', 'projects', 'sponsors', 'viral', 'money', 'calendar', 'content']); // only what public/d2 reads
   assert.deepEqual(Object.keys(body.d2), ['period', 'goals', 'stale', 'checks', 'today', 'pipeline', 'money', 'summary']);
   assert.deepEqual(body.d2.goals.map((g) => g.key), ['sponsors', 'hgp', 'jonmac', 'jonmacai', 'viral', 'shortform']);
+  // 2026-11-28 rename: a goal's owner is its bot's current name (nameOf), never a name now worn by another bot.
+  assert.deepEqual(body.d2.goals.map((g) => g.owner), ['sponsors', 'home-guide-press', 'jon-mac-youtube', 'jon-mac-youtube', 'viral-view', 'short-form'].map(nameOf));
   for (const g of body.d2.goals) {
     for (const k of ['key', 'title', 'owner', 'team', 'project', 'channels', 'month', 'week', 'day', 'trend']) assert.ok(k in g, `${g.key}.${k}`);
     assert.ok(NAMES.includes(g.owner) && g.team.every((x) => NAMES.includes(x)), g.key);
@@ -291,7 +294,7 @@ test('d2 counts the month, week and day on a Sunday', async () => {
   assert.equal(signed.actual, 1);
   assert.match(signed.note, /Poppy/);
   assert.equal(delivered.actual, 1);
-  assert.deepEqual(delivered.behind.map((b) => [b.title, b.owner]), [['Invideo video 2', 'Florence'], ['Notion video 1', 'Florence'], ['Poppy video 1', 'Florence']], 'Topview is live, so it is not behind');
+  assert.deepEqual(delivered.behind.map((b) => [b.title, b.owner]), [['Invideo video 2', 'Scarlett'], ['Notion video 1', 'Scarlett'], ['Poppy video 1', 'Scarlett']], 'Topview is live, so it is not behind');
   assert.equal(delivered.behind.find((b) => b.title === 'Notion video 1').why, 'Waiting on you: Approve the script so editing can start', 'the Your move line, not just the status');
   assert.deepEqual([invoiced.actual, invoiced.display, invoiced.behind[0].title], [1, '1 waiting', 'Invideo']);
   assert.match(invoiced.note, /confirmed live/);
@@ -301,12 +304,12 @@ test('d2 counts the month, week and day on a Sunday', async () => {
   const [videos, checkout] = hgp.week;
   assert.equal(videos.target, 28); // Jon, 2026-11-10: 4 focus channels, 1 a day each
   assert.equal(videos.rows.find((r) => r.label === 'Giovanni Moretti').display, '3 of 7');
-  assert.deepEqual(videos.behind.find((b) => b.title === 'Nora Fairweather Cats'), { title: 'Nora Fairweather Cats', owner: 'Elle', why: '1 of 7 published', page: 'pipeline/hgp/nora-fairweather-cats/calendar' });
+  assert.deepEqual(videos.behind.find((b) => b.title === 'Nora Fairweather Cats'), { title: 'Nora Fairweather Cats', owner: 'Home Guide Press', why: '1 of 7 published', page: 'pipeline/hgp/nora-fairweather-cats/calendar' });
   assert.equal(jm.week[0].behind[0].page, 'pipeline/jonmac/jon-mac/calendar');
   assert.equal(videos.behind.find((b) => b.title === 'Giovanni Moretti').why, '3 of 7 published'); // 3 of a 6.6 pace on Sunday afternoon
   assert.deepEqual([checkout.actual, checkout.display], [4, '4 of 7 days checked']);
   assert.match(checkout.behind[0].why, /Wed 4, Fri 6/);
-  assert.deepEqual(checkout.facts, [{ label: 'Last check', value: 'Nov 7 (Sat 7)' }, { label: 'Missed', value: 'Elle: Wed 4, Fri 6' }]);
+  assert.deepEqual(checkout.facts, [{ label: 'Last check', value: 'Nov 7 (Sat 7)' }, { label: 'Missed', value: 'Home Guide Press: Wed 4, Fri 6' }]);
   assert.deepEqual(videos.facts.map((f) => [f.label, f.value]), [['Published today', '0'], ['Waiting for your review', '1']]);
   assert.deepEqual([hgp.month.actual, hgp.month.rows.find((r) => r.label === 'Giovanni Moretti').actual, hgp.month.rows.find((r) => r.label === 'Nora Fairweather Cats').actual], [4, 3, 1]); // videos published, from the channel calendars
   assert.deepEqual([hgp.day[0].actual, hgp.day[0].target, hgp.day[0].display], [1, 4, '1 of 4']); // 1 QC-passed a day per focus channel
@@ -341,7 +344,7 @@ test('d2 focus channels: Jon\'s whole list in its order, even channels the dashb
   assert.equal(videos.target, 7 * FOCUS.length); // 1 a day per focus channel
   assert.deepEqual(videos.rows.map((r) => r.label), hgp.channels.map((c) => c.label));
   assert.equal(videos.rows.find((r) => r.label === 'Edna Haynes').note, 'No calendar yet');
-  assert.deepEqual(videos.behind.find((b) => b.title === 'Edna Haynes'), { title: 'Edna Haynes', owner: 'Elle', why: 'No calendar yet', page: 'pipeline/hgp/edna-haynes/calendar' });
+  assert.deepEqual(videos.behind.find((b) => b.title === 'Edna Haynes'), { title: 'Edna Haynes', owner: 'Home Guide Press', why: 'No calendar yet', page: 'pipeline/hgp/edna-haynes/calendar' });
   const parked = allChannels([]).filter((c) => c.group === 'Home Guide Press' && !FOCUS.includes(c.slug)).map((c) => c.slug);
   assert.ok(parked.includes('rosa-cooks') && parked.includes('ruth-calder'));
   assert.deepEqual(hgp.parked.map((c) => c.slug), parked);
@@ -366,7 +369,7 @@ test('d2 Today: at most 3 for Jon; the rest of Needs you and the blockers go to 
   assert.deepEqual(toAna.items.map((i) => i.title), ['Post 3 clips', 'Post this clip?']);
   const all = [...jon, ...toAna.items];
   assert.ok(!all.some((i) => /Restart|New charge/.test(i.title)));
-  assert.deepEqual(all.map((i) => i.from), ['Florence', 'Elle', 'Sydney', 'Samantha', 'Samantha']);
+  assert.deepEqual(all.map((i) => i.from), ['Scarlett', 'Home Guide Press', 'Jon Mac YouTube', 'Samantha', 'Samantha']);
   assert.deepEqual(expenses.items.map((i) => i.from), ['Mila', 'Mila', 'Mila']);
   assert.deepEqual(jon[1].link, { label: 'Open link', href: 'https://homeguidepress.com/peter' });
   assert.deepEqual(jon[2].link, { label: 'Watch video', href: 'https://jonmac.ai/review/jm-5' });
@@ -374,7 +377,7 @@ test('d2 Today: at most 3 for Jon; the rest of Needs you and the blockers go to 
   assert.equal(body.pages.today.needs.items.find((i) => i.title === 'Make Jon Mac video public').from, 'jon-mac-youtube'); // pages untouched
   // Blockers go to Ana, except the ones about Jon's 3 (Poppy's card, the Jon Mac upload): those he is already on.
   const peter = toAna.blockers.find((b) => b.open === ids.waiting);
-  assert.deepEqual([peter.owner, peter.goal], ['Elle', 'hgp']);
+  assert.deepEqual([peter.owner, peter.goal], ['Home Guide Press', 'hgp']);
   assert.equal(peter.why, 'Approve the thumbnail thumb.png');
   assert.ok(!toAna.blockers.some((b) => b.open === ids.jmTask || b.open === ids.poppy));
   assert.ok(toAna.blockers.some((b) => b.title === 'RBC expenses missed today'));
@@ -421,7 +424,7 @@ test('d2 daily checks: a missed past day is red and a blocker; today before its 
   const { db } = seed();
   const sun = await d2At({ DB: db, SESSION_SECRET: SECRET }, SUNDAY);
   const [hist, rbc] = sun.d2.checks;
-  assert.deepEqual([hist.key, hist.owner, rbc.key, rbc.owner], ['histories', 'Daisy', 'rbc', 'Elizabeth']);
+  assert.deepEqual([hist.key, hist.owner, rbc.key, rbc.owner], ['histories', 'Daisy', 'rbc', 'Florence']);
   assert.deepEqual(hist.days.map((d) => d.ok), [true, true, true, false, true, true, null]);
   assert.equal(hist.days[3].cls, 'crit');
   assert.equal(hist.today.status.cls, 'idle'); // episode up, post not yet, before 18:00
