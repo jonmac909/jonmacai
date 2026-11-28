@@ -47,10 +47,12 @@ function ownedOutputKey(payload) {
   const id = payload && payload.id;
   return id && !String(id).includes('/') && !String(id).includes('..') ? `uploads/${id}/out.mp4` : null;
 }
+const GEMINI_REFRESH = 'gemini.refresh';
 function targetFor(kind) {
   if (kind === 'sponsor.add_deal' || kind === 'sponsor.set_amount') return 'worker'; // kept on the Worker, never queued to the Mac
   if (kind.startsWith('sponsor.') || kind.startsWith('bank.')) return 'mac';
   if (kind === 'mastermind.send_to_planner') return 'gpu2'; // Viral View's "Send to Planner"
+  if (kind === GEMINI_REFRESH) return 'gpu1'; // Gemini page Refresh: GPU1's claimer runs gemini_usage.py (OAuth stays on GPU1)
   return 'worker';
 }
 
@@ -172,6 +174,11 @@ async function postAction(request, env, parsed = null) {
   if (env.DB) {
     const existing = await actionByIdem(env.DB, idem);
     if (existing) return json({ id: existing.id, status: existing.status, result: existing.result });
+  }
+  if (kind === GEMINI_REFRESH && env.DB) { // one waiting refresh at a time: a second click joins it instead of queueing another run
+    const waiting = await env.DB.prepare("SELECT id, status FROM actions WHERE kind = ? AND target = 'gpu1' AND status IN ('queued', 'claimed') AND created_at > ? ORDER BY created_at DESC LIMIT 1")
+      .bind(GEMINI_REFRESH, new Date(Date.now() - 5 * 60000).toISOString()).first();
+    if (waiting) return json({ id: waiting.id, status: waiting.status, result: null });
   }
   let target = targetFor(kind);
   const id = crypto.randomUUID();

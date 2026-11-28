@@ -32,8 +32,11 @@ function barTone(pct) {
   return '';
 }
 
-function limitCell(win, withDate) {
+// A reset time already past means the % is from before that reset (stale snapshot): say so instead of showing the old number.
+function limitCell(win, withDate, now) {
   if (!win || typeof win !== 'object') return '<span class="mut">—</span>';
+  const resetAt = Date.parse(win.resetsAt);
+  if (Number.isFinite(resetAt) && resetAt <= now) return '<span class="pill warn gmpast">Reset, refresh pending</span>';
   const reset = fmtTime(win.resetsAt, withDate);
   if (!num(win.usedPct)) {
     return reset ? `<span class="mut">Reset ${esc(reset)}</span>` : '<span class="mut">—</span>';
@@ -46,7 +49,7 @@ function limitCell(win, withDate) {
 </div>`;
 }
 
-function accountRow(a, updatedLabel) {
+function accountRow(a, updatedLabel, now) {
   const email = a.email || a.id || '—';
   const sub = a.email && a.id && !String(a.email).startsWith(String(a.id)) ? `<span class="mut">${esc(a.id)}</span>` : '';
   const err = a.error ? `<span class="gmerr">${esc(a.error)}</span>` : '';
@@ -61,31 +64,44 @@ function accountRow(a, updatedLabel) {
 <td><div class="stack"><b class="ell" title="${esc(email)}">${esc(email)}</b>${sub}${err}</div></td>
 <td>${statusPill(a.status)}</td>
 <td>${active}</td>
-<td>${limitCell(a.fiveHour, false)}</td>
-<td>${limitCell(a.weekly, true)}</td>
+<td>${limitCell(a.fiveHour, false, now)}</td>
+<td>${limitCell(a.weekly, true, now)}</td>
 <td>${srcHtml}</td>
 </tr>`;
 }
 
-export function renderGemini(d2resp, resp) {
+// The Refresh button (POST /dashboard/api/actions kind gemini.refresh -> GPU1 claimer runs gemini_usage.py). refresh.state:
+// '' idle, 'busy' waiting for a newer feed, 'done' a newer feed arrived, 'fail' the request or the wait failed (refresh.msg says why).
+function refreshButton(refresh, lead = '') {
+  const busy = refresh.state === 'busy';
+  const btn = `<button type="button" class="btn gmrefresh" data-gmrefresh${busy ? ' disabled aria-busy="true"' : ''}>${busy ? '<span class="gmspin" aria-hidden="true"></span>Refreshing…' : 'Refresh'}</button>`;
+  const say = refresh.state === 'done' ? '<span class="gmsay ok">Updated</span>'
+    : refresh.state === 'fail' ? `<span class="gmsay bad">${esc(refresh.msg || 'Refresh failed')}</span>` : '';
+  return `<div class="gmhd">${lead}${say}${btn}</div>`;
+}
+
+export function renderGemini(d2resp, resp, opts = {}) {
+  const now = num(opts.now) ? opts.now : Date.now();
+  const refresh = opts.refresh || {};
+  const title = 'Gemini account usage';
   if (resp === undefined) {
-    return `${headerOnly(d2resp, 'Gemini', 'Gemini account usage')}<section class="card"><p class="mut">Loading</p></section>`;
+    return `${headerOnly(d2resp, 'Gemini', title)}<section class="card"><p class="mut">Loading</p></section>`;
   }
   if (!resp || resp.error || resp.ok === false) {
     const msg = resp?.error ? ` (${esc(resp.error)})` : '';
-    return `${headerOnly(d2resp, 'Gemini', 'Gemini account usage')}<section class="card"><p class="mut">Could not load Gemini usage${msg}.</p></section>`;
+    return `${headerOnly(d2resp, 'Gemini', title, refreshButton(refresh))}<section class="card"><p class="mut">Could not load Gemini usage${msg}.</p></section>`;
   }
   const feed = resp.feed;
   if (!feed || !feed.data) {
-    return `${headerOnly(d2resp, 'Gemini', 'Gemini account usage')}<section class="card"><p class="mut">No Gemini usage feed posted yet.</p></section>`;
+    return `${headerOnly(d2resp, 'Gemini', title, refreshButton(refresh))}<section class="card"><p class="mut">No Gemini usage feed posted yet.</p></section>`;
   }
   const data = feed.data;
   const accounts = Array.isArray(data.accounts) ? data.accounts : [];
   const updatedIso = data.updatedAt || feed.createdAt || null;
   const updatedLabel = fmtTime(updatedIso, true);
   const countLabel = `${accounts.length} account${accounts.length === 1 ? '' : 's'}`;
-  const sub = updatedLabel ? `${countLabel} · Last updated ${updatedLabel} PT` : countLabel;
-  const pill = `<span class="pill sp">${esc(countLabel)}</span>`;
+  const sub = updatedLabel ? `${countLabel} · Data from ${updatedLabel}` : `${countLabel} · Data time unknown`;
+  const pill = refreshButton(refresh, `<span class="pill sp">${esc(countLabel)}</span>`);
   const head = headerOnly(d2resp, 'Gemini', sub, pill);
 
   if (!accounts.length) {
@@ -97,8 +113,14 @@ export function renderGemini(d2resp, resp) {
 <div class="gmtblwrap">
 <table class="gmtbl">
 <thead><tr><th>Account</th><th>Status</th><th>Active</th><th>5h</th><th>Weekly</th><th>Updated</th></tr></thead>
-<tbody>${accounts.map((a) => accountRow(a, updatedLabel)).join('\n')}</tbody>
+<tbody>${accounts.map((a) => accountRow(a, updatedLabel, now)).join('\n')}</tbody>
 </table>
 </div>
 </section>`;
+}
+
+// The feed's own time, to tell a fresh post from the one already shown (createdAt moves on every PUT).
+export function feedStamp(resp) {
+  const f = resp && resp.feed;
+  return f ? String(f.createdAt || f.data?.updatedAt || '') : '';
 }

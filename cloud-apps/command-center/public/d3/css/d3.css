@@ -1420,6 +1420,15 @@ html[data-theme="dark"] body{background:#0b0b0c}
 .d3 .jqrow.warn .jqbar u{background:var(--warn)}.d3 .jqrow.bad .jqbar u{background:var(--bad)}
 /* Gemini usage page (card t_0ee83229d3e644dd; js/gemini.js): account table, 5h & weekly bars, active/fallback badges. */
 .d3 .gmcard{padding:0;overflow:hidden}
+.d3 .gmhd{margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+.d3 .gmrefresh{display:inline-flex;align-items:center;gap:6px}
+.d3 .gmrefresh[disabled]{opacity:.7;cursor:progress}
+.d3 .gmspin{width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:gmspin .8s linear infinite}
+@keyframes gmspin{to{transform:rotate(360deg)}}
+.d3 .gmsay{font-size:12px}
+.d3 .gmsay.ok{color:var(--ok-ink)}
+.d3 .gmsay.bad{color:var(--bad-ink)}
+.d3 .gmpast{white-space:nowrap}
 .d3 .gmtblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .d3 .gmtbl{width:100%;border-collapse:collapse;font-size:13px;min-width:640px}
 .d3 .gmtbl th{text-align:left;font-size:12px;font-weight:500;color:var(--muted);padding:12px 16px;border-bottom:1px solid var(--line);white-space:nowrap}
