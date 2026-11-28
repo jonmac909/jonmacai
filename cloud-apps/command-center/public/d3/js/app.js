@@ -20,6 +20,7 @@ import { renderPersonal, mnavHtml, moneyBizHtml, personalClick, personalChange, 
 import { renderFactory, syncFactory } from './factory.js';
 import { renderTrack, trackSub } from './track.js';
 import { renderEos, eosKeep, eosAfter } from './eos.js';
+import { renderGemini } from './gemini.js';
 import { renderHome, homeClick, homeChange, homeInput, homeSubmit, homeKeep, homeAfter, homeHints, setColour, savedColours, nowOf } from './home.js';
 // The old Track page's own renderer and sort state, loaded from /dashboard (as Dashboard 2 does) the first time Track opens.
 const OLD_TRACK = '/dashboard/js/pages/track.js';
@@ -28,7 +29,7 @@ let oldTrack = null;
 // Home is the Goals page (Jacqueline's handover): #goals and any unknown hash draw it.
 // Team, Blockers, Scripts and System were removed from the menu and the routes (Jon, 2026-11-16): their hashes now draw Home. Their data and APIs are untouched.
 // Expenses and P&L frame MoneyClaw's own pages (moneyclaw.js); Budget is drawn here (budget.js).
-const PAGES = { home: 'Goals', factory: 'Factory', track: 'Track', review: 'Review', hyper: 'Hyper', personal: 'Personal', money: 'Money', budget: 'Budget', expenses: 'Expenses', pnl: 'P&L', bluesky: 'Bluesky', cards: 'Cards', eos: 'EOS' };
+const PAGES = { home: 'Goals', factory: 'Factory', track: 'Track', review: 'Review', hyper: 'Hyper', personal: 'Personal', money: 'Money', budget: 'Budget', expenses: 'Expenses', pnl: 'P&L', bluesky: 'Bluesky', gemini: 'Gemini', cards: 'Cards', eos: 'EOS' };
 const SIGNIN = 'd3-signin';
 const main = document.getElementById('main');
 // Review state that belongs to one item: cleared when the item or the page changes.
@@ -113,6 +114,10 @@ function render() {
     S.budget = null; S.ui.bgOpen = null; S.ui.bgTravel = budgetTravel();
     loadBudget().then(() => { if (page() === 'budget') render(); });
   }
+  if (p === 'gemini' && S.ui.lastPage !== 'gemini' && !S.signedOut) { // Gemini (gemini.js): each open reads GET /dashboard/api/v1/feeds/gemini_usage
+    S.gemini = undefined;
+    loadGemini().then(() => { if (page() === 'gemini') render(); });
+  }
   if (p !== 'money' && S.ui.lastPage === 'money') S.ui.dealSel = null; // leaving Money clears the picked deal's outline
   S.ui.lastPage = p;
   // The Factory page counts "updated N s ago" on the server's clock: its time at the last load plus the time since.
@@ -121,6 +126,7 @@ function render() {
     main.innerHTML = `${note}${renderCards(S.d2, S.cards, S.ui)}`;
     return;
   }
+  if (p === 'gemini') { main.innerHTML = S.signedOut ? `${headerOnly(S.d2, 'Gemini')}${note}` : `${note}${renderGemini(S.d2, S.gemini)}`; return; }
   if (p === 'eos') { const keep = eosKeep(main); main.innerHTML = `${note}${renderEos(S.d2, S.eos, route()[1], Date.now())}`; eosAfter(main, keep); return; }
   if (p === 'track') { main.innerHTML = `${note}${renderTrack(S.track, trackSub(location.hash), oldTrack?.track)}`; return; }
   if (p === 'hyper') { // drawn once: a redraw would reload the app in its frame
@@ -252,6 +258,15 @@ async function loadEos() {
   } catch { if (!S.eos) S.eos = null; }
 }
 
+// Gemini usage page (GET /dashboard/api/v1/feeds/gemini_usage). A failed read keeps the last answer; with none the page says so.
+async function loadGemini() {
+  try {
+    const r = await getJson('/dashboard/api/v1/feeds/gemini_usage');
+    if (r.signedOut) S.signedOut = true;
+    else S.gemini = r.body?.ok === false ? (S.gemini || { error: r.body?.error || 'Could not read feed' }) : r.body || null;
+  } catch (err) { if (!S.gemini) S.gemini = { error: err.message }; }
+}
+
 // Home's saved tasks, Jon's own goals and his calendar week. A failed read keeps the last ones; the page says so when there are none.
 async function loadHome() {
   try {
@@ -350,6 +365,7 @@ async function load() {
   if (page() === 'review' && !S.signedOut) await loadThreads();
   if (page() === 'cards' && !S.signedOut) await loadCards();
   if (page() === 'eos' && !S.signedOut && S.ui.lastPage === 'eos') await loadEos(); // the 60 s refresh; the first read is in render()
+  if (page() === 'gemini' && !S.signedOut && S.ui.lastPage === 'gemini') await loadGemini(); // the 60 s refresh; the first read is in render()
   if (page() === 'money' && !S.signedOut && S.ui.lastPage === 'money') await loadIncome(); // the 60 s refresh; the first read is in render()
   rail();
   // Don't redraw under Jon's typing (a Review answer, send-back note or draft edit); the next load or click redraws.

@@ -274,7 +274,7 @@ test('a finger drags only after a hold; moving first is a scroll; a cancelled dr
 
 test('index.html keeps the links in the built-in order and has the Reset link; app.js wires the saved order', () => {
   const index = readFileSync(new URL('../public/d3/index.html', import.meta.url), 'utf8');
-  const MENU = [...NAV.slice(0, 7), 'budget', 'expenses', 'pnl', ...NAV.slice(7)]; // Budget, Expenses and P&L after Money (2026-11-21)
+  const MENU = [...NAV.slice(0, 7), 'budget', 'expenses', 'pnl', 'bluesky', 'gemini', ...NAV.slice(8)]; // Budget, Expenses and P&L after Money (2026-11-21); Gemini after Bluesky (2026-11-28)
   assert.deepEqual([...index.matchAll(/<a href="#([a-z]+)" data-nav="([a-z]+)">/g)].map((m) => m[1]), MENU);
   assert.match(index, /<\/nav>\n<button type="button" class="navreset" id="navReset" hidden>Reset menu order<\/button>/);
   const app = readFileSync(new URL('../public/d3/js/app.js', import.meta.url), 'utf8');
