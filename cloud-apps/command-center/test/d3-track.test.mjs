@@ -65,22 +65,22 @@ test('Track routes: home, platform, piece, insights, competitors', () => {
 test('Track reads: one constants block, the range on every metrics read, filters on the platform read', async () => {
   const tk = tkState({});
   assert.equal(tk.range, '7d', '7 days is the default');
-  assert.deepEqual(trackPaths({ view: 'home' }, tk), { main: '/track/home?range=7d' });
-  assert.deepEqual(trackPaths({ view: 'platform', id: 'yt' }, { ...tk, range: '30d', ftag: 'topic:ai', fformat: 'long', sort: 'views' }), { main: '/track/platform/yt?range=30d&tags=topic%3Aai&format=long&sort=views' });
-  assert.deepEqual(trackPaths({ view: 'piece', id: '9' }, { ...tk, range: 'custom', from: '2026-11-01', to: '2026-11-20' }), { main: '/track/piece/9?range=custom&from=2026-11-01&to=2026-11-20' });
-  assert.deepEqual(trackPaths({ view: 'piece', id: '9' }, { ...tk, range: 'custom', from: '', to: '' }), { main: '/track/piece/9?range=7d' }, 'custom without both dates reads 7 days');
+  assert.deepEqual(trackPaths({ view: 'home' }, tk), { main: '/track2/home?range=7d' });
+  assert.deepEqual(trackPaths({ view: 'platform', id: 'yt' }, { ...tk, range: '30d', ftag: 'topic:ai', fformat: 'long', sort: 'views' }), { main: '/track2/platforms/yt?range=30d&tag=topic%3Aai&format=long' });
+  assert.deepEqual(trackPaths({ view: 'piece', id: '9' }, { ...tk, range: 'custom', from: '2026-11-01', to: '2026-11-20' }), { main: '/track2/pieces/9?range=custom&from=2026-11-01&to=2026-11-20' });
+  assert.deepEqual(trackPaths({ view: 'piece', id: '9' }, { ...tk, range: 'custom', from: '', to: '' }), { main: '/track2/pieces/9?range=7d' }, 'custom without both dates reads 7 days');
   assert.deepEqual(trackPaths({ view: 'insights' }, tk), { main: API.insights, outliers: API.outliers, collectors: API.collectors });
   assert.deepEqual(trackPaths({ view: 'competitors' }, tk), { main: API.competitors, outliers: API.outliers });
   assert.equal(trackKey({ view: 'platform', id: 'yt' }, { ...tk, sort: 'views' }), trackKey({ view: 'platform', id: 'yt' }, tk), 'sorting does not re-read');
-  assert.equal(API.pieceTags(5), '/track/piece/5/tags');
+  assert.equal(API.pieceTags(5), '/track2/pieces/5/tags');
   const seen = [];
-  const d = await trackLoad({ view: 'insights' }, tk, fakeGet({ '/track/insights': INSIGHTS, '/track/outliers': OUTLIERS }, seen));
-  assert.deepEqual(seen.sort(), ['/dashboard/api/track/collectors', '/dashboard/api/track/insights', '/dashboard/api/track/outliers']);
+  const d = await trackLoad({ view: 'insights' }, tk, fakeGet({ '/track2/insights': INSIGHTS, '/track2/outliers': OUTLIERS }, seen));
+  assert.deepEqual(seen.sort(), ['/dashboard/api/track2/collectors', '/dashboard/api/track2/insights', '/dashboard/api/track2/outliers']);
   assert.equal(d.failed, undefined);
   assert.equal(d.collectors.failed, true, 'a failed side read stays in its own slot');
   assert.equal((await trackLoad({ view: 'home' }, tk, fakeGet({}))).failed, true);
-  assert.equal((await trackLoad({ view: 'home' }, tk, fakeGet({ '/track/home': { ok: false, error: 'x' } }))).failed, true);
-  assert.equal((await trackLoad({ view: 'home' }, tk, fakeGet({ '/track/home': 401 }))).signedOut, true);
+  assert.equal((await trackLoad({ view: 'home' }, tk, fakeGet({ '/track2/home': { ok: false, error: 'x' } }))).failed, true);
+  assert.equal((await trackLoad({ view: 'home' }, tk, fakeGet({ '/track2/home': 401 }))).signedOut, true);
 });
 
 test('Rank: revenue, then clicks, then views; a column sort comes first; filters by tag, format and post date', () => {
@@ -213,7 +213,7 @@ test('Controls: range re-reads, sort only redraws, copy, open, seed, remove, fil
   x = io(); assert.ok(trackClick({ target: el({ tkgo: 'track/ig' }, { a: true }) }, ui, x)); assert.deepEqual(x.log, [], 'a link inside opens on its own');
   x = io(); trackClick({ target: el({ tkseed: 'Zane' }) }, ui, x); assert.equal(ui.tk.comp.name, 'Zane');
   x = io(); trackClick({ target: el({ tkdel: '7' }) }, ui, x); await tick();
-  assert.deepEqual(x.log, ['DELETE /track/competitors?id=7 {"id":"7"}', 'reload']);
+  assert.deepEqual(x.log, ['DELETE /track2/competitors/7 undefined', 'reload']);
   assert.equal(trackClick({ target: el({}) }, ui, x), false);
   x = io(); trackChange({ target: el({ tkftag: '' }, { value: 'topic:ai' }) }, ui, x); trackChange({ target: el({ tkfposted: '' }, { value: '7' }) }, ui, x);
   assert.deepEqual([ui.tk.ftag, ui.tk.fposted, x.log], ['topic:ai', '7', ['reload', 'render']]);
@@ -224,12 +224,12 @@ test('Controls: range re-reads, sort only redraws, copy, open, seed, remove, fil
   const form = el({ tktagform: '1' }, { elements: { topic: { value: 'ai ' }, hook: { value: 'question' }, format: { value: '' }, length: { value: '' }, cta: { value: 'join skool' } } });
   assert.ok(trackSubmit({ target: form, preventDefault: () => { prevented = true; } }, ui, x)); await tick();
   assert.ok(prevented);
-  assert.deepEqual(x.log, ['render', 'PATCH /track/piece/1/tags {"tags":{"topic":"ai","hook":"question","cta":"join skool"}}', 'reload']);
+  assert.deepEqual(x.log, ['render', 'PATCH /track2/pieces/1/tags {"tags":{"topic":"ai","hook":"question","cta":"join skool"}}', 'reload']);
   assert.equal(ui.tk.msg, 'Saved'); assert.equal(ui.tk.tags, null);
   // Add a creator.
   trackInput({ target: el({ tkcomp: 'channel_url' }, { value: 'https://youtube.com/@zane' }) }, ui);
   x = io(); trackSubmit({ target: el({ tkcompform: '' }), preventDefault() {} }, ui, x); await tick();
-  assert.deepEqual(x.log, ['POST /track/competitors {"name":"Zane","platform":"yt","channel_url":"https://youtube.com/@zane"}', 'reload']);
+  assert.deepEqual(x.log, ['POST /track2/competitors {"name":"Zane","platform":"yt","channel_url":"https://youtube.com/@zane"}', 'reload']);
   assert.deepEqual(ui.tk.comp, { name: '', platform: 'yt', channel_url: '' });
   assert.equal(ui.tk.msg, 'Added Zane');
 });

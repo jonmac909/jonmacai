@@ -206,7 +206,9 @@ async function pieceView(db, id, rg, origin, nowMs) {
 async function outliers(db, rg) {
   const rows = (await db.prepare(`SELECT o.*, c.name competitor, c.platform, c.channel_url FROM tr_outliers o JOIN tr_competitors c ON c.id = o.competitor_id
     WHERE o.found_at >= ? AND o.found_at < ? ORDER BY o.ratio DESC, o.views DESC LIMIT 200`).bind(rg.fromUtc, rg.toUtc).all()).results;
-  return { ok: true, ...rangeOut(rg), outliers: rows.map((o) => ({ ...o, ratio: r2(o.ratio) })) };
+  const trends = (await db.prepare(`SELECT id, date, text FROM tr_insights WHERE kind = 'trend' AND date >= ? AND date <= ? ORDER BY date DESC, id DESC LIMIT 50`)
+    .bind(rg.from || '0000-00-00', rg.to).all()).results;
+  return { ok: true, ...rangeOut(rg), outliers: rows.map((o) => ({ ...o, ratio: r2(o.ratio) })), trends };
 }
 
 async function insights(db, rg) {
@@ -277,11 +279,20 @@ async function addCompetitor(db, b) {
   const name = String(b.name ?? '').trim().slice(0, 80);
   const url = safeTarget(b.channel_url);
   const platform = platformCode(b.platform || 'youtube');
-  if (!name || !url || !platform) throw new Bad(400, 'name, https channel_url and platform are required');
+  if (!name) throw new Bad(400, 'Name is required');
+  if (!String(b.channel_url ?? '').trim()) throw new Bad(400, 'Channel link is required (https://...)');
+  if (!url) throw new Bad(400, 'Channel link must start with https://');
+  if (!platform) throw new Bad(400, 'Platform is not valid');
   await db.prepare(`INSERT INTO tr_competitors (name, channel_url, platform, active, created_at) VALUES (?, ?, ?, 1, ?)
     ON CONFLICT (platform, channel_url) DO UPDATE SET name = excluded.name, active = 1`).bind(name, url, platform, iso()).run();
   return { ok: true, competitor: await db.prepare('SELECT id, name, channel_url, platform, created_at FROM tr_competitors WHERE platform = ? AND channel_url = ?').bind(platform, url).first() };
 }
+// Each collector's state (migration 0042 tr_collectors): live or blocked, why, and its last good run.
+async function collectors(db) {
+  const rows = (await db.prepare('SELECT name, status, reason, last_ok_at, last_run_at, last_error FROM tr_collectors ORDER BY name').all()).results;
+  return { ok: true, collectors: rows.map((c) => ({ name: c.name, status: c.status, reason: c.reason || c.last_error || null, last_run: c.last_ok_at || c.last_run_at || null })) };
+}
+
 // Off the watch list; the row and its outliers stay.
 async function removeCompetitor(db, id) {
   const r = await db.prepare('UPDATE tr_competitors SET active = 0 WHERE id = ? AND active = 1').bind(id).run();
@@ -363,6 +374,7 @@ export async function handleTrackApi(request, env, rest) {
       if (seg.length === 1 && m === 'POST') return json(await addCompetitor(db, await readBody(request)));
       if (seg.length === 2 && m === 'DELETE') return json(await removeCompetitor(db, idOf(seg[1])));
     }
+    if (seg[0] === 'collectors' && seg.length === 1 && m === 'GET') return json(await collectors(db));
     if (seg[0] === 'outliers' && seg.length === 1 && m === 'GET') return json(await outliers(db, parseRange(sp, now)));
     if (seg[0] === 'insights' && seg.length === 1 && m === 'GET') return json(await insights(db, parseRange(sp, now)));
     if (seg[0] === 'visitors' && seg.length === 1 && m === 'POST') return json(await linkVisitor(db, await readBody(request), now));

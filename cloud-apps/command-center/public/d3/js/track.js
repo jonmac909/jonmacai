@@ -8,14 +8,15 @@ import { esc } from './util.js';
 // ---- the API (one block, so the paths are easy to remap). Reads use the session cookie; writes add X-CC (app.js send). ----
 export const API_BASE = '/dashboard/api';
 export const API = {
-  home: '/track/home', // GET ?range=
-  platform: (code) => `/track/platform/${encodeURIComponent(code)}`, // GET ?range=&tags=&format=&sort=
-  piece: (id) => `/track/piece/${encodeURIComponent(id)}`, // GET ?range=
-  pieceTags: (id) => `/track/piece/${encodeURIComponent(id)}/tags`, // PATCH { tags }
-  competitors: '/track/competitors', // GET; POST { name, platform, channel_url }; DELETE ?id= with body { id }
-  outliers: '/track/outliers', // GET
-  insights: '/track/insights', // GET
-  collectors: '/track/collectors', // GET
+  home: '/track2/home', // GET ?range= (src/trackv2_api.js)
+  platform: (code) => `/track2/platforms/${encodeURIComponent(code)}`, // GET ?range=&tag=&format= (sorting is client-side)
+  piece: (id) => `/track2/pieces/${encodeURIComponent(id)}`, // GET ?range=
+  pieceTags: (id) => `/track2/pieces/${encodeURIComponent(id)}/tags`, // PATCH { tags }
+  competitors: '/track2/competitors', // GET; POST { name, platform, channel_url }
+  competitor: (id) => `/track2/competitors/${encodeURIComponent(id)}`, // DELETE
+  outliers: '/track2/outliers', // GET
+  insights: '/track2/insights', // GET
+  collectors: '/track2/collectors', // GET
 };
 
 export const PLATFORMS = [['yt', 'YouTube'], ['ig', 'Instagram'], ['tt', 'TikTok'], ['li', 'LinkedIn'], ['fb', 'Facebook'], ['x', 'X'], ['th', 'Threads']];
@@ -59,7 +60,7 @@ export function rangeQuery(tk) {
 export function trackPaths(route, tk) {
   const q = rangeQuery(tk);
   if (route.view === 'platform') {
-    const f = [q, tk.ftag ? `tags=${encodeURIComponent(tk.ftag)}` : '', tk.fformat ? `format=${encodeURIComponent(tk.fformat)}` : '', `sort=${encodeURIComponent(tk.sort || 'rank')}`].filter(Boolean).join('&');
+    const f = [q, tk.ftag ? `tag=${encodeURIComponent(tk.ftag)}` : '', tk.fformat ? `format=${encodeURIComponent(tk.fformat)}` : ''].filter(Boolean).join('&');
     return { main: `${API.platform(route.id)}?${f}` };
   }
   if (route.view === 'piece') return { main: `${API.piece(route.id)}?${q}` };
@@ -67,7 +68,7 @@ export function trackPaths(route, tk) {
   if (route.view === 'competitors') return { main: API.competitors, outliers: API.outliers };
   return { main: `${API.home}?${q}` };
 }
-export const trackKey = (route, tk) => JSON.stringify(trackPaths(route, { ...tk, sort: '' }));
+export const trackKey = (route, tk) => JSON.stringify(trackPaths(route, tk));
 
 // Reads every path of the view at once. Answers: { key, main, outliers?, collectors? }, { failed } on a failed main read,
 // { signedOut } when the session ended. A failed side read (outliers, collectors) reads as { failed: true } in its slot.
@@ -233,8 +234,8 @@ ${yt ? `<td class="r">${pct(p.ctr)}</td><td class="r">${dur(p.avd)}</td>` : ''}
   const table = shown.length
     ? `<div class="tkwrap"><table class="tktable"><thead><tr>${th}</tr></thead><tbody>${rows}</tbody></table></div>`
     : empty(all.length ? 'No pieces match these filters' : 'No data yet');
-  const name = body.name || platformLabel(code);
-  return `<p class="tkcrumb"><a href="#track">All platforms</a> / ${esc(name)}</p>${card(name, totalsRow(body.totals))}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}`;
+  const name = body.platform?.name || body.name || platformLabel(code);
+  return `<p class="tkcrumb"><a href="#track">All platforms</a> / ${esc(name)}</p>${card(name, totalsRow(body.kpis || body.totals))}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}`;
 }
 
 function pieceView(body, tk) {
@@ -242,7 +243,7 @@ function pieceView(body, tk) {
   const f = body.funnel || p;
   const plat = codeOf(p.platform);
   const yt = plat === 'yt';
-  const link = safeUrl(p.link || p.short_url || (p.short_code ? `https://jonmac.ai/go/${p.short_code}` : ''));
+  const link = safeUrl(p.link?.url || body.link?.url || (typeof p.link === 'string' ? p.link : '') || p.short_url || (p.short_code ? `https://jonmac.ai/go/${p.short_code}` : ''));
   const funnel = [['Views', int(f.views)], ...(yt || isNum(f.ctr) ? [['CTR', pct(f.ctr)]] : []), ...(yt || isNum(f.avd) ? [['AVD', dur(f.avd)]] : []), ['Clicks', int(f.clicks)], ['Joins', int(f.joins)], ['Upsells', int(f.upsells)], ['Revenue', money(f.revenue)]];
   const steps = funnel.map(([l, v]) => `<div class="tkstep"><span class="mut">${l}</span><b>${v}</b></div>`).join('<span class="tkarrow" aria-hidden="true">&#8250;</span>');
   const tags = tk.tags || Object.fromEntries(TAG_KEYS.map((k) => [k, tagsOf(p.tags).find((t) => t.key === k)?.value || '']));
@@ -260,12 +261,21 @@ ${card('Tags', tagForm)}`;
 }
 
 const isLive = (c) => ['live', 'ok', 'ready', 'running', 'connected'].includes(String(c.status || (c.live ? 'live' : '')).toLowerCase());
-const isBad = (kind) => /not|bad|weak/.test(String(kind || ''));
+const isBad = (kind) => /not|bad|weak|fail/.test(String(kind || ''));
+// API health is counts ({ pieces_without_link, sales_no_source }) or a list of { text, severity }: both read as a list.
+function healthList(h) {
+  if (Array.isArray(h)) return h;
+  if (!h || typeof h !== 'object') return [];
+  const out = [];
+  if (n0(h.pieces_without_link) > 0) out.push({ text: `${int(h.pieces_without_link)} pieces have no tracking link`, severity: 'high' });
+  if (n0(h.sales_no_source) > 0) out.push({ text: `${int(h.sales_no_source)} sales have no source`, severity: 'warn' });
+  return out;
+}
 function insightsView(d) {
   const body = d.main || {};
-  const ins = arr(body.insights).map((x) => ({ text: textOf(x), kind: x?.kind || '' })).filter((x) => x.text);
+  const ins = arr(body.insights).filter((x) => !['health', 'trend', 'outlier'].includes(x?.kind)).map((x) => ({ text: textOf(x), kind: x?.kind || '' })).filter((x) => x.text);
   const insHtml = ins.length ? `<ul class="tklist">${ins.map((x) => `<li>${x.kind ? `<span class="pill ${isBad(x.kind) ? 'bad' : 'ok'}">${isBad(x.kind) ? 'Not working' : 'Works'}</span> ` : ''}${esc(x.text)}</li>`).join('')}</ul>` : empty('No insights yet');
-  const health = arr(body.health).map((x) => ({ text: textOf(x), sev: x?.severity || '' })).filter((x) => x.text);
+  const health = [...healthList(body.health), ...arr(body.insights).filter((x) => x?.kind === 'health')].map((x) => ({ text: textOf(x), sev: x?.severity || '' })).filter((x) => x.text);
   const hard = (s) => s === 'high' || s === 'bad';
   const healthHtml = health.length ? `<ul class="tklist">${health.map((x) => `<li><span class="pill ${hard(x.sev) ? 'bad' : 'warn'}">${hard(x.sev) ? 'Fix' : 'Check'}</span> ${esc(x.text)}</li>`).join('')}</ul>` : empty('No tracking issues');
   const col = d.collectors || {};
@@ -350,7 +360,7 @@ export function trackClick(e, ui, { render, reload, send, go, copy }) {
   if (del) {
     const id = del.dataset.tkdel;
     del.disabled = true;
-    send('DELETE', `${API.competitors}?id=${encodeURIComponent(id)}`, { id }).then((r) => { tk.msg = r.ok ? '' : `Could not remove: ${r.error}`; reload(); });
+    send('DELETE', API.competitor(id)).then((r) => { tk.msg = r.ok ? '' : `Could not remove: ${r.error}`; reload(); });
     return true;
   }
   if (t.closest('a')) return true; // a link opens on its own
