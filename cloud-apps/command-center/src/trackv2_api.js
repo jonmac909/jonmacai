@@ -1,0 +1,375 @@
+// Track v2 JSON API (spec t_b186ff189c6741d1) at /dashboard/api/track2/*. Reads: Jon's session or a bot token.
+// Writes: a bot token, or Jon's session with the X-CC header. Tables: migrations/0040_track_v2.sql, 0041_track_v2_api.sql.
+import { readSession } from './auth.js';
+import { botOf } from './bots.js';
+import { TZ, WINDOW_DAYS, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
+
+const DEFAULT_TARGET = 'https://jonmac.ai/skool';
+const MAX_BODY = 16384;
+const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
+const VID_RE = /^[0-9a-f]{32}$/;
+const FORMATS = ['long', 'short', 'carousel', 'post'];
+const RANGES = { '7d': 7, '30d': 30, '90d': 90 };
+const SORTS = ['revenue', 'clicks', 'views', 'ctr', 'avd', 'joins', 'upsells', 'rpm', 'posted_at', 'title'];
+const PAID = "('join', 'renewal', 'upsell')";
+const HEAD = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' };
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: HEAD });
+const iso = (ms = Date.now()) => new Date(ms).toISOString();
+
+class Bad extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+
+// ---- Vancouver days ----
+const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+const hourFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: '2-digit', hourCycle: 'h23' });
+export const ymdOf = (ms) => dayFmt.format(ms);
+export function addDays(ymd, n) { return new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10); }
+// UTC instant of Vancouver midnight starting that day (offset is -7 or -8 hours).
+export function dayStartUtc(ymd) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  for (const h of [7, 8]) {
+    const c = Date.UTC(y, m - 1, d, h);
+    if (ymdOf(c) === ymd && Number(hourFmt.format(c)) === 0) return c;
+  }
+  return Date.UTC(y, m - 1, d, 8);
+}
+const validYmd = (s) => YMD_RE.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`)) && addDays(s, 0) === s;
+
+// 7d (default), 30d, 90d, all, or custom from/to (YYYY-MM-DD, Vancouver days, both included).
+export function parseRange(sp, nowMs = Date.now()) {
+  const today = ymdOf(nowMs);
+  let range = sp.get('range') || (sp.has('from') || sp.has('to') ? 'custom' : '7d');
+  let from;
+  let to = today;
+  if (Object.hasOwn(RANGES, range)) from = addDays(today, 1 - RANGES[range]);
+  else if (range === 'all') from = null;
+  else if (range === 'custom') {
+    from = sp.get('from') || '';
+    to = sp.get('to') || today;
+    if (!validYmd(from) || !validYmd(to) || from > to) throw new Bad(400, 'Bad range: from and to must be YYYY-MM-DD, from before to');
+    if (Date.parse(to) - Date.parse(from) > 3660 * 864e5) throw new Bad(400, 'Bad range: 10 years at most');
+  } else throw new Bad(400, 'Bad range: use 7d, 30d, 90d, all or custom');
+  return { range, from, to, fromUtc: from ? iso(dayStartUtc(from)) : '', toUtc: iso(dayStartUtc(addDays(to, 1))) };
+}
+
+// ---- metrics ----
+const r2 = (n) => (n == null ? null : Math.round(n * 100) / 100);
+const blank = () => ({ views: 0, impressions: 0, ctr: null, avd: null, platform_clicks: 0, clicks: 0, joins: 0, upsells: 0, renewals: 0, cancels: 0, revenue: 0, rpm: null, _ctrw: 0, _ctrn: 0, _avdw: 0, _avdn: 0 });
+function finish(m) {
+  m.ctr = m._ctrn ? r2(m._ctrw / m._ctrn) : null;
+  m.avd = m._avdn ? r2(m._avdw / m._avdn) : null;
+  m.revenue = r2(m.revenue);
+  m.rpm = m.views ? r2((m.revenue / m.views) * 1000) : null;
+  for (const k of ['_ctrw', '_ctrn', '_avdw', '_avdn']) delete m[k];
+  return m;
+}
+function add(into, m) {
+  for (const k of ['views', 'impressions', 'platform_clicks', 'clicks', 'joins', 'upsells', 'renewals', 'cancels', 'revenue', '_ctrw', '_ctrn', '_avdw', '_avdn']) into[k] += m[k] || 0;
+}
+const KIND_FIELD = { join: 'joins', upsell: 'upsells', renewal: 'renewals', cancel: 'cancels' };
+
+// Raw (unfinished) metrics per piece id over the range; pieceId narrows it to one piece.
+async function pieceMetrics(db, rg, pieceId = null) {
+  const one = pieceId == null ? '' : ' AND piece_id = ?';
+  const args = (a) => (pieceId == null ? a : [...a, pieceId]);
+  const daily = await db.prepare(`SELECT piece_id, SUM(COALESCE(views, 0)) v, SUM(COALESCE(impressions, 0)) imp, SUM(COALESCE(clicks, 0)) pc,
+      SUM(CASE WHEN ctr IS NOT NULL THEN ctr * COALESCE(NULLIF(impressions, 0), 1) END) ctrw, SUM(CASE WHEN ctr IS NOT NULL THEN COALESCE(NULLIF(impressions, 0), 1) END) ctrn,
+      SUM(CASE WHEN avd IS NOT NULL THEN avd * COALESCE(NULLIF(views, 0), 1) END) avdw, SUM(CASE WHEN avd IS NOT NULL THEN COALESCE(NULLIF(views, 0), 1) END) avdn
+    FROM tr_daily WHERE date >= ? AND date <= ?${one} GROUP BY piece_id`).bind(...args([rg.from || '0000-00-00', rg.to])).all();
+  const clicks = await db.prepare(`SELECT piece_id, COUNT(*) n FROM tr_clicks WHERE at >= ? AND at < ?${one} GROUP BY piece_id`).bind(...args([rg.fromUtc, rg.toUtc])).all();
+  const sales = await db.prepare(`SELECT matched_piece piece_id, kind, COUNT(*) n, SUM(CASE WHEN kind IN ${PAID} THEN COALESCE(amount, 0) ELSE 0 END) amt
+    FROM tr_sales WHERE at >= ? AND at < ? AND matched_piece IS NOT NULL${pieceId == null ? '' : ' AND matched_piece = ?'} GROUP BY matched_piece, kind`).bind(...args([rg.fromUtc, rg.toUtc])).all();
+  const out = new Map();
+  const get = (id) => { if (!out.has(id)) out.set(id, blank()); return out.get(id); };
+  for (const d of daily.results) Object.assign(get(d.piece_id), { views: d.v, impressions: d.imp, platform_clicks: d.pc, _ctrw: d.ctrw || 0, _ctrn: d.ctrn || 0, _avdw: d.avdw || 0, _avdn: d.avdn || 0 });
+  for (const c of clicks.results) get(c.piece_id).clicks = c.n;
+  for (const s of sales.results) { const m = get(s.piece_id); m[KIND_FIELD[s.kind]] += s.n; m.revenue += s.amt; }
+  return out;
+}
+
+// Per Vancouver day: { key: { ymd: {views, clicks, joins, upsells, revenue} } }, key = platform code or piece id.
+async function series(db, from, to, by, pieceId = null) {
+  const key = by === 'piece' ? 'p.id' : 'p.platform';
+  const one = pieceId == null ? '' : ' AND p.id = ?';
+  const a = (x) => (pieceId == null ? x : [...x, pieceId]);
+  const fromUtc = iso(dayStartUtc(from));
+  const toUtc = iso(dayStartUtc(addDays(to, 1)));
+  const out = {};
+  const cell = (k, day) => { out[k] ??= {}; return (out[k][day] ??= { views: 0, clicks: 0, joins: 0, upsells: 0, revenue: 0 }); };
+  const hourDay = (h) => ymdOf(Date.parse(`${h}:00:00Z`));
+  const v = await db.prepare(`SELECT ${key} k, d.date day, SUM(COALESCE(d.views, 0)) n FROM tr_daily d JOIN tr_pieces p ON p.id = d.piece_id
+    WHERE d.date >= ? AND d.date <= ?${one} GROUP BY 1, 2`).bind(...a([from, to])).all();
+  for (const r of v.results) cell(r.k, r.day).views += r.n;
+  const c = await db.prepare(`SELECT ${key} k, substr(c.at, 1, 13) h, COUNT(*) n FROM tr_clicks c JOIN tr_pieces p ON p.id = c.piece_id
+    WHERE c.at >= ? AND c.at < ?${one} GROUP BY 1, 2`).bind(...a([fromUtc, toUtc])).all();
+  for (const r of c.results) cell(r.k, hourDay(r.h)).clicks += r.n;
+  const s = await db.prepare(`SELECT ${key} k, substr(s.at, 1, 13) h, s.kind, COUNT(*) n, SUM(CASE WHEN s.kind IN ${PAID} THEN COALESCE(s.amount, 0) ELSE 0 END) amt
+    FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece WHERE s.at >= ? AND s.at < ?${one} GROUP BY 1, 2, 3`).bind(...a([fromUtc, toUtc])).all();
+  for (const r of s.results) {
+    const x = cell(r.k, hourDay(r.h));
+    if (r.kind === 'join') x.joins += r.n;
+    if (r.kind === 'upsell') x.upsells += r.n;
+    x.revenue += r.amt;
+  }
+  return out;
+}
+function days(from, to) { const list = []; for (let d = from; d <= to && list.length < 3700; d = addDays(d, 1)) list.push(d); return list; }
+const fill = (byDay, list) => list.map((date) => ({ date, ...(byDay?.[date] || { views: 0, clicks: 0, joins: 0, upsells: 0, revenue: 0 }), revenue: r2(byDay?.[date]?.revenue || 0) }));
+
+const parseTags = (t) => { try { const o = JSON.parse(t || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } };
+const linkOf = (origin, p) => (p.short_code ? { code: p.short_code, url: `${origin}/go/${p.short_code}`, target: p.target_url } : null);
+const pieceOut = (origin, p) => ({ id: p.id, platform: p.platform, external_id: p.external_id, title: p.title, url: p.url, thumbnail: p.thumbnail, posted_at: p.posted_at, format: p.format, tags: parseTags(p.tags), link: linkOf(origin, p) });
+const rangeOut = (rg) => ({ range: rg.range, from: rg.from, to: rg.to, tz: TZ });
+
+async function noSource(db, rg) {
+  return (await db.prepare('SELECT COUNT(*) n FROM tr_sales WHERE matched_piece IS NULL AND at >= ? AND at < ?').bind(rg.fromUtc, rg.toUtc).first()).n;
+}
+
+// ---- reads ----
+async function home(db, rg, nowMs) {
+  const pieces = (await db.prepare('SELECT id, platform FROM tr_pieces').all()).results;
+  const platforms = (await db.prepare('SELECT code, name FROM tr_platforms ORDER BY created_at, code').all()).results;
+  const per = await pieceMetrics(db, rg);
+  const totals = blank();
+  const byPlat = new Map(platforms.map((p) => [p.code, { code: p.code, name: p.name, pieces: 0, m: blank() }]));
+  for (const p of pieces) {
+    const t = byPlat.get(p.platform) || byPlat.set(p.platform, { code: p.platform, name: p.platform, pieces: 0, m: blank() }).get(p.platform);
+    t.pieces += 1;
+    const m = per.get(p.id);
+    if (m) { add(t.m, m); add(totals, m); }
+  }
+  const today = ymdOf(nowMs);
+  const week = days(addDays(today, -6), today);
+  const trend = await series(db, week[0], today, 'platform');
+  const pick = ({ views, clicks, joins, upsells, revenue }) => ({ views, clicks, joins, upsells, revenue });
+  const tiles = [...byPlat.values()].filter((t) => t.pieces > 0).map((t) => ({ code: t.code, name: t.name, pieces: t.pieces, ...pick(finish(t.m)), trend: fill(trend[t.code], week) }));
+  return { ok: true, ...rangeOut(rg), totals: { ...pick(finish(totals)), no_source: await noSource(db, rg) }, platforms: tiles };
+}
+
+function tagMatch(tags, wants) {
+  const vals = Object.entries(tags).map(([k, v]) => [k.toLowerCase(), String(v).toLowerCase()]);
+  return wants.every((w) => {
+    const i = w.indexOf(':');
+    if (i > 0) { const k = w.slice(0, i); const v = w.slice(i + 1); return vals.some(([a, b]) => a === k && b === v); }
+    return vals.some(([, b]) => b === w);
+  });
+}
+
+async function platformView(db, code, sp, rg, origin) {
+  const plat = await db.prepare('SELECT code, name FROM tr_platforms WHERE code = ?').bind(code).first();
+  if (!plat) throw new Bad(404, 'No such platform');
+  const sort = sp.get('sort') || 'revenue';
+  if (!SORTS.includes(sort)) throw new Bad(400, `Bad sort: use ${SORTS.join(', ')}`);
+  const dir = sp.get('dir') || (sort === 'title' ? 'asc' : 'desc');
+  if (!['asc', 'desc'].includes(dir)) throw new Bad(400, 'Bad dir: use asc or desc');
+  const format = sp.get('format');
+  if (format && !FORMATS.includes(format)) throw new Bad(400, `Bad format: use ${FORMATS.join(', ')}`);
+  const wants = sp.getAll('tag').flatMap((t) => t.split(',')).map((t) => t.trim().toLowerCase()).filter(Boolean);
+  const pf = sp.get('posted_from');
+  const pt = sp.get('posted_to');
+  if ((pf && !validYmd(pf)) || (pt && !validYmd(pt))) throw new Bad(400, 'Bad posted_from/posted_to: use YYYY-MM-DD');
+  let rows = (await db.prepare('SELECT * FROM tr_pieces WHERE platform = ?').bind(code).all()).results;
+  rows = rows.filter((p) => (!format || p.format === format) && (!wants.length || tagMatch(parseTags(p.tags), wants))
+    && (!pf || (p.posted_at && p.posted_at >= iso(dayStartUtc(pf)))) && (!pt || (p.posted_at && p.posted_at < iso(dayStartUtc(addDays(pt, 1))))));
+  const per = await pieceMetrics(db, rg);
+  const kpis = blank();
+  const list = rows.map((p) => {
+    const m = per.get(p.id) || blank();
+    add(kpis, m);
+    return { ...pieceOut(origin, p), ...finish({ ...m }) };
+  });
+  const val = (p) => p[sort] ?? (sort === 'title' || sort === 'posted_at' ? '' : -Infinity);
+  const sign = dir === 'asc' ? 1 : -1;
+  list.sort((a, b) => {
+    const x = val(a); const y = val(b);
+    if (x !== y) return (x < y ? -1 : 1) * sign;
+    return (b.revenue - a.revenue) || (b.clicks - a.clicks) || (b.views - a.views) || (a.id - b.id); // Jon's rank: revenue, clicks, views
+  });
+  return { ok: true, ...rangeOut(rg), platform: plat, kpis: finish(kpis), sort, dir, pieces: list };
+}
+
+async function pieceView(db, id, rg, origin, nowMs) {
+  const p = await db.prepare('SELECT * FROM tr_pieces WHERE id = ?').bind(id).first();
+  if (!p) throw new Bad(404, 'No such piece');
+  const funnel = finish((await pieceMetrics(db, rg, p.id)).get(p.id) || blank());
+  let from = rg.from;
+  if (!from) {
+    const first = await db.prepare('SELECT MIN(date) d FROM tr_daily WHERE piece_id = ?').bind(p.id).first();
+    const fc = await db.prepare('SELECT MIN(at) a FROM tr_clicks WHERE piece_id = ?').bind(p.id).first();
+    const cands = [first?.d, fc?.a && ymdOf(Date.parse(fc.a)), p.posted_at && ymdOf(Date.parse(p.posted_at))].filter((x) => x && validYmd(x));
+    from = cands.length ? cands.sort()[0] : ymdOf(nowMs);
+  }
+  if (Date.parse(rg.to) - Date.parse(from) > 3660 * 864e5) from = addDays(rg.to, -3660);
+  const s = await series(db, from, rg.to, 'piece', p.id);
+  return { ok: true, ...rangeOut(rg), piece: pieceOut(origin, p), funnel, daily: fill(s[p.id], days(from, rg.to)) };
+}
+
+async function outliers(db, rg) {
+  const rows = (await db.prepare(`SELECT o.*, c.name competitor, c.platform, c.channel_url FROM tr_outliers o JOIN tr_competitors c ON c.id = o.competitor_id
+    WHERE o.found_at >= ? AND o.found_at < ? ORDER BY o.ratio DESC, o.views DESC LIMIT 200`).bind(rg.fromUtc, rg.toUtc).all()).results;
+  return { ok: true, ...rangeOut(rg), outliers: rows.map((o) => ({ ...o, ratio: r2(o.ratio) })) };
+}
+
+async function insights(db, rg) {
+  const rows = (await db.prepare(`SELECT id, date, kind, text, piece_id, platform FROM tr_insights WHERE date >= ? AND date <= ? ORDER BY date DESC, id DESC LIMIT 300`)
+    .bind(rg.from || '0000-00-00', rg.to).all()).results;
+  const noLink = (await db.prepare('SELECT COUNT(*) n FROM tr_pieces WHERE short_code IS NULL').first()).n;
+  return { ok: true, ...rangeOut(rg), insights: rows, health: { pieces_without_link: noLink, sales_no_source: await noSource(db, rg) } };
+}
+
+// ---- writes ----
+async function readBody(request) {
+  const raw = await request.text();
+  if (raw.length > MAX_BODY) throw new Bad(413, 'Body too large');
+  try { const b = raw.trim() ? JSON.parse(raw) : {}; if (b && typeof b === 'object' && !Array.isArray(b)) return b; } catch { /* below */ }
+  throw new Bad(400, 'Body must be a JSON object');
+}
+
+function cleanTags(t) {
+  if (t == null) return {};
+  if (typeof t !== 'object' || Array.isArray(t)) throw new Bad(400, 'tags must be an object of strings');
+  const e = Object.entries(t);
+  if (e.length > 20) throw new Bad(400, 'tags: 20 at most');
+  const out = {};
+  for (const [k, v] of e) {
+    const key = String(k).trim().toLowerCase().slice(0, 30);
+    if (!key || (typeof v !== 'string' && typeof v !== 'number')) throw new Bad(400, 'tags must be an object of strings');
+    const val = String(v).trim().slice(0, 80);
+    if (val) out[key] = val;
+  }
+  return out;
+}
+
+async function createPiece(db, b, origin, env) {
+  const platform = platformCode(b.platform);
+  const externalId = String(b.external_id ?? '').trim();
+  if (!platform || !externalId) throw new Bad(400, 'platform and external_id are required');
+  if (b.url && !safeTarget(b.url)) throw new Bad(400, 'url must be https');
+  let target = null;
+  if (b.target != null && b.target !== '') { target = safeTarget(b.target); if (!target) throw new Bad(400, 'target must be an https URL'); }
+  let postedAt = null;
+  if (b.posted_at != null && b.posted_at !== '') {
+    const t = Date.parse(b.posted_at);
+    if (!Number.isFinite(t)) throw new Bad(400, 'posted_at must be a date');
+    postedAt = iso(t);
+  }
+  const format = b.format ? String(b.format).toLowerCase() : null;
+  if (format && !FORMATS.includes(format)) throw new Bad(400, `format: use ${FORMATS.join(', ')}`);
+  const tags = cleanTags(b.tags);
+  if (format && !tags.format) tags.format = format;
+  const piece = await upsertPiece(db, { platform: b.platform, external_id: externalId, title: b.title == null ? null : String(b.title).slice(0, 300), url: b.url, thumbnail: b.thumbnail, posted_at: postedAt, format, tags });
+  if (!piece.short_code || target) await createLink(db, piece.id, target || piece.target_url || safeTarget(env.TRACK_DEFAULT_TARGET) || DEFAULT_TARGET);
+  const p = await db.prepare('SELECT * FROM tr_pieces WHERE id = ?').bind(piece.id).first();
+  return { ok: true, piece: pieceOut(origin, p), link: linkOf(origin, p) };
+}
+
+async function patchTags(db, id, b, origin) {
+  const p = await db.prepare('SELECT id FROM tr_pieces WHERE id = ?').bind(id).first();
+  if (!p) throw new Bad(404, 'No such piece');
+  if (!b.tags) throw new Bad(400, 'tags are required');
+  await db.prepare('UPDATE tr_pieces SET tags = ?, updated_at = ? WHERE id = ?').bind(JSON.stringify(cleanTags(b.tags)), iso(), id).run();
+  return { ok: true, piece: pieceOut(origin, await db.prepare('SELECT * FROM tr_pieces WHERE id = ?').bind(id).first()) };
+}
+
+async function competitors(db) {
+  return { ok: true, competitors: (await db.prepare('SELECT id, name, channel_url, platform, created_at FROM tr_competitors WHERE active = 1 ORDER BY name COLLATE NOCASE').all()).results };
+}
+async function addCompetitor(db, b) {
+  const name = String(b.name ?? '').trim().slice(0, 80);
+  const url = safeTarget(b.channel_url);
+  const platform = platformCode(b.platform || 'youtube');
+  if (!name || !url || !platform) throw new Bad(400, 'name, https channel_url and platform are required');
+  await db.prepare(`INSERT INTO tr_competitors (name, channel_url, platform, active, created_at) VALUES (?, ?, ?, 1, ?)
+    ON CONFLICT (platform, channel_url) DO UPDATE SET name = excluded.name, active = 1`).bind(name, url, platform, iso()).run();
+  return { ok: true, competitor: await db.prepare('SELECT id, name, channel_url, platform, created_at FROM tr_competitors WHERE platform = ? AND channel_url = ?').bind(platform, url).first() };
+}
+// Off the watch list; the row and its outliers stay.
+async function removeCompetitor(db, id) {
+  const r = await db.prepare('UPDATE tr_competitors SET active = 0 WHERE id = ? AND active = 1').bind(id).run();
+  if (!r.meta.changes) throw new Bad(404, 'No such competitor');
+  return { ok: true };
+}
+
+const low = (s) => (s == null ? null : String(s).trim().toLowerCase().replace(/^@/, '') || null);
+
+// Credit one tr_sales row with its last tracked click (attributeSale): clicks by the sale's visitor id, or by any
+// visitor known (tr_visitors) to have that email or IG handle, within 30 days before the sale.
+export async function matchSale(db, saleId) {
+  const sale = await db.prepare('SELECT * FROM tr_sales WHERE id = ?').bind(saleId).first();
+  if (!sale) return null;
+  const saleMs = Date.parse(sale.at);
+  const clicks = (await db.prepare(`SELECT c.id, c.at, c.piece_id, c.visitor_id, v.email, v.ig_handle FROM tr_clicks c LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
+    WHERE c.at >= ? AND c.at <= ? AND (c.visitor_id = ? OR (v.email IS NOT NULL AND v.email = ?) OR (v.ig_handle IS NOT NULL AND v.ig_handle = ?))`)
+    .bind(iso(saleMs - WINDOW_DAYS * 864e5), sale.at, sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '').all()).results;
+  const hit = attributeSale({ at: sale.at, visitor_id: sale.visitor_id, email: sale.email, ig_handle: sale.ig_handle }, clicks);
+  await db.prepare('UPDATE tr_sales SET matched_piece = ?, matched_click = ? WHERE id = ?').bind(hit.piece_id, hit.click_id, saleId).run();
+  return hit;
+}
+
+// Skool join: tie a jm_vid visitor to the email and/or IG handle they joined with, then re-match their unmatched sales.
+export async function linkVisitor(db, { visitor_id: vid, email, ig_handle: ig }, nowMs = Date.now()) {
+  const v = String(vid || '').trim().toLowerCase();
+  const e = low(email);
+  const h = low(ig);
+  if (!VID_RE.test(v)) throw new Bad(400, 'visitor_id must be 32 hex characters');
+  if (!e && !h) throw new Bad(400, 'email or ig_handle is required');
+  if (e && (e.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))) throw new Bad(400, 'email is not valid');
+  if (h && !/^[a-z0-9._]{1,30}$/.test(h)) throw new Bad(400, 'ig_handle is not valid');
+  await db.prepare(`INSERT INTO tr_visitors (visitor_id, email, ig_handle, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT (visitor_id) DO UPDATE SET email = COALESCE(excluded.email, email), ig_handle = COALESCE(excluded.ig_handle, ig_handle), updated_at = excluded.updated_at`)
+    .bind(v, e, h, iso(nowMs)).run();
+  const open = (await db.prepare(`SELECT id FROM tr_sales WHERE matched_piece IS NULL AND (visitor_id = ? OR (email IS NOT NULL AND lower(email) = ?) OR (ig_handle IS NOT NULL AND lower(ig_handle) = ?)) LIMIT 50`)
+    .bind(v, e || '', h || '').all()).results;
+  let rematched = 0;
+  for (const s of open) if ((await matchSale(db, s.id))?.piece_id) rematched += 1;
+  return { ok: true, visitor_id: v, rematched };
+}
+
+// ---- auth + routes ----
+// Bot token (Authorization) or Jon's session; a write by session also needs X-CC: 1 (no cross-site forms).
+async function whoIs(request, env, write) {
+  if (request.headers.get('Authorization')) return (await botOf(request, env.DB)) || null;
+  if (!(await readSession(request, env))) return null;
+  if (write && request.headers.get('X-CC') !== '1') throw new Bad(403, 'Missing header');
+  return 'jon';
+}
+
+const idOf = (s) => { if (!/^[1-9][0-9]{0,11}$/.test(s)) throw new Bad(404, 'Not found'); return Number(s); };
+
+// rest: the path after /dashboard/api/track2, e.g. '/home'.
+export async function handleTrackApi(request, env, rest) {
+  try {
+    const url = new URL(request.url);
+    const sp = url.searchParams;
+    const m = request.method;
+    const db = env.DB;
+    const write = !['GET', 'HEAD'].includes(m);
+    if (!(await whoIs(request, env, write))) return json({ error: 'Sign in' }, 401);
+    if (!db) throw new Bad(503, 'No database');
+    const origin = url.origin;
+    const seg = rest.split('/').filter(Boolean);
+    const now = Date.now();
+    if (seg[0] === 'home' && seg.length === 1 && m === 'GET') return json(await home(db, parseRange(sp, now), now));
+    if (seg[0] === 'platforms' && seg.length === 2 && m === 'GET') {
+      if (!/^[a-z]{1,8}$/.test(seg[1])) throw new Bad(404, 'No such platform');
+      return json(await platformView(db, seg[1], sp, parseRange(sp, now), origin));
+    }
+    if (seg[0] === 'pieces') {
+      if (seg.length === 1 && m === 'POST') return json(await createPiece(db, await readBody(request), origin, env));
+      if (seg.length === 2 && m === 'GET') return json(await pieceView(db, idOf(seg[1]), parseRange(sp, now), origin, now));
+      if (seg.length === 3 && seg[2] === 'tags' && m === 'PATCH') return json(await patchTags(db, idOf(seg[1]), await readBody(request), origin));
+    }
+    if (seg[0] === 'competitors') {
+      if (seg.length === 1 && m === 'GET') return json(await competitors(db));
+      if (seg.length === 1 && m === 'POST') return json(await addCompetitor(db, await readBody(request)));
+      if (seg.length === 2 && m === 'DELETE') return json(await removeCompetitor(db, idOf(seg[1])));
+    }
+    if (seg[0] === 'outliers' && seg.length === 1 && m === 'GET') return json(await outliers(db, parseRange(sp, now)));
+    if (seg[0] === 'insights' && seg.length === 1 && m === 'GET') return json(await insights(db, parseRange(sp, now)));
+    if (seg[0] === 'visitors' && seg.length === 1 && m === 'POST') return json(await linkVisitor(db, await readBody(request), now));
+    return json({ error: 'Not found' }, 404);
+  } catch (err) {
+    if (err instanceof Bad) return json({ error: err.message }, err.status);
+    console.error('track2 api', err);
+    return json({ error: 'Server error' }, 500);
+  }
+}

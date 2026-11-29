@@ -30,6 +30,7 @@ import { buildIncome } from './income.js';
 import { withoutExcluded } from './cash.js';
 import { buildPending, pendingData } from './pending.js';
 import { hyperEntry, hyperTicketOk } from './hyper.js';
+import { handleTrackApi } from './trackv2_api.js';
 
 const PREFIX = '/dashboard/api';
 const json = (data, status = 200, headers = {}) =>
@@ -395,6 +396,8 @@ export async function handleApi(request, env, ctx) {
   const method = request.method;
 
   if (rest === '/v1/sponsors' || rest === '/v1/sponsors/actions' || rest === '/v1/sponsors/deals') return sponsorsForBot(request, env, rest);
+  // Track v2 data (src/trackv2_api.js): Jon's session or a bot token.
+  if (rest === '/track2' || rest.startsWith('/track2/')) return handleTrackApi(request, env, rest.slice('/track2'.length));
   // Per-bot API (bot tokens or Jon's session); see src/bots.js.
   if (rest === '/v1' || rest.startsWith('/v1/')) return handleV1(request, env, rest.slice(3), ctx);
 
