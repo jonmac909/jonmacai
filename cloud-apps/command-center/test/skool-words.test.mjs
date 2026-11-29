@@ -63,7 +63,7 @@ test('a good register gives six links, is idempotent, and GET lists it with neon
   const other = await reg(e, { word: 'astra', title: 'Another video' });
   assert.equal(other.status, 409);
   const list = await (await go(e, '/track/api/words')).json();
-  assert.deepEqual(list.words.map((w) => w.word).sort(), ['astra', 'neon']);
+  assert.deepEqual(list.words.map((w) => w.word).sort(), ['astra', 'google', 'neon']);
   assert.equal(list.words.find((w) => w.word === 'neon').builtin, true);
 });
 

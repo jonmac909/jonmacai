@@ -55,7 +55,8 @@ test('each platform link (/neon, /neonx, ...) shows the lander, counts under its
     assert.equal(await clicks(e, w), 2);
   }
   const src = Object.fromEntries(SLUGS.map((s) => [s, SHORT_VARIANTS[s].platform]));
-  assert.deepEqual(src, { neon: 'youtube', neonx: 'x', neonli: 'linkedin', neonfb: 'facebook', neonig: 'instagram', neontt: 'tiktok' });
+  assert.deepEqual(src, { neon: 'youtube', neonx: 'x', neonli: 'linkedin', neonfb: 'facebook', neonig: 'instagram', neontt: 'tiktok',
+    google: 'youtube', googlex: 'x', googleli: 'linkedin', googlefb: 'facebook', googleig: 'instagram', googlett: 'tiktok' });
 });
 
 test('every variant is unique and clashes with no social slug, other route or dashboard path', async () => {
@@ -116,7 +117,8 @@ test('other paths under /neon pass to the main site; /track lists neon; neon can
   assert.equal(row.clicks.all, 1);
   const d2 = await trackerData(e.DB);
   const titles = Object.fromEntries(d2.rows.filter((r) => SHORT_VARIANTS[r.slug]).map((r) => [r.slug, r.title]));
-  assert.deepEqual(titles, { neon: 'Gemini 4 Neon - YouTube', neonx: 'Gemini 4 Neon - X', neonli: 'Gemini 4 Neon - LinkedIn', neonfb: 'Gemini 4 Neon - Facebook', neonig: 'Gemini 4 Neon - Instagram', neontt: 'Gemini 4 Neon - TikTok' });
+  assert.deepEqual(titles, { neon: 'Gemini 4 Neon - YouTube', neonx: 'Gemini 4 Neon - X', neonli: 'Gemini 4 Neon - LinkedIn', neonfb: 'Gemini 4 Neon - Facebook', neonig: 'Gemini 4 Neon - Instagram', neontt: 'Gemini 4 Neon - TikTok',
+    ...Object.fromEntries(['', 'x', 'li', 'fb', 'ig', 'tt'].map((x, i) => [`google${x}`, `i-spent-10-hours-blind-testing-gemini-4-neon-vs - ${['YouTube', 'X', 'LinkedIn', 'Facebook', 'Instagram', 'TikTok'][i]}`])) });
   assert.equal(d2.rows.find((r) => r.slug === 'neonx').clicks.all, 2);
   assert.equal(d2.rows.find((r) => r.slug === 'neon').clicks.all, 1);
   assert.deepEqual(Object.keys(d2.rows[0]).sort(), Object.keys(row).sort()); // same /track row shape

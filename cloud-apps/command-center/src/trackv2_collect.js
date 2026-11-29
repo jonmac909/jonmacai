@@ -1,8 +1,10 @@
 // Track v2 collectors (spec t_b186ff189c6741d1, step 3 and 5): JonMac pieces, daily metrics and Skool sales into
 // tr_pieces / tr_daily / tr_sales, each collector's live/blocked state in tr_collectors (migration 0042).
-// Read-only on every source: nothing is posted, scheduled or messaged. Runs once a day after 07:00 Kelowna from the
-// existing 10-minute cron (runDaily); the first run backfills 90 days and gives every piece its /go link.
-import { attributeSale, createLink, upsertPiece, WINDOW_DAYS } from './trackv2.js';
+// Read-only on every source: nothing is posted, scheduled or messaged. Runs after 07:00 Kelowna from the existing
+// 10-minute cron, in its own Worker invocation (src/cron.js startTrackCollectors -> POST TRACK_COLLECT_PATH).
+// Each tick spends at most QUERY_BUDGET D1 queries; every collector saves a cursor, so the next tick carries on
+// where the last one stopped until the day is complete. The first day is the 90-day backfill and makes the /go links.
+import { attributeSale, createLink, PLATFORM_LABEL, platformCode, safeTarget, upsertPiece, WINDOW_DAYS } from './trackv2.js';
 import { pacific } from './channels.js';
 import { accessToken, getJson } from './youtube.js';
 
@@ -11,11 +13,18 @@ export const DAILY_DAYS = 3; // YouTube Analytics lags 1 to 3 days: the last 3 d
 export const LINK_TARGET = 'https://www.skool.com/jonmac/about'; // AI Income Lab: where every JonMac piece sends clicks
 export const SKOOL_GROUP = 'jonmac';
 export const SKOOL_BASE_CENTS = 900; // $9/month: a larger LTV jump is a renewal plus extra (apps/openreply/lib/skool/config.ts)
-const SKOOL_PAGES_PER_RUN = 40; // Skool's WAF blocks after ~250 page reads in 10 minutes
+export const QUERY_BUDGET = 400; // D1 allows 1000 queries per Worker invocation: one tick stays far under it
+export const RESERVE = 30; // kept back from the budget for the status writes at the end of a tick
+export const MAX_FAILS = 6; // a collector that throws this many ticks in one day is given up until tomorrow
+export const LEASE_MS = 8 * 60e3; // one tick at a time; a tick that died frees the day for the next one
+export const TRACK_COLLECT_PATH = '/__internal/track-collect';
+const SKOOL_PAGES_PER_RUN = 40; // a day's Skool page reads: Skool's WAF blocks after ~250 page reads in 10 minutes
 const SKOOL_TABS = ['active', 'cancelling', 'churned'];
 export const YT_CHANNELS = { 'jon-mac': 'Jon Mac', jonmacai: '@JonMacAI' };
+const YT_MAX_VIDEOS = 100;
 const TT_USER = 'jonmacofficial';
 const ZERNIO = 'https://zernio.com/api/v1';
+const ZERNIO_PAGES = 20;
 const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const YT = 'https://www.googleapis.com/youtube/v3';
 const ANALYTICS = 'https://youtubeanalytics.googleapis.com/v2/reports';
@@ -24,7 +33,34 @@ const iso = (ms = Date.now()) => new Date(ms).toISOString();
 const dayOf = (ms) => pacific(iso(ms)).day;
 const num = (x) => (x == null || x === '' || !Number.isFinite(Number(x)) ? null : Number(x));
 const low = (s) => (s ? String(s).trim().toLowerCase().replace(/^@/, '') || null : null);
+const chunks = (list, n) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, i * n + n));
+const marks = (n) => Array(n).fill('?').join(', ');
 export class Blocked extends Error {}
+export class OverBudget extends Error {}
+
+// ---- query budget --------------------------------------------------------------------------------------------
+// A D1 wrapper that counts every statement (a batch counts each of its statements) and refuses past the budget.
+export function meter(db, budget = QUERY_BUDGET) {
+  let used = 0;
+  const spend = (n) => {
+    if (used + n > budget) throw new OverBudget(`query budget ${budget} spent`);
+    used += n;
+  };
+  const wrap = (s) => ({
+    _s: s,
+    bind: (...a) => wrap(s.bind(...a)),
+    run: () => { spend(1); return s.run(); },
+    first: (c) => { spend(1); return s.first(c); },
+    all: () => { spend(1); return s.all(); },
+  });
+  return {
+    prepare: (sql) => wrap(db.prepare(sql)),
+    batch: (list) => { if (!list.length) return Promise.resolve([]); spend(list.length); return db.batch(list.map((x) => x._s || x)); },
+    get used() { return used; },
+    left: () => budget - used,
+  };
+}
+const left = (db) => (typeof db.left === 'function' ? db.left() - RESERVE : Infinity);
 
 // ---- status record -------------------------------------------------------------------------------------------
 export async function setCollector(db, name, { status, reason = null, error = null, ok = false, items = null, cursor } = {}, nowMs = Date.now()) {
@@ -47,25 +83,72 @@ export async function ensurePiece(db, p, nowMs = Date.now()) {
   return { id: piece.id, made };
 }
 
+const PIECE_SQL = `INSERT INTO tr_pieces (platform, external_id, title, url, thumbnail, posted_at, format, tags, account, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?)
+  ON CONFLICT (platform, external_id) DO UPDATE SET title = COALESCE(excluded.title, title), url = COALESCE(excluded.url, url),
+    thumbnail = COALESCE(excluded.thumbnail, thumbnail), posted_at = COALESCE(excluded.posted_at, posted_at),
+    format = COALESCE(excluded.format, format), account = COALESCE(excluded.account, account), updated_at = excluded.updated_at`;
+export const piecesCost = (n) => 2 * n + 4 + Math.ceil(n / 50);
+
+// ensurePiece for many at once, in batches: Map "<platform> <external_id>" -> { id, made }. At most 50 a call.
+export async function ensurePieces(db, list, nowMs = Date.now()) {
+  const now = iso(nowMs);
+  const items = list.map((p) => ({ ...p, platform: platformCode(p.platform), external_id: String(p.external_id || '').trim().slice(0, 200) }))
+    .filter((p) => p.platform && p.external_id);
+  const out = new Map();
+  if (!items.length) return out;
+  const platforms = [...new Set(items.map((p) => p.platform))];
+  await db.batch([
+    ...platforms.map((code) => db.prepare('INSERT OR IGNORE INTO tr_platforms (code, name, created_at) VALUES (?, ?, ?)').bind(code, PLATFORM_LABEL[code] || code, now)),
+    ...items.map((p) => db.prepare(PIECE_SQL).bind(p.platform, p.external_id, p.title ?? null, p.url ? (safeTarget(p.url) || null) : null,
+      p.thumbnail ? (safeTarget(p.thumbnail) || null) : null, p.posted_at ?? null, p.format ?? null, p.account || null, now, now)),
+  ]);
+  const found = [];
+  for (const code of platforms) {
+    for (const part of chunks(items.filter((p) => p.platform === code).map((p) => p.external_id), 50)) {
+      found.push(...((await db.prepare(`SELECT id, platform, external_id, short_code FROM tr_pieces WHERE platform = ? AND external_id IN (${marks(part.length)})`)
+        .bind(code, ...part).all()).results || []));
+    }
+  }
+  const fresh = found.filter((r) => !r.short_code);
+  await db.batch(fresh.map((r) => db.prepare('UPDATE tr_pieces SET short_code = ?, target_url = ?, updated_at = ? WHERE id = ? AND short_code IS NULL')
+    .bind(`${r.platform}-${r.id}`, LINK_TARGET, now, r.id)));
+  for (const r of found) out.set(`${r.platform} ${r.external_id}`, { id: r.id, made: !r.short_code });
+  return out;
+}
+
 // One row per (piece, day): a rerun fills in or replaces numbers, never adds a second row.
-export async function upsertDaily(db, pieceId, date, m, nowMs = Date.now()) {
-  await db.prepare(`INSERT INTO tr_daily (piece_id, date, views, impressions, ctr, avd, clicks, views_total, updated_at)
+const dailyStmt = (db, pieceId, date, m, nowMs) => db.prepare(`INSERT INTO tr_daily (piece_id, date, views, impressions, ctr, avd, clicks, views_total, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (piece_id, date) DO UPDATE SET views = COALESCE(excluded.views, views), impressions = COALESCE(excluded.impressions, impressions),
       ctr = COALESCE(excluded.ctr, ctr), avd = COALESCE(excluded.avd, avd), clicks = COALESCE(excluded.clicks, clicks),
       views_total = COALESCE(excluded.views_total, views_total), updated_at = excluded.updated_at`)
-    .bind(pieceId, date, num(m.views), num(m.impressions), num(m.ctr), num(m.avd), num(m.clicks), num(m.views_total), iso(nowMs)).run();
+  .bind(pieceId, date, num(m.views), num(m.impressions), num(m.ctr), num(m.avd), num(m.clicks), num(m.views_total), iso(nowMs));
+export async function upsertDaily(db, pieceId, date, m, nowMs = Date.now()) {
+  await dailyStmt(db, pieceId, date, m, nowMs).run();
 }
 
-// A lifetime count as today's row: views today = lifetime now minus the last earlier lifetime (none before the first read).
-async function lifetimeToday(db, pieceId, today, total, extra = {}, nowMs = Date.now()) {
-  const prev = await db.prepare('SELECT views_total FROM tr_daily WHERE piece_id = ? AND date < ? AND views_total IS NOT NULL ORDER BY date DESC LIMIT 1')
-    .bind(pieceId, today).first();
-  const views = total != null && prev?.views_total != null ? Math.max(0, total - prev.views_total) : null;
-  await upsertDaily(db, pieceId, today, { ...extra, views, views_total: total }, nowMs);
+// Lifetime counts as today's rows: views today = lifetime now minus the last earlier lifetime (none before the first read).
+// rows: [{ id, total, extra }]. Costs one read per 90 pieces and one batch.
+async function lifetimeToday(db, rows, today, nowMs) {
+  const prev = new Map();
+  for (const part of chunks(rows.map((r) => r.id), 90)) {
+    const got = (await db.prepare(`SELECT d.piece_id, d.views_total FROM tr_daily d WHERE d.piece_id IN (${marks(part.length)}) AND d.date = (
+      SELECT MAX(x.date) FROM tr_daily x WHERE x.piece_id = d.piece_id AND x.date < ? AND x.views_total IS NOT NULL)`).bind(...part, today).all()).results || [];
+    for (const r of got) prev.set(r.piece_id, r.views_total);
+  }
+  await db.batch(rows.map((r) => {
+    const before = prev.get(r.id);
+    const views = r.total != null && before != null ? Math.max(0, r.total - before) : null;
+    return dailyStmt(db, r.id, today, { ...(r.extra || {}), views, views_total: r.total }, nowMs);
+  }));
 }
 
 // ---- sales ---------------------------------------------------------------------------------------------------
+const saleStmt = (db, s, hit, nowMs) => db.prepare(`INSERT OR IGNORE INTO tr_sales (id, source, kind, amount, currency, email, ig_handle, visitor_id, matched_piece, matched_click, at, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+  .bind(s.id, s.source, s.kind, num(s.amount), s.currency || 'USD', low(s.email), low(s.ig_handle), s.visitor_id || null, hit.piece_id, hit.click_id, s.at, iso(nowMs));
+
 // Stores a sale once (by id) with its last-click match; unmatched sales keep matched_piece NULL = "No source".
 export async function recordSale(db, s, nowMs = Date.now()) {
   const saleMs = Date.parse(s.at);
@@ -74,9 +157,7 @@ export async function recordSale(db, s, nowMs = Date.now()) {
     ? (await db.prepare('SELECT id, at, piece_id, visitor_id FROM tr_clicks WHERE visitor_id = ? AND at >= ? AND at <= ?').bind(s.visitor_id, from, s.at).all()).results || []
     : [];
   const hit = attributeSale(s, clicks);
-  const r = await db.prepare(`INSERT OR IGNORE INTO tr_sales (id, source, kind, amount, currency, email, ig_handle, visitor_id, matched_piece, matched_click, at, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(s.id, s.source, s.kind, num(s.amount), s.currency || 'USD', low(s.email), low(s.ig_handle), s.visitor_id || null, hit.piece_id, hit.click_id, s.at, iso(nowMs)).run();
+  const r = await saleStmt(db, s, hit, nowMs).run();
   return { added: r.meta?.changes === 1, ...hit };
 }
 
@@ -148,68 +229,103 @@ async function skoolPage(fetchFn, token, tab, page) {
   return parsed;
 }
 
-// Skool joins, renewals and cancels for AI Income Lab. Page 1 of the active tab every run (new joins), then the
-// rest of the roster from a saved cursor, so the whole list is covered every few days.
-export async function collectSkool(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), cursor = null, pages = SKOOL_PAGES_PER_RUN } = {}) {
+const MEMBER_FIELDS = ['name', 'email', 'ig_handle', 'status', 'approved_at', 'removed_at', 'cancelled_at', 'ltv_cents'];
+// The writes for one roster page: sales from each member's change, and the member rows that changed. null = over budget.
+async function skoolPageWrites(db, rows, seen, nowMs, room) {
+  const fresh = rows.filter((r) => !seen.has(r.member_id));
+  const prevs = new Map();
+  if (fresh.length) {
+    for (const r of (await db.prepare(`SELECT * FROM tr_skool_members WHERE member_id IN (${marks(fresh.length)})`).bind(...fresh.map((r) => r.member_id)).all()).results || []) prevs.set(r.member_id, r);
+  }
+  const stmts = [];
+  const sales = []; // [index of its insert in stmts, kind, flagged]
+  for (const cur of fresh) {
+    const prev = prevs.get(cur.member_id) || null;
+    // An old churned entry for someone who has since rejoined: the newer membership wins.
+    if (prev && cur.status === 'churned' && prev.status !== 'churned' && Date.parse(prev.approved_at || 0) > Date.parse(cur.approved_at || 0)) continue;
+    const list = skoolSales(prev, cur, nowMs);
+    for (const s of list) {
+      if (s.firstPay) stmts.push(db.prepare('UPDATE tr_sales SET amount = ? WHERE id = ? AND amount IS NULL').bind(s.amount, s.id));
+      const hit = attributeSale(s, []); // roster sales carry no visitor id
+      sales.push([stmts.length, s.kind, hit.flagged]);
+      stmts.push(saleStmt(db, s, hit, nowMs));
+    }
+    const same = prev && MEMBER_FIELDS.every((k) => (k === 'email' || k === 'ig_handle' ? (cur[k] ?? prev[k]) : cur[k]) === prev[k]);
+    if (same && !list.length) continue;
+    stmts.push(db.prepare(`INSERT INTO tr_skool_members (member_id, name, email, ig_handle, status, approved_at, removed_at, cancelled_at, ltv_cents, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (member_id) DO UPDATE SET name = excluded.name, email = COALESCE(excluded.email, email),
+      ig_handle = COALESCE(excluded.ig_handle, ig_handle), status = excluded.status, approved_at = excluded.approved_at, removed_at = excluded.removed_at,
+      cancelled_at = excluded.cancelled_at, ltv_cents = excluded.ltv_cents, updated_at = excluded.updated_at`)
+      .bind(cur.member_id, cur.name, cur.email, cur.ig_handle, cur.status, cur.approved_at, cur.removed_at, cur.cancelled_at, cur.ltv_cents, iso(nowMs)));
+  }
+  if (stmts.length > room()) return null;
+  return { fresh, stmts, sales };
+}
+
+// Skool joins, renewals and cancels for AI Income Lab. Page 1 of the active tab once a day (new joins), then the
+// rest of the roster from the saved cursor, so the whole list is covered every few days.
+// cursor: { tab, page } roster place, plus today's { read, front, zap }; fresh = a new Kelowna day.
+export async function collectSkool(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), cursor = null, fresh = true, pages = SKOOL_PAGES_PER_RUN } = {}) {
   const token = String(env.SKOOL_AUTH_TOKEN || '').trim();
   if (!token) throw new Blocked('no Skool auth token in the Worker');
   const db = env.DB;
-  let at = cursor && SKOOL_TABS.includes(cursor.tab) ? { tab: cursor.tab, page: Math.max(1, cursor.page | 0) } : { tab: 'active', page: 1 };
-  const queue = at.tab === 'active' && at.page === 1 ? [] : [{ tab: 'active', page: 1, fixed: true }];
+  const c = cursor || {};
+  let at = SKOOL_TABS.includes(c.tab) ? { tab: c.tab, page: Math.max(1, c.page | 0) } : { tab: 'active', page: 1 };
+  let read = fresh ? 0 : c.read | 0;
+  let front = fresh ? false : !!c.front;
+  let zap = fresh ? false : !!c.zap;
   const counts = { pages: 0, members: 0, joins: 0, renewals: 0, cancels: 0, no_source: 0 };
   const seen = new Set();
+  const save = () => ({ tab: at.tab, page: at.page, read, front, zap });
   let failed = null;
-  for (let i = 0; i < pages; i++) {
-    const want = queue.shift() || at;
+  while (read < pages) {
+    if (left(db) < 2) return { counts, cursor: save(), done: false };
+    const fixed = !front && !(at.tab === 'active' && at.page === 1);
+    const want = fixed ? { tab: 'active', page: 1 } : at;
     let res;
     try { res = await skoolPage(fetchFn, token, want.tab, want.page); } catch (err) {
       if (err instanceof Blocked) throw err;
       failed = err; break;
     }
-    counts.pages++;
-    if (!want.fixed) {
+    const w = await skoolPageWrites(db, res.rows, seen, nowMs, () => left(db));
+    if (!w) return { counts, cursor: save(), done: false }; // this page is read again next tick
+    const done = await db.batch(w.stmts);
+    for (const [i, kind, flagged] of w.sales) {
+      if (done[i]?.meta?.changes !== 1) continue;
+      counts[{ join: 'joins', renewal: 'renewals', cancel: 'cancels' }[kind]]++;
+      if (flagged) counts.no_source++;
+    }
+    for (const r of w.fresh) seen.add(r.member_id);
+    counts.members += w.fresh.length;
+    counts.pages++; read++;
+    if (want.tab === 'active' && want.page === 1) front = true;
+    if (!fixed) {
       const last = !res.rows.length || want.page * 30 >= res.total;
       at = last ? { tab: SKOOL_TABS[(SKOOL_TABS.indexOf(at.tab) + 1) % SKOOL_TABS.length], page: 1 } : { tab: at.tab, page: at.page + 1 };
     }
-    for (const cur of res.rows) {
-      if (seen.has(cur.member_id)) continue;
-      seen.add(cur.member_id);
-      counts.members++;
-      const prev = await db.prepare('SELECT * FROM tr_skool_members WHERE member_id = ?').bind(cur.member_id).first();
-      // An old churned entry for someone who has since rejoined: the newer membership wins.
-      if (prev && cur.status === 'churned' && prev.status !== 'churned' && Date.parse(prev.approved_at || 0) > Date.parse(cur.approved_at || 0)) continue;
-      for (const s of skoolSales(prev, cur, nowMs)) {
-        if (s.firstPay) {
-          const u = await db.prepare('UPDATE tr_sales SET amount = ? WHERE id = ? AND amount IS NULL').bind(s.amount, s.id).run();
-          if (u.meta?.changes) continue;
-        }
-        const r = await recordSale(db, s, nowMs);
-        if (!r.added) continue;
-        counts[{ join: 'joins', renewal: 'renewals', cancel: 'cancels' }[s.kind]]++;
-        if (r.flagged) counts.no_source++;
-      }
-      await db.prepare(`INSERT INTO tr_skool_members (member_id, name, email, ig_handle, status, approved_at, removed_at, cancelled_at, ltv_cents, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (member_id) DO UPDATE SET name = excluded.name, email = COALESCE(excluded.email, email),
-        ig_handle = COALESCE(excluded.ig_handle, ig_handle), status = excluded.status, approved_at = excluded.approved_at, removed_at = excluded.removed_at,
-        cancelled_at = excluded.cancelled_at, ltv_cents = excluded.ltv_cents, updated_at = excluded.updated_at`)
-        .bind(cur.member_id, cur.name, cur.email, cur.ig_handle, cur.status, cur.approved_at, cur.removed_at, cur.cancelled_at, cur.ltv_cents, iso(nowMs)).run();
-    }
   }
+  if (failed && !counts.pages) throw failed; // nothing read: a failed tick, retried up to MAX_FAILS times today
+  if (failed) return { counts, cursor: save(), done: false, error: failed.message }; // carries on next tick
   // Zapier paid joins (src/skool.js skool_sales) the roster has not reached yet, so a sale shows the day it happens.
-  const zap = (await db.prepare('SELECT id, email, at, amount FROM skool_sales WHERE at >= ?').bind(iso(nowMs - DAILY_DAYS * 864e5)).all()).results || [];
-  for (const z of zap) {
-    const have = z.email && await db.prepare("SELECT 1 FROM tr_sales WHERE source = 'skool' AND kind = 'join' AND email = ? AND ABS(julianday(at) - julianday(?)) < 3").bind(z.email, z.at).first();
-    if (have) continue;
-    const r = await recordSale(db, { id: `skool:zap:${z.id}`, source: 'skool', kind: 'join', amount: z.amount, email: z.email, at: z.at }, nowMs);
-    if (r.added) { counts.joins++; if (r.flagged) counts.no_source++; }
+  if (!zap) {
+    const list = (await db.prepare('SELECT id, email, at, amount FROM skool_sales WHERE at >= ?').bind(iso(nowMs - DAILY_DAYS * 864e5)).all()).results || [];
+    if (2 * list.length > left(db)) return { counts, cursor: save(), done: false };
+    for (const z of list) {
+      const have = z.email && await db.prepare("SELECT 1 FROM tr_sales WHERE source = 'skool' AND kind = 'join' AND email = ? AND ABS(julianday(at) - julianday(?)) < 3").bind(z.email, z.at).first();
+      if (have) continue;
+      const r = await recordSale(db, { id: `skool:zap:${z.id}`, source: 'skool', kind: 'join', amount: z.amount, email: z.email, at: z.at }, nowMs);
+      if (r.added) { counts.joins++; if (r.flagged) counts.no_source++; }
+    }
+    zap = true;
   }
-  return { counts, cursor: at, error: failed ? failed.message : null };
+  return { counts, cursor: save(), done: true };
 }
 
 // ---- YouTube -------------------------------------------------------------------------------------------------
 const seconds = (d) => { const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(d || ''); return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : null; };
 
-async function ytChannel(env, fetchFn, row, days, nowMs) {
+// One channel from day `from` on; stops (returns next day to do) when the budget runs short.
+async function ytChannel(env, fetchFn, row, days, from, nowMs) {
   const db = env.DB;
   const token = await accessToken(env, fetchFn, row);
   const sinceMs = nowMs - BACKFILL_DAYS * 864e5; // pieces of the last 90 days; metrics for the last `days` days
@@ -229,62 +345,85 @@ async function ytChannel(env, fetchFn, row, days, nowMs) {
     const ids = recent.slice(i, i + 50).map((x) => x.contentDetails.videoId).join(',');
     for (const v of (await getJson(fetchFn, `${YT}/videos?part=contentDetails,statistics,status&id=${ids}`, token)).items || []) videos.set(v.id, v);
   }
+  // Newest 100 public videos: their pieces fit in one tick's budget (2 a day at most is ~180 in 90 days, both channels).
+  const pub = recent.filter((it) => videos.get(it.contentDetails.videoId)?.status?.privacyStatus === 'public').slice(0, YT_MAX_VIDEOS);
   const pieces = new Map();
-  let links = 0;
-  for (const it of recent) {
-    const id = it.contentDetails.videoId;
-    const v = videos.get(id);
-    if (!v || v.status?.privacyStatus !== 'public') continue;
-    const len = seconds(v.contentDetails?.duration);
-    const sn = it.snippet || {};
-    const p = await ensurePiece(db, {
-      platform: 'yt', external_id: id, account: row.channel, title: sn.title, url: `https://www.youtube.com/watch?v=${id}`,
-      thumbnail: sn.thumbnails?.medium?.url || sn.thumbnails?.default?.url, posted_at: it.contentDetails.videoPublishedAt,
-      format: len != null && len <= 180 ? 'short' : 'long',
-    }, nowMs);
-    links += p.made ? 1 : 0;
-    pieces.set(id, p.id);
-    await upsertDaily(db, p.id, dayOf(nowMs), { views_total: v.statistics?.viewCount }, nowMs);
+  const c = { pieces: 0, links: 0, rows: 0 };
+  if (from === 1) { // the channel's first slice today: pieces, links and today's lifetime count
+    if (piecesCost(pub.length) + pub.length > left(db)) return { ...c, next: 1 };
+    for (const part of chunks(pub, 50)) {
+      const made = await ensurePieces(db, part.map((it) => {
+        const id = it.contentDetails.videoId;
+        const len = seconds(videos.get(id).contentDetails?.duration);
+        const sn = it.snippet || {};
+        return { platform: 'yt', external_id: id, account: row.channel, title: sn.title, url: `https://www.youtube.com/watch?v=${id}`,
+          thumbnail: sn.thumbnails?.medium?.url || sn.thumbnails?.default?.url, posted_at: it.contentDetails.videoPublishedAt,
+          format: len != null && len <= 180 ? 'short' : 'long' };
+      }), nowMs);
+      for (const it of part) {
+        const p = made.get(`yt ${it.contentDetails.videoId}`);
+        if (!p) continue;
+        pieces.set(it.contentDetails.videoId, p.id);
+        c.links += p.made ? 1 : 0;
+      }
+    }
+    await db.batch([...pieces].map(([id, pieceId]) => dailyStmt(db, pieceId, dayOf(nowMs), { views_total: videos.get(id).statistics?.viewCount }, nowMs)));
+    c.pieces = pieces.size;
+  } else { // carrying on: the pieces exist, read their ids
+    for (const part of chunks(pub.map((it) => it.contentDetails.videoId), 90)) {
+      for (const r of (await db.prepare(`SELECT id, external_id FROM tr_pieces WHERE platform = 'yt' AND external_id IN (${marks(part.length)})`).bind(...part).all()).results || []) pieces.set(r.external_id, r.id);
+    }
   }
   // Per day: views and AVD from Analytics (one call a day), impressions and CTR from the stored reach reports.
-  let rows = 0;
   const firstDay = dayOf(nowMs - (days + 1) * 864e5);
   const reach = new Map(((await db.prepare('SELECT youtube_id, day, impressions, ctr FROM yt_reach WHERE channel = ? AND day >= ?').bind(row.channel, firstDay).all()).results || [])
     .map((r) => [`${r.youtube_id} ${r.day}`, r]));
-  for (let d = 1; d <= days && pieces.size; d++) {
+  let d = from;
+  for (; d <= days && pieces.size; d++) {
+    if (pieces.size > left(db)) return { ...c, next: d };
     const day = dayOf(nowMs - d * 864e5);
     const q = new URLSearchParams({ ids: 'channel==MINE', startDate: day, endDate: day, dimensions: 'video', metrics: 'views,averageViewDuration', sort: '-views', maxResults: '200' });
     const got = new Map(((await getJson(fetchFn, `${ANALYTICS}?${q}`, token)).rows || []).map(([id, views, avd]) => [id, { views, avd }]));
+    const stmts = [];
     for (const [id, pieceId] of pieces) {
       const a = got.get(id);
       const r = reach.get(`${id} ${day}`);
       if (!a && !r) continue;
-      await upsertDaily(db, pieceId, day, { views: a?.views, avd: a && Number(a.views) > 0 ? a.avd : null, impressions: r?.impressions, ctr: r?.ctr }, nowMs);
-      rows++;
+      stmts.push(dailyStmt(db, pieceId, day, { views: a?.views, avd: a && Number(a.views) > 0 ? a.avd : null, impressions: r?.impressions, ctr: r?.ctr }, nowMs));
     }
+    await db.batch(stmts);
+    c.rows += stmts.length;
   }
-  return { pieces: pieces.size, links, rows };
+  return { ...c, next: null };
 }
 
 // Jon Mac main and @JonMacAI, through the read-only Google logins in yt_api. A channel without one is skipped.
-export async function collectYouTube(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), days = DAILY_DAYS } = {}) {
+// cursor: { ch, d, days } = channel index, next day to read, and the day count this run started with (90 on the backfill).
+export async function collectYouTube(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), days = DAILY_DAYS, cursor = null, fresh = true } = {}) {
   if (!(env.YT_CLIENT_ID && env.YT_CLIENT_SECRET && env.YT_TOKEN_KEY)) throw new Blocked('YouTube app secrets missing in the Worker');
   const slugs = Object.keys(YT_CHANNELS);
-  const rows = ((await env.DB.prepare(`SELECT channel, channel_id, token FROM yt_api WHERE channel IN (${slugs.map(() => '?').join(', ')})`).bind(...slugs).all()).results) || [];
+  const rows = (((await env.DB.prepare(`SELECT channel, channel_id, token FROM yt_api WHERE channel IN (${slugs.map(() => '?').join(', ')})`).bind(...slugs).all()).results) || [])
+    .sort((a, b) => slugs.indexOf(a.channel) - slugs.indexOf(b.channel));
   const missing = slugs.filter((s) => !rows.some((r) => r.channel === s)).map((s) => YT_CHANNELS[s]);
   if (!rows.length) throw new Blocked(`needs Jon's Google Allow (${missing.join(', ')})`);
+  const st = !fresh && cursor ? { ch: cursor.ch | 0, d: Math.max(1, cursor.d | 0), days: cursor.days | 0 || days } : { ch: 0, d: 1, days };
   const counts = { pieces: 0, links: 0, rows: 0 };
   const errors = [];
-  for (const row of rows) {
+  const note = missing.length ? `needs Jon's Google Allow (${missing.join(', ')})` : null;
+  const started = st.ch;
+  for (; st.ch < rows.length; st.ch++, st.d = 1) {
+    const row = rows[st.ch];
     try {
-      const c = await ytChannel(env, fetchFn, row, days, nowMs);
+      const c = await ytChannel(env, fetchFn, row, st.days, st.d, nowMs);
       for (const k of Object.keys(counts)) counts[k] += c[k];
+      if (c.next != null) return { counts, note, error: errors.join('; ') || null, cursor: { ...st, d: c.next }, done: false };
     } catch (err) {
+      if (err instanceof OverBudget) throw err;
       errors.push(/connect this channel again/.test(err.message) ? `${YT_CHANNELS[row.channel]}: needs Jon's Google Allow again` : `${YT_CHANNELS[row.channel]}: ${err.message}`);
     }
   }
-  if (errors.length === rows.length) throw new Blocked(errors.join('; '));
-  return { counts, note: missing.length ? `needs Jon's Google Allow (${missing.join(', ')})` : null, error: errors.join('; ') || null };
+  if (started === 0 && errors.length === rows.length) throw new Blocked(errors.join('; '));
+  return { counts, note, error: errors.join('; ') || null, cursor: st, done: true };
 }
 
 // ---- Zernio: Instagram (jonmacbiz) and TikTok (jonmacofficial), lifetime numbers per post -----------------------
@@ -305,7 +444,24 @@ export function zernioPiece(p) {
   };
 }
 
-export async function collectZernio(env, { fetchFn = globalThis.fetch, nowMs = Date.now() } = {}) {
+// Pieces and today's lifetime rows for a list of { piece, total, metrics }; returns how many were stored.
+async function storeLifetime(db, list, today, nowMs, counts) {
+  const made = await ensurePieces(db, list.map((x) => x.piece), nowMs);
+  const rows = [];
+  for (const x of list) {
+    const p = made.get(`${platformCode(x.piece.platform)} ${String(x.piece.external_id).trim()}`);
+    if (!p) continue;
+    counts.pieces++; counts.links += p.made ? 1 : 0;
+    rows.push({ id: p.id, total: x.total, extra: x.metrics });
+  }
+  if (rows.length) await lifetimeToday(db, rows, today, nowMs);
+  counts.rows += rows.length;
+}
+const lifetimeCost = (n) => piecesCost(n) + n + 1 + Math.ceil(n / 90);
+const fitting = (db, max) => { let n = Math.min(max, 50); while (n > 0 && lifetimeCost(n) > left(db)) n--; return n; };
+
+// cursor: { page, off } = the analytics page and the post on it to carry on from.
+export async function collectZernio(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), cursor = null, fresh = true } = {}) {
   const key = String(env.ZERNIO_API_KEY || '').trim();
   if (!key) throw new Blocked('no Zernio key in the Worker');
   const get = async (path) => {
@@ -319,19 +475,20 @@ export async function collectZernio(env, { fetchFn = globalThis.fetch, nowMs = D
   const from = dayOf(nowMs - BACKFILL_DAYS * 864e5); // lifetime numbers for every post of the last 90 days
   const counts = { pieces: 0, links: 0, rows: 0, platforms: [...new Set(accounts.map((a) => a.platform))].join(',') };
   const today = dayOf(nowMs);
-  for (let page = 1; page <= 20; page++) {
+  let page = !fresh && cursor ? Math.max(1, cursor.page | 0) : 1;
+  let off = !fresh && cursor ? Math.max(0, cursor.off | 0) : 0;
+  for (; page <= ZERNIO_PAGES; page++, off = 0) {
     const j = await get(`/analytics?${new URLSearchParams({ source: 'all', fromDate: from, toDate: today, limit: '100', page: String(page) })}`);
-    for (const p of j.posts || []) {
-      const { piece, total, metrics } = zernioPiece(p);
-      if (!piece.platform || !piece.external_id || piece.platform === 'yt') continue; // YouTube comes from Google itself
-      const made = await ensurePiece(env.DB, piece, nowMs);
-      counts.pieces++; counts.links += made.made ? 1 : 0;
-      await lifetimeToday(env.DB, made.id, today, total, metrics, nowMs);
-      counts.rows++;
+    const posts = (j.posts || []).map(zernioPiece).filter((x) => x.piece.platform && x.piece.external_id && x.piece.platform !== 'yt'); // YouTube comes from Google itself
+    while (off < posts.length) {
+      const n = fitting(env.DB, posts.length - off);
+      if (!n) return { counts, cursor: { page, off }, done: false };
+      await storeLifetime(env.DB, posts.slice(off, off + n), today, nowMs, counts);
+      off += n;
     }
     if (!j.pagination || page >= (j.pagination.pages || 1)) break;
   }
-  return { counts };
+  return { counts, cursor: null, done: true };
 }
 
 // ---- TikTok public embed (tools/social_public.py): newest videos' plays, a fallback when Zernio misses one -----
@@ -353,17 +510,25 @@ export async function collectTikTokPublic(env, { fetchFn = globalThis.fetch, now
   if (!res.ok) throw new Blocked(`TikTok public page answered ${res.status}`);
   const vids = parseTikTokEmbed(await res.text());
   if (!vids) throw new Blocked('TikTok public page has no video data (blocked or layout changed)');
+  const db = env.DB;
   const today = dayOf(nowMs);
   const counts = { pieces: 0, links: 0, rows: 0 };
-  for (const v of vids) {
-    const made = await ensurePiece(env.DB, { platform: 'tt', external_id: v.id, account: TT_USER, title: v.desc, url: `https://www.tiktok.com/@${TT_USER}/video/${v.id}`, posted_at: v.posted_at, format: 'short' }, nowMs);
-    counts.pieces++; counts.links += made.made ? 1 : 0;
-    const have = await env.DB.prepare('SELECT views_total FROM tr_daily WHERE piece_id = ? AND date = ?').bind(made.id, today).first();
-    if (have?.views_total != null) continue; // Zernio already gave today's number
-    await lifetimeToday(env.DB, made.id, today, v.plays, {}, nowMs);
-    counts.rows++;
+  const list = vids.slice(0, 50).map((v) => ({ piece: { platform: 'tt', external_id: v.id, account: TT_USER, title: v.desc, url: `https://www.tiktok.com/@${TT_USER}/video/${v.id}`, posted_at: v.posted_at, format: 'short' }, total: v.plays, metrics: {} }));
+  if (lifetimeCost(list.length) + 1 > left(db)) return { counts, done: false };
+  const made = await ensurePieces(db, list.map((x) => x.piece), nowMs);
+  const ids = [...made.values()].map((p) => p.id);
+  const have = new Set(ids.length ? ((await db.prepare(`SELECT piece_id FROM tr_daily WHERE date = ? AND views_total IS NOT NULL AND piece_id IN (${marks(ids.length)})`).bind(today, ...ids).all()).results || []).map((r) => r.piece_id) : []);
+  const rows = [];
+  for (const x of list) {
+    const p = made.get(`tt ${x.piece.external_id}`);
+    if (!p) continue;
+    counts.pieces++; counts.links += p.made ? 1 : 0;
+    if (have.has(p.id)) continue; // Zernio already gave today's number
+    rows.push({ id: p.id, total: x.total });
   }
-  return { counts };
+  if (rows.length) await lifetimeToday(db, rows, today, nowMs);
+  counts.rows = rows.length;
+  return { counts, done: true };
 }
 
 // ---- runner --------------------------------------------------------------------------------------------------
@@ -374,47 +539,97 @@ export const COLLECTORS = {
   skool: collectSkool, youtube: collectYouTube, zernio: collectZernio, tiktok_public: collectTikTokPublic,
 };
 
-// Every collector in turn; one failing never stops the rest. days = 90 for the backfill.
-export async function runCollectors(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), days = DAILY_DAYS } = {}) {
-  const db = env.DB;
+// tr_collectors.cursor: { day, done, fails, days, state }. An older bare Skool cursor { tab, page } is kept as its state.
+const readCursor = (s) => {
+  let c = null;
+  try { c = JSON.parse(s || 'null'); } catch { /* bad JSON: start over */ }
+  if (!c || typeof c !== 'object') return {};
+  return 'day' in c ? c : { state: c };
+};
+
+// One tick: every collector not yet done today carries on from its cursor; one failing never stops the rest.
+// days = 90 for the backfill. Returns { out, complete }: complete = every collector finished (or was blocked) today.
+export async function runCollectors(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), days = DAILY_DAYS, budget = QUERY_BUDGET } = {}) {
+  const db = meter(env.DB, budget);
+  const menv = { ...env, DB: db };
+  const today = dayOf(nowMs);
   const out = {};
+  let complete = true;
+  const saved = Object.fromEntries(((await db.prepare('SELECT name, cursor FROM tr_collectors').all()).results || []).map((r) => [r.name, readCursor(r.cursor)]));
   for (const [name, fn] of Object.entries(COLLECTORS)) {
+    const c = saved[name] || {};
+    const fresh = c.day !== today;
+    if (!fresh && c.done) { out[name] = { status: 'done' }; continue; }
+    if (left(db) < 5) { complete = false; out[name] = { status: 'waiting' }; continue; }
+    const runDays = fresh ? days : c.days || days;
+    const base = { day: today, days: runDays, fails: fresh ? 0 : c.fails | 0 };
     try {
-      const cursor = name === 'skool' ? JSON.parse((await db.prepare('SELECT cursor FROM tr_collectors WHERE name = ?').bind(name).first())?.cursor || 'null') : undefined;
-      const r = await fn(env, { fetchFn, nowMs, days, cursor });
-      await setCollector(db, name, { status: 'live', reason: r.note || null, error: r.error || null, ok: !r.error, items: r.counts?.pieces ?? r.counts?.members ?? null, cursor: r.cursor }, nowMs);
-      out[name] = { status: 'live', ...r.counts, ...(r.error ? { error: r.error } : {}) };
+      const r = await fn(menv, { fetchFn, nowMs, days: runDays, cursor: c.state ?? null, fresh });
+      const done = r.done !== false;
+      if (!done) complete = false;
+      await setCollector(db, name, { status: 'live', reason: r.note || null, error: r.error || null, ok: !r.error, items: r.counts?.pieces ?? r.counts?.members ?? null,
+        cursor: { ...base, done, state: r.cursor ?? null } }, nowMs);
+      out[name] = { status: 'live', ...(done ? {} : { more: true }), ...r.counts, ...(r.error ? { error: r.error } : {}) };
     } catch (err) {
+      if (err instanceof OverBudget) { complete = false; out[name] = { status: 'waiting' }; break; } // cursor unchanged: this slice runs again next tick
       const blocked = err instanceof Blocked;
-      await setCollector(db, name, { status: 'blocked', reason: blocked ? err.message : `failed: ${String(err.message).slice(0, 200)}`, error: String(err.message).slice(0, 300) }, nowMs);
-      out[name] = { status: 'blocked', reason: blocked ? err.message : `failed: ${err.message}` };
+      const fails = base.fails + (blocked ? 0 : 1);
+      const done = blocked || fails >= MAX_FAILS; // blocked waits on a key or Jon; a failure is retried next tick
+      if (!done) complete = false;
+      const reason = blocked ? err.message : `failed: ${String(err.message).slice(0, 200)}`;
+      try {
+        await setCollector(db, name, { status: 'blocked', reason, error: String(err.message).slice(0, 300), cursor: { ...base, fails, done, state: c.state ?? null } }, nowMs);
+      } catch (e) { if (!(e instanceof OverBudget)) throw e; complete = false; break; }
+      out[name] = { status: 'blocked', reason };
     }
   }
   for (const [name, [secret, reason]] of Object.entries(KEYLESS)) {
+    if (left(db) + RESERVE < 3) break;
     const why = env[secret] ? `${secret} is set but this collector is not built yet` : reason;
     await setCollector(db, name, { status: 'blocked', reason: why }, nowMs);
     out[name] = { status: 'blocked', reason: why };
   }
-  return out;
+  return { out, complete, used: db.used };
 }
 
-// From the 10-minute cron: once a Kelowna day, at 07:00 or later. The day row is the lease, so two crons can't both run.
-// The very first run is the 90-day backfill.
-export async function runDaily(env, { fetchFn = globalThis.fetch, nowMs = Date.now() } = {}) {
+// One 10-minute tick, after 07:00 Kelowna: the day row is the lease (one tick at a time, LEASE_MS), and it is marked
+// finished only when every collector finished. Until one day has finished, each day is the 90-day backfill.
+export async function runDaily(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), budget = QUERY_BUDGET } = {}) {
   if (!env?.DB) return null;
   const { day, time } = pacific(iso(nowMs));
   if (time < '07:00') return null;
+  let row;
   try {
-    const claim = await env.DB.prepare('INSERT OR IGNORE INTO tr_collect_runs (day, started_at) VALUES (?, ?)').bind(day, iso(nowMs)).run();
-    if (!claim.meta?.changes) return null;
+    row = await env.DB.prepare('SELECT finished_at FROM tr_collect_runs WHERE day = ?').bind(day).first();
   } catch (err) {
     console.error('track collectors', err.message); // migration 0042 not applied
     return null;
   }
-  const first = (await env.DB.prepare('SELECT COUNT(*) AS n FROM tr_collect_runs').first()).n === 1;
-  const out = await runCollectors(env, { fetchFn, nowMs, days: first ? BACKFILL_DAYS : DAILY_DAYS });
-  await env.DB.prepare('UPDATE tr_collect_runs SET finished_at = ?, summary = ? WHERE day = ?').bind(iso(Date.now()), JSON.stringify(out).slice(0, 4000), day).run();
-  return out;
+  if (row?.finished_at) return null;
+  const claim = row
+    ? await env.DB.prepare('UPDATE tr_collect_runs SET started_at = ? WHERE day = ? AND finished_at IS NULL AND started_at <= ?').bind(iso(nowMs), day, iso(nowMs - LEASE_MS)).run()
+    : await env.DB.prepare('INSERT OR IGNORE INTO tr_collect_runs (day, started_at) VALUES (?, ?)').bind(day, iso(nowMs)).run();
+  if (!claim.meta?.changes) return null;
+  const first = !(await env.DB.prepare('SELECT 1 AS y FROM tr_collect_runs WHERE finished_at IS NOT NULL LIMIT 1').first());
+  let r;
+  try {
+    r = await runCollectors(env, { fetchFn, nowMs, days: first ? BACKFILL_DAYS : DAILY_DAYS, budget });
+  } finally {
+    // Not finished: free the lease so the next tick carries on at once.
+    const summary = JSON.stringify(r?.out || { error: 'tick failed' }).slice(0, 4000);
+    await (r?.complete
+      ? env.DB.prepare('UPDATE tr_collect_runs SET finished_at = ?, summary = ? WHERE day = ?').bind(iso(Date.now()), summary, day)
+      : env.DB.prepare('UPDATE tr_collect_runs SET started_at = ?, summary = ? WHERE day = ?').bind(iso(nowMs - LEASE_MS), summary, day)).run();
+  }
+  return { ...r.out, complete: r.complete };
 }
 
-export const backfill = (env, opts = {}) => runCollectors(env, { ...opts, days: BACKFILL_DAYS });
+// Dry-run backfill (scripts/trackv2-backfill.mjs): ticks until every collector finished its 90 days.
+export async function backfill(env, opts = {}) {
+  let r;
+  for (let i = 0; i < 200; i++) {
+    r = await runCollectors(env, { ...opts, days: BACKFILL_DAYS });
+    if (r.complete) break;
+  }
+  return r.out;
+}

@@ -20,6 +20,7 @@ export const SOCIAL_SLUGS = ['ig', 'tt', 'x', 'fb', 'li', 'youtube'];
 // title = the video, for /track and the emails.
 export const SHORT_LINKS = {
   neon: { title: 'Gemini 4 Neon' }, // the live video, was jonmac.ai/s/gemini-4-neon
+  google: { title: 'i-spent-10-hours-blind-testing-gemini-4-neon-vs' }, // same as its D1 skool_words row, so jonmac.ai/google* works if that read fails
 };
 // Each platform gets its own link (Jon 2026-11-24: "each platform needs its own tracking link never use the same link"):
 // <word> = YouTube, <word>x = X, <word>li, <word>fb, <word>ig, <word>tt. Skool gets utm_source=<platform>, utm_campaign=<word>.

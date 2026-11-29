@@ -88,7 +88,7 @@ function render() {
   const note = S.signedOut
     ? '<section class="card"><p>You are signed out. <a href="/dash/">Sign in</a></p></section>'
     : S.error ? `<section class="card"><p class="mut">${esc(S.error)}</p></section>` : '';
-  // Track v2 (track.js): each open, and each new view, range or filter, reads its /dashboard/api/track/* paths afresh.
+  // Track v2 (track.js): each open, and each new view, range or filter, reads its /dashboard/api/track2/* paths afresh.
   if (p === 'track' && !S.signedOut && (S.ui.lastPage !== 'track' || S.trackKey !== trackKey(trackRoute(location.hash), tkState(S.ui)))) loadTrack();
   if (p === 'cards' && S.ui.lastPage !== 'cards' && !S.signedOut) { // each open starts with a fresh read
     S.cards = undefined;

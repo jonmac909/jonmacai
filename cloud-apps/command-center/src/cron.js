@@ -10,7 +10,7 @@ import { syncReach, syncStats } from './youtube.js';
 import { syncChargeWatch } from './chargewatch.js';
 import { pullFx } from './fx.js';
 import { syncSlugRoutes } from './skoolroutes.js';
-import { runDaily as runTrackCollectors } from './trackv2_collect.js';
+import { runDaily as runTrackCollectors, TRACK_COLLECT_PATH } from './trackv2_collect.js';
 
 const VIRAL_URL = 'https://app.viralview.io/api/internal/dashboard-summary';
 const MONEY_URL = 'https://moneyclaw.jonmac.ai/api/internal/dashboard-summary';
@@ -51,7 +51,36 @@ export async function pullWebinarMonth(env, nowMs = Date.now()) {
   await upsertSnapshot(env.DB, 'webinar_funnel', JSON.stringify({ ...f, month: win.key }), at, at);
 }
 
-export async function handleCron(env) {
+// Track v2 collectors run in their own Worker invocation (POST TRACK_COLLECT_PATH through the SELF service binding),
+// so their D1 queries and time never count against this cron call. No SELF binding (preview, tests): inline, still
+// capped by its query budget. A failure is logged and never reaches the other cron jobs.
+export function startTrackCollectors(env, ctx, run = runTrackCollectors) {
+  const job = (async () => {
+    if (env.SELF && env.SESSION_SECRET) {
+      const res = await env.SELF.fetch(new Request(`https://internal${TRACK_COLLECT_PATH}`, { method: 'POST', headers: { 'x-collect-key': env.SESSION_SECRET } }));
+      if (!res.ok) console.error('track collectors', `internal run answered ${res.status}`);
+      return;
+    }
+    await run(env);
+  })().catch((err) => console.error('track collectors', err?.message || err));
+  if (ctx?.waitUntil) ctx.waitUntil(job);
+  return job;
+}
+
+// The internal route the cron calls: only with the shared key, never from a browser.
+export async function trackCollectRoute(request, env, run = runTrackCollectors) {
+  const key = request.headers.get('x-collect-key') || '';
+  if (request.method !== 'POST' || !env.SESSION_SECRET || key.length !== env.SESSION_SECRET.length || key !== env.SESSION_SECRET) return new Response('Not found', { status: 404 });
+  try {
+    const out = await run(env);
+    return Response.json({ ok: true, ran: !!out, complete: out?.complete ?? null });
+  } catch (err) {
+    console.error('track collectors', err?.message || err);
+    return Response.json({ ok: false }, { status: 500 });
+  }
+}
+
+export async function handleCron(env, ctx, { trackRun } = {}) {
   if (!env?.DB) return;
   const jobs = [];
   if (env.VIRALVIEW_SUMMARY_SECRET) {
@@ -68,7 +97,7 @@ export async function handleCron(env) {
   jobs.push(settleApproved(env).catch((err) => console.error('settle approved', err)));
   jobs.push(syncReach(env).catch((err) => console.error('youtube reach', err.message))); // impressions and CTR, 6-hourly a channel
   jobs.push(syncStats(env).catch((err) => console.error('youtube stats', err.message))); // views, status, subs, hourly a channel
-  jobs.push(runTrackCollectors(env).catch((err) => console.error('track collectors', err.message))); // Track v2: once a day after 07:00 Kelowna
+  startTrackCollectors(env, ctx, trackRun); // Track v2: after 07:00 Kelowna, each tick until the day is complete; not awaited here
   jobs.push(syncSlugRoutes(env).catch((err) => console.error('slug routes', err.message))); // a deploy drops API-made Skool slug routes
   await Promise.allSettled(jobs);
   const snap = mergeSnapshot(snapshot, await listSnapshots(env.DB), Date.now());

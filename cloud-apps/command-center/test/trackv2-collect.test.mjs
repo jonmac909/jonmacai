@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
 import {
-  collectSkool, collectYouTube, collectZernio, ensurePiece, parseTikTokEmbed, recordSale, runCollectors, runDaily, skoolSales, upsertDaily,
+  collectSkool, collectYouTube, collectZernio, ensurePiece, meter, OverBudget, parseTikTokEmbed, QUERY_BUDGET, recordSale, runCollectors, runDaily, skoolSales, upsertDaily,
 } from '../src/trackv2_collect.js';
 
 const NOW = Date.parse('2026-11-29T16:00:00Z'); // 09:00 Kelowna
@@ -12,7 +12,7 @@ const rows = async (db, sql, ...a) => (await db.prepare(sql).bind(...a).all()).r
 
 test('missing keys are recorded as blocked collectors with reasons, and the rest still run', async () => {
   const db = sqliteD1();
-  const out = await runCollectors({ DB: db }, { fetchFn: noFetch, nowMs: NOW });
+  const { out } = await runCollectors({ DB: db }, { fetchFn: noFetch, nowMs: NOW });
   const got = Object.fromEntries((await rows(db, 'SELECT name, status, reason FROM tr_collectors')).map((r) => [r.name, r]));
   assert.deepEqual(Object.keys(got).sort(), ['commas', 'meta', 'skool', 'tiktok_public', 'youtube', 'zernio']);
   for (const r of Object.values(got)) assert.equal(r.status, 'blocked', r.name);
@@ -132,14 +132,88 @@ test('TikTok embed: newest videos with plays and the post time from the id', () 
   assert.equal(parseTikTokEmbed('<html>no data</html>'), null);
 });
 
-test('runDaily: not before 07:00 Kelowna, once a day, and the first run is the 90-day backfill', async () => {
+test('runDaily: not before 07:00 Kelowna, and once every collector finished, done for the day', async () => {
   const db = sqliteD1();
   const env = { DB: db };
-  assert.equal(await runDaily(env, { fetchFn: noFetch, nowMs: Date.parse('2026-11-29T13:59:00Z') }), null); // 06:59
-  assert.ok(await runDaily(env, { fetchFn: noFetch, nowMs: NOW }));
-  assert.equal(await runDaily(env, { fetchFn: noFetch, nowMs: NOW + 600e3 }), null);
+  const tt = (html) => async (url) => (String(url).includes('tiktok.com') ? new Response(html, { status: 200 }) : noFetch());
+  const state = { source: { data: { '/embed/@jonmacofficial': { userInfo: {}, videoList: [{ id: '7713281529811701013', playCount: 5 }] } } } };
+  const okTT = tt(`<script id="__FRONTITY_CONNECT_STATE__" type="application/json">${JSON.stringify(state)}</script>`);
+  assert.equal(await runDaily(env, { fetchFn: okTT, nowMs: Date.parse('2026-11-29T13:59:00Z') }), null); // 06:59
+  const r1 = await runDaily(env, { fetchFn: okTT, nowMs: NOW });
+  assert.equal(r1.complete, true);
+  assert.equal(await runDaily(env, { fetchFn: okTT, nowMs: NOW + 600e3 }), null);
   const r = await db.prepare('SELECT day, finished_at IS NOT NULL AS done FROM tr_collect_runs').first();
   assert.deepEqual(r, { day: '2026-11-29', done: 1 });
+});
+
+// Planted fault: a D1 that throws after N queries, like the per-invocation limit.
+const capped = (db, n) => {
+  let used = 0;
+  const hit = () => { if (++used > n) throw new Error(`D1 query limit ${n} hit`); };
+  const wrap = (s) => ({ _s: s, bind: (...a) => wrap(s.bind(...a)), run: () => { hit(); return s.run(); }, first: () => { hit(); return s.first(); }, all: () => { hit(); return s.all(); } });
+  return { prepare: (sql) => wrap(db.prepare(sql)), batch: (list) => { for (let i = 0; i < list.length; i++) hit(); return db.batch(list.map((x) => x._s || x)); }, get used() { return used; }, reset() { used = 0; } };
+};
+const bigZernio = (count) => async (url) => {
+  const u = new URL(url);
+  if (u.pathname.endsWith('/accounts')) return json({ accounts: [{ platform: 'instagram', isActive: true }] });
+  const page = Number(u.searchParams.get('page'));
+  const posts = Array.from({ length: Math.max(0, Math.min(100, count - (page - 1) * 100)) }, (_, i) => ({ platform: 'instagram',
+    platforms: [{ platform: 'instagram', platformPostId: `p${page}-${i}`, accountUsername: 'jonmacbiz' }], content: `Post ${page}-${i}`, analytics: { views: 10 } }));
+  return json({ posts, pagination: { page, pages: Math.ceil(count / 100) } });
+};
+
+test('planted: one tick stays under the D1 query budget, the next tick resumes from the cursor until the day is complete', async () => {
+  const raw = sqliteD1();
+  const db = capped(raw, 450); // over 450 queries in one invocation = fail
+  const env = { DB: db, ZERNIO_API_KEY: 'k' };
+  const fetchFn = async (url) => (String(url).includes('zernio') ? bigZernio(450)(url) : noFetch());
+  let ticks = 0;
+  let r;
+  for (let t = 0; t < 40; t++) {
+    db.reset();
+    r = await runDaily(env, { fetchFn, nowMs: NOW + t * 600e3 });
+    if (r === null) break;
+    ticks++;
+    assert.ok(db.used <= QUERY_BUDGET + 10, `tick ${t} used ${db.used}`);
+    if (r.complete) break;
+  }
+  assert.ok(ticks > 2, `the backfill spread over ${ticks} ticks`);
+  assert.equal(r.complete, true);
+  assert.equal((await raw.prepare("SELECT COUNT(*) AS n FROM tr_pieces WHERE platform = 'ig'").first()).n, 450); // nothing skipped, nothing twice
+  assert.equal((await raw.prepare('SELECT COUNT(*) AS n FROM tr_daily').first()).n, 450);
+  assert.equal((await raw.prepare('SELECT COUNT(*) AS n FROM tr_collect_runs WHERE finished_at IS NOT NULL').first()).n, 1);
+  // The budget meter itself refuses past its cap.
+  const m = meter(sqliteD1(), 2);
+  await m.prepare('SELECT 1').first(); await m.prepare('SELECT 1').first();
+  assert.throws(() => m.prepare('SELECT 1').first(), OverBudget);
+});
+
+test('planted: a collector throwing mid-run leaves the day not complete, is retried next tick, and other cron jobs still run', async () => {
+  const db = sqliteD1();
+  const env = { DB: db, ZERNIO_API_KEY: 'k' };
+  let calls = 0;
+  const fetchFn = async (url) => {
+    const u = new URL(url);
+    if (u.hostname === 'zernio.com' && u.pathname.endsWith('/analytics') && u.searchParams.get('page') === '2' && calls++ === 0) throw new Error('Zernio dropped the connection');
+    return u.hostname === 'zernio.com' ? bigZernio(150)(url) : noFetch();
+  };
+  const r1 = await runDaily(env, { fetchFn, nowMs: NOW });
+  assert.equal(r1.complete, false);
+  assert.match(r1.zernio.reason, /failed: Zernio dropped/);
+  const z = await db.prepare("SELECT last_error, cursor FROM tr_collectors WHERE name = 'zernio'").first();
+  assert.match(z.last_error, /dropped/);
+  assert.equal((await db.prepare('SELECT finished_at FROM tr_collect_runs').first()).finished_at, null);
+  const r2 = await runDaily(env, { fetchFn, nowMs: NOW + 600e3 }); // next tick: the retry finishes it
+  assert.equal(r2.zernio.status, 'live');
+  assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM tr_pieces WHERE platform = 'ig'").first()).n, 150);
+  // In the cron: a throwing collector run never stops the other jobs.
+  const { handleCron } = await import('../src/cron.js');
+  const jobs = [];
+  const cronDb = { prepare: (sql) => { jobs.push(sql.split(' ').slice(0, 3).join(' ')); return { bind: () => ({ run: async () => ({}), first: async () => null, all: async () => ({ results: [] }) }), run: async () => ({}), first: async () => null, all: async () => ({ results: [] }) }; } };
+  const waits = [];
+  await handleCron({ DB: cronDb, CLONE_DB: null }, { waitUntil: (p) => waits.push(p) }, { trackRun: async () => { throw new Error('collector blew up'); } });
+  await Promise.all(waits);
+  assert.ok(jobs.length > 0, 'the other cron jobs ran');
 });
 
 test('YouTube: a connected channel gives its public videos as pieces with links, per-day views, AVD and reach CTR', async () => {
@@ -171,4 +245,20 @@ test('YouTube: a connected channel gives its public videos as pieces with links,
   const d = await rows(db, 'SELECT date, views, avd, impressions, ctr, views_total FROM tr_daily WHERE piece_id = ? ORDER BY date', p.id);
   assert.deepEqual(d, [{ date: '2026-11-28', views: 321, avd: 245.5, impressions: 1000, ctr: 5.5, views_total: null }, { date: '2026-11-29', views: null, avd: null, impressions: null, ctr: null, views_total: 4000 }]);
   assert.equal(calls.filter((c) => c === 'reports').length, 3); // one Analytics call a day, 3 days
+});
+
+test('the cron starts the collectors in their own invocation through SELF; the internal route needs the key', async () => {
+  const { startTrackCollectors, trackCollectRoute } = await import('../src/cron.js');
+  const seen = [];
+  const env = { SESSION_SECRET: 's3cret', SELF: { fetch: async (req) => { seen.push([new URL(req.url).pathname, req.headers.get('x-collect-key')]); return new Response('{}'); } } };
+  let inline = 0;
+  await startTrackCollectors(env, null, async () => { inline++; });
+  assert.deepEqual(seen, [['/__internal/track-collect', 's3cret']]);
+  assert.equal(inline, 0);
+  const req = (key) => new Request('https://jonmac.ai/__internal/track-collect', { method: 'POST', headers: key ? { 'x-collect-key': key } : {} });
+  assert.equal((await trackCollectRoute(req(null), env, async () => { inline++; })).status, 404);
+  assert.equal((await trackCollectRoute(req('wrong!'), env, async () => { inline++; })).status, 404);
+  assert.equal(inline, 0);
+  const ok = await trackCollectRoute(req('s3cret'), env, async () => ({ complete: false }));
+  assert.deepEqual(await ok.json(), { ok: true, ran: true, complete: false });
 });

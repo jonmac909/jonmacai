@@ -1,5 +1,6 @@
 import { handleApi } from './api.js';
-import { handleCron } from './cron.js';
+import { handleCron, trackCollectRoute } from './cron.js';
+import { TRACK_COLLECT_PATH } from './trackv2_collect.js';
 import { readSession } from './auth.js';
 import { handleCall } from './call.js';
 import { reviewProxy } from './videoreview.js';
@@ -75,6 +76,8 @@ export default {
     const url = new URL(request.url);
     // Only the separate preview Worker (wrangler --env preview, its own D1) answers on workers.dev.
     if (url.hostname.endsWith('.workers.dev') && env.PREVIEW !== '1') return new Response('Not found', { status: 404 });
+    // Track v2 collectors' own invocation, called by the cron through the SELF service binding (src/cron.js).
+    if (url.pathname === TRACK_COLLECT_PATH) return trackCollectRoute(request, env);
     if (url.pathname.startsWith('/v/')) return trackRedirect(request, env, ctx);
     // Track v2 short links jonmac.ai/go/<platform>-<id> (src/trackv2.js).
     if (url.pathname.startsWith('/go/')) return goRedirect(request, env, ctx);
@@ -175,6 +178,6 @@ export default {
   async scheduled(event, env, ctx) {
     // The Skool email sequence has its own 15-minute trigger (src/skoolseq.js); everything else runs on the 10-minute one.
     if (event?.cron === SEQ_CRON) ctx.waitUntil(runSequence(env));
-    else ctx.waitUntil(handleCron(env));
+    else ctx.waitUntil(handleCron(env, ctx));
   },
 };

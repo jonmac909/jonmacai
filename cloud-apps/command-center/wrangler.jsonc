@@ -42,9 +42,11 @@
   ],
   // /dashboard/review: Jon's requests go to the review Worker with the REVIEW_API_TOKEN secret (src/videoreview.js).
   // APEX: the jonmac.ai site worker, asked whether a new Skool slug is already a page (src/skoolroutes.js).
+  // SELF: this Worker, so the Track v2 collectors run in their own invocation from the cron (src/cron.js startTrackCollectors).
   "services": [
     { "binding": "REVIEW", "service": "jonmac-review" },
-    { "binding": "APEX", "service": "elevateapp" }
+    { "binding": "APEX", "service": "elevateapp" },
+    { "binding": "SELF", "service": "jonmac-command-center" }
   ],
   // Skool slug routes (src/skoolroutes.js): written only here (ROUTES_LIVE "1"), with secret CF_ROUTES_TOKEN (Zone > Workers Routes > Edit, jonmac.ai).
   "vars": { "CF_ZONE_ID": "8f58dee14f7fc0e66494d6278aec53aa", "ROUTES_LIVE": "1" },
