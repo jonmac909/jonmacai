@@ -611,8 +611,41 @@ const JONS_ASK = /^\s*jon['’]s ask/i;
 const passNeedsHttps = (t) => !isInternal(t) && !HANDOFF_STAGES.includes(norm(t.stage))
   && !(norm(t.project) === '' && CODING_STAGES.includes(norm(t.stage)) && !JONS_ASK.test(String(t.title ?? '')));
 
-// POST tasks/:id/close {note?}: review -> done for an internal card whose newest proof QC passed. Everything else is refused.
+// POST tasks/:id/close {note?, jonSaid?}: with jonSaid see closeJonSaid. Without it: review -> done for an internal card whose newest proof QC passed. Everything else is refused.
+// jonSaid path (Jon, 2026-11-29): any team bot may close any open card when Jon told it to, quoting his words; no QC,
+// status or owner check. Sponsor, money and make-public (video) cards still need Jon himself unless his words name the
+// card: its id (with or without t_), its short id (first 4 hex) or its title.
+const JON_ONLY = `(lower(trim(COALESCE(bot_tasks.project, ''))) IN (${IN_LIST(JON_PROJECTS)})`
+  + ` OR lower(trim(COALESCE(bot_tasks.owner, ''))) IN (${IN_LIST(JON_OWNERS)})`
+  + ` OR lower(trim(COALESCE(bot_tasks.stage, ''))) IN (${IN_LIST(VIDEO_STAGES)}))`;
+const isJonOnly = (t) => JON_PROJECTS.includes(norm(t.project)) || JON_OWNERS.includes(norm(t.owner)) || VIDEO_STAGES.includes(norm(t.stage));
+const namesCard = (said, t) => {
+  const words = norm(said);
+  const hex = norm(t.id).replace(/^t_/, '');
+  const token = (v) => v && new RegExp(`(^|[^a-z0-9_])(t_)?${v}($|[^a-z0-9_])`).test(words);
+  const title = norm(t.title).replace(/\s+/g, ' ');
+  return /^[0-9a-f]+$/.test(hex) && (token(hex) || (hex.length > 4 && token(hex.slice(0, 4))))
+    || (title.length >= 4 && words.replace(/\s+/g, ' ').includes(title));
+};
+async function closeJonSaid(db, who, id, said, now) {
+  const task = await taskRow(db, id);
+  if (!task) throw new Bad(404, 'Task not found');
+  if (['done', 'cancelled', 'deleted'].includes(task.status)) throw new Bad(409, `Task is already ${task.status}`);
+  const named = namesCard(said, task);
+  if (!named && isJonOnly(task)) {
+    throw new Bad(403, "Sponsor, money and make-public cards need Jon himself; jonSaid must name this card (its id, short id or title)");
+  }
+  // Re-checked inside the UPDATE, so a card closed or turned Jon-only in between is not skipped past.
+  const r = await db.prepare(`UPDATE bot_tasks SET status = 'done', done_at = ?, updated_by = ?, updated_at = ? WHERE id = ? AND status NOT IN ('done', 'cancelled', 'deleted')${named ? '' : ` AND NOT ${JON_ONLY}`}`)
+    .bind(now, who.bot, now, id).run();
+  if (!changed(r)) throw new Bad(409, 'The card changed meanwhile; read it again');
+  await logEvent(db, id, now, who.bot, 'status', `status ${task.status} → done (closed on Jon's word. Jon said: ${said})`);
+  return json({ ok: true, task: taskOut(await taskRow(db, id)) });
+}
+
 async function closeTask(db, who, id, body, now) {
+  const said = text(body, 'jonSaid', 500);
+  if (said) return closeJonSaid(db, who, id, said, now);
   if (!CLOSE_BOTS.includes(who.bot)) throw new Bad(403, `Only ${CLOSE_BOTS.join(', ')} can close a card; Jon approves the rest`);
   const note = text(body, 'note', 500);
   const task = await taskRow(db, id);
