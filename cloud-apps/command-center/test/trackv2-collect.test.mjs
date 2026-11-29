@@ -55,7 +55,7 @@ const zernioFetch = (views) => async (url) => {
   return json({}, 404);
 };
 
-test('Zernio: lifetime views become one row a day, today minus the last read', async () => {
+test('Zernio: first read puts lifetime views on the posted day, then today minus the last read', async () => {
   const db = sqliteD1();
   const env = { DB: db, ZERNIO_API_KEY: 'sk_test' };
   await collectZernio(env, { fetchFn: zernioFetch(500), nowMs: NOW - 864e5 });
@@ -65,7 +65,10 @@ test('Zernio: lifetime views become one row a day, today minus the last read', a
   assert.equal(piece.short_code, `ig-${piece.id}`);
   assert.deepEqual([piece.format, piece.title, piece.account], ['short', 'Claude tip', 'jonmacbiz']);
   const d = await rows(db, 'SELECT date, views, views_total, clicks, avd FROM tr_daily WHERE piece_id = ? ORDER BY date', piece.id);
-  assert.deepEqual(d, [{ date: '2026-11-28', views: null, views_total: 500, clicks: 3, avd: 4.2 }, { date: '2026-11-29', views: 300, views_total: 800, clicks: 3, avd: 4.2 }]);
+  assert.deepEqual(d, [{ date: '2026-11-27', views: 500, views_total: null, clicks: null, avd: null },
+    { date: '2026-11-28', views: 0, views_total: 500, clicks: 3, avd: 4.2 }, { date: '2026-11-29', views: 300, views_total: 800, clicks: 3, avd: 4.2 }]);
+  const sum = await db.prepare('SELECT SUM(views) s FROM tr_daily WHERE piece_id = ?').bind(piece.id).first();
+  assert.equal(sum.s, 800); // range totals match the platform's lifetime count, never 0 on a backfill
 });
 
 test('Zernio refusing the key is a blocked collector, not a crash', async () => {

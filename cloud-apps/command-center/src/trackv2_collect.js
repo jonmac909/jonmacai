@@ -128,20 +128,31 @@ export async function upsertDaily(db, pieceId, date, m, nowMs = Date.now()) {
   await dailyStmt(db, pieceId, date, m, nowMs).run();
 }
 
-// Lifetime counts as today's rows: views today = lifetime now minus the last earlier lifetime (none before the first read).
+// Lifetime counts as today's rows: views today = lifetime now minus the last earlier lifetime. First read (no earlier
+// lifetime): the whole lifetime counts on the piece's posted day (today if unknown), so the backfill shows real views.
 // rows: [{ id, total, extra }]. Costs one read per 90 pieces and one batch.
 async function lifetimeToday(db, rows, today, nowMs) {
-  const prev = new Map();
+  const prev = new Map(), posted = new Map();
   for (const part of chunks(rows.map((r) => r.id), 90)) {
     const got = (await db.prepare(`SELECT d.piece_id, d.views_total FROM tr_daily d WHERE d.piece_id IN (${marks(part.length)}) AND d.date = (
       SELECT MAX(x.date) FROM tr_daily x WHERE x.piece_id = d.piece_id AND x.date < ? AND x.views_total IS NOT NULL)`).bind(...part, today).all()).results || [];
     for (const r of got) prev.set(r.piece_id, r.views_total);
+    const ps = (await db.prepare(`SELECT id, posted_at FROM tr_pieces WHERE id IN (${marks(part.length)})`).bind(...part).all()).results || [];
+    for (const p of ps) if (p.posted_at) posted.set(p.id, pacific(p.posted_at).day);
   }
-  await db.batch(rows.map((r) => {
+  const stmts = [];
+  for (const r of rows) {
     const before = prev.get(r.id);
-    const views = r.total != null && before != null ? Math.max(0, r.total - before) : null;
-    return dailyStmt(db, r.id, today, { ...(r.extra || {}), views, views_total: r.total }, nowMs);
-  }));
+    if (r.total != null && before == null) {
+      const day = posted.get(r.id) && posted.get(r.id) < today ? posted.get(r.id) : today;
+      if (day !== today) stmts.push(dailyStmt(db, r.id, day, { views: r.total }, nowMs));
+      stmts.push(dailyStmt(db, r.id, today, { ...(r.extra || {}), views: day === today ? r.total : 0, views_total: r.total }, nowMs));
+      continue;
+    }
+    const views = r.total != null ? Math.max(0, r.total - before) : null;
+    stmts.push(dailyStmt(db, r.id, today, { ...(r.extra || {}), views, views_total: r.total }, nowMs));
+  }
+  await db.batch(stmts);
 }
 
 // ---- sales ---------------------------------------------------------------------------------------------------
