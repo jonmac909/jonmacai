@@ -71,6 +71,20 @@ test('Zernio: first read puts lifetime views on the posted day, then today minus
   assert.equal(sum.s, 800); // range totals match the platform's lifetime count, never 0 on a backfill
 });
 
+test('Zernio: a piece read before but never counted gets its lifetime on the posted day next run', async () => {
+  const db = sqliteD1();
+  const env = { DB: db, ZERNIO_API_KEY: 'sk_test' };
+  await collectZernio(env, { fetchFn: zernioFetch(500), nowMs: NOW - 864e5 });
+  const piece = await db.prepare("SELECT id FROM tr_pieces WHERE platform = 'ig'").first();
+  await db.prepare('UPDATE tr_daily SET views = NULL WHERE piece_id = ?').bind(piece.id).run(); // plant the old rule's rows
+  await db.prepare('DELETE FROM tr_daily WHERE piece_id = ? AND date = ?').bind(piece.id, '2026-11-27').run();
+  await collectZernio(env, { fetchFn: zernioFetch(800), nowMs: NOW });
+  const sum = await db.prepare('SELECT SUM(views) s FROM tr_daily WHERE piece_id = ?').bind(piece.id).first();
+  assert.equal(sum.s, 800);
+  const posted = await db.prepare('SELECT views FROM tr_daily WHERE piece_id = ? AND date = ?').bind(piece.id, '2026-11-27').first();
+  assert.equal(posted.views, 800);
+});
+
 test('Zernio refusing the key is a blocked collector, not a crash', async () => {
   const db = sqliteD1();
   await runCollectors({ DB: db, ZERNIO_API_KEY: 'sk_bad' }, { fetchFn: async () => json({ error: 'invalid_credentials' }, 401), nowMs: NOW });

@@ -132,18 +132,23 @@ export async function upsertDaily(db, pieceId, date, m, nowMs = Date.now()) {
 // lifetime): the whole lifetime counts on the piece's posted day (today if unknown), so the backfill shows real views.
 // rows: [{ id, total, extra }]. Costs one read per 90 pieces and one batch.
 async function lifetimeToday(db, rows, today, nowMs) {
-  const prev = new Map(), posted = new Map();
+  const prev = new Map(), posted = new Map(), counted = new Set();
   for (const part of chunks(rows.map((r) => r.id), 90)) {
     const got = (await db.prepare(`SELECT d.piece_id, d.views_total FROM tr_daily d WHERE d.piece_id IN (${marks(part.length)}) AND d.date = (
       SELECT MAX(x.date) FROM tr_daily x WHERE x.piece_id = d.piece_id AND x.date < ? AND x.views_total IS NOT NULL)`).bind(...part, today).all()).results || [];
     for (const r of got) prev.set(r.piece_id, r.views_total);
-    const ps = (await db.prepare(`SELECT id, posted_at FROM tr_pieces WHERE id IN (${marks(part.length)})`).bind(...part).all()).results || [];
-    for (const p of ps) if (p.posted_at) posted.set(p.id, pacific(p.posted_at).day);
+    const ps = (await db.prepare(`SELECT p.id, p.posted_at, EXISTS (SELECT 1 FROM tr_daily x WHERE x.piece_id = p.id AND x.views IS NOT NULL) AS counted
+      FROM tr_pieces p WHERE p.id IN (${marks(part.length)})`).bind(...part).all()).results || [];
+    for (const p of ps) {
+      if (p.posted_at) posted.set(p.id, pacific(p.posted_at).day);
+      if (p.counted) counted.add(p.id);
+    }
   }
   const stmts = [];
   for (const r of rows) {
     const before = prev.get(r.id);
-    if (r.total != null && before == null) {
+    // Never counted yet (first read, or read only before this rule): the whole lifetime goes on the posted day.
+    if (r.total != null && (before == null || !counted.has(r.id))) {
       const day = posted.get(r.id) && posted.get(r.id) < today ? posted.get(r.id) : today;
       if (day !== today) stmts.push(dailyStmt(db, r.id, day, { views: r.total }, nowMs));
       stmts.push(dailyStmt(db, r.id, today, { ...(r.extra || {}), views: day === today ? r.total : 0, views_total: r.total }, nowMs));
