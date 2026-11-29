@@ -67,8 +67,8 @@ test('planted faults: video, sponsor and money cards are refused and stay in rev
 test('planted faults: allowlist and case/whitespace: unlisted owner plus non-internal project is refused', async () => {
   const cases = [
     { owner: 'new-video-bot', project: 'home-guide-press' }, { owner: 'cash-bot', project: 'money' },
-    { owner: 'developer', project: 'viral-view' }, { owner: 'developer', project: 'Short-Form' }, { owner: 'developer', project: ' finance ' },
-    { owner: 'developer', project: 'moneyclaw' }, { owner: 'developer', project: 'invoices' },
+    { owner: 'developer', project: 'viral-view' }, { owner: 'developer', project: 'Short-Form' },
+    { owner: 'moneyclaw', project: 'coding' }, { owner: 'short-form', project: null }, { owner: ' Spotify ', project: 'historient' },
     { owner: 'scarlett', project: 'jonmacai' }, { owner: 'scarlett', project: 'jon-mac' },
     { owner: 'Video-Editor', project: 'coding' }, { owner: ' JON ', project: 'coding' }, { owner: 'developer', project: ' Sponsors ' },
     { stage: 'EDIT' }, { stage: ' Sponsor Review ' }, { owner: 'developer', project: 'Accounting' },
@@ -144,10 +144,13 @@ test('owner bot closes its own QC-passed card on coding, other and no project', 
 
 test('planted faults: the owner bot cannot close a sponsor, money or make-public card', async () => {
   const cases = [
-    { project: 'sponsors' }, { project: 'accounting' }, { project: 'finance' }, { project: 'jonmacai' }, { project: 'jon-mac' },
+    { project: 'sponsors' }, { project: 'accounting' }, { project: 'jonmacai' }, { project: 'jon-mac' }, { project: 'coding', stage: 'publish' },
     { project: 'coding', title: 'Acme sponsor deal page' }, { project: null, title: 'Send invoice to Acme' },
     { project: 'research', title: 'GST filing helper' }, { project: 'coding', title: 'Make the Commas video public on YouTube' },
     { project: null, title: 'Post to Instagram: launch reel' }, { project: 'coding', title: 'Set it public' },
+    { project: null, title: 'Publish Commas video on YouTube' }, { project: null, title: 'Upload reel to TikTok' },
+    { project: null, title: 'Post the reel to Instagram' }, { project: null, title: 'Set the video to public' },
+    { project: null, title: 'Go live on YouTube' }, { project: null, title: 'Schedule the 9am reel' }, { project: null, title: 'Refunds for Acme' },
     { project: 'coding', kind: 'render' }, { project: null, link: 'https://jonmac.ai/review/abc' },
   ];
   for (const c of cases) {
@@ -173,5 +176,31 @@ test('planted faults: a bot that does not own the card cannot close it', async (
   assert.equal((await close(env, 'developer')).status, 403);
   assert.equal((await close(env, 'qc')).status, 403);
   assert.equal((await statusOf(env)).status, 'review');
+  assert.equal((await close(env, 'ana')).status, 200);
+});
+
+test('dev titles that only look like sponsor/money/public words are not held', async () => {
+  for (const title of ['Taxonomy for card tags', 'Issue: longs published while failing the publish gate', 'Bankroll chart axis fix', 'Scheduler retry fix']) {
+    const { env } = await setup({ project: 'coding', title });
+    assert.equal((await close(env, 'developer')).status, 200, title);
+  }
+});
+
+test('planted faults: a held card stays held after a PATCH of its project, owner or title', async () => {
+  const patches = [
+    [{ project: 'sponsors' }, { project: 'coding' }], [{ project: 'accounting' }, { project: null }],
+    [{ owner: 'sponsors' }, { owner: 'developer' }], [{ owner: 'moneyclaw' }, { owner: 'developer' }],
+    [{ title: 'Acme sponsor deal page' }, { title: 'Deal page' }], [{ title: 'Send invoice to Acme' }, { title: 'Send note' }],
+  ];
+  for (const [held, freed] of patches) {
+    const { env } = await setup({ project: 'coding', ...held });
+    const p = await call(env, 'PATCH', `/tasks/${ID}`, { bot: 'ana', body: freed });
+    assert.equal(p.status, 200, JSON.stringify([freed, p.body]));
+    for (const bot of ['developer', 'ana']) assert.equal((await close(env, bot)).status, 403, JSON.stringify([bot, held, freed]));
+    assert.equal((await statusOf(env)).status, 'review', JSON.stringify(held));
+  }
+  // a video project retagged coding (the dispatcher's path for a Type: coding card) may close
+  const { env } = await setup({ project: 'jonmacai' });
+  assert.equal((await call(env, 'PATCH', `/tasks/${ID}`, { bot: 'developer', body: { project: 'coding' } })).status, 200);
   assert.equal((await close(env, 'ana')).status, 200);
 });

@@ -354,7 +354,7 @@ async function updateTask(db, who, id, body, now) {
   const sets = [];
   const args = [];
   const next = {}; // the history-tracked columns this call sets
-  if ('title' in body) { sets.push('title = ?'); args.push(text(body, 'title', 300, true)); }
+  if ('title' in body) { sets.push('title = ?'); args.push(next.title = text(body, 'title', 300, true)); } // logged: /close reads past titles
   if ('owner' in body) {
     const owner = await ownerOf(db, who, body.owner);
     // Jon's tick skips the proof rule, so a task can't move into or out of Jon's hands; create it as his.
@@ -588,12 +588,22 @@ const INTERNAL_CARD = `(lower(trim(COALESCE(bot_tasks.project, ''))) IN (${IN_LI
 // Cards that stay in Review for Jon (/close refuses them): sponsor and money projects, video projects (their work goes
 // public on YouTube, IG or TikTok), the sponsor/money/video owners and stages above, a render or review-page proof,
 // and a title naming sponsor, money or making something public. Any other project, or none, may close.
-const MONEY_PROJECTS = ['accounting', 'finance', 'moneyclaw', 'invoices', 'money'];
+// JON_HELD_PROJECTS (sponsors, money), HELD_OWNERS and HELD_TITLE also hold a card that ever had them (closeTask reads
+// its history), so a PATCH of project, owner or title can't free it. A video project's hold lifts when the dispatcher
+// retags a Type: coding card coding (code work: nothing goes public).
 const PUBLIC_PROJECTS = ['jon-mac', 'jonmacai', 'viral-view', 'home-guide-press', 'short-form'];
-const HELD_PROJECTS = [...JON_PROJECTS, ...MONEY_PROJECTS, ...PUBLIC_PROJECTS];
-const HELD_TITLE = /\bsponsor|\b(invoice|payment|refund|gst|payout|bank|tax)|\bmak(e|es|ing)\b.{0,40}\bpublic\b|\b(go|goes|going|went|made|set)\s+(it\s+)?public\b|\bpublic\s+(on|to)\b|\bpost(s|ing|ed)?\s+(it\s+)?(to|on)\s+(youtube|yt|instagram|ig|tiktok|facebook|fb|x)\b/i;
+const MONEY_PROJECTS = ['finance', 'moneyclaw', 'invoices', 'money']; // not dashboard projects today; held if ever added
+const JON_HELD_PROJECTS = [...JON_PROJECTS, ...MONEY_PROJECTS];
+const HELD_PROJECTS = [...JON_HELD_PROJECTS, ...PUBLIC_PROJECTS];
+const HELD_OWNERS = [...JON_OWNERS, 'moneyclaw', 'short-form', 'viral-view', 'spotify'];
+const HELD_TITLE = new RegExp([
+  String.raw`\bsponsor`, String.raw`\b(invoices?|payments?|refunds?|gst|payouts?|bank(s|ing)?|tax(es)?)\b`,
+  String.raw`\bmak(e|es|ing)\b.{0,40}\bpublic\b`, String.raw`\b(go|goes|going|went|made|set)\s+(it\s+)?public\b`,
+  String.raw`\bto\s+public\b`, String.raw`\bpublic\s+(on|to)\b`, String.raw`\bgo(es|ing)?\s+live\b`,
+  String.raw`\b(publish\w*|upload\w*|post(s|ed|ing)?|schedul\w*|releas\w*)\b.{0,40}\b(youtube|yt|instagram|ig|tiktok|facebook|fb|x|reels?)\b`,
+].join('|'), 'i');
 const CLOSE_CARD = `(lower(trim(COALESCE(bot_tasks.project, ''))) NOT IN (${IN_LIST(HELD_PROJECTS)})`
-  + ` AND lower(trim(COALESCE(bot_tasks.owner, ''))) NOT IN (${IN_LIST(JON_OWNERS)})`
+  + ` AND lower(trim(COALESCE(bot_tasks.owner, ''))) NOT IN (${IN_LIST(HELD_OWNERS)})`
   + ` AND lower(trim(COALESCE(bot_tasks.stage, ''))) NOT IN (${IN_LIST(VIDEO_STAGES)})`
   + ` AND NOT EXISTS (SELECT 1 FROM bot_proofs r WHERE r.task_id = bot_tasks.id AND (r.kind = 'render' OR lower(COALESCE(r.link, '')) LIKE '%jonmac.ai/review%')))`;
 const CLOSABLE = `status = 'review' AND ${NEWEST_PASSED} AND ${CLOSE_CARD}`;
@@ -663,7 +673,11 @@ async function closeTask(db, who, id, body, now) {
   if (!task) throw new Bad(404, 'Task not found');
   if (!CLOSE_BOTS.includes(who.bot) && norm(task.owner) !== who.bot) throw new Bad(403, `Only the card's owner or ${CLOSE_BOTS.join(', ')} can close a card; Jon approves the rest`);
   if (task.status !== 'review') throw new Bad(409, `Task is ${task.status.replace(/_/g, ' ')}; only a card in review can be closed`);
-  if (HELD_TITLE.test(String(task.title ?? '')) || !(await db.prepare(`SELECT 1 AS ok FROM bot_tasks WHERE id = ? AND ${CLOSE_CARD}`).bind(id).first())) {
+  // Every title, project and owner the card ever had (event detail '<key> <old> → <new>'), not only the current one.
+  const past = ((await db.prepare("SELECT kind, detail FROM bot_task_events WHERE task_id = ? AND kind IN ('title', 'project', 'owner')").bind(id).all()).results || [])
+    .flatMap((e) => String(e.detail ?? '').slice(e.kind.length + 1).split(' → ').map((v) => [e.kind, v]));
+  const heldBefore = past.some(([k, v]) => (k === 'title' ? HELD_TITLE.test(v) : k === 'project' ? JON_HELD_PROJECTS.includes(norm(v)) : HELD_OWNERS.includes(norm(v))));
+  if (heldBefore || HELD_TITLE.test(String(task.title ?? '')) || !(await db.prepare(`SELECT 1 AS ok FROM bot_tasks WHERE id = ? AND ${CLOSE_CARD}`).bind(id).first())) {
     throw new Bad(403, 'Video, sponsor, money and make-public cards wait for Jon to approve them');
   }
   // The whole rule again inside the UPDATE (title and owner as just checked), so a QC fail or a change landing in

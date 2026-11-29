@@ -91,6 +91,7 @@ test('history: create, status, owner/project/due, proof, QC check, tick and comm
     ['sponsors', 'project', 'project sponsors → none'],
     ['sponsors', 'due', 'due none → 2026-11-02'],
     ['sponsors', 'status', 'status todo → doing'],
+    ['sponsors', 'title', 'title Pitch list → Same status: no row'], // logged since 2026-11-28: /close reads past titles
     ['sponsors', 'owner', 'owner sponsors → qc'],
     ['sponsors', 'proof', 'proof added (url)'],
     ['qc', 'status', 'status doing → qc'],
