@@ -606,20 +606,21 @@ export async function runDaily(env, { fetchFn = globalThis.fetch, nowMs = Date.n
     return null;
   }
   if (row?.finished_at) return null;
+  const mine = iso(nowMs); // own claim time: the release only frees the lease while it is still ours
   const claim = row
-    ? await env.DB.prepare('UPDATE tr_collect_runs SET started_at = ? WHERE day = ? AND finished_at IS NULL AND started_at <= ?').bind(iso(nowMs), day, iso(nowMs - LEASE_MS)).run()
-    : await env.DB.prepare('INSERT OR IGNORE INTO tr_collect_runs (day, started_at) VALUES (?, ?)').bind(day, iso(nowMs)).run();
+    ? await env.DB.prepare('UPDATE tr_collect_runs SET started_at = ? WHERE day = ? AND finished_at IS NULL AND started_at <= ?').bind(mine, day, iso(nowMs - LEASE_MS)).run()
+    : await env.DB.prepare('INSERT OR IGNORE INTO tr_collect_runs (day, started_at) VALUES (?, ?)').bind(day, mine).run();
   if (!claim.meta?.changes) return null;
   const first = !(await env.DB.prepare('SELECT 1 AS y FROM tr_collect_runs WHERE finished_at IS NOT NULL LIMIT 1').first());
   let r;
   try {
     r = await runCollectors(env, { fetchFn, nowMs, days: first ? BACKFILL_DAYS : DAILY_DAYS, budget });
   } finally {
-    // Not finished: free the lease so the next tick carries on at once.
+    // Not finished: free the lease (only if still ours) so the next tick carries on at once.
     const summary = JSON.stringify(r?.out || { error: 'tick failed' }).slice(0, 4000);
     await (r?.complete
       ? env.DB.prepare('UPDATE tr_collect_runs SET finished_at = ?, summary = ? WHERE day = ?').bind(iso(Date.now()), summary, day)
-      : env.DB.prepare('UPDATE tr_collect_runs SET started_at = ?, summary = ? WHERE day = ?').bind(iso(nowMs - LEASE_MS), summary, day)).run();
+      : env.DB.prepare('UPDATE tr_collect_runs SET started_at = ?, summary = ? WHERE day = ? AND started_at = ?').bind(iso(nowMs - LEASE_MS), summary, day, mine)).run();
   }
   return { ...r.out, complete: r.complete };
 }

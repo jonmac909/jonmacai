@@ -67,10 +67,20 @@ export function startTrackCollectors(env, ctx, run = runTrackCollectors) {
   return job;
 }
 
+// Constant-time key check (Workers crypto.subtle.timingSafeEqual; XOR fallback off-Workers).
+function sameKey(a, b) {
+  const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);
+  if (x.byteLength !== y.byteLength) return false;
+  if (crypto.subtle?.timingSafeEqual) return crypto.subtle.timingSafeEqual(x, y);
+  let d = 0;
+  for (let i = 0; i < x.length; i++) d |= x[i] ^ y[i];
+  return d === 0;
+}
+
 // The internal route the cron calls: only with the shared key, never from a browser.
 export async function trackCollectRoute(request, env, run = runTrackCollectors) {
   const key = request.headers.get('x-collect-key') || '';
-  if (request.method !== 'POST' || !env.SESSION_SECRET || key.length !== env.SESSION_SECRET.length || key !== env.SESSION_SECRET) return new Response('Not found', { status: 404 });
+  if (request.method !== 'POST' || !env.SESSION_SECRET || !sameKey(key, env.SESSION_SECRET)) return new Response('Not found', { status: 404 });
   try {
     const out = await run(env);
     return Response.json({ ok: true, ran: !!out, complete: out?.complete ?? null });

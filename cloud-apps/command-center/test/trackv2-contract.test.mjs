@@ -104,23 +104,26 @@ test('every UI write lands on a real route: tags, add, blank channel link refuse
   const { env, db, a, comp } = await seeded();
   const ui = {};
   const log = [];
-  const io = { send: realSend(env, log), reload: noop, render: noop, go: noop, copy: async () => {} };
+  const send = realSend(env, log);
+  let last = Promise.resolve();
+  const sent = async () => { await last; await tick(); }; // wait for the real route, not a fixed number of ticks
+  const io = { send: (...a) => (last = send(...a)), reload: noop, render: noop, go: noop, copy: async () => {} };
   trackInput({ target: { dataset: { tktag: 'cta' }, value: 'join', closest: () => null, matches: (s) => s === '[data-tktag]' } }, ui, a.piece);
   const form = { dataset: { tktagform: String(a.piece.id) }, matches: (s) => s === '[data-tktagform]', elements: { topic: { value: 'ai' }, cta: { value: 'join' } } };
-  trackSubmit({ target: form, preventDefault() {} }, ui, io); await tick(); await tick();
+  trackSubmit({ target: form, preventDefault() {} }, ui, io); await sent();
   assert.equal(ui.tk.msg, 'Saved', log.join(', '));
   assert.deepEqual(JSON.parse((await db.prepare('SELECT tags FROM tr_pieces WHERE id = ?').bind(a.piece.id).first()).tags), { topic: 'ai', hook: 'question', format: 'long', cta: 'join' }, 'typed cta plus the stored tags');
 
   const compForm = { dataset: {}, matches: (s) => s === '[data-tkcompform]' };
   ui.tk.comp = { name: 'Nick', platform: 'yt', channel_url: '' };
-  trackSubmit({ target: compForm, preventDefault() {} }, ui, io); await tick(); await tick();
+  trackSubmit({ target: compForm, preventDefault() {} }, ui, io); await sent();
   assert.equal(ui.tk.msg, 'Could not add: Channel link is required (https://...)', 'blank channel link: the API says why, the UI shows it');
   ui.tk.comp = { name: 'Nick', platform: 'yt', channel_url: 'https://www.youtube.com/@nick' };
-  trackSubmit({ target: compForm, preventDefault() {} }, ui, io); await tick(); await tick();
+  trackSubmit({ target: compForm, preventDefault() {} }, ui, io); await sent();
   assert.equal(ui.tk.msg, 'Added Nick');
 
   const del = { dataset: { tkdel: String(comp.id) }, closest: (s) => (s === '[data-tkdel]' ? del : null) };
-  trackClick({ target: del }, ui, io); await tick(); await tick();
+  trackClick({ target: del }, ui, io); await sent();
   assert.equal(log.at(-1), `DELETE ${API.competitor(comp.id)} 200`);
   assert.equal((await db.prepare('SELECT active FROM tr_competitors WHERE id = ?').bind(comp.id).first()).active, 0);
 });

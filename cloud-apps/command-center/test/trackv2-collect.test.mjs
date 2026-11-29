@@ -258,7 +258,44 @@ test('the cron starts the collectors in their own invocation through SELF; the i
   const req = (key) => new Request('https://jonmac.ai/__internal/track-collect', { method: 'POST', headers: key ? { 'x-collect-key': key } : {} });
   assert.equal((await trackCollectRoute(req(null), env, async () => { inline++; })).status, 404);
   assert.equal((await trackCollectRoute(req('wrong!'), env, async () => { inline++; })).status, 404);
+  assert.equal((await trackCollectRoute(req('s3cres'), env, async () => { inline++; })).status, 404); // wrong key, same length
+  assert.equal((await trackCollectRoute(req('s3cret'), {}, async () => { inline++; })).status, 404); // no SESSION_SECRET set
   assert.equal(inline, 0);
   const ok = await trackCollectRoute(req('s3cret'), env, async () => ({ complete: false }));
   assert.deepEqual(await ok.json(), { ok: true, ran: true, complete: false });
+});
+
+test('planted: a constant-time compare is used when Workers provides it (wrong equal-length key refused, right key accepted)', async () => {
+  const { trackCollectRoute } = await import('../src/cron.js');
+  const { timingSafeEqual } = await import('node:crypto');
+  const had = crypto.subtle.timingSafeEqual;
+  let used = 0;
+  crypto.subtle.timingSafeEqual = (a, b) => { used++; return timingSafeEqual(a, b); };
+  try {
+    const env = { SESSION_SECRET: 's3cret' };
+    const req = (key) => new Request('https://jonmac.ai/__internal/track-collect', { method: 'POST', headers: { 'x-collect-key': key } });
+    assert.equal((await trackCollectRoute(req('s3creX'), env, async () => ({}))).status, 404);
+    assert.equal((await trackCollectRoute(req('s3cret'), env, async () => ({ complete: true }))).status, 200);
+    assert.equal(used, 2);
+  } finally {
+    if (had) crypto.subtle.timingSafeEqual = had; else delete crypto.subtle.timingSafeEqual;
+  }
+});
+
+test('planted: an old tick finishing after a newer claim does not free the newer lease', async () => {
+  const db = sqliteD1();
+  const env = { DB: db, ZERNIO_API_KEY: 'k' };
+  let open;
+  const gate = new Promise((r) => { open = r; });
+  const slow = async (url) => { if (new URL(url).hostname === 'zernio.com') { await gate; throw new Error('Zernio slow and failed'); } return noFetch(); };
+  const old = runDaily(env, { fetchFn: slow, nowMs: NOW });
+  await new Promise((r) => setTimeout(r, 20));
+  // The old tick ran past its lease: a newer tick claims the day.
+  const newer = new Date(NOW + 9 * 60e3).toISOString();
+  await db.prepare('UPDATE tr_collect_runs SET started_at = ?').bind(newer).run();
+  open();
+  const r = await old;
+  assert.equal(r.complete, false);
+  assert.equal((await db.prepare('SELECT started_at FROM tr_collect_runs').first()).started_at, newer, 'newer lease kept');
+  assert.equal(await runDaily(env, { fetchFn: slow, nowMs: NOW + 10 * 60e3 }), null, 'lease still held');
 });
