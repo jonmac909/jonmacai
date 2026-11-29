@@ -10,6 +10,7 @@ import { syncReach, syncStats } from './youtube.js';
 import { syncChargeWatch } from './chargewatch.js';
 import { pullFx } from './fx.js';
 import { syncSlugRoutes } from './skoolroutes.js';
+import { runDaily as runTrackCollectors } from './trackv2_collect.js';
 
 const VIRAL_URL = 'https://app.viralview.io/api/internal/dashboard-summary';
 const MONEY_URL = 'https://moneyclaw.jonmac.ai/api/internal/dashboard-summary';
@@ -67,6 +68,7 @@ export async function handleCron(env) {
   jobs.push(settleApproved(env).catch((err) => console.error('settle approved', err)));
   jobs.push(syncReach(env).catch((err) => console.error('youtube reach', err.message))); // impressions and CTR, 6-hourly a channel
   jobs.push(syncStats(env).catch((err) => console.error('youtube stats', err.message))); // views, status, subs, hourly a channel
+  jobs.push(runTrackCollectors(env).catch((err) => console.error('track collectors', err.message))); // Track v2: once a day after 07:00 Kelowna
   jobs.push(syncSlugRoutes(env).catch((err) => console.error('slug routes', err.message))); // a deploy drops API-made Skool slug routes
   await Promise.allSettled(jobs);
   const snap = mergeSnapshot(snapshot, await listSnapshots(env.DB), Date.now());

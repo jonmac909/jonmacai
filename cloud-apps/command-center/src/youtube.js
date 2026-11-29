@@ -91,7 +91,7 @@ async function unseal(env, sealed, slug) {
 }
 
 // A Google API answer as JSON, or an error in plain words with Google's reason (never the token).
-async function getJson(fetchFn, url, token, init = {}) {
+export async function getJson(fetchFn, url, token, init = {}) {
   const res = await fetchFn(url, { ...init, headers: { authorization: `Bearer ${token}`, ...init.headers } });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -110,7 +110,7 @@ async function tokenCall(env, fetchFn, params) {
   return { status: res.status, data: await res.json().catch(() => ({})) };
 }
 
-async function accessToken(env, fetchFn, row) {
+export async function accessToken(env, fetchFn, row) {
   const { status, data } = await tokenCall(env, fetchFn, { grant_type: 'refresh_token', refresh_token: await unseal(env, row.token, row.channel) });
   if (data.access_token) return data.access_token;
   throw new Error(data.error === 'invalid_grant' ? 'Google access was removed: connect this channel again' : `Token refresh answered ${status}`);
