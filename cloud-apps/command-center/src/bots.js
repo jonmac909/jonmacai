@@ -14,7 +14,7 @@ import { eosData } from './eos.js';
 import { budgetView, budgetMonths } from './budget.js';
 import { pullMoneyClaw } from './cron.js';
 
-// todo/doing → qc (proof) → review (QC passed it) → done (Jon approved it). Only Jon sets done, except the
+// todo/doing â†’ qc (proof) â†’ review (QC passed it) â†’ done (Jon approved it). Only Jon sets done, except the
 // live-YouTube sync for a card whose video the server itself found public (liveDone) and an internal card
 // closing itself once QC passed it (closeTask).
 export const TASK_STATUSES = ['todo', 'doing', 'waiting_on_jon', 'qc', 'review', 'done', 'cancelled'];
@@ -407,7 +407,7 @@ async function updateTask(db, who, id, body, now) {
       : (moving === 'review' && await reviewProblem(db, id, internal)) || 'QC failed the proof just now; add new proof first');
   }
   for (const [key, value] of Object.entries(next)) {
-    if ((row[key] ?? null) !== value) await logEvent(db, id, now, who.bot, key, `${key} ${row[key] ?? 'none'} → ${value ?? 'none'}`);
+    if ((row[key] ?? null) !== value) await logEvent(db, id, now, who.bot, key, `${key} ${row[key] ?? 'none'} â†’ ${value ?? 'none'}`);
   }
   if (next.status === 'cancelled' && row.status !== 'cancelled') await clearAsks(db, id, who.bot, now);
   return json({ ok: true, task: taskOut(await taskRow(db, id)) });
@@ -434,7 +434,7 @@ export async function tickTask(db, env, ctx, id, body, now, extra = {}) {
     return json({ ok: false, error, task: taskOut(row) }, 409);
   }
   await logEvent(db, id, now, 'jon', tick ? 'tick' : 'status', tick ? 'ticked done'
-    : close ? `status ${task.status} → cancelled (closed by Jon)` : `status review → ${status} (${comment ? 'sent back' : 'approved'} by Jon)`);
+    : close ? `status ${task.status} â†’ cancelled (closed by Jon)` : `status review â†’ ${status} (${comment ? 'sent back' : 'approved'} by Jon)`);
   if (close) await clearAsks(db, id, 'jon', now); // its open asks go with it, so nothing approves or answers work on a closed card
   if (!comment) return json({ ok: true, task: taskOut(row) });
   const c = await postComment(db, env, ctx, { jon: true }, row, comment, now, { ...(close ? { closed: true } : { sentBack: true }), ...extra });
@@ -449,8 +449,8 @@ export async function tickTask(db, env, ctx, id, body, now, extra = {}) {
 // history (a card Jon approved from review or a bot closed), else todo.
 async function statusBeforeDone(db, task) {
   if (TICKABLE.includes(task.tick_prev)) return task.tick_prev;
-  const { results } = await db.prepare("SELECT detail FROM bot_task_events WHERE task_id = ? AND kind = 'status' AND detail LIKE 'status % → done%' ORDER BY at DESC, rowid DESC LIMIT 1").bind(task.id).all();
-  const m = /^status (todo|doing|waiting_on_jon|qc|review) → done/.exec(results?.[0]?.detail || '');
+  const { results } = await db.prepare("SELECT detail FROM bot_task_events WHERE task_id = ? AND kind = 'status' AND detail LIKE 'status % â†’ done%' ORDER BY at DESC, rowid DESC LIMIT 1").bind(task.id).all();
+  const m = /^status (todo|doing|waiting_on_jon|qc|review) â†’ done/.exec(results?.[0]?.detail || '');
   return m ? m[1] : 'todo';
 }
 
@@ -543,7 +543,7 @@ async function publicVideo(id) {
 async function liveDone(db, who, id, body, now) {
   if (!LIVE_SYNC_BOTS.includes(who.bot)) throw new Bad(403, `Only ${LIVE_SYNC_BOTS.join(', ')} can mark a live video done`);
   const videoId = watchIdOf(body.link);
-  if (!videoId) throw new Bad(400, 'link must be an https://www.youtube.com/watch?v=… or https://youtu.be/… link');
+  if (!videoId) throw new Bad(400, 'link must be an https://www.youtube.com/watch?v=â€¦ or https://youtu.be/â€¦ link');
   const task = await taskRow(db, id);
   if (!task) throw new Bad(404, 'Task not found');
   if (['done', 'cancelled'].includes(task.status)) throw new Bad(409, `Task is already ${task.status}`);
@@ -558,7 +558,7 @@ async function liveDone(db, who, id, body, now) {
   ]);
   if (!changed(moved)) throw new Bad(409, `Task is already ${(await taskRow(db, id))?.status ?? 'gone'}`);
   await logEvent(db, id, now, who.bot, 'proof', 'proof added (url)');
-  await logEvent(db, id, now, who.bot, 'status', `status ${task.status} → done (live on YouTube)`);
+  await logEvent(db, id, now, who.bot, 'status', `status ${task.status} â†’ done (live on YouTube)`);
   const proof = await db.prepare('SELECT * FROM bot_proofs WHERE id = ?').bind(proofId).first();
   return json({ ok: true, task: taskOut(await taskRow(db, id)), proof: proofOut(proof), video });
 }
@@ -607,7 +607,7 @@ const REVIEW_READY = reviewReady();
 const HANDOFF_STAGES = ['brief', 'script', 'pack', 'edit', 'sponsor review', 'build'];
 const CODING_STAGES = ['build', 'deploy'];
 // As card_dispatch.py JONS_ASK_RE reads it: the title starts with "Jon's ask" (straight or curly apostrophe).
-const JONS_ASK = /^\s*jon['’]s ask/i;
+const JONS_ASK = /^\s*jon['â€™]s ask/i;
 const passNeedsHttps = (t) => !isInternal(t) && !HANDOFF_STAGES.includes(norm(t.stage))
   && !(norm(t.project) === '' && CODING_STAGES.includes(norm(t.stage)) && !JONS_ASK.test(String(t.title ?? '')));
 
@@ -630,16 +630,16 @@ const namesCard = (said, t) => {
 async function closeJonSaid(db, who, id, said, now) {
   const task = await taskRow(db, id);
   if (!task) throw new Bad(404, 'Task not found');
-  if (['done', 'cancelled'].includes(task.status)) throw new Bad(409, `Task is already ${task.status}`);
+  if (['done', 'cancelled', 'deleted'].includes(task.status)) throw new Bad(409, `Task is already ${task.status}`);
   const named = namesCard(said, task);
   if (!named && isJonOnly(task)) {
     throw new Bad(403, "Sponsor, money and make-public cards need Jon himself; jonSaid must name this card (its id, short id or title)");
   }
   // Re-checked inside the UPDATE, so a card closed or turned Jon-only in between is not skipped past.
-  const r = await db.prepare(`UPDATE bot_tasks SET status = 'done', done_at = ?, updated_by = ?, updated_at = ? WHERE id = ? AND status NOT IN ('done', 'cancelled')${named ? '' : ` AND NOT ${JON_ONLY}`}`)
+  const r = await db.prepare(`UPDATE bot_tasks SET status = 'done', done_at = ?, updated_by = ?, updated_at = ? WHERE id = ? AND status NOT IN ('done', 'cancelled', 'deleted')${named ? '' : ` AND NOT ${JON_ONLY}`}`)
     .bind(now, who.bot, now, id).run();
   if (!changed(r)) throw new Bad(409, 'The card changed meanwhile; read it again');
-  await logEvent(db, id, now, who.bot, 'status', `status ${task.status} → done (closed on Jon's word. Jon said: ${said})`);
+  await logEvent(db, id, now, who.bot, 'status', `status ${task.status} â†’ done (closed on Jon's word. Jon said: ${said})`);
   return json({ ok: true, task: taskOut(await taskRow(db, id)) });
 }
 
@@ -658,7 +658,7 @@ async function closeTask(db, who, id, body, now) {
   const r = await db.prepare(`UPDATE bot_tasks SET status = 'done', done_at = ?, updated_by = ?, updated_at = ? WHERE id = ? AND ${CLOSABLE}`)
     .bind(now, who.bot, now, id).run();
   if (!changed(r)) throw new Bad(409, "The card's newest proof has not passed QC; it stays in review");
-  await logEvent(db, id, now, who.bot, 'status', `status review → done (auto-closed: QC passed and live${note ? `. ${note}` : ''})`);
+  await logEvent(db, id, now, who.bot, 'status', `status review â†’ done (auto-closed: QC passed and live${note ? `. ${note}` : ''})`);
   return json({ ok: true, task: taskOut(await taskRow(db, id)) });
 }
 
@@ -836,7 +836,7 @@ async function checkProof(db, who, id, body, now) {
   if (result === 'passed' && task?.status === 'qc') {
     const moved = await db.prepare(`UPDATE bot_tasks SET status = 'review', updated_by = ?, updated_at = ? WHERE id = ? AND status = 'qc' AND ${REVIEW_READY}`)
       .bind(who.bot, now, task.id).run();
-    if (changed(moved)) await logEvent(db, task.id, now, who.bot, 'status', 'status qc → review (QC passed)');
+    if (changed(moved)) await logEvent(db, task.id, now, who.bot, 'status', 'status qc â†’ review (QC passed)');
     task = await taskRow(db, task.id);
   }
   // A failed check takes a qc or review task back to doing when no proof still supports it. Done is Jon's
@@ -845,7 +845,7 @@ async function checkProof(db, who, id, body, now) {
     const was = task.status;
     const back = await db.prepare("UPDATE bot_tasks SET status = 'doing', updated_by = ?, updated_at = ? WHERE id = ? AND status = ?")
       .bind(who.bot, now, task.id, was).run();
-    if (changed(back)) await logEvent(db, task.id, now, who.bot, 'status', `status ${was} → doing (QC failed)`);
+    if (changed(back)) await logEvent(db, task.id, now, who.bot, 'status', `status ${was} â†’ doing (QC failed)`);
     task = await taskRow(db, task.id);
   }
   return json({ ok: true, proof: proofOut(row), task: task ? taskOut(task) : null });
@@ -995,7 +995,7 @@ async function ownApproval(db, who, id, verb) {
   if (row.requested_by !== who.bot) throw new Bad(403, `Only the bot that asked can ${verb} this approval`);
 }
 
-// Carrying out an approval: claim (approved → running, one claimer wins), then done, or release
+// Carrying out an approval: claim (approved â†’ running, one claimer wins), then done, or release
 // to try again later. Nothing can run before Jon approves, and only the bot that asked runs it.
 async function claimApproval(db, who, id, now) {
   await ownApproval(db, who, id, 'claim');
@@ -1107,7 +1107,7 @@ async function reviewDiscard(db, body, now) {
     const r = await db.prepare("UPDATE bot_tasks SET status = 'cancelled', note = ?, done_at = NULL, updated_by = 'jon', updated_at = ? WHERE id = ? AND status = 'review'")
       .bind(note.slice(0, 4000), now, id).run();
     if (!changed(r)) throw new Bad(409, 'This card left Review just now');
-    await logEvent(db, id, now, 'jon', 'status', 'status review → cancelled (discarded by Jon on Review)');
+    await logEvent(db, id, now, 'jon', 'status', 'status review â†’ cancelled (discarded by Jon on Review)');
     const asks = await clearAsks(db, id, 'jon', now, DISCARD_NOTE);
     Object.assign(undo, { note: row.note ?? null, updatedAt: row.updated_at, questions: asks.questions,
       approvals: asks.approvals.filter((a) => a.status === 'pending').map((a) => a.id),
@@ -1156,7 +1156,7 @@ async function reviewUndo(db, body, now) {
     for (const q of undo.questions || []) await db.prepare("UPDATE bot_questions SET status = 'open', closed_by = NULL, closed_at = NULL, updated_at = ? WHERE id = ? AND status = 'closed' AND closed_by = 'jon' AND closed_at = ?").bind(now, q, rec.discarded_at).run();
     for (const a of undo.approvals || []) await db.prepare("UPDATE bot_approvals SET status = 'pending', done_by = NULL, done_at = NULL, done_note = NULL, updated_at = ? WHERE id = ? AND status = 'cancelled' AND done_by = 'jon' AND done_note = ?").bind(now, a, DISCARD_NOTE).run();
     for (const a of undo.approved || []) await db.prepare("UPDATE bot_approvals SET status = 'approved', done_by = NULL, done_at = NULL, done_note = ?, updated_at = ? WHERE id = ? AND status = 'cancelled' AND done_by = 'jon' AND done_note = ?").bind(a.note, now, a.id, DISCARD_NOTE).run();
-    await logEvent(db, id, now, 'jon', 'status', 'status cancelled → review (discard undone by Jon on Review)');
+    await logEvent(db, id, now, 'jon', 'status', 'status cancelled â†’ review (discard undone by Jon on Review)');
   } else if (kind === 'q') {
     const r = await db.prepare("UPDATE bot_questions SET status = 'open', closed_by = NULL, closed_at = NULL, updated_at = ? WHERE id = ? AND status = 'closed' AND closed_by = 'jon' AND closed_at = ?").bind(now, id, rec.discarded_at).run();
     if (!changed(r)) throw new Bad(409, 'This question changed since it was discarded, so it was not restored');
@@ -1406,7 +1406,7 @@ export const FEEDS = {
       };
       const map = (k, f) => {
         const v = b[k] ?? {};
-        if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length > 40) throw new Bad(400, `${k} must be {bot: …} with at most 40 bots`);
+        if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length > 40) throw new Bad(400, `${k} must be {bot: â€¦} with at most 40 bots`);
         return Object.fromEntries(Object.entries(v).map(([bot, x]) => [bot.slice(0, 40), f(x)]));
       };
       const whole = (x) => { const n = Number(x); if (!Number.isInteger(n) || n < 0 || n > 1e12) throw new Bad(400, 'counts must be whole numbers'); return n; };
@@ -1567,7 +1567,7 @@ export const FEEDS = {
     writers: ['ana', 'developer'],
     parse: (b) => {
       const all = b.projects;
-      if (!all || typeof all !== 'object' || Array.isArray(all)) throw new Bad(400, 'projects must be {slug: [item, …]}');
+      if (!all || typeof all !== 'object' || Array.isArray(all)) throw new Bad(400, 'projects must be {slug: [item, â€¦]}');
       const projects = {};
       for (const [slug, items] of Object.entries(all)) {
         if (!PROJECT_SLUGS.includes(slug)) throw new Bad(400, `Unknown project ${slug}; use ${PROJECT_SLUGS.join(', ')}`);

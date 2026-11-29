@@ -48,12 +48,12 @@ test('planted fault: the same close without jonSaid (or blank) is refused as bef
   }
 });
 
-test('any open status closes; done and cancelled cards, bad and long quotes are refused', async () => {
+test('any open status closes; done, cancelled and deleted cards, bad and long quotes are refused', async () => {
   for (const status of ['todo', 'doing', 'blocked', 'qc']) {
     const { env } = await setup({ status });
     assert.equal((await close(env, 'developer', { jonSaid: 'close it' })).status, 200, status);
   }
-  for (const status of ['done', 'cancelled']) {
+  for (const status of ['done', 'cancelled', 'deleted']) {
     const { env } = await setup({ status });
     assert.equal((await close(env, 'qc', { jonSaid: 'close it' })).status, 409, status);
   }
