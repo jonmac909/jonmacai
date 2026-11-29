@@ -453,57 +453,59 @@ html[data-theme="dark"] body{background:#0b0b0c}
   .d3 .fytable td{padding:.6rem .5rem}
   .d3 .fyneed,.d3 .fyev{grid-template-columns:1fr}
 }
-/* Track page: the old Track page's own markup (public/js/pages/track.js, drawn unchanged inside .tkpage). These are the
-   few old rules that markup needs (public/css/components.css), copied here on D3's theme variables: /dash serves only
-   its own stylesheet, and the old one's global rules would restyle the rest of Dashboard 3. */
-.d3 .tkpage .wrap{display:flex;flex-direction:column;gap:16px}
-.d3 .tkpage .head{padding:6px 4px 2px}
-.d3 .tkpage .head p{margin-top:2px;color:var(--muted);font-size:13px}
-.d3 .tkpage .muted{color:var(--muted)}
-.d3 .tkpage .cctabs{display:flex;flex-direction:column;gap:.5rem}
-.d3 .tkpage .ccgrp{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem}
-.d3 .tkpage .ccgrp>b{flex:none;width:9.5rem;font-size:.74rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
-.d3 .tkpage .chip{display:inline-flex;align-items:center;gap:.4rem;width:auto;height:auto;border:1px solid var(--line);background:var(--card);border-radius:.6rem;padding:.45rem .8rem;font:inherit;font-size:.85rem;font-weight:500;color:var(--ink2);cursor:pointer}
-.d3 .tkpage .chip.on{background:var(--fill);color:#ffffff;border-color:transparent}
-.d3 .tkpage .ccn{font-size:.72rem;font-weight:600;color:var(--muted)}
-.d3 .tkpage .chip.on .ccn{color:inherit}
-.d3 .tkpage .cardhead{display:flex;justify-content:space-between;align-items:center;gap:.4rem 1rem;flex-wrap:wrap;margin:0;padding:0;border:0}
-.d3 .tkpage .cardhead h2{font-size:1.1rem}
-.d3 .tkpage .cardhead .meta{flex:1 1 24rem;font-size:.82rem;color:var(--muted)}
-.d3 .tkpage .tblwrap{overflow-x:auto}
-.d3 .tkpage table{border-collapse:collapse;width:100%;font-size:.92rem}
-.d3 .tkpage th{background:var(--card2);color:var(--muted);font-weight:500;font-size:.8rem;text-align:left;padding:.55rem .9rem;white-space:nowrap}
-.d3 .tkpage th:first-child{border-radius:.5rem 0 0 .5rem}
-.d3 .tkpage th:last-child{border-radius:0 .5rem .5rem 0}
-.d3 .tkpage td{padding:.8rem .9rem;border-bottom:1px solid var(--line);color:var(--ink2)}
-.d3 .tkpage tr:last-child td{border-bottom:0}
-.d3 .tkpage td:first-child{color:var(--ink);font-weight:600}
-.d3 .tkpage td small{display:block;font-weight:400;color:var(--muted);font-size:.82rem}
-.d3 .tkpage tbody tr[data-page]{cursor:pointer}
-.d3 .tkpage tbody tr[data-page]:hover td{background:var(--card2)}
-.d3 .tkpage tfoot td{font-weight:600;color:var(--ink);border-top:1px solid var(--line)}
-/* D3 has its own .num (the big display figures): inside the old tables it is only a right-aligned cell. */
-.d3 .tkpage td.num{font:inherit;letter-spacing:0;text-align:right}
-.d3 .tkpage th.num{font-family:var(--sans);font-size:.8rem;font-weight:500;line-height:inherit;letter-spacing:0;text-align:right}
-.d3 .tkpage .thsort{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer}
-.d3 .tkpage .tkcell{white-space:nowrap;font-size:.82rem}
-.d3 .tkpage .tktable th,.d3 .tkpage .tktable td{padding-inline:.6rem}
-.d3 .tkpage .tklink{font-size:.8rem;margin-right:.5rem}
-.d3 .tkpage .ccdiff{display:block;margin-top:.25rem;color:var(--muted);font-size:.8rem}
-.d3 .tkpage a.btn{text-decoration:none}
-.d3 .tkpage .pill{border-radius:1rem;padding:.12rem .6rem;font-size:.78rem;font-weight:600;border:1px solid var(--line);background:var(--card2);color:var(--ink2);box-shadow:none}
-.d3 .tkpage .pill::before{content:none}
-.d3 .tkpage .pill.ok{background:color-mix(in srgb,var(--ok) 13%,transparent);color:var(--ok-ink);border-color:color-mix(in srgb,var(--ok) 38%,transparent)}
-.d3 .tkpage .pill.risk{background:color-mix(in srgb,var(--warn) 15%,transparent);color:var(--warn-ink);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
-.d3 .tkpage .pill.crit{background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad-ink);border-color:color-mix(in srgb,var(--bad) 36%,transparent)}
-.d3 .tkpage .pill.blue{background:color-mix(in srgb,var(--fill) 14%,transparent);color:var(--link);border-color:transparent}
-.d3 .tkpage .pill.violet{background:rgba(139,92,246,.16);color:#7c3aed;border-color:transparent}
-.d3 .tkpage .pill.teal{background:rgba(20,184,166,.16);color:#0f766e;border-color:transparent}
-[data-theme="dark"] .d3 .tkpage .pill.violet{color:#c4b5fd}
-[data-theme="dark"] .d3 .tkpage .pill.teal{color:#5eead4}
+/* Track page v2 (public/d3/js/track.js, spec t_b186ff189c6741d1): home tiles, platform table, piece funnel, Insights and
+   Competitors, on Dashboard 3's theme variables so it follows light and dark. */
+.d3 .tkv2{display:flex;flex-direction:column;gap:16px;min-width:0}
+.d3 .tkv2 .tkhead{padding:6px 4px 2px;display:flex;flex-direction:column;gap:4px}
+.d3 .tkv2 .tkbarrow{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.d3 .tkv2 .tktabs{display:flex;flex-wrap:wrap;gap:6px}
+.d3 .tkv2 .tktabs .btn.on{background:var(--card2);font-weight:600}
+.d3 .tkv2 .tkrange{display:flex;flex-wrap:wrap;margin-left:auto;border-radius:12px}
+.d3 .tkv2 .tkrange button{padding:0 12px;border-radius:9px}
+.d3 .tkv2 .tkcustom,.d3 .tkv2 .tkfilters,.d3 .tkv2 .tktagform,.d3 .tkv2 .tkcompform{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px}
+.d3 .tkv2 label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.d3 .tkv2 input,.d3 .tkv2 select{min-height:34px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-size:13px}
+.d3 .tkv2 .tkcrumb{font-size:13px;color:var(--muted)}
+.d3 .tkv2 .tkstats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}
+.d3 .tkv2 .tkstat{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border-radius:14px;border:1px solid var(--line)}
+.d3 .tkv2 .tkstat b{font-family:var(--disp);font-size:24px;font-weight:500;color:var(--ink)}
+.d3 .tkv2 .tktiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}
+.d3 .tkv2 .tktile{text-align:left;gap:10px;cursor:pointer;color:var(--ink)}
+.d3 .tkv2 .tktile:hover{border-color:var(--fill)}
+.d3 .tkv2 .tkmini{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--ink2)}
+.d3 .tkv2 .tkmini b{color:var(--ink)}
+.d3 .tkv2 .tkspark{width:100%;height:32px;display:block}
+.d3 .tkv2 .tkspark polyline{fill:none;stroke:var(--fill);stroke-width:2;vector-effect:non-scaling-stroke}
+.d3 .tkv2 .tkwrap{overflow-x:auto}
+.d3 .tkv2 .tktable{border-collapse:collapse;width:100%;font-size:13px}
+.d3 .tkv2 .tktable th{background:var(--card2);color:var(--muted);font-weight:500;text-align:left;padding:8px 10px;white-space:nowrap}
+.d3 .tkv2 .tktable td{padding:10px;border-bottom:1px solid var(--line);color:var(--ink2);vertical-align:middle}
+.d3 .tkv2 .tktable .r{text-align:right;white-space:nowrap}
+.d3 .tkv2 .tktable .nowrap{white-space:nowrap}
+.d3 .tkv2 .tktable tbody tr{cursor:pointer}
+.d3 .tkv2 .tktable tbody tr:hover td{background:var(--card2)}
+.d3 .tkv2 .tksort{background:none;border:0;padding:0;font:inherit;color:inherit}
+.d3 .tkv2 .tkpiece{display:flex;align-items:center;gap:10px;min-width:220px;color:var(--ink);font-weight:600}
+.d3 .tkv2 .tkthumb{width:64px;height:36px;flex:none;border-radius:6px;object-fit:cover;background:var(--card2)}
+.d3 .tkv2 .tktag{margin:2px 4px 2px 0}
+.d3 .tkv2 .tkfunnel{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.d3 .tkv2 .tkstep{display:flex;flex-direction:column;gap:2px;padding:10px 14px;border-radius:12px;border:1px solid var(--line);min-width:90px}
+.d3 .tkv2 .tkstep b{font-size:18px;color:var(--ink)}
+.d3 .tkv2 .tkarrow{color:var(--muted);font-size:20px}
+.d3 .tkv2 .tkchart{display:flex;align-items:flex-end;gap:3px;height:140px;padding-top:6px}
+.d3 .tkv2 .tkbar{flex:1;min-width:3px;border-radius:3px 3px 0 0;background:var(--fill)}
+.d3 .tkv2 .tkaxis{display:flex;justify-content:space-between}
+.d3 .tkv2 .tklink{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.d3 .tkv2 .tklink code{padding:6px 10px;border-radius:8px;background:var(--card2);color:var(--ink);word-break:break-all}
+.d3 .tkv2 .tklist{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px;font-size:14px;color:var(--ink2)}
+.d3 .tkv2 .tklist li{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.d3 .tkv2 .tkseeds{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 @media (max-width:640px){
-  .d3 .tkpage .ccgrp>b{width:100%}
-  .d3 .tkpage td,.d3 .tkpage th{padding:.6rem .5rem}
+  .d3 .tkv2 .tkrange{margin-left:0}
+  .d3 .tkv2 .tktiles{grid-template-columns:1fr}
+  .d3 .tkv2 .tktable th,.d3 .tkv2 .tktable td{padding:8px 6px}
+  .d3 .tkv2 .tkpiece{min-width:160px}
+  .d3 .tkv2 .tkthumb{width:48px;height:27px}
 }
 /* Hyper page: the app fills the window below the header; the page is as wide as the window lets it be. */
 .d3 .shell:has(.main[data-page="hyper"]){max-width:none}
