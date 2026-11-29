@@ -287,7 +287,7 @@ test('Factory and Track: together on the rail, in the shell (3 s board read, 1 s
   assert.match(fy, /const tr = have\.get\(n\.dataset\.id\);\s*if \(tr\) morph\(tr, n\);/);
   assert.match(fy, /if \(a\.nodeType !== 1\) \{ if \(a\.data !== b\.data\) a\.data = b\.data; return; \}/);
   const css = readFileSync(new URL('../public/d3/css/d3.css', import.meta.url), 'utf8');
-  for (const rule of ['.d3 .fytblwrap{overflow-x:auto}', '.d3 .fytable td.fylv{', '.d3 .fypg.ind i{', '.d3 .fypill.crit{', '.d3 .fyidle{', '.d3 .tkpage td.num{', '.d3 .tkpage .chip{']) assert.ok(css.includes(rule), rule);
+  for (const rule of ['.d3 .fytblwrap{overflow-x:auto}', '.d3 .fytable td.fylv{', '.d3 .fypg.ind i{', '.d3 .fypill.crit{', '.d3 .fyidle{', '.d3 .tkv2 .tktable{', '.d3 .tkv2 .tktiles{']) assert.ok(css.includes(rule), rule);
   assert.doesNotMatch(css, /\.d3 \.fc(c|need|job|steps)\b/, 'the first Factory look is gone');
   assert.doesNotMatch(css.slice(css.indexOf('/* Factory page')), /#(?!ffffff|7c3aed|0f766e|c4b5fd|5eead4)[0-9a-f]{6}\b/i, 'Factory uses the theme variables, so it follows light and dark');
   const env = { SESSION_SECRET: SECRET, ASSETS: { fetch: async (r) => new Response(`asset:${new URL(r.url).pathname}`) } };

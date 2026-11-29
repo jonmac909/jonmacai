@@ -18,13 +18,10 @@ import { applyOrder, cachedOrder, cacheOrder, navDrag } from './navorder.js';
 import { dealDrag, dealDragging } from './dealdrag.js';
 import { renderPersonal, mnavHtml, moneyBizHtml, personalClick, personalChange, personalInput, personalSubmit, personalPaste, personalKey, personalPopOpen, personalDrag, personalAfter, nowParts } from './personal.js';
 import { renderFactory, syncFactory } from './factory.js';
-import { renderTrack, trackSub } from './track.js';
+import { renderTrack, trackRoute, trackKey, trackLoad, trackClick, trackChange, trackInput, trackSubmit, tkState } from './track.js';
 import { renderEos, eosKeep, eosAfter } from './eos.js';
 import { renderGemini, feedStamp } from './gemini.js';
 import { renderHome, homeClick, homeChange, homeInput, homeSubmit, homeKeep, homeAfter, homeHints, setColour, savedColours, nowOf } from './home.js';
-// The old Track page's own renderer and sort state, loaded from /dashboard (as Dashboard 2 does) the first time Track opens.
-const OLD_TRACK = '/dashboard/js/pages/track.js';
-let oldTrack = null;
 
 // Home is the Goals page (Jacqueline's handover): #goals and any unknown hash draw it.
 // Team, Blockers, Scripts and System were removed from the menu and the routes (Jon, 2026-11-16): their hashes now draw Home. Their data and APIs are untouched.
@@ -91,11 +88,8 @@ function render() {
   const note = S.signedOut
     ? '<section class="card"><p>You are signed out. <a href="/dash/">Sign in</a></p></section>'
     : S.error ? `<section class="card"><p class="mut">${esc(S.error)}</p></section>` : '';
-  // Track: read on each open, as the old page does (GET /dashboard/api/snapshot?pages=track); tabs and sorting reuse it.
-  if (p === 'track' && S.ui.lastPage !== 'track') {
-    S.track = null;
-    loadTrack().then(() => { if (page() === 'track') render(); });
-  }
+  // Track v2 (track.js): each open, and each new view, range or filter, reads its /dashboard/api/track/* paths afresh.
+  if (p === 'track' && !S.signedOut && (S.ui.lastPage !== 'track' || S.trackKey !== trackKey(trackRoute(location.hash), tkState(S.ui)))) loadTrack();
   if (p === 'cards' && S.ui.lastPage !== 'cards' && !S.signedOut) { // each open starts with a fresh read
     S.cards = undefined;
     S.ui.ckOpen = null; S.ui.ckDetail = null; S.ui.ckConfirm = null; // coming back lands on the list, not on a card opened last time
@@ -128,7 +122,7 @@ function render() {
   }
   if (p === 'gemini') { main.innerHTML = S.signedOut ? `${headerOnly(S.d2, 'Gemini')}${note}` : `${note}${renderGemini(S.d2, S.gemini, { refresh: S.ui.gmRefresh || {} })}`; return; }
   if (p === 'eos') { const keep = eosKeep(main); main.innerHTML = `${note}${renderEos(S.d2, S.eos, route()[1], Date.now())}`; eosAfter(main, keep); return; }
-  if (p === 'track') { main.innerHTML = `${note}${renderTrack(S.track, trackSub(location.hash), oldTrack?.track)}`; return; }
+  if (p === 'track') { main.innerHTML = `${note}${renderTrack(S.track, trackRoute(location.hash), S.ui)}`; return; }
   if (p === 'hyper') { // drawn once: a redraw would reload the app in its frame
     if (S.signedOut) { main.innerHTML = `${headerOnly(S.d2, 'Hyper')}${note}`; return; }
     if (!main.querySelector?.('#hyFrame')) { main.innerHTML = renderHyper(S.d2); openHyper(main, getJson); }
@@ -202,15 +196,24 @@ async function loadThreads() {
   }
 }
 
+// Track v2: the view's reads (track.js trackLoad); a slower, older read never overwrites a newer one.
 async function loadTrack() {
-  try {
-    oldTrack ||= await import(OLD_TRACK);
-    const t = await getJson(`/dashboard/api/snapshot?pages=track&v=${Date.now()}`);
-    S.track = t.signedOut ? { failed: true } : t.body?.pages?.track || {}; // {} reads "Track has no data yet"
-  } catch {
-    S.track = { failed: true };
-  }
+  const route = trackRoute(location.hash);
+  const key = trackKey(route, tkState(S.ui));
+  S.trackKey = key; S.track = null;
+  const t = await trackLoad(route, tkState(S.ui), getJson);
+  if (S.trackKey !== key) return;
+  if (t.signedOut) S.signedOut = true;
+  S.track = t;
+  if (page() === 'track') render();
 }
+const trackIo = () => ({
+  render: () => render(),
+  reload: () => { S.trackKey = null; render(); },
+  send,
+  go: (h) => { location.hash = h; },
+  copy: (text) => (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(new Error('no clipboard'))),
+});
 
 // Budget page: the 6 numbers and their lists (src/budget.js), read on each open.
 async function loadBudget() {
@@ -400,20 +403,7 @@ async function load() {
 
 // ---- clicks: open a key result's trend, show channel names, open a bot or blocker row, filter blockers, log a workout or date night ----
 main.addEventListener('click', async (e) => {
-  if (page() === 'track') { // the old Track page's own controls: sort a column, copy a video's link, open a channel
-    const sort = e.target.closest('[data-tsort]');
-    if (sort) { oldTrack?.setSort(sort.dataset.tsort); render(); return; }
-    const copy = e.target.closest('[data-copy]');
-    if (copy) {
-      const say = (text) => { copy.textContent = text; setTimeout(() => { if (copy.isConnected) copy.textContent = 'Copy'; }, 1500); };
-      (navigator.clipboard ? navigator.clipboard.writeText(copy.dataset.copy) : Promise.reject(new Error('no clipboard'))).then(() => say('Copied'), () => say('Could not copy'));
-      return;
-    }
-    if (e.target.closest('a')) return; // a Connect link opens on its own
-    const go = e.target.closest('[data-page]');
-    if (go && /^track(\/|$)/.test(go.dataset.page)) { location.hash = go.dataset.page; return; }
-    return;
-  }
+  if (page() === 'track') { trackClick(e, S.ui, trackIo()); return; } // Track v2 (track.js): range, sort, copy, open, watch list
   if (page() === 'gemini' && e.target.closest('[data-gmrefresh]')) { refreshGemini(); return; } // Gemini: ask GPU1 for fresh numbers
   if (page() === 'budget' && budgetClick(e, S.ui)) { render(); return; } // Budget: Travel switch, a card's categories and transactions (budget.js)
   const incGo = page() === 'money' ? e.target.closest('[data-incmonth]') : null; // Money: the income month switcher
@@ -482,6 +472,7 @@ main.addEventListener('toggle', (e) => {
 }, true); // a folded or opened Cards group stays so
 // Typed Review text lives in S.ui, so a redraw keeps it.
 main.addEventListener('input', (e) => {
+  if (page() === 'track' && trackInput(e, S.ui, S.track?.main?.piece)) return; // Track: dates, tags, watch list fields
   if (page() === 'home' && homeInput(e, S.ui)) return; // a Home pop-up's field
   if (page() === 'personal' && personalInput(e, S.ui)) return; // the meal pop-up's fields
   if (e.target.matches('.rvtext')) S.ui.rvText = e.target.value;
@@ -490,11 +481,13 @@ main.addEventListener('input', (e) => {
 });
 // Home: a task's tick box, a goal's step and the pop-ups' fields; Save in a pop-up; Esc closes one.
 main.addEventListener('change', (e) => {
-  if (page() === 'home') homeChange(e, S, render, send, reloadHome);
+  if (page() === 'track') trackChange(e, S.ui, trackIo());
+  else if (page() === 'home') homeChange(e, S, render, send, reloadHome);
   else if (page() === 'personal' || page() === 'money') personalChange(e, S, render, send, reloadPersonal, send);
 });
 main.addEventListener('submit', (e) => {
-  if (page() === 'home') homeSubmit(e, S, render, send, reloadHome);
+  if (page() === 'track') trackSubmit(e, S.ui, trackIo());
+  else if (page() === 'home') homeSubmit(e, S, render, send, reloadHome);
   else if (page() === 'personal') personalSubmit(e, S, render, send, reloadPersonal);
 });
 // Personal: pasting a recipe turns it into Ingredients and Method at once.
@@ -516,6 +509,7 @@ window.addEventListener?.('message', (e) => {
   else if (e.data.tab === 'pnl') location.hash = 'pnl';
 });
 window.addEventListener('hashchange', () => {
+  if (S.ui.tk) Object.assign(S.ui.tk, { msg: '', tags: null }); // Track: a note or unsaved tags belong to the view they were on
   Object.assign(S.ui, { psMeal: null, psPop: null, psErr: '', hmOpen: null, hmMore: false, hmEd: null, hmGoal: null, hmGDel: null, openKr: null, openBot: null, openBl: null, teamBot: null, teamCol: null, ...RV_CLEAR, rvDone: {}, rvKept: {} });
   render();
   if (page() === 'review' && !S.ui.rvThreads?.threads) loadThreads().then(() => { if (page() === 'review') render(); });

@@ -1,88 +1,277 @@
-// Dashboard 3 Track page (docs/dashboard-3.md): the old Track page, drawn by its own code inside the /dash shell.
+// Dashboard 3 Track page v2 (public/d3/js/track.js, spec t_b186ff189c6741d1 "Page layout"): routes, reads, every view
+// drawn from mocked answers, ranking, filters, the controls, and the no em dash rule over the new UI files.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { handleApi } from '../src/api.js';
-import { sha256Hex } from '../src/bots.js';
-import { signSession, COOKIE } from '../src/auth.js';
-import { track as oldTrack } from '../public/js/pages/track.js';
-import { renderTrack, trackSub } from '../public/d3/js/track.js';
-import { sqliteD1 } from './sqlited1.mjs';
+import {
+  API, API_BASE, SEED, trackRoute, trackPaths, trackKey, trackLoad, renderTrack, rankPieces, filterPieces, tagsOf,
+  trackClick, trackChange, trackInput, trackSubmit, tkState, emDashes, sparkline, rpm, dur, pct,
+} from '../public/d3/js/track.js';
 
-const SECRET = 'test-session-secret-32-bytes-ok!';
-const TOKEN = `ccb_${'developer'.padEnd(43, 'x')}`;
+const NOW = Date.parse('2026-11-29T18:00:00Z');
+const HOME = { ok: true, totals: { views: 12500, clicks: 340, joins: 12, upsells: 3, revenue: 1234.5 }, platforms: [
+  { platform: 'yt', views: 10000, clicks: 300, joins: 10, upsells: 2, revenue: 1000, pieces: 4, trend: [1, 3, 2, 5, 4, 6, 8] },
+  { platform: 'ig', views: 2500, clicks: 40, joins: 2, upsells: 1, revenue: 234.5, trend: [{ date: '2026-11-23', views: 3 }, { date: '2026-11-24', views: 9 }] },
+  { platform: 'pin', name: 'Pinterest', views: 7 },
+] };
+const PIECES = [
+  { id: 1, title: 'Low views <b>big money</b>', posted_at: '2026-11-27T15:00:00Z', tags: { topic: 'ai', format: 'long' }, format: 'long', views: 100, ctr: 4.67, avd: 125, clicks: 5, joins: 2, upsells: 1, revenue: 500, thumbnail: 'https://i.ytimg.com/a.jpg' },
+  { id: 2, title: 'Many clicks', posted_at: '2026-11-10T15:00:00Z', tags: { topic: 'money', format: 'short' }, format: 'short', views: 9000, clicks: 200, revenue: 500 },
+  { id: 3, title: 'Most views', posted_at: '2026-11-28T15:00:00Z', tags: ['loose'], format: 'long', views: 20000, clicks: 200, revenue: 500, thumbnail: 'javascript:alert(1)' },
+  { id: 4, title: 'Nothing', posted_at: '2026-09-01T15:00:00Z', tags: {}, views: 0, clicks: 0, revenue: 0 },
+];
+const PLATFORM = { ok: true, platform: 'yt', totals: { views: 29100, clicks: 405, joins: 2, upsells: 1, revenue: 1500 }, pieces: PIECES };
+const PIECE = { ok: true, piece: { id: 1, platform: 'yt', title: 'Low views', posted_at: '2026-11-27T15:00:00Z', url: 'https://youtu.be/x', short_code: 'yt-1', tags: { topic: 'ai', hook: 'question' } },
+  funnel: { views: 100, ctr: 4.67, avd: 125, clicks: 5, joins: 2, upsells: 1, revenue: 500 },
+  daily: [{ date: '2026-11-27', views: 60, clicks: 3 }, { date: '2026-11-28', views: 40, clicks: 2, revenue: 500 }] };
+const INSIGHTS = { ok: true, date: '2026-11-29', insights: [{ kind: 'works', text: 'Question hooks got 2x clicks' }, { kind: 'not', text: 'Long intros lose viewers' }, 'Plain string insight'], health: [{ severity: 'high', text: 'Sale with no source' }, { text: 'Link with 0 clicks after 48h' }] };
+const OUTLIERS = { ok: true, outliers: [{ creator: 'Jay', title: 'Big one', url: 'https://youtube.com/watch?v=1', views: 90000, ratio: 4.25, posted_at: '2026-11-25T12:00:00Z' }], trends: ['Short tutorials are up'] };
+const COLLECTORS = { ok: true, collectors: [{ name: 'YouTube', status: 'live', last_run: '2026-11-29T14:00:00Z' }, { name: 'TikTok', status: 'blocked', reason: 'Needs a TikTok app key' }] };
+const COMPETITORS = { ok: true, competitors: [{ id: 7, name: 'Jay', platform: 'yt', channel_url: 'https://youtube.com/@jay' }, { id: 8, name: 'Nick', platform: 'ig', channel_url: '' }] };
 
-async function setup() {
-  const db = sqliteD1();
-  db.sqlite.exec('DELETE FROM factory_channels'); // these tests read every channel; test/track-4ch.test.mjs covers the channel filter
-  await db.prepare('INSERT INTO bot_tokens (token_hash, bot, created_at) VALUES (?, ?, ?)').bind(await sha256Hex(TOKEN), 'developer', 'x').run();
-  return { DB: db, SESSION_SECRET: SECRET };
-}
-async function call(env, method, path, body) {
-  const h = new Headers();
-  if (body !== undefined) { h.set('Authorization', `Bearer ${TOKEN}`); h.set('Content-Type', 'application/json'); } else {
-    h.set('Cookie', `${COOKIE}=${await signSession(SECRET, Math.floor(Date.now() / 1000) + 3600)}`);
-    h.set('X-CC', '1');
+const fakeGet = (answers, seen = []) => async (path) => {
+  seen.push(path);
+  const key = Object.keys(answers).find((k) => path.startsWith(`${API_BASE}${k}`));
+  if (!key) throw new Error(`${path} answered 404`);
+  return answers[key] === 401 ? { signedOut: true } : { body: answers[key] };
+};
+// A stand-in element: closest/matches answer for its own data-* attributes (and 'a' when it is a link).
+const el = (attrs = {}, extra = {}) => {
+  const sels = Object.keys(attrs).map((k) => `[data-${k}]`);
+  const node = { dataset: attrs, value: '', disabled: false, isConnected: true, textContent: '', ...extra };
+  node.closest = (sel) => (sels.includes(sel) || (sel === 'a' && extra.a) ? node : null);
+  node.matches = (sel) => sels.includes(sel);
+  return node;
+};
+const io = () => {
+  const log = [];
+  return { log, render: () => log.push('render'), reload: () => log.push('reload'), go: (h) => log.push(`go:${h}`), copy: async (t) => { log.push(`copy:${t}`); },
+    send: async (m, p, b) => { log.push(`${m} ${p} ${JSON.stringify(b)}`); return { ok: true }; } };
+};
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+test('Track routes: home, platform, piece, insights, competitors', () => {
+  assert.deepEqual(trackRoute('#track'), { view: 'home' });
+  assert.deepEqual(trackRoute('#/Track/'), { view: 'home' });
+  assert.deepEqual(trackRoute('#track/yt'), { view: 'platform', id: 'yt' });
+  assert.deepEqual(trackRoute('#track/YouTube'), { view: 'platform', id: 'yt' });
+  assert.deepEqual(trackRoute('#track/pin'), { view: 'platform', id: 'pin' }, 'a platform only the data has');
+  assert.deepEqual(trackRoute('#track/piece/42'), { view: 'piece', id: '42' });
+  assert.deepEqual(trackRoute('#track/insights'), { view: 'insights' });
+  assert.deepEqual(trackRoute('#track/competitors'), { view: 'competitors' });
+  for (const h of ['#track/piece/', '#track/piece/<x>', '#track/peter-collins', '#track/%E0%A4%A', '#factory', '', null]) assert.deepEqual(trackRoute(h), { view: 'home' }, String(h));
+});
+
+test('Track reads: one constants block, the range on every metrics read, filters on the platform read', async () => {
+  const tk = tkState({});
+  assert.equal(tk.range, '7d', '7 days is the default');
+  assert.deepEqual(trackPaths({ view: 'home' }, tk), { main: '/track/home?range=7d' });
+  assert.deepEqual(trackPaths({ view: 'platform', id: 'yt' }, { ...tk, range: '30d', ftag: 'topic:ai', fformat: 'long', sort: 'views' }), { main: '/track/platform/yt?range=30d&tags=topic%3Aai&format=long&sort=views' });
+  assert.deepEqual(trackPaths({ view: 'piece', id: '9' }, { ...tk, range: 'custom', from: '2026-11-01', to: '2026-11-20' }), { main: '/track/piece/9?range=custom&from=2026-11-01&to=2026-11-20' });
+  assert.deepEqual(trackPaths({ view: 'piece', id: '9' }, { ...tk, range: 'custom', from: '', to: '' }), { main: '/track/piece/9?range=7d' }, 'custom without both dates reads 7 days');
+  assert.deepEqual(trackPaths({ view: 'insights' }, tk), { main: API.insights, outliers: API.outliers, collectors: API.collectors });
+  assert.deepEqual(trackPaths({ view: 'competitors' }, tk), { main: API.competitors, outliers: API.outliers });
+  assert.equal(trackKey({ view: 'platform', id: 'yt' }, { ...tk, sort: 'views' }), trackKey({ view: 'platform', id: 'yt' }, tk), 'sorting does not re-read');
+  assert.equal(API.pieceTags(5), '/track/piece/5/tags');
+  const seen = [];
+  const d = await trackLoad({ view: 'insights' }, tk, fakeGet({ '/track/insights': INSIGHTS, '/track/outliers': OUTLIERS }, seen));
+  assert.deepEqual(seen.sort(), ['/dashboard/api/track/collectors', '/dashboard/api/track/insights', '/dashboard/api/track/outliers']);
+  assert.equal(d.failed, undefined);
+  assert.equal(d.collectors.failed, true, 'a failed side read stays in its own slot');
+  assert.equal((await trackLoad({ view: 'home' }, tk, fakeGet({}))).failed, true);
+  assert.equal((await trackLoad({ view: 'home' }, tk, fakeGet({ '/track/home': { ok: false, error: 'x' } }))).failed, true);
+  assert.equal((await trackLoad({ view: 'home' }, tk, fakeGet({ '/track/home': 401 }))).signedOut, true);
+});
+
+test('Rank: revenue, then clicks, then views; a column sort comes first; filters by tag, format and post date', () => {
+  assert.deepEqual(rankPieces(PIECES).map((p) => p.id), [3, 2, 1, 4], 'revenue ties, then clicks ties, then views');
+  assert.deepEqual(rankPieces(PIECES, 'views', 'desc').map((p) => p.id), [3, 2, 1, 4]);
+  assert.deepEqual(rankPieces(PIECES, 'views', 'asc').map((p) => p.id), [4, 1, 2, 3]);
+  assert.deepEqual(rankPieces(PIECES, 'title', 'asc').map((p) => p.id), [1, 2, 3, 4]);
+  assert.deepEqual(rankPieces(PIECES, 'rpm', 'desc').map((p) => p.id), [1, 2, 3, 4]);
+  assert.deepEqual(filterPieces(PIECES, { ftag: 'topic:ai' }, NOW).map((p) => p.id), [1]);
+  assert.deepEqual(filterPieces(PIECES, { ftag: 'loose' }, NOW).map((p) => p.id), [3]);
+  assert.deepEqual(filterPieces(PIECES, { fformat: 'long' }, NOW).map((p) => p.id), [1, 3]);
+  assert.deepEqual(filterPieces(PIECES, { fposted: '7' }, NOW).map((p) => p.id), [1, 3]);
+  assert.deepEqual(tagsOf({ cta: 'join', topic: 'ai', x: '' }), [{ key: 'topic', value: 'ai' }, { key: 'cta', value: 'join' }]);
+  assert.equal(rpm(500, 100), '$5,000');
+  assert.equal(rpm(1, 3), '$333.33');
+  assert.equal(rpm(5, 0), 'n/a');
+  assert.equal(dur(125), '2:05');
+  assert.equal(pct(4.67), '4.7%');
+  assert.match(sparkline([1, 2, 3]), /<polyline points="0,21 60,11 120,2">/);
+  assert.match(sparkline([]), /No trend yet/);
+});
+
+test('Home: totals row, one tile per platform (the 7, plus any in the data) with a trend, a tile opens its platform', () => {
+  const html = renderTrack({ main: HOME }, trackRoute('#track'), {});
+  assert.match(html, /<h1>Track<\/h1>/);
+  assert.match(html, /<span class="mut">Views<\/span><b>12,500<\/b>[\s\S]*<span class="mut">Revenue<\/span><b>\$1,234\.50<\/b>/);
+  for (const [c, name] of [['yt', 'YouTube'], ['ig', 'Instagram'], ['tt', 'TikTok'], ['li', 'LinkedIn'], ['fb', 'Facebook'], ['x', 'X'], ['th', 'Threads'], ['pin', 'Pinterest']]) {
+    assert.match(html, new RegExp(`data-tkgo="track/${c}" aria-label="Open ${name}"`), name);
   }
-  const r = await handleApi(new Request(`https://jonmac.ai/dashboard/api${path}`, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) }), env);
-  return { status: r.status, body: await r.json() };
-}
-
-test('Track route: the channel comes from the hash', () => {
-  assert.equal(trackSub('#track'), '');
-  assert.equal(trackSub('#track/peter-collins'), 'peter-collins');
-  assert.equal(trackSub('#/Track/jon%20mac'), 'jon mac');
-  assert.equal(trackSub('#track/%E0%A4%A'), ''); // a broken escape reads as All channels
-  for (const other of ['', '#factory', '#tracker/x', null, undefined]) assert.equal(trackSub(other), '');
+  assert.equal((html.match(/class="tkspark"/g) || []).length, 2, 'a trend line where there are days');
+  assert.match(html, /4 pieces/);
+  assert.equal((html.match(/aria-pressed="true"/g) || []).length, 1);
+  assert.match(html, /data-tkrange="7d" aria-pressed="true">7 days</);
+  for (const l of ['30 days', '90 days', 'All time', 'Custom']) assert.match(html, new RegExp(`>${l}</button>`));
+  assert.match(renderTrack({ main: {} }, { view: 'home' }, {}), /<b>0<\/b>[\s\S]*No trend yet/, 'no data reads plainly');
+  assert.match(renderTrack(null, { view: 'home' }, {}), /Loading Track/);
+  assert.match(renderTrack({ failed: true }, { view: 'home' }, {}), /Could not load Track\. It tries again when you open this page\./);
+  assert.match(renderTrack({ main: {} }, { view: 'home' }, { tk: { ...tkState({}), range: 'custom' } }), /data-tkfrom[\s\S]*data-tkto[\s\S]*data-tkapply>Apply/);
 });
 
-test('Track page: loading, failed and no data yet', () => {
-  assert.match(renderTrack(null, '', oldTrack), /^<div class="tkpage"><div class="wrap"><div class="head"><div><h1>Track<\/h1><\/div><\/div><section class="card"><p class="mut">Loading Track<\/p><\/section><\/div><\/div>$/);
-  assert.match(renderTrack({ failed: true }, '', oldTrack), /<h1>Track<\/h1>[\s\S]*Could not load Track\. It tries again when you open this page\./);
-  const empty = renderTrack({}, undefined, oldTrack);
-  assert.equal(empty, `<div class="tkpage">${oldTrack({}, null, '')}</div>`);
-  assert.match(empty, /Track has no data yet\./);
+test('Platform: KPI cards, sortable table with YouTube CTR and AVD, filters, safe thumbnails, escaped titles', () => {
+  const html = renderTrack({ main: PLATFORM }, trackRoute('#track/yt'), {}, NOW);
+  assert.match(html, /<a href="#track">All platforms<\/a> \/ YouTube/);
+  assert.match(html, /<b>29,100<\/b>/);
+  for (const k of ['title', 'posted', 'views', 'ctr', 'avd', 'clicks', 'joins', 'upsells', 'revenue', 'rpm']) assert.match(html, new RegExp(`data-tksort="${k}"`), k);
+  assert.match(html, />Tags<\/th>/);
+  assert.match(html, /<td class="r">4\.7%<\/td><td class="r">2:05<\/td>/);
+  assert.match(html, /<td class="r">\$5,000<\/td><\/tr>/, 'revenue per 1,000 views');
+  const at = (id) => html.indexOf(`data-tkgo="track/piece/${id}"`);
+  assert.ok(at(3) < at(2) && at(2) < at(1) && at(1) < at(4), 'ranked rows');
+  assert.match(html, /Low views &lt;b&gt;big money&lt;\/b&gt;/);
+  assert.doesNotMatch(html, /<b>big money<\/b>|javascript:|undefined|NaN/);
+  assert.match(html, /<img class="tkthumb" src="https:\/\/i\.ytimg\.com\/a\.jpg"/);
+  assert.match(html, /<select data-tkftag><option value="" selected>All tags<\/option><option value="topic:ai">Topic: ai<\/option>/);
+  assert.match(html, /<select data-tkfposted>[\s\S]*Last 7 days/);
+  assert.match(html, /<select data-tkfformat>[\s\S]*<option value="carousel">Carousel<\/option>/);
+  assert.match(html, /4 of 4/);
+  const ig = renderTrack({ main: { ...PLATFORM, platform: 'ig' } }, trackRoute('#track/ig'), {}, NOW);
+  assert.doesNotMatch(ig, /data-tksort="ctr"|data-tksort="avd"/, 'CTR and AVD are YouTube only');
+  assert.match(renderTrack({ main: { pieces: [] } }, trackRoute('#track/tt'), {}, NOW), /No data yet/);
+  assert.match(renderTrack({ main: PLATFORM }, trackRoute('#track/yt'), { tk: { ...tkState({}), fformat: 'carousel' } }, NOW), /No pieces match these filters/);
+  const sorted = renderTrack({ main: PLATFORM }, trackRoute('#track/yt'), { tk: { ...tkState({}), sort: 'views', dir: 'asc' } }, NOW);
+  assert.match(sorted, /aria-sort="ascending"><button type="button" class="tksort" data-tksort="views">Views &#9650;/);
 });
 
-test('Track page: the old page\'s own markup and numbers, from the same snapshot the old page reads', async () => {
-  const env = await setup();
-  const put = await call(env, 'PUT', '/v1/calendar/peter-collins', { videos: [
-    { date: '2026-11-03', time: '09:00', title: 'Tiny <b>houses</b>', status: 'scheduled', youtube_id: 'abcdefghijk' },
-    { date: '2026-11-05', title: 'Road test', status: 'planned' },
-  ] });
-  assert.equal(put.status, 200, JSON.stringify(put.body));
-  const snap = await call(env, 'GET', '/snapshot?pages=track');
-  assert.equal(snap.status, 200);
-  const page = snap.body.pages.track;
-  assert.ok(page && typeof page === 'object', 'the snapshot carries pages.track');
-  const all = renderTrack(page, '', oldTrack);
-  // Exactly the old page inside the Dashboard 3 wrapper: nothing rewritten, so the numbers and links cannot drift.
-  assert.equal(all, `<div class="tkpage">${oldTrack(page, null, '')}</div>`);
-  assert.match(all, /<h1>Track<\/h1>/);
-  assert.match(all, /data-page="track\/peter-collins"/);
-  assert.match(all, /data-tsort="/);
-  assert.doesNotMatch(all, /<b>houses<\/b>|undefined|NaN/);
-  const one = renderTrack(page, 'peter-collins', oldTrack);
-  assert.equal(one, `<div class="tkpage">${oldTrack(page, null, 'peter-collins')}</div>`);
-  assert.match(one, /Tiny &lt;b&gt;houses&lt;\/b&gt;/);
-  assert.match(one, /Road test/);
-  assert.match(one, /data-copy="https:\/\/jonmac\.ai\/[^"]+"/);
-  assert.notEqual(one, all);
+test('Piece: funnel, day by day chart, tracking link with Copy, editable tags', () => {
+  const html = renderTrack({ main: PIECE }, trackRoute('#track/piece/1'), {}, NOW);
+  const funnel = html.slice(html.indexOf('class="tkfunnel"'));
+  let at = -1;
+  for (const [l, v] of [['Views', '100'], ['CTR', '4.7%'], ['AVD', '2:05'], ['Clicks', '5'], ['Joins', '2'], ['Upsells', '1'], ['Revenue', '$500']]) {
+    const i = funnel.indexOf(`<span class="mut">${l}</span><b>${v}</b>`);
+    assert.ok(i > at, `${l} in order`); at = i;
+  }
+  assert.equal((html.match(/class="tkbar"/g) || []).length, 2);
+  assert.match(html, /title="2026-11-28: 40 views, 2 clicks, \$500"/);
+  assert.match(html, /<code>https:\/\/jonmac\.ai\/go\/yt-1<\/code><button type="button" class="btn sm" data-tkcopy="https:\/\/jonmac\.ai\/go\/yt-1">Copy<\/button>/);
+  assert.match(html, /data-tktagform="1"/);
+  assert.match(html, /<input name="topic" data-tktag="topic" value="ai"/);
+  assert.match(html, /<input name="hook" data-tktag="hook" value="question"/);
+  assert.match(html, /<input name="cta" data-tktag="cta" value=""/);
+  assert.match(html, /<a href="#track\/yt">YouTube<\/a>/);
+  const bare = renderTrack({ main: { piece: { id: 2, platform: 'ig' } } }, trackRoute('#track/piece/2'), {});
+  assert.match(bare, /No daily numbers yet/);
+  assert.match(bare, /No tracking link yet/);
+  assert.doesNotMatch(bare, />CTR<|>AVD</);
 });
 
-test('Track page: wired into the shell (old renderer, old data, its own controls) and styled for both themes', () => {
+test('Insights: daily insights, tracking health, outliers and trends, collectors live or blocked with the reason', () => {
+  const html = renderTrack({ main: INSIGHTS, outliers: OUTLIERS, collectors: COLLECTORS }, trackRoute('#track/insights'), {});
+  assert.match(html, /<span class="pill ok">Works<\/span> Question hooks got 2x clicks/);
+  assert.match(html, /<span class="pill bad">Not working<\/span> Long intros lose viewers/);
+  assert.match(html, /<li>Plain string insight<\/li>/);
+  assert.match(html, /<span class="pill bad">Fix<\/span> Sale with no source/);
+  assert.match(html, /<span class="pill warn">Check<\/span> Link with 0 clicks after 48h/);
+  assert.match(html, /<b>Jay<\/b> <a href="https:\/\/youtube\.com\/watch\?v=1"[^>]*>Big one<\/a> <span class="mut">90,000 views, 4\.3x the median, Nov 25, 2026<\/span>/);
+  assert.match(html, /<li>Short tutorials are up<\/li>/);
+  assert.match(html, /<span class="pill ok">Live<\/span> <b>YouTube<\/b>/);
+  assert.match(html, /<span class="pill bad">Blocked<\/span> <b>TikTok<\/b> <span class="mut">Needs a TikTok app key<\/span>/);
+  assert.doesNotMatch(html, /data-tkrange/, 'no date range on Insights');
+  const none = renderTrack({ main: {}, outliers: {}, collectors: { failed: true } }, trackRoute('#track/insights'), {});
+  for (const t of ['No insights yet', 'No tracking issues', 'No outliers yet', 'No trend notes yet', 'Could not read the collectors']) assert.match(none, new RegExp(t));
+});
+
+test('Competitors: watch list with Remove, add form, the starting 8 not yet added, outliers and trends', () => {
+  const html = renderTrack({ main: COMPETITORS, outliers: OUTLIERS }, trackRoute('#track/competitors'), {});
+  assert.match(html, /<b>Jay<\/b> <span class="mut">YouTube<\/span> <a href="https:\/\/youtube\.com\/@jay"[^>]*>Channel<\/a> <button type="button" class="btn sm dis" data-tkdel="7"/);
+  assert.match(html, /data-tkdel="8"/);
+  assert.match(html, /<form class="tkcompform" data-tkcompform>/);
+  for (const s of SEED.filter((x) => x !== 'Jay' && x !== 'Nick')) assert.match(html, new RegExp(`data-tkseed="${s}"`));
+  assert.doesNotMatch(html, /data-tkseed="(Jay|Nick)"/);
+  assert.match(html, /Competitor outliers[\s\S]*Big one[\s\S]*Trend notes/);
+  assert.deepEqual(SEED, ['Jay', 'Nick', 'Duncan', 'Jack', 'Chase', 'Joseph', 'Zane', 'Robo']);
+  assert.match(renderTrack({ main: { competitors: [] }, outliers: {} }, trackRoute('#track/competitors'), {}), /No creators on the watch list yet/);
+});
+
+test('Controls: range re-reads, sort only redraws, copy, open, seed, remove, filters, tag save and add', async () => {
+  const ui = {};
+  let x = io();
+  assert.ok(trackClick({ target: el({ tkrange: '30d' }) }, ui, x));
+  assert.equal(ui.tk.range, '30d'); assert.deepEqual(x.log, ['reload']);
+  x = io(); trackClick({ target: el({ tkrange: 'custom' }) }, ui, x); assert.deepEqual(x.log, ['render'], 'custom waits for Apply');
+  x = io(); trackClick({ target: el({ tkapply: '' }) }, ui, x); assert.deepEqual(x.log, [], 'Apply needs both dates');
+  trackInput({ target: el({ tkfrom: '' }, { value: '2026-11-01' }) }, ui); trackChange({ target: el({ tkto: '' }, { value: '2026-11-20' }) }, ui, x);
+  x = io(); trackClick({ target: el({ tkapply: '' }) }, ui, x); assert.deepEqual(x.log, ['reload']);
+  x = io(); trackClick({ target: el({ tksort: 'views' }) }, ui, x); assert.deepEqual([ui.tk.sort, ui.tk.dir, x.log], ['views', 'desc', ['render']]);
+  trackClick({ target: el({ tksort: 'views' }) }, ui, x); assert.equal(ui.tk.dir, 'asc');
+  x = io(); const cp = el({ tkcopy: 'https://jonmac.ai/go/yt-1' }); trackClick({ target: cp }, ui, x); await tick();
+  assert.deepEqual(x.log, ['copy:https://jonmac.ai/go/yt-1']); assert.equal(cp.textContent, 'Copied');
+  x = io(); trackClick({ target: el({ tkgo: 'track/ig' }) }, ui, x); assert.deepEqual(x.log, ['go:track/ig']);
+  x = io(); assert.ok(trackClick({ target: el({ tkgo: 'track/ig' }, { a: true }) }, ui, x)); assert.deepEqual(x.log, [], 'a link inside opens on its own');
+  x = io(); trackClick({ target: el({ tkseed: 'Zane' }) }, ui, x); assert.equal(ui.tk.comp.name, 'Zane');
+  x = io(); trackClick({ target: el({ tkdel: '7' }) }, ui, x); await tick();
+  assert.deepEqual(x.log, ['DELETE /track/competitors?id=7 {"id":"7"}', 'reload']);
+  assert.equal(trackClick({ target: el({}) }, ui, x), false);
+  x = io(); trackChange({ target: el({ tkftag: '' }, { value: 'topic:ai' }) }, ui, x); trackChange({ target: el({ tkfposted: '' }, { value: '7' }) }, ui, x);
+  assert.deepEqual([ui.tk.ftag, ui.tk.fposted, x.log], ['topic:ai', '7', ['reload', 'render']]);
+  // Tags: typing keeps the other stored tags, Save sends PATCH { tags } with only the filled ones.
+  trackInput({ target: el({ tktag: 'cta' }, { value: 'join skool' }) }, ui, PIECE.piece);
+  assert.deepEqual(ui.tk.tags, { topic: 'ai', hook: 'question', format: '', length: '', cta: 'join skool' });
+  x = io(); let prevented = false;
+  const form = el({ tktagform: '1' }, { elements: { topic: { value: 'ai ' }, hook: { value: 'question' }, format: { value: '' }, length: { value: '' }, cta: { value: 'join skool' } } });
+  assert.ok(trackSubmit({ target: form, preventDefault: () => { prevented = true; } }, ui, x)); await tick();
+  assert.ok(prevented);
+  assert.deepEqual(x.log, ['render', 'PATCH /track/piece/1/tags {"tags":{"topic":"ai","hook":"question","cta":"join skool"}}', 'reload']);
+  assert.equal(ui.tk.msg, 'Saved'); assert.equal(ui.tk.tags, null);
+  // Add a creator.
+  trackInput({ target: el({ tkcomp: 'channel_url' }, { value: 'https://youtube.com/@zane' }) }, ui);
+  x = io(); trackSubmit({ target: el({ tkcompform: '' }), preventDefault() {} }, ui, x); await tick();
+  assert.deepEqual(x.log, ['POST /track/competitors {"name":"Zane","platform":"yt","channel_url":"https://youtube.com/@zane"}', 'reload']);
+  assert.deepEqual(ui.tk.comp, { name: '', platform: 'yt', channel_url: '' });
+  assert.equal(ui.tk.msg, 'Added Zane');
+});
+
+test('Track is wired into the shell and styled on the theme variables, mobile included', () => {
   const app = readFileSync(new URL('../public/d3/js/app.js', import.meta.url), 'utf8');
-  assert.match(app, /const OLD_TRACK = '\/dashboard\/js\/pages\/track\.js';/);
-  assert.match(app, /async function loadTrack\(\) \{\s*try \{\s*oldTrack \|\|= await import\(OLD_TRACK\);/);
-  assert.match(app, /getJson\(`\/dashboard\/api\/snapshot\?pages=track&v=\$\{Date\.now\(\)\}`\)/);
-  assert.match(app, /renderTrack\(S\.track, trackSub\(location\.hash\), oldTrack\?\.track\)/);
-  assert.match(app, /if \(sort\) \{ oldTrack\?\.setSort\(sort\.dataset\.tsort\); render\(\); return; \}/);
-  assert.match(app, /navigator\.clipboard \? navigator\.clipboard\.writeText\(copy\.dataset\.copy\)/);
-  assert.match(app, /\^track\(\\\/\|\$\)\/\.test\(go\.dataset\.page\)\) \{ location\.hash = go\.dataset\.page; return; \}/);
-  assert.doesNotMatch(app.slice(app.indexOf("if (page() === 'track')"), app.indexOf('// Factory, Track, Blockers')).split('return;\n  }')[0] + '', /method: '(POST|PUT|DELETE)'/, 'view only');
+  assert.match(app, /renderTrack\(S\.track, trackRoute\(location\.hash\), S\.ui\)/);
+  assert.match(app, /const t = await trackLoad\(route, tkState\(S\.ui\), getJson\);/);
+  assert.match(app, /if \(page\(\) === 'track'\) \{ trackClick\(e, S\.ui, trackIo\(\)\); return; \}/);
+  assert.match(app, /if \(page\(\) === 'track'\) trackChange\(e, S\.ui, trackIo\(\)\);/);
+  assert.match(app, /if \(page\(\) === 'track'\) trackSubmit\(e, S\.ui, trackIo\(\)\);/);
+  assert.match(app, /page\(\) === 'track' && trackInput\(e, S\.ui, S\.track\?\.main\?\.piece\)/);
+  assert.doesNotMatch(app, /OLD_TRACK|snapshot\?pages=track/, 'the old Track reader is gone from /dash');
   const css = readFileSync(new URL('../public/d3/css/d3.css', import.meta.url), 'utf8');
-  const tk = css.slice(css.indexOf('.d3 .tkpage'));
-  assert.ok(tk.length > 500, 'the Track rules are there');
-  assert.doesNotMatch(tk, /#(?!ffffff|7c3aed|0f766e|c4b5fd|5eead4)[0-9a-f]{6}\b/i, 'Track uses the theme variables (plus the violet and teal stage pills, set for light and dark), so it follows both themes');
-  for (const line of tk.split('\n').filter((l) => /\{/.test(l) && !/^\s*(\/\*|@|\})/.test(l))) assert.match(line, /^\s*(\[data-theme="dark"\] )?\.d3 /, `scoped to Dashboard 3: ${line.slice(0, 60)}`);
+  const tk = css.slice(css.indexOf('/* Track page'), css.indexOf('/* Hyper page'));
+  assert.ok(tk.length > 1500, 'the Track rules are there');
+  assert.doesNotMatch(tk, /#[0-9a-f]{3,6}\b/i, 'Track uses only the theme variables, so it follows light and dark');
+  assert.match(tk, /@media \(max-width:640px\)\{[\s\S]*\.d3 \.tkv2 \.tktiles\{grid-template-columns:1fr\}/);
+  for (const line of tk.split('\n').filter((l) => /\{/.test(l) && !/^\s*(\/\*|@|\})/.test(l))) assert.match(line, /^\s*\.d3 \.tkv2/, `scoped to the Track page: ${line.slice(0, 60)}`);
+});
+
+test('No em dashes in the Track UI: the check catches a planted one, and the files and every view have none', () => {
+  // Planted fault: an em dash in copy must be caught, in a string and in a drawn view.
+  const DASH = String.fromCharCode(0x2014);
+  assert.equal(emDashes(`No data ${DASH} yet`), 1);
+  assert.equal(emDashes(renderTrack({ main: { piece: { id: 1, title: `Bad ${DASH} copy` } } }, { view: 'piece', id: '1' }, {})), 2, 'the crumb and the heading');
+  assert.equal(emDashes('No data yet - plain hyphen'), 0);
+  const js = readFileSync(new URL('../public/d3/js/track.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../public/d3/css/d3.css', import.meta.url), 'utf8');
+  assert.equal(emDashes(js), 0, 'track.js');
+  assert.equal(emDashes(css.slice(css.indexOf('/* Track page'), css.indexOf('/* Hyper page'))), 0, 'the Track CSS');
+  assert.doesNotMatch(js, /&mdash;|&#8212;/, 'no em dash written as an entity');
+  const views = [
+    renderTrack(null, { view: 'home' }, {}), renderTrack({ failed: true }, { view: 'home' }, {}),
+    renderTrack({ main: HOME }, { view: 'home' }, {}), renderTrack({ main: {} }, { view: 'home' }, { tk: { ...tkState({}), range: 'custom' } }),
+    renderTrack({ main: PLATFORM }, { view: 'platform', id: 'yt' }, {}, NOW), renderTrack({ main: {} }, { view: 'platform', id: 'x' }, {}, NOW),
+    renderTrack({ main: PIECE }, { view: 'piece', id: '1' }, {}), renderTrack({ main: {} }, { view: 'piece', id: '1' }, {}),
+    renderTrack({ main: INSIGHTS, outliers: OUTLIERS, collectors: COLLECTORS }, { view: 'insights' }, {}), renderTrack({ main: {} }, { view: 'insights' }, {}),
+    renderTrack({ main: COMPETITORS, outliers: OUTLIERS }, { view: 'competitors' }, {}), renderTrack({ main: {} }, { view: 'competitors' }, {}),
+  ];
+  for (const [i, v] of views.entries()) {
+    assert.equal(emDashes(v), 0, `view ${i}`);
+    assert.doesNotMatch(v, /&mdash;|&#8212;|undefined|NaN|\[object Object\]/, `view ${i}`);
+  }
 });
