@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../src/worker.js';
+import { attributeSale, createLink, pieceByCode, upsertPiece } from '../src/trackv2.js';
+import { sqliteD1 } from './sqlited1.mjs';
+
+const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148';
+async function visit(env, path, headers = {}) {
+  const waits = [];
+  const r = await worker.fetch(new Request(`https://jonmac.ai${path}`, { redirect: 'manual', headers: { 'User-Agent': UA, ...headers } }), env, { waitUntil: (p) => waits.push(p) });
+  await Promise.all(waits);
+  return r;
+}
+async function withLink() {
+  const db = sqliteD1();
+  const piece = await upsertPiece(db, { platform: 'youtube', external_id: 'abcdefghijk', title: 'My video', tags: { topic: 'ai' } });
+  const link = await createLink(db, piece.id, 'https://www.skool.com/jonmac/about?ref=1');
+  return { db, env: { DB: db }, piece, link };
+}
+
+test('upsertPiece makes a new platform row the first time and keeps one piece per external id', async () => {
+  const db = sqliteD1();
+  const a = await upsertPiece(db, { platform: 'Bluesky', external_id: 'p1', title: 'One' });
+  const b = await upsertPiece(db, { platform: 'bluesky', external_id: 'p1', title: 'One edited' });
+  assert.equal(a.id, b.id);
+  assert.equal(b.title, 'One edited');
+  assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM tr_platforms WHERE code = 'bluesky'").first()).n, 1);
+  const { code } = await createLink(db, a.id, 'https://jonmac.ai/skool');
+  assert.equal(code, `bluesky-${a.id}`);
+  assert.equal((await pieceByCode(db, code)).id, a.id);
+  await assert.rejects(createLink(db, a.id, 'javascript:alert(1)'));
+  await assert.rejects(createLink(db, a.id, 'http://evil.example/'));
+});
+
+test('/go/<code> redirects 302 with UTM tags, logs the click and sets the jm_vid cookie', async () => {
+  const { db, env, piece, link } = await withLink();
+  assert.equal(link.path, `/go/yt-${piece.id}`);
+  const r = await visit(env, link.path, { Referer: 'https://www.youtube.com/watch?v=abcdefghijk' });
+  assert.equal(r.status, 302);
+  const to = new URL(r.headers.get('Location'));
+  assert.equal(to.origin + to.pathname, 'https://www.skool.com/jonmac/about');
+  assert.equal(to.searchParams.get('ref'), '1');
+  assert.equal(to.searchParams.get('utm_source'), 'yt');
+  assert.equal(to.searchParams.get('utm_medium'), 'social');
+  assert.equal(to.searchParams.get('utm_campaign'), String(piece.id));
+  const cookie = r.headers.get('Set-Cookie') || '';
+  const vid = /jm_vid=([0-9a-f]{32})/.exec(cookie)?.[1];
+  assert.ok(vid, cookie);
+  for (const part of ['Max-Age=31536000', 'Domain=.jonmac.ai', 'Secure', 'SameSite=Lax']) assert.ok(cookie.includes(part), part);
+  const rows = (await db.prepare('SELECT * FROM tr_clicks').all()).results;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].piece_id, piece.id);
+  assert.equal(rows[0].platform, 'yt');
+  assert.equal(rows[0].visitor_id, vid);
+  assert.equal(rows[0].referrer, 'www.youtube.com/watch');
+  // A returning visitor keeps their id and gets no new cookie.
+  const r2 = await visit(env, link.path, { Cookie: `jm_vid=${vid}` });
+  assert.equal(r2.status, 302);
+  assert.equal(r2.headers.get('Set-Cookie'), null);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tr_clicks WHERE visitor_id = ?').bind(vid).first()).n, 2);
+});
+
+test('/go bots and ?qc=1 still redirect but are not logged', async () => {
+  const { db, env, link } = await withLink();
+  const bot = await visit(env, link.path, { 'User-Agent': 'facebookexternalhit/1.1' });
+  assert.equal(bot.status, 302);
+  assert.equal((await visit(env, `${link.path}?qc=1`)).status, 302);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tr_clicks').first()).n, 0);
+});
+
+test('/go open-redirect attempts and unknown links answer 404 and never redirect', async () => {
+  const { db, env, piece } = await withLink();
+  db.sqlite.exec(`INSERT INTO tr_pieces (platform, external_id, short_code, target_url, created_at, updated_at)
+    VALUES ('ig', 'bad', 'ig-999', 'javascript:alert(1)', 'x', 'x')`); // a bad stored target is refused too
+  for (const p of ['/go/yt-424242', '/go/https://evil.example', '/go//evil.example', `/go/yt-${piece.id}?to=https://evil.example`.replace(`yt-${piece.id}`, 'zz-1'),
+    '/go/ig-999', '/go/', '/go/yt-0', '/go/yt-1/https://evil.example']) {
+    const r = await visit(env, p);
+    assert.equal(r.status, 404, p);
+    assert.equal(r.headers.get('Location'), null, p);
+  }
+  // A real link ignores any target in the query string.
+  const ok = await visit(env, `/go/yt-${piece.id}?to=https://evil.example&url=https://evil.example`);
+  assert.equal(new URL(ok.headers.get('Location')).hostname, 'www.skool.com');
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tr_clicks').first()).n, 1);
+});
+
+const SALE_AT = '2026-11-29T18:00:00Z';
+const daysBefore = (d) => new Date(Date.parse(SALE_AT) - d * 864e5).toISOString();
+
+test('attribution: last click by visitor id within 30 days wins; a 31-day-old click is ignored', () => {
+  const clicks = [
+    { id: 1, at: daysBefore(31), piece_id: 10, visitor_id: 'v1' },
+    { id: 2, at: daysBefore(20), piece_id: 11, visitor_id: 'v1' },
+    { id: 3, at: daysBefore(2), piece_id: 12, visitor_id: 'v1' },
+    { id: 4, at: daysBefore(1), piece_id: 13, visitor_id: 'v2' },
+    { id: 5, at: '2026-11-30T00:00:00Z', piece_id: 14, visitor_id: 'v1' }, // after the sale
+  ];
+  assert.deepEqual(attributeSale({ at: SALE_AT, visitor_id: 'v1' }, clicks), { piece_id: 12, click_id: 3, by: 'visitor', source: null, flagged: false });
+  const old = attributeSale({ at: SALE_AT, visitor_id: 'v1' }, [clicks[0]]);
+  assert.equal(old.piece_id, null);
+  assert.equal(old.source, 'No source');
+});
+
+test('attribution falls back to email, then IG handle', () => {
+  const clicks = [
+    { id: 1, at: daysBefore(5), piece_id: 20, visitor_id: 'a', email: 'Jo@Example.com' },
+    { id: 2, at: daysBefore(3), piece_id: 21, visitor_id: 'b', ig_handle: 'jo_ig' },
+  ];
+  assert.equal(attributeSale({ at: SALE_AT, visitor_id: 'zzz', email: 'jo@example.com', ig_handle: '@JO_IG' }, clicks).by, 'email');
+  const ig = attributeSale({ at: SALE_AT, email: 'other@example.com', ig_handle: '@JO_IG' }, clicks);
+  assert.equal(ig.by, 'ig');
+  assert.equal(ig.piece_id, 21);
+});
+
+test('attribution: an unmatched sale is "No source" and flagged', () => {
+  const r = attributeSale({ at: SALE_AT, visitor_id: 'nobody', email: 'x@example.com' }, [{ id: 1, at: daysBefore(1), piece_id: 1, visitor_id: 'v1' }]);
+  assert.deepEqual(r, { piece_id: null, click_id: null, by: null, source: 'No source', flagged: true });
+  assert.equal(attributeSale({ at: SALE_AT }, []).flagged, true);
+});

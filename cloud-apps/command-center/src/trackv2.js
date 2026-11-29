@@ -1,0 +1,131 @@
+// Track v2 (spec t_b186ff189c6741d1): jonmac.ai/go/<platform>-<id> short links, click log with a visitor cookie,
+// piece and link helpers, and last-click sale attribution. Tables: migrations/0040_track_v2.sql.
+import { isBotUA } from './trackfilter.js';
+
+export const TZ = 'America/Vancouver';
+export const VID_COOKIE = 'jm_vid';
+export const WINDOW_DAYS = 30;
+const YEAR_S = 365 * 24 * 3600;
+const PLATFORM_RE = /^[a-z]{1,8}$/;
+const SHORT_RE = /^([a-z]{1,8})-([1-9][0-9]{0,11})$/;
+const VID_RE = /^[0-9a-f]{32}$/;
+const NO_STORE = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' };
+const iso = (ms = Date.now()) => new Date(ms).toISOString();
+
+// Names the posting flow may send, to our short codes. Any other name becomes its own code the first time.
+const PLATFORM_NAMES = { youtube: 'yt', instagram: 'ig', tiktok: 'tt', linkedin: 'li', facebook: 'fb', x: 'x', twitter: 'x', threads: 'th' };
+const PLATFORM_LABEL = { yt: 'YouTube', ig: 'Instagram', tt: 'TikTok', li: 'LinkedIn', fb: 'Facebook', x: 'X', th: 'Threads' };
+
+export function platformCode(p) {
+  const s = String(p || '').trim().toLowerCase();
+  if (Object.hasOwn(PLATFORM_NAMES, s)) return PLATFORM_NAMES[s];
+  if (Object.hasOwn(PLATFORM_LABEL, s)) return s;
+  const code = s.replace(/[^a-z]/g, '').slice(0, 8);
+  return PLATFORM_RE.test(code) ? code : null;
+}
+
+// https only, no credentials: a stored target is the only place /go sends anyone.
+export function safeTarget(u) {
+  try {
+    const t = new URL(String(u || ''));
+    return t.protocol === 'https:' && !t.username && !t.password && t.hostname.includes('.') ? t.href : null;
+  } catch { return null; }
+}
+
+// Insert or update a piece by (platform, external id); its platform row is made the first time.
+export async function upsertPiece(db, p, nowMs = Date.now()) {
+  const platform = platformCode(p.platform);
+  const externalId = String(p.external_id || '').trim().slice(0, 200);
+  if (!platform || !externalId) throw new Error('platform and external_id are required');
+  const now = iso(nowMs);
+  const tags = JSON.stringify(p.tags && typeof p.tags === 'object' ? p.tags : {});
+  const url = p.url ? (safeTarget(p.url) || null) : null;
+  const thumb = p.thumbnail ? (safeTarget(p.thumbnail) || null) : null;
+  await db.prepare('INSERT OR IGNORE INTO tr_platforms (code, name, created_at) VALUES (?, ?, ?)')
+    .bind(platform, PLATFORM_LABEL[platform] || String(p.platform).trim().slice(0, 40), now).run();
+  await db.prepare(`INSERT INTO tr_pieces (platform, external_id, title, url, thumbnail, posted_at, format, tags, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (platform, external_id) DO UPDATE SET title = COALESCE(excluded.title, title), url = COALESCE(excluded.url, url),
+      thumbnail = COALESCE(excluded.thumbnail, thumbnail), posted_at = COALESCE(excluded.posted_at, posted_at),
+      format = COALESCE(excluded.format, format), tags = CASE WHEN excluded.tags = '{}' THEN tags ELSE excluded.tags END,
+      updated_at = excluded.updated_at`)
+    .bind(platform, externalId, p.title ?? null, url, thumb, p.posted_at ?? null, p.format ?? null, tags, now, now).run();
+  return db.prepare('SELECT * FROM tr_pieces WHERE platform = ? AND external_id = ?').bind(platform, externalId).first();
+}
+
+// Give a piece its short link <platform>-<id> and the https target it sends clicks to. Same code on every call.
+export async function createLink(db, pieceId, target, nowMs = Date.now()) {
+  const to = safeTarget(target);
+  if (!to) throw new Error('target must be an https URL');
+  const piece = await db.prepare('SELECT id, platform FROM tr_pieces WHERE id = ?').bind(pieceId).first();
+  if (!piece) throw new Error('no such piece');
+  const code = `${piece.platform}-${piece.id}`;
+  await db.prepare('UPDATE tr_pieces SET short_code = ?, target_url = ?, updated_at = ? WHERE id = ?').bind(code, to, iso(nowMs), piece.id).run();
+  return { code, path: `/go/${code}`, target: to };
+}
+
+export async function pieceByCode(db, code) {
+  if (!SHORT_RE.test(String(code || ''))) return null;
+  return db.prepare('SELECT * FROM tr_pieces WHERE short_code = ?').bind(code).first();
+}
+
+const notFound = () => new Response('<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><title>Link not found</title>'
+  + '<p style="font-family:system-ui,sans-serif;margin:3em auto;max-width:30em">This link is not active. <a href="https://jonmac.ai/">Go to jonmac.ai</a></p>',
+  { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8', ...NO_STORE } });
+
+function readVid(request) {
+  const m = /(?:^|;\s*)jm_vid=([^;]*)/.exec(request.headers.get('Cookie') || '');
+  return m && VID_RE.test(m[1]) ? m[1] : null;
+}
+
+// GET /go/<platform>-<id>: 302 to the piece's stored target with UTM tags, one click row unless it is a bot or ?qc=1.
+export async function goRedirect(request, env, ctx) {
+  const url = new URL(request.url);
+  const code = url.pathname.slice('/go/'.length).replace(/\/$/, '').toLowerCase();
+  if (!['GET', 'HEAD'].includes(request.method) || !SHORT_RE.test(code) || !env.DB) return notFound();
+  let piece;
+  try { piece = await pieceByCode(env.DB, code); } catch (err) { console.error('go link', err); return notFound(); }
+  const target = piece && safeTarget(piece.target_url);
+  if (!target) return notFound();
+  const to = new URL(target);
+  to.searchParams.set('utm_source', piece.platform);
+  to.searchParams.set('utm_medium', 'social');
+  to.searchParams.set('utm_campaign', String(piece.id));
+  const headers = new Headers({ Location: to.href, ...NO_STORE });
+  let vid = readVid(request);
+  if (!vid) {
+    vid = crypto.randomUUID().replace(/-/g, '');
+    headers.append('Set-Cookie', `${VID_COOKIE}=${vid}; Max-Age=${YEAR_S}; Domain=.jonmac.ai; Path=/; Secure; HttpOnly; SameSite=Lax`);
+  }
+  const ua = request.headers.get('User-Agent') || '';
+  if (request.method === 'GET' && !url.searchParams.has('qc') && !isBotUA(ua)) {
+    let ref = null;
+    try { const r = new URL(request.headers.get('Referer') || ''); ref = (r.host + r.pathname).slice(0, 200); } catch { /* none */ }
+    const country = typeof request.cf?.country === 'string' ? request.cf.country.slice(0, 2) : null;
+    ctx.waitUntil(env.DB.prepare('INSERT INTO tr_clicks (at, piece_id, platform, referrer, visitor_id, country) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(iso(), piece.id, piece.platform, ref, vid, country).run().catch((err) => console.error('go click', err)));
+  }
+  return new Response(null, { status: 302, headers });
+}
+
+// Last tracked click within 30 days before the sale wins. Match by visitor id, then email, then IG handle.
+// clicks: [{ id, at, piece_id, visitor_id, email?, ig_handle? }] (email and IG handle known for that visitor).
+// Returns { piece_id, click_id, by } or { piece_id: null, click_id: null, by: null, source: 'No source', flagged: true }.
+export function attributeSale(sale, clicks, windowDays = WINDOW_DAYS) {
+  const saleMs = Date.parse(sale?.at);
+  const low = (s) => String(s || '').trim().toLowerCase().replace(/^@/, '');
+  const inWindow = Number.isFinite(saleMs) ? (clicks || []).filter((c) => {
+    const t = Date.parse(c.at);
+    return Number.isFinite(t) && t <= saleMs && saleMs - t <= windowDays * 864e5;
+  }) : [];
+  const keys = [['visitor', 'visitor_id', (s) => String(s || '')], ['email', 'email', low], ['ig', 'ig_handle', low]];
+  for (const [by, field, norm] of keys) {
+    const want = norm(sale[field]);
+    if (!want) continue;
+    const hits = inWindow.filter((c) => norm(c[field]) === want);
+    if (!hits.length) continue;
+    const last = hits.reduce((a, b) => (Date.parse(b.at) > Date.parse(a.at) ? b : a));
+    return { piece_id: last.piece_id, click_id: last.id ?? null, by, source: null, flagged: false };
+  }
+  return { piece_id: null, click_id: null, by: null, source: 'No source', flagged: true };
+}
