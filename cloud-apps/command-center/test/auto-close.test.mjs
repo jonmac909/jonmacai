@@ -1,5 +1,6 @@
 // POST /v1/tasks/:id/close (Jon, 2026-11-11): Ana (and the dispatcher, as ana) closes an internal card in review
-// whose newest proof QC passed. Video, sponsor and money cards, and every other bot, are refused.
+// whose newest proof QC passed. Since 2026-11-28 (t_1aca1b0e675e4921) the card's owner bot may close it too, for any
+// project but sponsor, money and make-public (video) cards; a non-owner bot is refused.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handleApi } from '../src/api.js';
@@ -18,18 +19,18 @@ function call(env, method, path, { bot, body } = {}) {
 }
 
 // One card plus its proofs ([status, created_at] oldest first) and an optional "sent back by Jon" event.
-async function setup({ status = 'review', owner = 'developer', project = 'coding', stage = null, proofs = [['passed', '2026-11-11T10:00:00Z']], sentBack } = {}) {
+async function setup({ status = 'review', owner = 'developer', project = 'coding', stage = null, title = 'Dashboard tool fix', kind = 'test', link = 'https://example.com/p', proofs = [['passed', '2026-11-11T10:00:00Z']], sentBack } = {}) {
   const db = sqliteD1();
   for (const [bot, token] of Object.entries(TOKENS)) {
     await db.prepare('INSERT INTO bot_tokens (token_hash, bot, created_at) VALUES (?, ?, ?)').bind(await sha256Hex(token), bot, '2026-11-01T00:00:00.000Z').run();
   }
   await db.prepare(`INSERT INTO bot_tasks (id, title, owner, status, project, stage, created_by, updated_by, created_at, updated_at)
-    VALUES (?, 'Dashboard tool fix', ?, ?, ?, ?, 'ana', 'ana', '2026-11-11T09:00:00Z', '2026-11-11T09:00:00Z')`).bind(ID, owner, status, project, stage).run();
+    VALUES (?, ?, ?, ?, ?, ?, 'ana', 'ana', '2026-11-11T09:00:00Z', '2026-11-11T09:00:00Z')`).bind(ID, title, owner, status, project, stage).run();
   let n = 0;
   for (const [s, at] of proofs) {
     await db.prepare(`INSERT INTO bot_proofs (id, task_id, kind, link, status, created_by, created_at, checked_by, checked_at)
-      VALUES (?, ?, 'test', 'https://example.com/p', ?, 'developer', ?, ?, ?)`)
-      .bind(`p_${String(n++).padStart(16, '0')}`, ID, s, at, s === 'pending' ? null : 'qc', s === 'pending' ? null : at.replace('T10', 'T10').replace(/:00Z$/, ':30Z')).run();
+      VALUES (?, ?, ?, ?, ?, 'developer', ?, ?, ?)`)
+      .bind(`p_${String(n++).padStart(16, '0')}`, ID, kind, link, s, at, s === 'pending' ? null : 'qc', s === 'pending' ? null : at.replace('T10', 'T10').replace(/:00Z$/, ':30Z')).run();
   }
   if (sentBack) {
     await db.prepare(`INSERT INTO bot_task_events (id, task_id, at, "by", kind, detail) VALUES ('e_1', ?, ?, 'jon', 'status', 'status review → doing (sent back by Jon)')`).bind(ID, sentBack).run();
@@ -66,8 +67,9 @@ test('planted faults: video, sponsor and money cards are refused and stay in rev
 test('planted faults: allowlist and case/whitespace: unlisted owner plus non-internal project is refused', async () => {
   const cases = [
     { owner: 'new-video-bot', project: 'home-guide-press' }, { owner: 'cash-bot', project: 'money' },
-    { owner: 'developer', project: 'viral-view' }, { owner: 'developer', project: null }, { owner: 'developer', project: 'unsorted' },
-    { owner: 'scarlett', project: 'jonmacai' }, { owner: 'scarlett', project: 'jon-mac' }, { owner: 'scarlett', project: 'unsorted' },
+    { owner: 'developer', project: 'viral-view' }, { owner: 'developer', project: 'Short-Form' }, { owner: 'developer', project: ' finance ' },
+    { owner: 'developer', project: 'moneyclaw' }, { owner: 'developer', project: 'invoices' },
+    { owner: 'scarlett', project: 'jonmacai' }, { owner: 'scarlett', project: 'jon-mac' },
     { owner: 'Video-Editor', project: 'coding' }, { owner: ' JON ', project: 'coding' }, { owner: 'developer', project: ' Sponsors ' },
     { stage: 'EDIT' }, { stage: ' Sponsor Review ' }, { owner: 'developer', project: 'Accounting' },
   ];
@@ -118,11 +120,58 @@ test('planted faults: a card not in review is refused', async () => {
   }
 });
 
-test('planted faults: developer, qc and no token are refused; PATCH done stays refused for ana', async () => {
-  const { env } = await setup();
+test('planted faults: a non-owner bot, qc and no token are refused; PATCH done stays refused for ana', async () => {
+  const { env } = await setup({ owner: 'piper' });
   assert.equal((await close(env, 'developer')).status, 403);
   assert.equal((await close(env, 'qc')).status, 403);
   assert.equal((await call(env, 'POST', `/tasks/${ID}/close`, { body: {} })).status, 401);
   assert.equal((await call(env, 'PATCH', `/tasks/${ID}`, { bot: 'ana', body: { status: 'done' } })).status, 403);
   assert.equal((await statusOf(env)).status, 'review');
+});
+
+// Jon, 2026-11-28 (t_1aca1b0e675e4921): the owner bot closes its own QC-passed card on any project but sponsor, money
+// and make-public. The old code refused every one of the allowed cases below (coding-only, Ana-only).
+test('owner bot closes its own QC-passed card on coding, other and no project', async () => {
+  const cases = [{}, { project: 'dashboard' }, { project: 'research' }, { project: null }, { project: 'unsorted', owner: 'scarlett' }, { project: ' Historient ', owner: 'Developer' }];
+  for (const c of cases) {
+    const { env } = await setup(c);
+    const bot = (c.owner || 'developer').trim().toLowerCase() === 'developer' ? 'developer' : 'ana';
+    const r = await close(env, bot, { note: 'live' });
+    assert.equal(r.status, 200, JSON.stringify([c, r.body]));
+    assert.deepEqual([r.body.task.status, r.body.task.updatedBy], ['done', bot], JSON.stringify(c));
+  }
+});
+
+test('planted faults: the owner bot cannot close a sponsor, money or make-public card', async () => {
+  const cases = [
+    { project: 'sponsors' }, { project: 'accounting' }, { project: 'finance' }, { project: 'jonmacai' }, { project: 'jon-mac' },
+    { project: 'coding', title: 'Acme sponsor deal page' }, { project: null, title: 'Send invoice to Acme' },
+    { project: 'research', title: 'GST filing helper' }, { project: 'coding', title: 'Make the Commas video public on YouTube' },
+    { project: null, title: 'Post to Instagram: launch reel' }, { project: 'coding', title: 'Set it public' },
+    { project: 'coding', kind: 'render' }, { project: null, link: 'https://jonmac.ai/review/abc' },
+  ];
+  for (const c of cases) {
+    for (const bot of ['developer', 'ana']) {
+      const { env } = await setup(c);
+      const r = await close(env, bot);
+      assert.equal(r.status, 403, JSON.stringify([bot, c, r.body]));
+      assert.equal((await statusOf(env)).status, 'review', JSON.stringify(c));
+    }
+  }
+});
+
+test('planted faults: the owner bot cannot close when its newest proof has not passed QC', async () => {
+  for (const proofs of [[], [['pending', '2026-11-11T10:00:00Z']], [['passed', '2026-11-11T10:00:00Z'], ['failed', '2026-11-11T11:00:00Z']]]) {
+    const { env } = await setup({ project: 'dashboard', proofs });
+    assert.equal((await close(env, 'developer')).status, 409, JSON.stringify(proofs));
+    assert.equal((await statusOf(env)).status, 'review');
+  }
+});
+
+test('planted faults: a bot that does not own the card cannot close it', async () => {
+  const { env } = await setup({ owner: 'piper', project: 'dashboard' });
+  assert.equal((await close(env, 'developer')).status, 403);
+  assert.equal((await close(env, 'qc')).status, 403);
+  assert.equal((await statusOf(env)).status, 'review');
+  assert.equal((await close(env, 'ana')).status, 200);
 });

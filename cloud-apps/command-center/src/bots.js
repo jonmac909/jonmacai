@@ -305,8 +305,8 @@ async function clearAsks(db, id, by, now, note = 'card cancelled') {
 // Review (CORE "Done means proof"): the card's NEWEST proof passed QC after Jon last sent it back, and its link is
 // https so Jon can open it. An older pass doesn't count. One rule for the bot's own move, QC's automatic qc -> review
 // and the UPDATE guards. The pass must come from QC (or Ana on a proof QC posted), never the proof's poster or the
-// card's owner. Internal cards (the ones /close may close: coding, not video/sponsor/money) skip only the https part:
-// they close by themselves and never wait in Review for Jon.
+// card's owner. Internal cards (coding, not video/sponsor/money) skip only the https part: they close by themselves and
+// never wait in Review for Jon. Which cards /close may close is CLOSE_CARD (wider since 2026-11-28).
 // julianday keeps milliseconds, so '...:01.500Z' sorts after '...:01Z' and a pass in the same second as the
 // send-back still counts when it came after it.
 const NEWEST_PROOF = "(SELECT n.id FROM bot_proofs n WHERE n.task_id = bot_tasks.id "
@@ -563,11 +563,10 @@ async function liveDone(db, who, id, body, now) {
   return json({ ok: true, task: taskOut(await taskRow(db, id)), proof: proofOut(proof), video });
 }
 
-// ---- internal cards close themselves (Jon, 2026-11-11): "internal tool and dashboard cards close by themselves once
-// QC passes and the change is live". Only video, sponsor and money cards wait for Jon. ----
+// ---- cards close themselves (Jon, 2026-11-28, card t_1aca1b0e675e4921; was coding-only since 2026-11-11): "Cards close
+// by themselves once QC passes and it is live, but only Jon moves sponsor, money and make-public cards to Done". ----
 
-// Ana, and the dispatcher, which calls as ana (DASH_BOT=ana): its other dash.py calls use developer, the bot whose
-// own cards this would close, so developer stays refused.
+// Ana, and the dispatcher, which calls as ana (DASH_BOT=ana), close any closable card; any other bot only its own.
 const CLOSE_BOTS = ['ana'];
 const JON_PROJECTS = ['sponsors', 'accounting'];
 const JON_OWNERS = ['jon', 'sponsors', 'accounting', 'video-editor', 'jon-mac-youtube', 'hgp-scripts', 'home-guide-press'];
@@ -586,7 +585,18 @@ const INTERNAL_CARD = `(lower(trim(COALESCE(bot_tasks.project, ''))) IN (${IN_LI
   + ` AND lower(trim(COALESCE(bot_tasks.project, ''))) NOT IN (${IN_LIST(JON_PROJECTS)})`
   + ` AND lower(trim(COALESCE(bot_tasks.owner, ''))) NOT IN (${IN_LIST(JON_OWNERS)})`
   + ` AND lower(trim(COALESCE(bot_tasks.stage, ''))) NOT IN (${IN_LIST(VIDEO_STAGES)}))`;
-const CLOSABLE = `status = 'review' AND ${NEWEST_PASSED} AND ${INTERNAL_CARD}`;
+// Cards that stay in Review for Jon (/close refuses them): sponsor and money projects, video projects (their work goes
+// public on YouTube, IG or TikTok), the sponsor/money/video owners and stages above, a render or review-page proof,
+// and a title naming sponsor, money or making something public. Any other project, or none, may close.
+const MONEY_PROJECTS = ['accounting', 'finance', 'moneyclaw', 'invoices', 'money'];
+const PUBLIC_PROJECTS = ['jon-mac', 'jonmacai', 'viral-view', 'home-guide-press', 'short-form'];
+const HELD_PROJECTS = [...JON_PROJECTS, ...MONEY_PROJECTS, ...PUBLIC_PROJECTS];
+const HELD_TITLE = /\bsponsor|\b(invoice|payment|refund|gst|payout|bank|tax)|\bmak(e|es|ing)\b.{0,40}\bpublic\b|\b(go|goes|going|went|made|set)\s+(it\s+)?public\b|\bpublic\s+(on|to)\b|\bpost(s|ing|ed)?\s+(it\s+)?(to|on)\s+(youtube|yt|instagram|ig|tiktok|facebook|fb|x)\b/i;
+const CLOSE_CARD = `(lower(trim(COALESCE(bot_tasks.project, ''))) NOT IN (${IN_LIST(HELD_PROJECTS)})`
+  + ` AND lower(trim(COALESCE(bot_tasks.owner, ''))) NOT IN (${IN_LIST(JON_OWNERS)})`
+  + ` AND lower(trim(COALESCE(bot_tasks.stage, ''))) NOT IN (${IN_LIST(VIDEO_STAGES)})`
+  + ` AND NOT EXISTS (SELECT 1 FROM bot_proofs r WHERE r.task_id = bot_tasks.id AND (r.kind = 'render' OR lower(COALESCE(r.link, '')) LIKE '%jonmac.ai/review%')))`;
+const CLOSABLE = `status = 'review' AND ${NEWEST_PASSED} AND ${CLOSE_CARD}`;
 // INTERNAL_CARD in JS, for a card whose project/owner/stage an update is changing in the same call.
 const isInternal = (t) => INTERNAL_PROJECTS.includes(norm(t.project)) && !JON_PROJECTS.includes(norm(t.project))
   && !JON_OWNERS.includes(norm(t.owner)) && !VIDEO_STAGES.includes(norm(t.stage));
@@ -611,7 +621,9 @@ const JONS_ASK = /^\s*jon['’]s ask/i;
 const passNeedsHttps = (t) => !isInternal(t) && !HANDOFF_STAGES.includes(norm(t.stage))
   && !(norm(t.project) === '' && CODING_STAGES.includes(norm(t.stage)) && !JONS_ASK.test(String(t.title ?? '')));
 
-// POST tasks/:id/close {note?, jonSaid?}: with jonSaid see closeJonSaid. Without it: review -> done for an internal card whose newest proof QC passed. Everything else is refused.
+// POST tasks/:id/close {note?, jonSaid?}: with jonSaid see closeJonSaid. Without it: review -> done for a card whose newest
+// proof QC passed, by its owner bot or Ana (and the dispatcher). Sponsor, money and make-public cards (CLOSE_CARD,
+// HELD_TITLE) and everything else are refused.
 // jonSaid path (Jon, 2026-11-29): any team bot may close any open card when Jon told it to, quoting his words; no QC,
 // status or owner check. Sponsor, money and make-public (video) cards still need Jon himself unless his words name the
 // card: its id (with or without t_), its short id (first 4 hex) or its title.
@@ -646,17 +658,18 @@ async function closeJonSaid(db, who, id, said, now) {
 async function closeTask(db, who, id, body, now) {
   const said = text(body, 'jonSaid', 500);
   if (said) return closeJonSaid(db, who, id, said, now);
-  if (!CLOSE_BOTS.includes(who.bot)) throw new Bad(403, `Only ${CLOSE_BOTS.join(', ')} can close a card; Jon approves the rest`);
   const note = text(body, 'note', 500);
   const task = await taskRow(db, id);
   if (!task) throw new Bad(404, 'Task not found');
+  if (!CLOSE_BOTS.includes(who.bot) && norm(task.owner) !== who.bot) throw new Bad(403, `Only the card's owner or ${CLOSE_BOTS.join(', ')} can close a card; Jon approves the rest`);
   if (task.status !== 'review') throw new Bad(409, `Task is ${task.status.replace(/_/g, ' ')}; only a card in review can be closed`);
-  if (!INTERNAL_PROJECTS.includes(norm(task.project)) || JON_PROJECTS.includes(norm(task.project)) || JON_OWNERS.includes(norm(task.owner)) || VIDEO_STAGES.includes(norm(task.stage))) {
-    throw new Bad(403, 'Video, sponsor and money cards wait for Jon to approve them');
+  if (HELD_TITLE.test(String(task.title ?? '')) || !(await db.prepare(`SELECT 1 AS ok FROM bot_tasks WHERE id = ? AND ${CLOSE_CARD}`).bind(id).first())) {
+    throw new Bad(403, 'Video, sponsor, money and make-public cards wait for Jon to approve them');
   }
-  // The whole rule again inside the UPDATE, so a QC fail or a change landing in between can't be skipped.
-  const r = await db.prepare(`UPDATE bot_tasks SET status = 'done', done_at = ?, updated_by = ?, updated_at = ? WHERE id = ? AND ${CLOSABLE}`)
-    .bind(now, who.bot, now, id).run();
+  // The whole rule again inside the UPDATE (title and owner as just checked), so a QC fail or a change landing in
+  // between can't be skipped.
+  const r = await db.prepare(`UPDATE bot_tasks SET status = 'done', done_at = ?, updated_by = ?, updated_at = ? WHERE id = ? AND ${CLOSABLE} AND title IS ? AND owner IS ?`)
+    .bind(now, who.bot, now, id, task.title, task.owner).run();
   if (!changed(r)) throw new Bad(409, "The card's newest proof has not passed QC; it stays in review");
   await logEvent(db, id, now, who.bot, 'status', `status review → done (auto-closed: QC passed and live${note ? `. ${note}` : ''})`);
   return json({ ok: true, task: taskOut(await taskRow(db, id)) });
