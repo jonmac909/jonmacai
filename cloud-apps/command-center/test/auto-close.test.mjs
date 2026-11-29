@@ -152,6 +152,9 @@ test('planted faults: the owner bot cannot close a sponsor, money or make-public
     { project: null, title: 'Post the reel to Instagram' }, { project: null, title: 'Set the video to public' },
     { project: null, title: 'Go live on YouTube' }, { project: null, title: 'Schedule the 9am reel' }, { project: null, title: 'Refunds for Acme' },
     { project: 'coding', kind: 'render' }, { project: null, link: 'https://jonmac.ai/review/abc' },
+    { project: null, title: 'Publish Commas video' }, { project: null, title: 'Post Commas video' },
+    { project: null, title: 'Set Commas YouTube public' }, { project: null, title: 'Premiere Commas on YouTube' },
+    { project: null, title: 'Tweet launch thread' },
   ];
   for (const c of cases) {
     for (const bot of ['developer', 'ana']) {
@@ -180,7 +183,7 @@ test('planted faults: a bot that does not own the card cannot close it', async (
 });
 
 test('dev titles that only look like sponsor/money/public words are not held', async () => {
-  for (const title of ['Taxonomy for card tags', 'Issue: longs published while failing the publish gate', 'Bankroll chart axis fix', 'Scheduler retry fix']) {
+  for (const title of ['Taxonomy for card tags', 'Issue: longs published while failing the publish gate', 'Bankroll chart axis fix', 'Scheduler retry fix', 'Schedule fix for x-axis']) {
     const { env } = await setup({ project: 'coding', title });
     assert.equal((await close(env, 'developer')).status, 200, title);
   }
@@ -199,8 +202,13 @@ test('planted faults: a held card stays held after a PATCH of its project, owner
     for (const bot of ['developer', 'ana']) assert.equal((await close(env, bot)).status, 403, JSON.stringify([bot, held, freed]));
     assert.equal((await statusOf(env)).status, 'review', JSON.stringify(held));
   }
-  // a video project retagged coding (the dispatcher's path for a Type: coding card) may close
+  // a video stage cleared by PATCH stays held
+  const s = await setup({ project: 'coding' });
+  for (const stage of ['publish', '']) assert.equal((await call(s.env, 'PATCH', `/tasks/${ID}`, { bot: 'ana', body: { stage } })).status, 200, stage);
+  assert.equal((await close(s.env, 'ana')).status, 403);
+  // a video project retagged coding (the dispatcher's path for a Type: coding card) may close, but only as ana
   const { env } = await setup({ project: 'jonmacai' });
   assert.equal((await call(env, 'PATCH', `/tasks/${ID}`, { bot: 'developer', body: { project: 'coding' } })).status, 200);
+  assert.equal((await close(env, 'developer')).status, 403);
   assert.equal((await close(env, 'ana')).status, 200);
 });

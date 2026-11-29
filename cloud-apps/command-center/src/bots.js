@@ -600,7 +600,8 @@ const HELD_TITLE = new RegExp([
   String.raw`\bsponsor`, String.raw`\b(invoices?|payments?|refunds?|gst|payouts?|bank(s|ing)?|tax(es)?)\b`,
   String.raw`\bmak(e|es|ing)\b.{0,40}\bpublic\b`, String.raw`\b(go|goes|going|went|made|set)\s+(it\s+)?public\b`,
   String.raw`\bto\s+public\b`, String.raw`\bpublic\s+(on|to)\b`, String.raw`\bgo(es|ing)?\s+live\b`,
-  String.raw`\b(publish\w*|upload\w*|post(s|ed|ing)?|schedul\w*|releas\w*)\b.{0,40}\b(youtube|yt|instagram|ig|tiktok|facebook|fb|x|reels?)\b`,
+  String.raw`\b(publish\w*|upload\w*|post(s|ed|ing)?|schedul\w*|releas\w*)\b.{0,40}(\b(youtube|yt|instagram|ig|tiktok|facebook|fb|reels?|videos?|episodes?|longs?|shorts?|thread)\b|\bx\.com\b|\bon\s+x\b)`,
+  String.raw`\b(premiere|tweet)\w*`, String.raw`\b(youtube|yt)\s+public\b`,
 ].join('|'), 'i');
 const CLOSE_CARD = `(lower(trim(COALESCE(bot_tasks.project, ''))) NOT IN (${IN_LIST(HELD_PROJECTS)})`
   + ` AND lower(trim(COALESCE(bot_tasks.owner, ''))) NOT IN (${IN_LIST(HELD_OWNERS)})`
@@ -673,10 +674,13 @@ async function closeTask(db, who, id, body, now) {
   if (!task) throw new Bad(404, 'Task not found');
   if (!CLOSE_BOTS.includes(who.bot) && norm(task.owner) !== who.bot) throw new Bad(403, `Only the card's owner or ${CLOSE_BOTS.join(', ')} can close a card; Jon approves the rest`);
   if (task.status !== 'review') throw new Bad(409, `Task is ${task.status.replace(/_/g, ' ')}; only a card in review can be closed`);
-  // Every title, project and owner the card ever had (event detail '<key> <old> → <new>'), not only the current one.
-  const past = ((await db.prepare("SELECT kind, detail FROM bot_task_events WHERE task_id = ? AND kind IN ('title', 'project', 'owner')").bind(id).all()).results || [])
+  // Every title, project, owner and stage the card ever had (event detail '<key> <old> → <new>'), not only the current
+  // one. A past video project lifts only for ana (the dispatcher closes as ana after retagging a Type: coding card).
+  const past = ((await db.prepare("SELECT kind, detail FROM bot_task_events WHERE task_id = ? AND kind IN ('title', 'project', 'owner', 'stage')").bind(id).all()).results || [])
     .flatMap((e) => String(e.detail ?? '').slice(e.kind.length + 1).split(' → ').map((v) => [e.kind, v]));
-  const heldBefore = past.some(([k, v]) => (k === 'title' ? HELD_TITLE.test(v) : k === 'project' ? JON_HELD_PROJECTS.includes(norm(v)) : HELD_OWNERS.includes(norm(v))));
+  const heldBefore = past.some(([k, v]) => (k === 'title' ? HELD_TITLE.test(v)
+    : k === 'project' ? JON_HELD_PROJECTS.includes(norm(v)) || (who.bot !== 'ana' && PUBLIC_PROJECTS.includes(norm(v)))
+      : k === 'stage' ? VIDEO_STAGES.includes(norm(v)) : HELD_OWNERS.includes(norm(v))));
   if (heldBefore || HELD_TITLE.test(String(task.title ?? '')) || !(await db.prepare(`SELECT 1 AS ok FROM bot_tasks WHERE id = ? AND ${CLOSE_CARD}`).bind(id).first())) {
     throw new Bad(403, 'Video, sponsor, money and make-public cards wait for Jon to approve them');
   }
