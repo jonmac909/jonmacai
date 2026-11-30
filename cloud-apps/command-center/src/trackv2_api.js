@@ -56,17 +56,18 @@ export function parseRange(sp, nowMs = Date.now()) {
 
 // ---- metrics ----
 const r2 = (n) => (n == null ? null : Math.round(n * 100) / 100);
-const blank = () => ({ views: 0, impressions: 0, ctr: null, avd: null, platform_clicks: 0, clicks: 0, leads: 0, joins: 0, upsells: 0, renewals: 0, cancels: 0, revenue: 0, rpm: null, _ctrw: 0, _ctrn: 0, _avdw: 0, _avdn: 0 });
+const blank = () => ({ views: 0, impressions: 0, ctr: null, avd: null, platform_clicks: 0, clicks: 0, leads: 0, joins: 0, upsells: 0, upsell_revenue: 0, renewals: 0, cancels: 0, revenue: 0, rpm: null, _ctrw: 0, _ctrn: 0, _avdw: 0, _avdn: 0 });
 function finish(m) {
   m.ctr = m._ctrn ? r2(m._ctrw / m._ctrn) : null;
   m.avd = m._avdn ? r2(m._avdw / m._avdn) : null;
   m.revenue = r2(m.revenue);
+  m.upsell_revenue = r2(m.upsell_revenue || 0); // Commas Clone funnel $, already inside revenue
   m.rpm = m.views ? r2((m.revenue / m.views) * 1000) : null;
   for (const k of ['_ctrw', '_ctrn', '_avdw', '_avdn']) delete m[k];
   return m;
 }
 function add(into, m) {
-  for (const k of ['views', 'impressions', 'platform_clicks', 'clicks', 'leads', 'joins', 'upsells', 'renewals', 'cancels', 'revenue', '_ctrw', '_ctrn', '_avdw', '_avdn']) into[k] += m[k] || 0;
+  for (const k of ['views', 'impressions', 'platform_clicks', 'clicks', 'leads', 'joins', 'upsells', 'upsell_revenue', 'renewals', 'cancels', 'revenue', '_ctrw', '_ctrn', '_avdw', '_avdn']) into[k] += m[k] || 0;
 }
 const KIND_FIELD = { join: 'joins', upsell: 'upsells', renewal: 'renewals', cancel: 'cancels' };
 
@@ -85,7 +86,7 @@ async function pieceMetrics(db, rg, pieceId = null) {
   const get = (id) => { if (!out.has(id)) out.set(id, blank()); return out.get(id); };
   for (const d of daily.results) Object.assign(get(d.piece_id), { views: d.v, impressions: d.imp, platform_clicks: d.pc, _ctrw: d.ctrw || 0, _ctrn: d.ctrn || 0, _avdw: d.avdw || 0, _avdn: d.avdn || 0 });
   for (const c of clicks.results) get(c.piece_id).clicks = c.n;
-  for (const s of sales.results) { const m = get(s.piece_id); m[KIND_FIELD[s.kind]] += s.n; m.revenue += s.amt; }
+  for (const s of sales.results) { const m = get(s.piece_id); m[KIND_FIELD[s.kind]] += s.n; m.revenue += s.amt; if (s.kind === 'upsell') m.upsell_revenue += s.amt; }
   return out;
 }
 
@@ -147,7 +148,7 @@ async function looseSales(db, rg) {
   });
   return out;
 }
-const addSale = (m, x) => { m[KIND_FIELD[x.kind]] += 1; m.revenue += x.amt; };
+const addSale = (m, x) => { m[KIND_FIELD[x.kind]] += 1; m.revenue += x.amt; if (x.kind === 'upsell') m.upsell_revenue += x.amt; };
 // No source = joins with no platform code: exactly the sales on the Other / no source tile.
 const noSourceOf = (loose) => loose.filter((x) => !x.code && x.kind === 'join').length;
 async function noSource(db, rg) { return noSourceOf(await looseSales(db, rg)); }
@@ -206,7 +207,7 @@ async function home(db, rg, nowMs) {
   const today = ymdOf(nowMs);
   const week = days(addDays(today, -6), today);
   const trend = await series(db, week[0], today, 'platform');
-  const pick = ({ views, clicks, leads, joins, upsells, revenue }) => ({ views, clicks, leads, joins, upsells, revenue });
+  const pick = ({ views, clicks, leads, joins, upsells, upsell_revenue, revenue }) => ({ views, clicks, leads, joins, upsells, upsell_revenue, revenue });
   const tiles = [...byPlat.values()].filter((t) => t.pieces > 0 || t.m.clicks || t.m.leads || t.m.joins || t.m.revenue).map((t) => ({ code: t.code, name: t.name, pieces: t.pieces, ...pick(finish(t.m)), trend: fill(trend[t.code], week) }));
   return { ok: true, ...rangeOut(rg), totals: { ...pick(finish(totals)), no_source: noSourceOf(loose) }, platforms: tiles, wired, links: linkTotals };
 }

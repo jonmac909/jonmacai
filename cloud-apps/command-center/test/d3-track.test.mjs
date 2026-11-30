@@ -296,7 +296,10 @@ test('Track numbers: Sales + CR on totals, tiles and panel; upsells not connecte
   const panel = html.slice(html.lastIndexOf('Skool short links'));
   for (const [l, v] of [['Short links', '9'], ['Clicks', '180'], ['Sales', '5'], ['CR', '2.8%'], ['No source', '2']]) assert.match(panel, new RegExp(`<span class="mut">${l}</span><b>${v.replace('.', '\.')}</b>`), l);
   const on = renderTrack({ main: { ...home, wired: { upsells: true } } }, trackRoute('#track'), {}, NOW);
-  assert.match(on, /<span class="mut">Upsells<\/span><b>0<\/b>/);
+  assert.match(on, /<span class="mut">Upsells<\/span><b>0 &middot; \$0<\/b>/);
+  const paid = renderTrack({ main: { ...home, totals: { ...home.totals, upsells: 3, upsell_revenue: 1291 }, wired: { upsells: true } } }, trackRoute('#track'), {}, NOW);
+  assert.match(paid, /<span class="mut">Upsells<\/span><b>3 &middot; \$1,291<\/b>/); // count and $ (the $ is inside Revenue)
+  assert.match(paid, /<span class="mut">CR<\/span><b>2\.5%<\/b>/); // CR still sales / clicks
   const ins = renderTrack({ main: { ok: true, insights: [], health: { lead_capture: 'Lead capture is off since 11-25' } } }, trackRoute('#track/insights'), {});
   assert.match(ins, /Lead capture is off since 11-25/);
 });

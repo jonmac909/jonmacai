@@ -124,7 +124,7 @@ test('GET /home: totals, per-platform tiles and a 7-day trend', async () => {
   const r = await call(env, '/home', { auth: 'bot' });
   assert.equal(r.status, 200);
   assert.equal(r.body.range, '7d');
-  assert.deepEqual(r.body.totals, { views: 2700, clicks: 3, leads: 0, joins: 2, upsells: 1, revenue: 300, no_source: 1 }); // a sale no piece claims still counts (t_ba3f6a651f894329)
+  assert.deepEqual(r.body.totals, { views: 2700, clicks: 3, leads: 0, joins: 2, upsells: 1, upsell_revenue: 200, revenue: 300, no_source: 1 }); // a sale no piece claims still counts (t_ba3f6a651f894329)
   const yt = r.body.platforms.find((p) => p.code === 'yt');
   assert.equal(yt.pieces, 2);
   assert.equal(yt.views, 2500);
@@ -238,4 +238,20 @@ test('unknown routes and methods are 404', async () => {
   assert.equal((await call(env, '/nope')).status, 404);
   assert.equal((await call(env, '/home', { method: 'DELETE' })).status, 404);
   assert.equal((await call(env, '/competitors/1', { method: 'DELETE', cc: false })).status, 403, 'session delete without X-CC');
+});
+
+test('Commas upsells follow the range (Vancouver days), add to Revenue, and stay out of CR (sales = joins)', async () => {
+  const { db, env } = await seeded();
+  // 00:30 Vancouver on day -6 is still inside 7d; day -8 is only in 30d; day -40 only in 90d and all.
+  const up = (id, amt, at) => db.prepare("INSERT INTO tr_sales (id, source, kind, amount, currency, at, created_at) VALUES (?, 'commas', 'upsell', ?, 'USD', ?, 'x')").bind(id, amt, at).run();
+  await up('commas:10', 497, new Date(dayStartUtc(addDays(today, -6)) + 0.5 * 3600e3).toISOString());
+  await up('commas:11', 297, isoAt(addDays(today, -8)));
+  await up('commas:12', 99, isoAt(addDays(today, -40)));
+  const t = async (range) => (await call(env, `/home?range=${range}`, { auth: 'bot' })).body.totals;
+  const [d7, d30, d90, all] = [await t('7d'), await t('30d'), await t('90d'), await t('all')];
+  assert.deepEqual([d7.upsells, d7.upsell_revenue, d7.revenue], [2, 697, 797]);
+  assert.deepEqual([d30.upsells, d30.upsell_revenue, d30.revenue], [3, 994, 1094]);
+  assert.deepEqual([d90.upsells, d90.upsell_revenue], [4, 1093]);
+  assert.deepEqual([all.upsells, all.upsell_revenue], [4, 1093]);
+  assert.equal(d7.joins, 2); // CR = joins / clicks: upsells never raise the sales count
 });

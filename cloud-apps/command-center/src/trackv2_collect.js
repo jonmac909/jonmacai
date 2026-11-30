@@ -618,12 +618,62 @@ export async function ingestPublic(env, body, { nowMs = Date.now() } = {}) {
   return counts;
 }
 
+// ---- Commas (Viral View org, Clone funnel only) ----------------------------------------------------------------
+// Jon (11-30, via Sydney): Track upsells = the Viral View Commas org's Clone funnel sales. Filtered by product id, never the
+// whole org (Viral View subscriptions and Elevate sales are not upsells). Read only: GET transactions, nothing else.
+const COMMAS = 'https://www.fanbasis.com/public-api';
+const COMMAS_PAGES = 50;
+export const CLONE_PRODUCTS = Object.freeze({
+  nmGzE: 'The Clone Method - Live Training', '1pV9P': 'The Clone Method', '4vW9n': 'The Clone Method (3-Pay)',
+  XXYMA: 'TikTok Shop Audit', O9gZr: 'The Vault - 5 Labs', jJYvv: 'The Vault - 5 Labs (Payment Plan)',
+  wg0E8: 'Viral View - Pro (No Trial)', gq2yZ: 'Viral View Pro - $1 for 7 days',
+});
+// One Commas transaction as a tr_sales upsell row, or null when it is not a Clone funnel product.
+// amount = paid minus refunds (dollars); a later refund lowers the stored amount on the next run.
+export function commasSale(t) {
+  const pid = String(t?.product?.id || t?.service?.id || '');
+  if (!CLONE_PRODUCTS[pid] || t?.id == null) return null;
+  const at = Date.parse(t.transaction_date);
+  const paid = num(t.amount);
+  if (!Number.isFinite(at) || paid == null) return null;
+  const refunded = (Array.isArray(t.refunds) ? t.refunds : []).reduce((n, r) => n + (num(r?.amount) || 0), 0);
+  return { id: `commas:${t.id}`, source: 'commas', kind: 'upsell', amount: Math.max(0, Math.round((paid - refunded) * 100) / 100), currency: 'USD',
+    email: t.fan?.email || null, at: iso(at) };
+}
+export async function collectCommas(env, { fetchFn = globalThis.fetch, nowMs = Date.now() } = {}) {
+  if (!env.COMMAS_API_KEY) throw new Blocked('no Commas key in the Worker');
+  const db = env.DB;
+  const byId = new Map();
+  let page = 1;
+  for (; page <= COMMAS_PAGES; page++) {
+    const res = await fetchFn(`${COMMAS}/checkout-sessions/transactions?page=${page}&per_page=100`, { headers: { 'x-api-key': env.COMMAS_API_KEY, accept: 'application/json' } });
+    if (res.status === 401 || res.status === 403) throw new Blocked('Commas refused the key');
+    if (!res.ok) throw new Error(`Commas transactions HTTP ${res.status}`);
+    const d = (await res.json())?.data || {};
+    for (const t of d.transactions || []) { const s = commasSale(t); if (s) byId.set(s.id, s); } // the same order twice counts once
+    if (!d.pagination?.has_more) break;
+  }
+  const have = new Map(((await db.prepare("SELECT id, amount FROM tr_sales WHERE source = 'commas'").all()).results || []).map((r) => [r.id, r.amount]));
+  const counts = { orders: byId.size, added: 0, updated: 0 };
+  const stmts = [];
+  for (const s of byId.values()) {
+    if (!have.has(s.id)) {
+      if (s.amount > 0) { stmts.push(saleStmt(db, s, { piece_id: null, click_id: null }, nowMs)); counts.added++; } // a full refund never shows up
+    } else if (Number(have.get(s.id)) !== s.amount) {
+      stmts.push(db.prepare("UPDATE tr_sales SET amount = ? WHERE id = ? AND source = 'commas'").bind(s.amount, s.id)); counts.updated++;
+    }
+  }
+  for (const part of chunks(stmts, 50)) await db.batch(part);
+  return { counts, note: 'Viral View Commas org, Clone funnel products only', ...(page > COMMAS_PAGES ? { error: `stopped at ${COMMAS_PAGES} pages` } : {}) };
+}
+
 // ---- runner --------------------------------------------------------------------------------------------------
 // No key exists for these yet: listed so the page shows them as blocked with the reason.
-const KEYLESS = { meta: ['META_ACCESS_TOKEN', 'no Meta token (Facebook; Instagram comes through Zernio)'], commas: ['COMMAS_API_KEY', 'no Jon Mac Commas key'] };
+const KEYLESS = { meta: ['META_ACCESS_TOKEN', 'no Meta token (Facebook; Instagram comes through Zernio)'] };
 
 export const COLLECTORS = {
   skool: collectSkool, youtube: collectYouTube, youtube_public: collectYouTubePublic, zernio: collectZernio, tiktok_public: collectTikTokPublic,
+  commas: collectCommas,
 };
 
 // tr_collectors.cursor: { day, done, fails, days, state }. An older bare Skool cursor { tab, page } is kept as its state.
@@ -692,9 +742,17 @@ export async function runDaily(env, { fetchFn = globalThis.fetch, nowMs = Date.n
     console.error('track collectors', err.message); // migration 0042 not applied
     return null;
   }
-  if (row?.finished_at) return null;
   const mine = iso(nowMs); // own claim time: the release only frees the lease while it is still ours
-  const claim = row
+  if (row?.finished_at) {
+    // A collector added (deployed) after today's run finished has no run today: reopen the day once so it runs now, not tomorrow.
+    const saved = Object.fromEntries(((await env.DB.prepare('SELECT name, cursor FROM tr_collectors').all()).results || []).map((r) => [r.name, readCursor(r.cursor)]));
+    if (Object.keys(COLLECTORS).every((n) => saved[n]?.day === day && saved[n]?.done)) return null;
+    const reopen = await env.DB.prepare('UPDATE tr_collect_runs SET finished_at = NULL, started_at = ? WHERE day = ? AND finished_at IS NOT NULL').bind(mine, day).run();
+    if (!reopen.meta?.changes) return null;
+  }
+  const claim = row?.finished_at
+    ? { meta: { changes: 1 } } // reopened above: the lease is ours
+    : row
     ? await env.DB.prepare('UPDATE tr_collect_runs SET started_at = ? WHERE day = ? AND finished_at IS NULL AND started_at <= ?').bind(mine, day, iso(nowMs - LEASE_MS)).run()
     : await env.DB.prepare('INSERT OR IGNORE INTO tr_collect_runs (day, started_at) VALUES (?, ?)').bind(day, mine).run();
   if (!claim.meta?.changes) return null;

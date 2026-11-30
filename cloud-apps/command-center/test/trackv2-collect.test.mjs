@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
 import {
-  collectSkool, collectYouTube, collectYouTubePublic, collectZernio, ensurePiece, ingestPublic, parseYtFeed, zernioMissing, meter, OverBudget, parseTikTokEmbed, QUERY_BUDGET, recordSale, runCollectors, runDaily, skoolSales, upsertDaily,
+  collectCommas, commasSale, CLONE_PRODUCTS, collectSkool, collectYouTube, collectYouTubePublic, collectZernio, ensurePiece, ingestPublic, parseYtFeed, zernioMissing, meter, OverBudget, parseTikTokEmbed, QUERY_BUDGET, recordSale, runCollectors, runDaily, skoolSales, upsertDaily,
 } from '../src/trackv2_collect.js';
 
 const NOW = Date.parse('2026-11-29T16:00:00Z'); // 09:00 Kelowna
@@ -19,7 +19,7 @@ test('missing keys are recorded as blocked collectors with reasons, and the rest
   assert.equal(got.skool.reason, 'no Skool auth token in the Worker');
   assert.equal(got.zernio.reason, 'no Zernio key in the Worker');
   assert.equal(got.meta.reason, 'no Meta token (Facebook; Instagram comes through Zernio)');
-  assert.equal(got.commas.reason, 'no Jon Mac Commas key');
+  assert.equal(got.commas.reason, 'no Commas key in the Worker');
   assert.match(got.tiktok_public.reason, /failed: network is off/);
   assert.equal(out.youtube.status, 'blocked');
 });
@@ -411,4 +411,63 @@ test('the import path is inside a jonmac.ai route of this Worker (planted: bare 
   const routed = (p) => pats.some((r) => (r.endsWith('/*') ? p.startsWith(r.slice(0, -1)) : p === r));
   assert.ok(routed(TRACK_INGEST_PATH), TRACK_INGEST_PATH);
   assert.equal(routed('/__internal/track-ingest'), false);
+});
+
+// Commas: one page of the Viral View org's transactions (Clone funnel products and others).
+const tx = (id, pid, amount, date, refunds = []) => ({ id, transaction_date: date, amount, fan: { email: `B${id}@x.com` }, product: pid ? { id: pid, title: CLONE_PRODUCTS[pid] || 'Other' } : null, service: pid ? { id: pid } : null, refunds });
+const commasFetch = (pages, seen = []) => async (url, init) => {
+  const u = new URL(url);
+  seen.push([u.pathname, init?.method || 'GET', init?.headers?.['x-api-key']]);
+  const page = Number(u.searchParams.get('page'));
+  return json({ status: true, data: { transactions: pages[page - 1] || [], pagination: { current_page: page, has_more: page < pages.length } } });
+};
+const commasRows = (db) => rows(db, "SELECT id, kind, amount, email, at, matched_piece FROM tr_sales WHERE source = 'commas' ORDER BY id");
+
+test('Commas: only Clone funnel products become upsells (paid minus refunds), read-only GETs with the key', async () => {
+  const db = sqliteD1();
+  const seen = [];
+  const pages = [[tx(1, 'XXYMA', 497, '2026-11-28T18:00:00.000000Z'), tx(2, 'vmqDX', 39, '2026-11-28T18:00:00Z'), tx(3, 'O9gZr', 297, '2026-11-27T10:00:00Z', [{ amount: 97 }])],
+    [tx(4, null, 650, '2026-11-26T10:00:00Z'), tx(5, 'nmGzE', 47, '2026-11-26T10:00:00Z'), tx(6, 'wg0E8', 97, '2026-11-25T10:00:00Z', [{ amount: 97 }])]];
+  const r = await collectCommas({ DB: db, COMMAS_API_KEY: 'k' }, { fetchFn: commasFetch(pages, seen), nowMs: NOW });
+  assert.deepEqual(r.counts, { orders: 4, added: 3, updated: 0 }); // order 6 fully refunded: never stored
+  assert.deepEqual((await commasRows(db)).map((x) => [x.id, x.kind, x.amount, x.email]), [['commas:1', 'upsell', 497, 'b1@x.com'], ['commas:3', 'upsell', 200, 'b3@x.com'], ['commas:5', 'upsell', 47, 'b5@x.com']]);
+  assert.ok(seen.every(([path, method, key]) => path === '/public-api/checkout-sessions/transactions' && method === 'GET' && key === 'k'));
+  assert.equal(seen.length, 2);
+});
+
+test('planted: the same Commas order twice (twice in one read, then again next run) is stored and counted once; a later refund updates it', async () => {
+  const db = sqliteD1();
+  const dup = tx(7, 'jJYvv', 99, '2026-11-28T18:00:00Z');
+  const env = { DB: db, COMMAS_API_KEY: 'k' };
+  const first = await collectCommas(env, { fetchFn: commasFetch([[dup, dup], [dup]]), nowMs: NOW });
+  assert.deepEqual(first.counts, { orders: 1, added: 1, updated: 0 });
+  const again = await collectCommas(env, { fetchFn: commasFetch([[dup]]), nowMs: NOW + 864e5 });
+  assert.deepEqual(again.counts, { orders: 1, added: 0, updated: 0 });
+  assert.equal((await commasRows(db)).length, 1);
+  await collectCommas(env, { fetchFn: commasFetch([[{ ...dup, refunds: [{ amount: 49.5 }] }]]), nowMs: NOW + 2 * 864e5 });
+  assert.deepEqual((await commasRows(db)).map((x) => [x.id, x.amount]), [['commas:7', 49.5]]);
+  // The fault itself: inserting the same order id again is refused by the key, so a double count cannot slip in.
+  await assert.rejects(db.prepare("INSERT INTO tr_sales (id, source, kind, amount, at, created_at) VALUES ('commas:7', 'commas', 'upsell', 99, 'x', 'x')").run());
+  assert.equal(commasSale(tx(8, 'vmqDX', 39, '2026-11-28T18:00:00Z')), null); // a Viral View subscription is not a Clone funnel upsell
+});
+
+test('Commas: a refused key blocks the collector with a plain reason, and the page shows upsells as connected once live', async () => {
+  const db = sqliteD1();
+  await runCollectors({ DB: db, COMMAS_API_KEY: 'bad' }, { fetchFn: async (url) => (String(url).includes('fanbasis') ? json({}, 401) : noFetch()), nowMs: NOW });
+  assert.deepEqual(await db.prepare("SELECT status, reason FROM tr_collectors WHERE name = 'commas'").first(), { status: 'blocked', reason: 'Commas refused the key' });
+  const ok = async (url) => (String(url).includes('fanbasis') ? commasFetch([[tx(1, 'XXYMA', 497, '2026-11-28T18:00:00Z')]])(url) : noFetch());
+  const r = await runCollectors({ DB: db, COMMAS_API_KEY: 'k' }, { fetchFn: ok, nowMs: NOW + 864e5 });
+  assert.equal(r.out.commas.status, 'live');
+  assert.equal((await commasRows(db)).length, 1);
+});
+
+test('runDaily: a collector added after today finished runs at the next tick (the day reopens once), then the day is done again', async () => {
+  const db = sqliteD1();
+  const env = { DB: db, COMMAS_API_KEY: 'k' };
+  await db.prepare("INSERT INTO tr_collect_runs (day, started_at, finished_at, summary) VALUES ('2026-11-29', 'x', 'y', '{}')").run();
+  const fetchFn = async (url) => (String(url).includes('fanbasis') ? commasFetch([[tx(1, 'XXYMA', 497, '2026-11-28T18:00:00Z')]])(url) : noFetch());
+  const r = await runDaily(env, { fetchFn, nowMs: NOW });
+  assert.equal(r.commas.status, 'live');
+  assert.equal((await commasRows(db)).length, 1);
+  if (r.complete) assert.equal(await runDaily(env, { fetchFn, nowMs: NOW + 600e3 }), null);
 });
