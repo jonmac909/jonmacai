@@ -383,7 +383,7 @@ test('planted: the import refuses other platforms, bad ids, negative or missing 
 
 test('the import route needs TRACK_INGEST_KEY; a bad body is 400', async () => {
   const { trackIngestRoute } = await import('../src/cron.js');
-  const req = (key, body = '{"pieces":[]}') => new Request('https://jonmac.ai/__internal/track-ingest', { method: 'POST', headers: key ? { 'x-ingest-key': key } : {}, body });
+  const req = (key, body = '{"pieces":[]}') => new Request('https://jonmac.ai/dash/__internal/track-ingest', { method: 'POST', headers: key ? { 'x-ingest-key': key } : {}, body });
   const env = { TRACK_INGEST_KEY: 'k3y', DB: sqliteD1() };
   let ran = 0;
   const fake = async () => { ran++; return { pieces: 0 }; };
@@ -402,4 +402,13 @@ test('Zernio names the social accounts it has no connection for', async () => {
   const db = sqliteD1();
   await runCollectors({ DB: db, ZERNIO_API_KEY: 'sk_test' }, { fetchFn: zernioFetch(5), nowMs: NOW });
   assert.match((await db.prepare("SELECT reason FROM tr_collectors WHERE name = 'zernio'").first()).reason, /^Facebook, LinkedIn, X, Threads not connected in Zernio/);
+});
+
+test('the import path is inside a jonmac.ai route of this Worker (planted: bare /__internal is not)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { TRACK_INGEST_PATH } = await import('../src/trackv2_collect.js');
+  const pats = [...readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8').split('"env"')[0].matchAll(/"pattern":\s*"jonmac\.ai(\/[^"]*)"/g)].map((m) => m[1]);
+  const routed = (p) => pats.some((r) => (r.endsWith('/*') ? p.startsWith(r.slice(0, -1)) : p === r));
+  assert.ok(routed(TRACK_INGEST_PATH), TRACK_INGEST_PATH);
+  assert.equal(routed('/__internal/track-ingest'), false);
 });

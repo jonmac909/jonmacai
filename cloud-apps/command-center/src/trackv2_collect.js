@@ -597,7 +597,8 @@ export async function collectYouTubePublic(env, { fetchFn = globalThis.fetch, no
 // ---- import: public lifetime counts pushed from GPU1 (tools/yt_public_pull.py, yt-dlp), YouTube only ----------
 // Body { pieces: [{ external_id, account, title, url, thumbnail, posted_at, format, views, likes, comments }] }, at most 100.
 // Insert or update only: pieces, their links and today's lifetime row (first read: the lifetime on the posted day).
-export const TRACK_INGEST_PATH = '/__internal/track-ingest';
+// Under jonmac.ai/dash/* so the zone routes it to this Worker (a bare /__internal path never reaches it: 404).
+export const TRACK_INGEST_PATH = '/dash/__internal/track-ingest';
 export async function ingestPublic(env, body, { nowMs = Date.now() } = {}) {
   const raw = Array.isArray(body?.pieces) ? body.pieces : null;
   if (!raw || raw.length > 100) throw new RangeError('pieces must be a list of at most 100');
