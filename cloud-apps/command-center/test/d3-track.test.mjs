@@ -242,7 +242,10 @@ test('Track is wired into the shell and styled on the theme variables, mobile in
   assert.match(app, /if \(page\(\) === 'track'\) trackChange\(e, S\.ui, trackIo\(\)\);/);
   assert.match(app, /if \(page\(\) === 'track'\) trackSubmit\(e, S\.ui, trackIo\(\)\);/);
   assert.match(app, /page\(\) === 'track' && trackInput\(e, S\.ui, S\.track\?\.main\?\.piece\)/);
-  assert.doesNotMatch(app, /OLD_TRACK|snapshot\?pages=track/, 'the old Track reader is gone from /dash');
+  // The old Track reader is kept only for #track-old (track-legacy.js), linked from the new page.
+  assert.match(app, /if \(p === 'track-old'\) \{ main\.innerHTML = `\$\{note\}\$\{renderOldTrack\(S\.oldTrack, oldTrackSub\(location\.hash\), oldTrack\?\.track\)\}`; return; \}/);
+  assert.match(readFileSync(new URL('../public/d3/js/track.js', import.meta.url), 'utf8'), /<a href="#track-old">Old Track page<\/a>/);
+  assert.doesNotMatch(app.slice(0, app.indexOf('// Old Track page (#track-old)')) + app.slice(app.indexOf('// Track v2: the view'), app.length), /snapshot\?pages=track/, 'only the #track-old reader reads the old snapshot');
   const css = readFileSync(new URL('../public/d3/css/d3.css', import.meta.url), 'utf8');
   const tk = css.slice(css.indexOf('/* Track page'), css.indexOf('/* Hyper page'));
   assert.ok(tk.length > 1500, 'the Track rules are there');

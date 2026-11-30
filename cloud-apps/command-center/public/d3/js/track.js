@@ -185,7 +185,7 @@ function header(route, tk) {
   const custom = usesRange && tk.range === 'custom'
     ? `<div class="tkcustom"><label>From <input type="date" data-tkfrom value="${esc(tk.from)}"></label><label>To <input type="date" data-tkto value="${esc(tk.to)}"></label><button type="button" class="btn sm" data-tkapply>Apply</button></div>`
     : '';
-  return `<div class="tkhead"><h1>Track</h1><p class="mut">Views, clicks, joins, upsells and revenue for every piece, on every platform.</p></div>
+  return `<div class="tkhead"><h1>Track</h1><p class="mut">Views, clicks, joins, upsells and revenue for every piece, on every platform. <a href="#track-old">Old Track page</a></p></div>
 <div class="tkbarrow"><nav class="tktabs" aria-label="Track">${tab('#track', 'Overview', home)}${tab('#track/insights', 'Insights', route.view === 'insights')}${tab('#track/competitors', 'Competitors', route.view === 'competitors')}</nav>${usesRange ? `<div class="seg tkrange" role="group" aria-label="Date range">${ranges}</div>` : ''}</div>${custom}`;
 }
 

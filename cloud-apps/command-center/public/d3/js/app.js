@@ -18,6 +18,7 @@ import { applyOrder, cachedOrder, cacheOrder, navDrag } from './navorder.js';
 import { dealDrag, dealDragging } from './dealdrag.js';
 import { renderPersonal, mnavHtml, moneyBizHtml, personalClick, personalChange, personalInput, personalSubmit, personalPaste, personalKey, personalPopOpen, personalDrag, personalAfter, nowParts } from './personal.js';
 import { renderFactory, syncFactory } from './factory.js';
+import { renderTrack as renderOldTrack, trackSub as oldTrackSub } from './track-legacy.js';
 import { renderTrack, trackRoute, trackKey, trackLoad, trackClick, trackChange, trackInput, trackSubmit, tkState } from './track.js';
 import { renderEos, eosKeep, eosAfter } from './eos.js';
 import { renderGemini, feedStamp } from './gemini.js';
@@ -27,6 +28,10 @@ import { renderHome, homeClick, homeChange, homeInput, homeSubmit, homeKeep, hom
 // Team, Blockers, Scripts and System were removed from the menu and the routes (Jon, 2026-11-16): their hashes now draw Home. Their data and APIs are untouched.
 // Expenses and P&L frame MoneyClaw's own pages (moneyclaw.js); Budget is drawn here (budget.js).
 const PAGES = { home: 'Goals', factory: 'Factory', track: 'Track', review: 'Review', hyper: 'Hyper', personal: 'Personal', money: 'Money', budget: 'Budget', expenses: 'Expenses', pnl: 'P&L', bluesky: 'Bluesky', gemini: 'Gemini', cards: 'Cards', eos: 'EOS' };
+PAGES['track-old'] = 'Track (old)'; // the old Track page (track-legacy.js), linked from Track v2
+// The old Track page's own renderer and sort state, loaded from /dashboard the first time #track-old opens.
+const OLD_TRACK = '/dashboard/js/pages/track.js';
+let oldTrack = null;
 const SIGNIN = 'd3-signin';
 const main = document.getElementById('main');
 // Review state that belongs to one item: cleared when the item or the page changes.
@@ -90,6 +95,7 @@ function render() {
     : S.error ? `<section class="card"><p class="mut">${esc(S.error)}</p></section>` : '';
   // Track v2 (track.js): each open, and each new view, range or filter, reads its /dashboard/api/track2/* paths afresh.
   if (p === 'track' && !S.signedOut && (S.ui.lastPage !== 'track' || S.trackKey !== trackKey(trackRoute(location.hash), tkState(S.ui)))) loadTrack();
+  if (p === 'track-old' && S.ui.lastPage !== 'track-old') { S.oldTrack = null; loadOldTrack().then(() => { if (page() === 'track-old') render(); }); }
   if (p === 'cards' && S.ui.lastPage !== 'cards' && !S.signedOut) { // each open starts with a fresh read
     S.cards = undefined;
     S.ui.ckOpen = null; S.ui.ckDetail = null; S.ui.ckConfirm = null; // coming back lands on the list, not on a card opened last time
@@ -122,6 +128,7 @@ function render() {
   }
   if (p === 'gemini') { main.innerHTML = S.signedOut ? `${headerOnly(S.d2, 'Gemini')}${note}` : `${note}${renderGemini(S.d2, S.gemini, { refresh: S.ui.gmRefresh || {} })}`; return; }
   if (p === 'eos') { const keep = eosKeep(main); main.innerHTML = `${note}${renderEos(S.d2, S.eos, route()[1], Date.now())}`; eosAfter(main, keep); return; }
+  if (p === 'track-old') { main.innerHTML = `${note}${renderOldTrack(S.oldTrack, oldTrackSub(location.hash), oldTrack?.track)}`; return; }
   if (p === 'track') { main.innerHTML = `${note}${renderTrack(S.track, trackRoute(location.hash), S.ui)}`; return; }
   if (p === 'hyper') { // drawn once: a redraw would reload the app in its frame
     if (S.signedOut) { main.innerHTML = `${headerOnly(S.d2, 'Hyper')}${note}`; return; }
@@ -196,6 +203,16 @@ async function loadThreads() {
   }
 }
 
+// Old Track page (#track-old): the old renderer and GET /dashboard/api/snapshot?pages=track, as before Track v2.
+async function loadOldTrack() {
+  try {
+    oldTrack ||= await import(OLD_TRACK);
+    const t = await getJson(`/dashboard/api/snapshot?pages=track&v=${Date.now()}`);
+    S.oldTrack = t.signedOut ? { failed: true } : t.body?.pages?.track || {};
+  } catch {
+    S.oldTrack = { failed: true };
+  }
+}
 // Track v2: the view's reads (track.js trackLoad); a slower, older read never overwrites a newer one.
 async function loadTrack() {
   const route = trackRoute(location.hash);
@@ -403,6 +420,16 @@ async function load() {
 
 // ---- clicks: open a key result's trend, show channel names, open a bot or blocker row, filter blockers, log a workout or date night ----
 main.addEventListener('click', async (e) => {
+  if (page() === 'track-old') { // the old Track page's own controls: sort, copy a link, open a channel (stays on #track-old)
+    const sort = e.target.closest('[data-tsort]');
+    if (sort) { oldTrack?.setSort(sort.dataset.tsort); render(); return; }
+    const copy = e.target.closest('[data-copy]');
+    if (copy) { (navigator.clipboard ? navigator.clipboard.writeText(copy.dataset.copy) : Promise.reject(new Error('no clipboard'))).then(() => { copy.textContent = 'Copied'; }, () => { copy.textContent = 'Could not copy'; }); return; }
+    if (e.target.closest('a')) return;
+    const go = e.target.closest('[data-page]');
+    if (go && /^track(\/|$)/.test(go.dataset.page)) { location.hash = go.dataset.page.replace(/^track/, 'track-old'); return; }
+    return;
+  }
   if (page() === 'track') { trackClick(e, S.ui, trackIo()); return; } // Track v2 (track.js): range, sort, copy, open, watch list
   if (page() === 'gemini' && e.target.closest('[data-gmrefresh]')) { refreshGemini(); return; } // Gemini: ask GPU1 for fresh numbers
   if (page() === 'budget' && budgetClick(e, S.ui)) { render(); return; } // Budget: Travel switch, a card's categories and transactions (budget.js)
