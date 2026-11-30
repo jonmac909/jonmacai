@@ -182,8 +182,8 @@ function dayChart(daily) {
   return `<div class="tkchart" role="img" aria-label="Views by day">${bars}</div><div class="tkaxis mut"><span>${esc(rows[0].date)}</span><span>${esc(rows[rows.length - 1].date)}</span></div>`;
 }
 const stat = (label, value) => `<div class="tkstat"><span class="mut">${esc(label)}</span><b>${value}</b></div>`;
-// Sales = Skool joins. CR = sales / clicks ("—" when no clicks). Upsells read "not connected" until the Commas collector is live.
-export const crPct = (sales, clicks) => (n0(clicks) > 0 ? `${((n0(sales) / n0(clicks)) * 100).toFixed(1)}%` : '—');
+// Sales = Skool joins. CR = sales / clicks ("n/a" when no clicks). Upsells read "not connected" until the Commas collector is live.
+export const crPct = (sales, clicks) => (n0(clicks) > 0 ? `${((n0(sales) / n0(clicks)) * 100).toFixed(1)}%` : 'n/a');
 export const upsellsOf = (v, wired) => (wired?.upsells ? int(v) : 'not connected');
 const totalsRow = (t = {}, w) => `<div class="tkstats">${stat('Views', int(t.views))}${stat('Clicks', int(t.clicks))}${stat('Leads', int(t.leads))}${stat('Sales', int(t.joins))}${stat('CR', crPct(t.joins, t.clicks))}${stat('Upsells', upsellsOf(t.upsells, w))}${stat('Revenue', money(t.revenue))}</div>`;
 const card = (title, body, extra = '') => `<section class="card tkcard">${title ? `<div class="hd"><h2>${esc(title)}</h2>${extra ? `<span class="sp">${extra}</span>` : ''}</div>` : ''}${body}</section>`;
@@ -354,11 +354,13 @@ export function skoolTotals(d) {
 }
 const skoolStats = (t) => `<div class="tkstats">${stat('Short links', int(t.links))}${stat('Clicks 7d', int(t.d7))}${stat('Clicks 30d', int(t.d30))}${stat('Clicks all', int(t.clicks))}${stat('Leads', int(t.leads))}${stat('Sales', int(t.sales))}${stat('Revenue', money(t.revenue))}${stat('Exact', int(t.exact))}${stat('Est.', int(t.est))}${stat('Not tied to a video', int(t.unattributed))}</div>`;
 const sinceNote = (d) => (d?.since ? `Since the reset at ${esc(whenUtc(d.since))}.` : 'All stats since the start.');
+// No source = the Other / no source tile's sales, so the panel and the tile always match on every range.
+export const noSourceSales = (body) => { const o = arr(body?.platforms).find((p) => p.code === 'other'); return o ? n0(o.joins) : n0(body?.totals?.no_source); };
 // Home "Skool short links" panel: the same API, sales source and date range as the top row (home.links + home.totals).
 function homeLinks(body, skool) {
   if (!body.links) return skoolSummary(skool);
   const l = body.links, t = body.totals || {};
-  const stats = `<div class="tkstats">${stat('Short links', int(l.count))}${stat('Clicks', int(l.clicks))}${stat('Leads', int(l.leads))}${stat('Sales', int(t.joins))}${stat('CR', crPct(t.joins, l.clicks))}${stat('Revenue', money(t.revenue))}${stat('No source', int(t.no_source))}</div>`;
+  const stats = `<div class="tkstats">${stat('Short links', int(l.count))}${stat('Clicks', int(l.clicks))}${stat('Leads', int(l.leads))}${stat('Sales', int(t.joins))}${stat('CR', crPct(t.joins, l.clicks))}${stat('Revenue', money(t.revenue))}${stat('No source', int(noSourceSales(body)))}</div>`;
   return card('Skool short links', `${stats}<p class="mut">Same date range as the top row. <a href="#track/links">Every link and sale</a></p>`, `<a href="${SKOOL.page}">Open /track</a>`);
 }
 function skoolSummary(d) {

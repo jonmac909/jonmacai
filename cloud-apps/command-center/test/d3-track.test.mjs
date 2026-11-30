@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   API, API_BASE, SEED, trackRoute, trackPaths, trackKey, trackLoad, renderTrack, rankPieces, filterPieces, tagsOf,
-  trackClick, trackChange, trackInput, trackSubmit, tkState, emDashes, sparkline, rpm, dur, pct,
+  trackClick, trackChange, trackInput, trackSubmit, tkState, emDashes, sparkline, rpm, dur, pct, crPct, noSourceSales,
 } from '../public/d3/js/track.js';
 
 const NOW = Date.parse('2026-11-29T18:00:00Z');
@@ -290,7 +290,7 @@ test('Track numbers: Sales + CR on totals, tiles and panel; upsells not connecte
   assert.match(html, /<span class="mut">Sales<\/span><b>5<\/b>/);
   assert.match(html, /<span class="mut">CR<\/span><b>2\.5%<\/b>/); // 5 / 200
   assert.match(html, /<b>3\.0%<\/b> CR/); // YouTube tile 3 / 100
-  assert.match(html, /<b>—<\/b> CR/); // Other tile: no clicks
+  assert.match(html, /<b>n\/a<\/b> CR/); // Other tile: no clicks
   assert.match(html, /Other \/ no source/);
   assert.match(html, /<span class="mut">Upsells<\/span><b>not connected<\/b>/);
   const panel = html.slice(html.lastIndexOf('Skool short links'));
@@ -299,4 +299,23 @@ test('Track numbers: Sales + CR on totals, tiles and panel; upsells not connecte
   assert.match(on, /<span class="mut">Upsells<\/span><b>0<\/b>/);
   const ins = renderTrack({ main: { ok: true, insights: [], health: { lead_capture: 'Lead capture is off since 11-25' } } }, trackRoute('#track/insights'), {});
   assert.match(ins, /Lead capture is off since 11-25/);
+});
+
+// t_b186ff189c6741d1 fix2: CR with no clicks is plain ASCII "n/a"; the panel No source row is the Other tile's sales.
+test('Track fix2: track.js is plain ASCII and CR reads n/a with no clicks', () => {
+  const bytes = readFileSync(new URL('../public/d3/js/track.js', import.meta.url));
+  const bad = (b) => [...b].findIndex((x) => x > 0x7f);
+  assert.equal(bad(bytes), -1, 'non-ASCII byte in track.js');
+  assert.notEqual(bad(Buffer.concat([bytes, Buffer.from([0x97])])), -1); // planted cp1252 em dash is caught
+  assert.equal(crPct(3, 0), 'n/a');
+});
+test('Track fix2: panel No source matches the Other / no source tile sales on every range', () => {
+  for (const n of [3, 10, 12, 12]) {
+    const home = { ok: true, totals: { clicks: 5, joins: n + 1, revenue: 0, no_source: 0 }, wired: {}, links: { count: 1, clicks: 5, leads: 0 },
+      platforms: [{ code: 'yt', name: 'YouTube', clicks: 5, joins: 1 }, { code: 'other', name: 'Other / no source', clicks: 0, joins: n }] };
+    const html = renderTrack({ main: home }, trackRoute('#track'), {}, NOW);
+    const panel = html.slice(html.lastIndexOf('Skool short links'));
+    assert.equal((panel.match(/<span class="mut">No source<\/span><b>(\d+)<\/b>/) || [])[1], String(n));
+    assert.notEqual(noSourceSales({ totals: { no_source: 0 } }), n); // planted fault: the old totals.no_source (0) would not match the tile
+  }
 });

@@ -134,7 +134,9 @@ async function looseSales(db, rg) {
   });
 }
 const addSale = (m, x) => { m[KIND_FIELD[x.kind]] += 1; m.revenue += x.amt; };
-async function noSource(db, rg) { return (await looseSales(db, rg)).filter((x) => !x.known).length; }
+// No source = joins with no platform code: exactly the sales on the Other / no source tile.
+const noSourceOf = (loose) => loose.filter((x) => !x.code && x.kind === 'join').length;
+async function noSource(db, rg) { return noSourceOf(await looseSales(db, rg)); }
 
 // The jonmac.ai/track short links of a piece (src/skool.js linkStats rows): same platform, and the same YouTube video id or title.
 const ytId = (u) => (String(u || '').match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i) || [])[1] || '';
@@ -177,7 +179,7 @@ async function home(db, rg, nowMs) {
   const trend = await series(db, week[0], today, 'platform');
   const pick = ({ views, clicks, leads, joins, upsells, revenue }) => ({ views, clicks, leads, joins, upsells, revenue });
   const tiles = [...byPlat.values()].filter((t) => t.pieces > 0 || t.m.clicks || t.m.leads || t.m.joins || t.m.revenue).map((t) => ({ code: t.code, name: t.name, pieces: t.pieces, ...pick(finish(t.m)), trend: fill(trend[t.code], week) }));
-  return { ok: true, ...rangeOut(rg), totals: { ...pick(finish(totals)), no_source: loose.filter((x) => !x.known).length }, platforms: tiles, wired, links: linkTotals };
+  return { ok: true, ...rangeOut(rg), totals: { ...pick(finish(totals)), no_source: noSourceOf(loose) }, platforms: tiles, wired, links: linkTotals };
 }
 
 function tagMatch(tags, wants) {
