@@ -136,3 +136,20 @@ test('planted fault: a wrong path answers 404 and the contract check fails on it
   const d = await trackLoad({ view: 'home' }, { range: '7d' }, async (p) => realGet(env)(p.replace('/track2/home', '/track2/homes')));
   assert.equal(d.failed, true, 'trackLoad marks the view failed');
 });
+
+// t_b186ff189c6741d1: sales with no platform land on "Other / no source", so the tiles add up to the totals.
+test('home: tiles sum to totals via Other / no source; wired flags; short-link numbers for the range', async () => {
+  const { env, db } = await seeded();
+  await db.prepare("INSERT INTO tr_skool_members (member_id, name, status, ltv_cents, updated_at, joined_from) VALUES ('g1', 'G', 'active', 0, 'x', 'external:google.com')").run();
+  await db.prepare('INSERT INTO tr_sales (id, source, kind, amount, currency, at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind('skool:g1:join:1', 'skool', 'join', 25, 'USD', isoAt(addDays(today, -1)), 'x').run();
+  await db.prepare('INSERT INTO tr_sales (id, source, kind, amount, currency, at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind('skool:zz:join:1', 'skool', 'join', 10, 'USD', isoAt(addDays(today, -1)), 'x').run();
+  const b = (await fetchAs(env, 'GET', `${API_BASE}/track2/home?range=7d`)).body;
+  const other = b.platforms.find((p) => p.code === 'other');
+  assert.equal(other.name, 'Other / no source');
+  assert.equal(other.joins, 2);
+  for (const k of ['joins', 'revenue', 'clicks']) assert.equal(b.platforms.reduce((n, p) => n + p[k], 0), b.totals[k], k);
+  assert.deepEqual(b.wired, { upsells: false, leads: true });
+  assert.deepEqual(Object.keys(b.links).sort(), ['clicks', 'count', 'leads']);
+  const ins = (await fetchAs(env, 'GET', `${API_BASE}/track2/insights?range=7d`)).body;
+  assert.match(ins.health.lead_capture, /off since 11-25/);
+});

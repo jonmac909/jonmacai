@@ -82,6 +82,9 @@ export const hiddenLead = (x) => isTestEmail(x.email) || (x.ip != null && isTeam
 
 // The read-time click filter for SQL. The IPs and user agents already stored are checked here in JS (CIDR is not SQL),
 // then passed back as two JSON lists: `WHERE ... AND ${clause}` with .bind(...params).
+// Link-check sweeps (t_b186ff189c6741d1): 3+ different short links hit in the same 10 s bucket (at = ISO text, first 18 chars)
+// is a team or script sweep, never a person. Hidden by this filter only; no row is deleted.
+export const SWEEP_SQL = "substr(at, 1, 18) NOT IN (SELECT substr(at, 1, 18) FROM skool_clicks GROUP BY 1 HAVING COUNT(DISTINCT slug) >= 3)";
 export async function clickFilter(db) {
   const [ips, uas] = await Promise.all([
     db.prepare('SELECT DISTINCT ip FROM skool_clicks WHERE ip IS NOT NULL').all(),
@@ -91,7 +94,7 @@ export async function clickFilter(db) {
   const badUas = (uas.results || []).map((r) => r.ua).filter(isBotUA);
   return {
     clause: `(ip IS NULL OR ip NOT IN (SELECT value FROM json_each(?))) AND (ua IS NULL OR ua NOT IN (SELECT value FROM json_each(?)))`
-      + ` AND NOT (referrer IS NOT NULL AND (${TEAM_REFERRER_SQL}))`,
+      + ` AND NOT (referrer IS NOT NULL AND (${TEAM_REFERRER_SQL}))` + ` AND ${SWEEP_SQL}`,
     params: [JSON.stringify(badIps), JSON.stringify(badUas)],
   };
 }

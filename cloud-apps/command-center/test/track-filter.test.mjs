@@ -143,6 +143,7 @@ test('planted: test links (TEST/QC title, qc- slug) are hidden with their clicks
   const sale = (id, email) => e.DB.prepare('INSERT INTO skool_sales (id, email, name, at, created_at) VALUES (?, ?, ?, ?, ?)').bind(id, email, id, iso(Date.now()), iso(Date.now())).run();
   await sale('s1', 'fan1@gmail.com'); // only lead was on the TEST link: the real sale still shows, never dropped
   await sale('s2', 'fan2@gmail.com');
+  await e.DB.prepare("UPDATE skool_clicks SET at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || (rowid * 20) || ' seconds')").run(); // 20 s apart: real visitors, not a link-check sweep
   const d = await trackerData(e.DB);
   const slugs = d.rows.map((r) => r.slug);
   assert.ok(!slugs.includes('popover-test') && !slugs.includes('qc-check'), slugs.join());
@@ -170,4 +171,28 @@ test('planted: QC title hidden, lowercase Test drive shown, a sale guessed from 
   const slugs = d.rows.map((r) => r.slug);
   assert.ok(!slugs.includes('neonqc') && slugs.includes('drive'), slugs.join());
   assert.deepEqual(d.sales.map((s) => [s.name, s.slug]), [['NoLead', 'vid']]);
+});
+
+// t_b186ff189c6741d1: a link-check sweep (3+ different short links in one 10 s bucket) is hidden by the filter, never deleted.
+test('planted sweep: 3 links clicked in the same 10 s are hidden; a lone human click on another second counts', async () => {
+  const e = env();
+  const at = iso(Date.now() - 3600e3).slice(0, 18) + '1.000Z';
+  for (const s of ['sw1', 'sw2', 'sw3']) {
+    await e.DB.prepare('INSERT INTO skool_links (slug, title, created_at, capture) VALUES (?, ?, ?, 0)').bind(s, s, iso(Date.now() - 864e5)).run();
+    await e.DB.prepare('INSERT INTO skool_clicks (slug, at) VALUES (?, ?)').bind(s, at).run();
+  }
+  await e.DB.prepare('INSERT INTO skool_clicks (slug, at) VALUES (?, ?)').bind('sw1', iso(Date.now() - 1800e3)).run();
+  const rows = (await trackerData(e.DB)).rows;
+  assert.deepEqual(['sw1', 'sw2', 'sw3'].map((s) => rows.find((r) => r.slug === s).clicks.all), [1, 0, 0]);
+  assert.equal(await n(e, 'skool_clicks'), 4); // nothing deleted
+});
+
+test('old /track 7d starts at Vancouver midnight 6 days back, same as the Track top row', async () => {
+  const { ymdOf, addDays, dayStartUtc } = await import('../src/trackv2_api.js');
+  const e = env(), now = Date.now(), start = dayStartUtc(addDays(ymdOf(now), -6));
+  await seed(e);
+  await e.DB.prepare('INSERT INTO skool_clicks (slug, at) VALUES (?, ?)').bind('vid', iso(start - 60e3)).run();
+  await e.DB.prepare('INSERT INTO skool_clicks (slug, at) VALUES (?, ?)').bind('vid', iso(start + 3600e3)).run();
+  const r = (await trackerData(e.DB, now)).rows.find((x) => x.slug === 'vid');
+  assert.deepEqual([r.clicks.d7, r.clicks.d30], [1, 2]);
 });

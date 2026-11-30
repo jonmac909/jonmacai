@@ -161,14 +161,19 @@ async function home(db, rg, nowMs) {
   // Short-link clicks and leads (jonmac.ai/track) by their /track group, and sales no piece claims by Skool's "Joined from".
   const tile = (code) => byPlat.get(code) || byPlat.set(code, { code, name: PLATFORM_LABEL[code] || code, pieces: 0, m: blank() }).get(code);
   const [loose, links] = await Promise.all([looseSales(db, rg), linkStats(db, rg.fromUtc, rg.toUtc)]);
-  for (const x of loose) { addSale(totals, x); if (x.code) addSale(tile(x.code).m, x); }
-  for (const l of links) { addLinks(totals, [l]); if (l.code) addLinks(tile(l.code).m, [l]); }
+  // Sales and clicks with no platform code go on one "Other / no source" tile, so the tiles always add up to the totals.
+  const tileOf = (code) => { if (code) return tile(code); const t = tile('other'); t.name = 'Other / no source'; return t; };
+  for (const x of loose) { addSale(totals, x); addSale(tileOf(x.code).m, x); }
+  for (const l of links) { addLinks(totals, [l]); addLinks(tileOf(l.code).m, [l]); }
+  const commas = await db.prepare("SELECT status FROM tr_collectors WHERE name = 'commas'").first().catch(() => null);
+  const wired = { upsells: commas?.status === 'live', leads: true };
+  const linkTotals = { count: links.length, clicks: links.reduce((n, l) => n + l.clicks, 0), leads: links.reduce((n, l) => n + l.leads, 0) };
   const today = ymdOf(nowMs);
   const week = days(addDays(today, -6), today);
   const trend = await series(db, week[0], today, 'platform');
   const pick = ({ views, clicks, leads, joins, upsells, revenue }) => ({ views, clicks, leads, joins, upsells, revenue });
   const tiles = [...byPlat.values()].filter((t) => t.pieces > 0 || t.m.clicks || t.m.leads || t.m.joins || t.m.revenue).map((t) => ({ code: t.code, name: t.name, pieces: t.pieces, ...pick(finish(t.m)), trend: fill(trend[t.code], week) }));
-  return { ok: true, ...rangeOut(rg), totals: { ...pick(finish(totals)), no_source: loose.filter((x) => !x.known).length }, platforms: tiles };
+  return { ok: true, ...rangeOut(rg), totals: { ...pick(finish(totals)), no_source: loose.filter((x) => !x.known).length }, platforms: tiles, wired, links: linkTotals };
 }
 
 function tagMatch(tags, wants) {
@@ -250,11 +255,12 @@ async function outliers(db, rg) {
   return { ok: true, ...rangeOut(rg), outliers: rows.map((o) => ({ ...o, ratio: r2(o.ratio) })), trends };
 }
 
+const LEAD_NOTE = 'Lead capture is off since 11-25: short links skip the email step';
 async function insights(db, rg) {
   const rows = (await db.prepare(`SELECT id, date, kind, text, piece_id, platform FROM tr_insights WHERE date >= ? AND date <= ? ORDER BY date DESC, id DESC LIMIT 300`)
     .bind(rg.from || '0000-00-00', rg.to).all()).results;
   const noLink = (await db.prepare('SELECT COUNT(*) n FROM tr_pieces WHERE short_code IS NULL').first()).n;
-  return { ok: true, ...rangeOut(rg), insights: rows, health: { pieces_without_link: noLink, sales_no_source: await noSource(db, rg) } };
+  return { ok: true, ...rangeOut(rg), insights: rows, health: { pieces_without_link: noLink, sales_no_source: await noSource(db, rg), lead_capture: LEAD_NOTE } };
 }
 
 // ---- writes ----

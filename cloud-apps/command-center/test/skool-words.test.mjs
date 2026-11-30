@@ -119,6 +119,7 @@ test("a registered word's six slugs serve the lander, count under their own slug
   const pass = await go(e, '/astra-lights', { auth: null });
   assert.equal(pass.status, 404);
   assert.equal(await pass.text(), 'apex'); // answered by the main site, not this worker
+  await e.DB.prepare("UPDATE skool_clicks SET at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || (rowid * 20) || ' seconds')").run(); // 20 s apart: real visitors, not a link-check sweep
   const d = await trackerData(e.DB);
   assert.equal(d.rows.find((r) => r.slug === 'astrax').title, 'Astra Seedance - X');
   assert.equal(d.rows.find((r) => r.slug === 'astrax').clicks.all, 1);

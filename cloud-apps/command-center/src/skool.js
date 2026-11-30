@@ -13,6 +13,7 @@ import { wordsApi } from './skoolwords.js';
 import { SORT_CSS, SORT_JS } from './tablesort.js';
 import { isTeamOrBot, isTestEmail, hiddenLead, clickFilter, isTestLink } from './trackfilter.js';
 import { joinedFrom, GROUP_CODE } from './skoolsource.js';
+import { ymdOf, addDays, dayStartUtc } from './trackv2_api.js';
 
 // Every Skool landing page sends people to the about page, not the email opt-in (Jon 2026-11-25): a GET counts the click and forwards.
 export const SKOOL = 'https://www.skool.com/jonmac/about';
@@ -250,7 +251,8 @@ async function rosterSales(db, from, zap) {
 }
 
 export async function trackerData(db, nowMs = Date.now()) {
-  const d7 = iso(nowMs - 7 * 864e5), d30 = iso(nowMs - 30 * 864e5);
+  const today = ymdOf(nowMs); // 7d / 30d start at Vancouver midnight, same window as Track's top row (parseRange)
+  const d7 = iso(dayStartUtc(addDays(today, -6))), d30 = iso(dayStartUtc(addDays(today, -29)));
   const since = await statsResetAt(db), from = since || ''; // ISO strings sort as text; '' is before everything
   const F = await clickFilter(db); // team, bot and test rows are hidden here, never deleted (src/trackfilter.js)
   const [clicks, zapSales, answers, leads, { L, testSlugs }] = await Promise.all([
