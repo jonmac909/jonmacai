@@ -17,6 +17,7 @@ export const API = {
   outliers: '/track2/outliers', // GET
   insights: '/track2/insights', // GET
   collectors: '/track2/collectors', // GET
+  audit: '/track2/audit', // GET ?range= : stored clicks, removed by reason, kept
 };
 // The Skool link tracker (jonmac.ai/track, src/skool.js): the same reads /track draws from, so every count matches it.
 // Absolute paths (no API_BASE). Only the email-step toggle writes here; add a link, reset and the sequence stay on /track.
@@ -77,7 +78,7 @@ export function trackPaths(route, tk) {
   if (route.view === 'leads') return { main: SKOOL.leads };
   if (route.view === 'insights') return { main: API.insights, outliers: API.outliers, collectors: API.collectors };
   if (route.view === 'competitors') return { main: API.competitors, outliers: API.outliers };
-  return { main: `${API.home}?${q}`, skool: SKOOL.data };
+  return { main: `${API.home}?${q}`, skool: SKOOL.data, audit: `${API.audit}?${q}` };
 }
 export const trackKey = (route, tk) => JSON.stringify(trackPaths(route, tk));
 
@@ -207,7 +208,14 @@ function header(route, tk) {
 }
 
 // ---- views ----
-function homeView(body, skool) {
+// Click audit line (t_track-click-audit): every stored click in the range, what was not counted and why, and what counts.
+const AUDIT_LABEL = [['team_ip', 'team IP'], ['team_cookie', 'team browser'], ['bot_ua', 'bots and our tools'], ['team_referrer', 'Studio and dashboard'], ['sweep', 'link checks']];
+export function auditLine(a) {
+  if (!a || a.failed || a.total == null) return '';
+  const parts = AUDIT_LABEL.map(([k, l]) => `${int(a.removed?.[k])} ${l}`).join(', ');
+  return `<p class="mut tkaudit">Click audit: ${int(a.total)} clicks stored, ${int(a.removed_total)} not counted (${parts}), <b>${int(a.kept)}</b> counted as real outside visitors.</p>`;
+}
+function homeView(body, skool, audit) {
   const rows = arr(body.platforms);
   const seen = new Map(rows.map((p) => [codeOf(p.platform || p.code), p]));
   const codes = [...PLATFORMS.map(([c]) => c), ...[...seen.keys()].filter((c) => c && !LABEL[c])];
@@ -219,7 +227,7 @@ function homeView(body, skool) {
 ${seen.has(c) ? `<span class="tkmini"><span><b>${int(p.views)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.leads)}</b> leads</span><span><b>${int(p.joins)}</b> sales</span><span><b>${crPct(p.joins, p.clicks)}</b> CR</span><span><b>${upsellsMoney(p.upsells, p.upsell_revenue, body.wired)}</b> upsells</span><span><b>${money(p.revenue)}</b> revenue</span></span>
 ${sparkline(p.trend)}` : '<span class="mut">No posts tracked. Why: see Insights.</span>'}</button>`;
   }).join('');
-  return `${card('All platforms', totalsRow(body.totals, body.wired))}<div class="tktiles">${tiles}</div>${homeLinks(body, skool)}`;
+  return `${card('All platforms', `${totalsRow(body.totals, body.wired)}${auditLine(audit)}`)}<div class="tktiles">${tiles}</div>${homeLinks(body, skool)}`;
 }
 
 function platformView(code, body, tk, now) {
@@ -471,7 +479,7 @@ export function renderTrack(data, route, ui = {}, now = Date.now()) {
   else if (r.view === 'leads') body = leadsView(data.main || {});
   else if (r.view === 'insights') body = insightsView(data);
   else if (r.view === 'competitors') body = competitorsView(data, tk);
-  else body = homeView(data.main || {}, data.skool);
+  else body = homeView(data.main || {}, data.skool, data.audit);
   return `<div class="tkv2">${header(r, tk)}${body}</div>`;
 }
 

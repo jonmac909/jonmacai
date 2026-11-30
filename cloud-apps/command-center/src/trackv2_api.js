@@ -5,6 +5,7 @@ import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
 import { linkStats, lastClicks, statsResetAt } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
+import { clickFilter, clickAudit } from './trackfilter.js';
 
 const DEFAULT_TARGET = 'https://jonmac.ai/skool';
 const MAX_BODY = 16384;
@@ -79,7 +80,8 @@ async function pieceMetrics(db, rg, pieceId = null) {
       SUM(CASE WHEN ctr IS NOT NULL THEN ctr * COALESCE(NULLIF(impressions, 0), 1) END) ctrw, SUM(CASE WHEN ctr IS NOT NULL THEN COALESCE(NULLIF(impressions, 0), 1) END) ctrn,
       SUM(CASE WHEN avd IS NOT NULL THEN avd * COALESCE(NULLIF(views, 0), 1) END) avdw, SUM(CASE WHEN avd IS NOT NULL THEN COALESCE(NULLIF(views, 0), 1) END) avdn
     FROM tr_daily WHERE date >= ? AND date <= ?${one} GROUP BY piece_id`).bind(...args([rg.from || '0000-00-00', rg.to])).all();
-  const clicks = await db.prepare(`SELECT piece_id, COUNT(*) n FROM tr_clicks WHERE at >= ? AND at < ?${one} GROUP BY piece_id`).bind(...args([rg.fromUtc, rg.toUtc])).all();
+  const F = await clickFilter(db, 'tr_clicks'); // team, own tools, bots and sweeps are not counted (src/trackfilter.js)
+  const clicks = await db.prepare(`SELECT piece_id, COUNT(*) n FROM tr_clicks WHERE at >= ? AND at < ?${one} AND ${F.clause} GROUP BY piece_id`).bind(...args([rg.fromUtc, rg.toUtc]), ...F.params).all();
   const sales = await db.prepare(`SELECT matched_piece piece_id, kind, COUNT(*) n, SUM(CASE WHEN kind IN ${PAID} THEN COALESCE(amount, 0) ELSE 0 END) amt
     FROM tr_sales WHERE at >= ? AND at < ? AND matched_piece IS NOT NULL${pieceId == null ? '' : ' AND matched_piece = ?'} GROUP BY matched_piece, kind`).bind(...args([rg.fromUtc, rg.toUtc])).all();
   const out = new Map();
@@ -103,8 +105,9 @@ async function series(db, from, to, by, pieceId = null) {
   const v = await db.prepare(`SELECT ${key} k, d.date day, SUM(COALESCE(d.views, 0)) n FROM tr_daily d JOIN tr_pieces p ON p.id = d.piece_id
     WHERE d.date >= ? AND d.date <= ?${one} GROUP BY 1, 2`).bind(...a([from, to])).all();
   for (const r of v.results) cell(r.k, r.day).views += r.n;
+  const F = await clickFilter(db, 'tr_clicks', 'c');
   const c = await db.prepare(`SELECT ${key} k, substr(c.at, 1, 13) h, COUNT(*) n FROM tr_clicks c JOIN tr_pieces p ON p.id = c.piece_id
-    WHERE c.at >= ? AND c.at < ?${one} GROUP BY 1, 2`).bind(...a([fromUtc, toUtc])).all();
+    WHERE c.at >= ? AND c.at < ?${one} AND ${F.clause} GROUP BY 1, 2`).bind(...a([fromUtc, toUtc]), ...F.params).all();
   for (const r of c.results) cell(r.k, hourDay(r.h)).clicks += r.n;
   const s = await db.prepare(`SELECT ${key} k, substr(s.at, 1, 13) h, s.kind, COUNT(*) n, SUM(CASE WHEN s.kind IN ${PAID} THEN COALESCE(s.amount, 0) ELSE 0 END) amt
     FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece WHERE s.at >= ? AND s.at < ?${one} GROUP BY 1, 2, 3`).bind(...a([fromUtc, toUtc])).all();
@@ -274,7 +277,8 @@ async function pieceView(db, id, rg, origin, nowMs) {
   let from = rg.from;
   if (!from) {
     const first = await db.prepare('SELECT MIN(date) d FROM tr_daily WHERE piece_id = ?').bind(p.id).first();
-    const fc = await db.prepare('SELECT MIN(at) a FROM tr_clicks WHERE piece_id = ?').bind(p.id).first();
+    const F = await clickFilter(db, 'tr_clicks');
+    const fc = await db.prepare(`SELECT MIN(at) a FROM tr_clicks WHERE piece_id = ? AND ${F.clause}`).bind(p.id, ...F.params).first();
     const cands = [first?.d, fc?.a && ymdOf(Date.parse(fc.a)), p.posted_at && ymdOf(Date.parse(p.posted_at))].filter((x) => x && validYmd(x));
     from = cands.length ? cands.sort()[0] : ymdOf(nowMs);
   }
@@ -283,6 +287,17 @@ async function pieceView(db, id, rg, origin, nowMs) {
   const life = await db.prepare('SELECT date, views_total, likes, comments FROM tr_daily WHERE piece_id = ? AND views_total IS NOT NULL ORDER BY date DESC LIMIT 1').bind(p.id).first();
   const lifetime = life ? { as_of: life.date, views: life.views_total, likes: life.likes, comments: life.comments } : null;
   return { ok: true, ...rangeOut(rg), piece: pieceOut(origin, p), funnel, lifetime, daily: fill(s[p.id], days(from, rg.to)), wired: await wiredOf(db) };
+}
+
+// Click audit (t_track-click-audit): every stored Track click in the range (/go piece clicks and jonmac.ai short-link
+// clicks since the /track reset), by the first reason that removes it, or kept. total = kept + removed, always.
+async function audit(db, rg) {
+  const since = await statsResetAt(db);
+  const [go, links] = await Promise.all([clickAudit(db, 'tr_clicks', rg.fromUtc, rg.toUtc),
+    clickAudit(db, 'skool_clicks', since && since > rg.fromUtc ? since : rg.fromUtc, rg.toUtc)]);
+  const removed = Object.fromEntries(Object.keys(go.removed).map((k) => [k, go.removed[k] + links.removed[k]]));
+  return { ok: true, ...rangeOut(rg), total: go.total + links.total, removed, removed_total: go.removed_total + links.removed_total,
+    kept: go.kept + links.kept, by_table: { go, links } };
 }
 
 async function outliers(db, rg) {
@@ -408,9 +423,10 @@ export async function matchSale(db, saleId) {
   const sale = await db.prepare('SELECT * FROM tr_sales WHERE id = ?').bind(saleId).first();
   if (!sale) return null;
   const saleMs = Date.parse(sale.at);
+  const F = await clickFilter(db, 'tr_clicks', 'c'); // a team or own-tool click never claims a sale
   const clicks = (await db.prepare(`SELECT c.id, c.at, c.piece_id, c.visitor_id, v.email, v.ig_handle FROM tr_clicks c LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
-    WHERE c.at >= ? AND c.at <= ? AND (c.visitor_id = ? OR (v.email IS NOT NULL AND v.email = ?) OR (v.ig_handle IS NOT NULL AND v.ig_handle = ?))`)
-    .bind(iso(saleMs - WINDOW_DAYS * 864e5), sale.at, sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '').all()).results;
+    WHERE c.at >= ? AND c.at <= ? AND (c.visitor_id = ? OR (v.email IS NOT NULL AND v.email = ?) OR (v.ig_handle IS NOT NULL AND v.ig_handle = ?)) AND ${F.clause}`)
+    .bind(iso(saleMs - WINDOW_DAYS * 864e5), sale.at, sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '', ...F.params).all()).results;
   const hit = attributeSale({ at: sale.at, visitor_id: sale.visitor_id, email: sale.email, ig_handle: sale.ig_handle }, clicks);
   await db.prepare('UPDATE tr_sales SET matched_piece = ?, matched_click = ? WHERE id = ?').bind(hit.piece_id, hit.click_id, saleId).run();
   return hit;
@@ -476,6 +492,7 @@ export async function handleTrackApi(request, env, rest) {
       if (seg.length === 2 && m === 'DELETE') return json(await removeCompetitor(db, idOf(seg[1])));
     }
     if (seg[0] === 'collectors' && seg.length === 1 && m === 'GET') return json(await collectors(db));
+    if (seg[0] === 'audit' && seg.length === 1 && m === 'GET') return json(await audit(db, parseRange(sp, now)));
     if (seg[0] === 'outliers' && seg.length === 1 && m === 'GET') return json(await outliers(db, parseRange(sp, now)));
     if (seg[0] === 'insights' && seg.length === 1 && m === 'GET') return json(await insights(db, parseRange(sp, now), sp.get('date')));
     if (seg[0] === 'insights' && seg.length === 1 && m === 'POST') return json(await postInsightDoc(db, await readBody(request, MAX_DOC), who, now));

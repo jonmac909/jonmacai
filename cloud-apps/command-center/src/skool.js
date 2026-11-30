@@ -11,7 +11,7 @@ import { leadsData, leadsCsv, leadsPage, emailsPage, nav, BASE_CSS, FILTERS } fr
 import { SLUG_RE, SHORT_VARIANTS, listRoutes, slugRefusal, ensureSlugRoute, loadWords, variantsOf, shortWords } from './skoolroutes.js';
 import { wordsApi } from './skoolwords.js';
 import { SORT_CSS, SORT_JS } from './tablesort.js';
-import { isTeamOrBot, isTestEmail, hiddenLead, clickFilter, isTestLink } from './trackfilter.js';
+import { isTeamOrBot, isTestEmail, hiddenLead, clickFilter, isTestLink, hasTeamCookie } from './trackfilter.js';
 import { joinedFrom, GROUP_CODE } from './skoolsource.js';
 import { ymdOf, addDays, dayStartUtc } from './trackv2_api.js';
 
@@ -115,8 +115,8 @@ export async function skoolRedirect(request, env, ctx) {
     let ref = null;
     try { const r = new URL(request.headers.get('Referer') || ''); ref = (r.host + r.pathname).slice(0, 200); } catch { /* none */ }
     const country = typeof request.cf?.country === 'string' ? request.cf.country.slice(0, 2) : null;
-    ctx.waitUntil(env.DB.prepare('INSERT INTO skool_clicks (slug, at, referrer, country, ip, ua) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(slug, iso(Date.now()), ref, country, ip, ua).run().catch((err) => console.error('skool click', err)));
+    ctx.waitUntil(env.DB.prepare('INSERT INTO skool_clicks (slug, at, referrer, country, ip, ua, team) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(slug, iso(Date.now()), ref, country, ip, ua, hasTeamCookie(request) ? 1 : null).run().catch((err) => console.error('skool click', err)));
   }
   return forward(to); // no email step on GET any more (Jon 2026-11-25); a POST from an already-open form still stores the email
 }

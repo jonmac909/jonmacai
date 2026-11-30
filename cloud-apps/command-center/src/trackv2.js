@@ -1,6 +1,6 @@
 // Track v2 (spec t_b186ff189c6741d1): jonmac.ai/go/<platform>-<id> short links, click log with a visitor cookie,
 // piece and link helpers, and last-click sale attribution. Tables: migrations/0040_track_v2.sql.
-import { isBotUA } from './trackfilter.js';
+import { isBotUA, hasTeamCookie } from './trackfilter.js';
 
 export const TZ = 'America/Vancouver';
 export const VID_COOKIE = 'jm_vid';
@@ -121,8 +121,10 @@ async function pieceRedirect(request, env, ctx, piece, utm) {
     let ref = null;
     try { const r = new URL(request.headers.get('Referer') || ''); ref = (r.host + r.pathname).slice(0, 200); } catch { /* none */ }
     const country = typeof request.cf?.country === 'string' ? request.cf.country.slice(0, 2) : null;
-    ctx.waitUntil(env.DB.prepare('INSERT INTO tr_clicks (at, piece_id, platform, referrer, visitor_id, country) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(iso(), piece.id, piece.platform, ref, vid, country).run().catch((err) => console.error('go click', err)));
+    // ip, ua and team (jm_team cookie) let /track hide team and own-tool clicks at read time (src/trackfilter.js clickFilter).
+    const ip = (request.headers.get('CF-Connecting-IP') || '').slice(0, 64) || null;
+    ctx.waitUntil(env.DB.prepare('INSERT INTO tr_clicks (at, piece_id, platform, referrer, visitor_id, country, ip, ua, team) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(iso(), piece.id, piece.platform, ref, vid, country, ip, ua.slice(0, 300) || null, hasTeamCookie(request) ? 1 : null).run().catch((err) => console.error('go click', err)));
   }
   return new Response(null, { status: 302, headers });
 }

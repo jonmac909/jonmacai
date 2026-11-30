@@ -5,6 +5,7 @@
 // Each tick spends at most QUERY_BUDGET D1 queries; every collector saves a cursor, so the next tick carries on
 // where the last one stopped until the day is complete. The first day is the 90-day backfill and makes the /go links.
 import { joinedFromRaw } from './skoolsource.js';
+import { clickFilter } from './trackfilter.js';
 import { attributeSale, createLink, PLATFORM_LABEL, platformCode, safeTarget, upsertPiece, WINDOW_DAYS } from './trackv2.js';
 import { pacific } from './channels.js';
 import { accessToken, getJson } from './youtube.js';
@@ -171,8 +172,9 @@ const saleStmt = (db, s, hit, nowMs) => db.prepare(`INSERT OR IGNORE INTO tr_sal
 export async function recordSale(db, s, nowMs = Date.now()) {
   const saleMs = Date.parse(s.at);
   const from = iso(saleMs - WINDOW_DAYS * 864e5);
+  const F = s.visitor_id ? await clickFilter(db, 'tr_clicks') : null; // a team or own-tool click never claims a sale
   const clicks = s.visitor_id
-    ? (await db.prepare('SELECT id, at, piece_id, visitor_id FROM tr_clicks WHERE visitor_id = ? AND at >= ? AND at <= ?').bind(s.visitor_id, from, s.at).all()).results || []
+    ? (await db.prepare(`SELECT id, at, piece_id, visitor_id FROM tr_clicks WHERE visitor_id = ? AND at >= ? AND at <= ? AND ${F.clause}`).bind(s.visitor_id, from, s.at, ...F.params).all()).results || []
     : [];
   const hit = attributeSale(s, clicks);
   const r = await saleStmt(db, s, hit, nowMs).run();
