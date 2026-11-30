@@ -115,7 +115,9 @@ test('Home: totals row, one tile per platform (the 7, plus any in the data) with
   assert.equal((html.match(/aria-pressed="true"/g) || []).length, 1);
   assert.match(html, /data-tkrange="7d" aria-pressed="true">7 days</);
   for (const l of ['30 days', '90 days', 'All time', 'Custom']) assert.match(html, new RegExp(`>${l}</button>`));
-  assert.match(renderTrack({ main: {} }, { view: 'home' }, {}), /<b>0<\/b>[\s\S]*No trend yet/, 'no data reads plainly');
+  const none = renderTrack({ main: {} }, { view: 'home' }, {});
+  assert.match(none, /No posts tracked\. Why: see Insights\./, 'a platform with no pieces says so');
+  assert.doesNotMatch(none, /<b>0<\/b> views/, 'planted: an untracked platform never shows 0 views');
   assert.match(renderTrack(null, { view: 'home' }, {}), /Loading Track/);
   assert.match(renderTrack({ failed: true }, { view: 'home' }, {}), /Could not load Track\. It tries again when you open this page\./);
   assert.match(renderTrack({ main: {} }, { view: 'home' }, { tk: { ...tkState({}), range: 'custom' } }), /data-tkfrom[\s\S]*data-tkto[\s\S]*data-tkapply>Apply/);
