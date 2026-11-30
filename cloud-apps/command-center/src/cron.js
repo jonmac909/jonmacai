@@ -82,8 +82,10 @@ export async function trackCollectRoute(request, env, run = runTrackCollectors) 
   const key = request.headers.get('x-collect-key') || '';
   if (request.method !== 'POST' || !env.SESSION_SECRET || !sameKey(key, env.SESSION_SECRET)) return new Response('Not found', { status: 404 });
   try {
-    const out = await run(env);
-    return Response.json({ ok: true, ran: !!out, complete: out?.complete ?? null });
+    // ?feed=now: the YouTube feed check runs now, not waiting out its hour (QC and manual checks; same key).
+    const force = new URL(request.url).searchParams.get('feed') === 'now';
+    const out = await run(env, force ? { force: true } : undefined);
+    return Response.json({ ok: true, ran: !!out, complete: out?.complete ?? null, feed: out?.feed ? { checked: out.feed.checked, added: out.feed.added, missing: out.feed.missing } : null });
   } catch (err) {
     console.error('track collectors', err?.message || err);
     return Response.json({ ok: false }, { status: 500 });
