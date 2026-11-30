@@ -82,9 +82,13 @@ export const hiddenLead = (x) => isTestEmail(x.email) || (x.ip != null && isTeam
 
 // The read-time click filter for SQL. The IPs and user agents already stored are checked here in JS (CIDR is not SQL),
 // then passed back as two JSON lists: `WHERE ... AND ${clause}` with .bind(...params).
-// Link-check sweeps (t_b186ff189c6741d1): 3+ different short links hit in the same 10 s bucket (at = ISO text, first 18 chars)
-// is a team or script sweep, never a person. Hidden by this filter only; no row is deleted.
-export const SWEEP_SQL = "substr(at, 1, 18) NOT IN (SELECT substr(at, 1, 18) FROM skool_clicks GROUP BY 1 HAVING COUNT(DISTINCT slug) >= 3)";
+// Link-check sweeps (t_b186ff189c6741d1): one visitor (same ip + ua) hitting 3+ different short links in one 10 s bucket
+// (at = ISO text, first 18 chars) is a team or script sweep, never a person. Grouped per visitor, never across visitors.
+// Old rows with no ip and no ua (before 2026-11-26 capture) have no visitor: only 3+ different links in one 2 s bucket count.
+// Hidden by this filter only; no row is deleted.
+const SWEEP_KEY = "CASE WHEN ip IS NULL AND ua IS NULL THEN 'n|' || substr(at, 1, 17) || (CAST(substr(at, 18, 2) AS INTEGER) / 2)"
+  + " ELSE 'v|' || COALESCE(ip, '') || '|' || COALESCE(ua, '') || '|' || substr(at, 1, 18) END";
+export const SWEEP_SQL = `(${SWEEP_KEY}) NOT IN (SELECT ${SWEEP_KEY} FROM skool_clicks GROUP BY 1 HAVING COUNT(DISTINCT slug) >= 3)`;
 export async function clickFilter(db) {
   const [ips, uas] = await Promise.all([
     db.prepare('SELECT DISTINCT ip FROM skool_clicks WHERE ip IS NOT NULL').all(),

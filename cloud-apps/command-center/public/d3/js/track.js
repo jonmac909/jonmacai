@@ -129,6 +129,7 @@ export function rankPieces(rows, sort = '', dir = 'desc') {
   const val = (p, k) => {
     if (k === 'title') return String(p.title || '').toLowerCase();
     if (k === 'posted') return Date.parse(p.posted_at) || 0;
+    if (k === 'cr') return n0(p.clicks) > 0 ? n0(p.joins) / n0(p.clicks) : -1;
     if (k === 'rpm') return n0(p.views) > 0 ? n0(p.revenue) / n0(p.views) : -1;
     if (k === 'ctr' || k === 'avd') return isNum(p[k]) ? p[k] : -1;
     return n0(p[k]);
@@ -181,7 +182,10 @@ function dayChart(daily) {
   return `<div class="tkchart" role="img" aria-label="Views by day">${bars}</div><div class="tkaxis mut"><span>${esc(rows[0].date)}</span><span>${esc(rows[rows.length - 1].date)}</span></div>`;
 }
 const stat = (label, value) => `<div class="tkstat"><span class="mut">${esc(label)}</span><b>${value}</b></div>`;
-const totalsRow = (t = {}) => `<div class="tkstats">${stat('Views', int(t.views))}${stat('Clicks', int(t.clicks))}${stat('Leads', int(t.leads))}${stat('Joins', int(t.joins))}${stat('Upsells', int(t.upsells))}${stat('Revenue', money(t.revenue))}</div>`;
+// Sales = Skool joins. CR = sales / clicks ("—" when no clicks). Upsells read "not connected" until the Commas collector is live.
+export const crPct = (sales, clicks) => (n0(clicks) > 0 ? `${((n0(sales) / n0(clicks)) * 100).toFixed(1)}%` : '—');
+export const upsellsOf = (v, wired) => (wired?.upsells ? int(v) : 'not connected');
+const totalsRow = (t = {}, w) => `<div class="tkstats">${stat('Views', int(t.views))}${stat('Clicks', int(t.clicks))}${stat('Leads', int(t.leads))}${stat('Sales', int(t.joins))}${stat('CR', crPct(t.joins, t.clicks))}${stat('Upsells', upsellsOf(t.upsells, w))}${stat('Revenue', money(t.revenue))}</div>`;
 const card = (title, body, extra = '') => `<section class="card tkcard">${title ? `<div class="hd"><h2>${esc(title)}</h2>${extra ? `<span class="sp">${extra}</span>` : ''}</div>` : ''}${body}</section>`;
 const empty = (text = 'No data yet') => `<p class="mut tkempty">${esc(text)}</p>`;
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -196,7 +200,7 @@ function header(route, tk) {
   const custom = usesRange && tk.range === 'custom'
     ? `<div class="tkcustom"><label>From <input type="date" data-tkfrom value="${esc(tk.from)}"></label><label>To <input type="date" data-tkto value="${esc(tk.to)}"></label><button type="button" class="btn sm" data-tkapply>Apply</button></div>`
     : '';
-  return `<div class="tkhead"><h1>Track</h1><p class="mut">Views, clicks, joins, upsells and revenue for every piece, on every platform. <a href="#track-old">Old Track page</a></p></div>
+  return `<div class="tkhead"><h1>Track</h1><p class="mut">Views, clicks, sales, upsells and revenue for every piece, on every platform. <a href="#track-old">Old Track page</a></p></div>
 <div class="tkbarrow"><nav class="tktabs" aria-label="Track">${tab('#track', 'Overview', home)}${tab('#track/links', 'Short links', route.view === 'links')}${tab('#track/leads', 'Leads', route.view === 'leads')}${tab('#track/insights', 'Insights', route.view === 'insights')}${tab('#track/competitors', 'Competitors', route.view === 'competitors')}</nav>${usesRange ? `<div class="seg tkrange" role="group" aria-label="Date range">${ranges}</div>` : ''}</div>${custom}`;
 }
 
@@ -210,10 +214,10 @@ function homeView(body, skool) {
     const name = p.name || platformLabel(c);
     return `<button type="button" class="card tktile" data-tkgo="track/${esc(c)}" aria-label="Open ${esc(name)}">
 <span class="hd"><h2>${esc(name)}</h2><span class="sp mut">${p.pieces != null ? `${int(p.pieces)} pieces` : ''}</span></span>
-${seen.has(c) ? `<span class="tkmini"><span><b>${int(p.views)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.leads)}</b> leads</span><span><b>${int(p.joins)}</b> joins</span><span><b>${int(p.upsells)}</b> upsells</span><span><b>${money(p.revenue)}</b> revenue</span></span>
+${seen.has(c) ? `<span class="tkmini"><span><b>${int(p.views)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.leads)}</b> leads</span><span><b>${int(p.joins)}</b> sales</span><span><b>${crPct(p.joins, p.clicks)}</b> CR</span><span><b>${upsellsOf(p.upsells, body.wired)}</b> upsells</span><span><b>${money(p.revenue)}</b> revenue</span></span>
 ${sparkline(p.trend)}` : '<span class="mut">No posts tracked. Why: see Insights.</span>'}</button>`;
   }).join('');
-  return `${card('All platforms', totalsRow(body.totals))}<div class="tktiles">${tiles}</div>${skoolSummary(skool)}`;
+  return `${card('All platforms', totalsRow(body.totals, body.wired))}<div class="tktiles">${tiles}</div>${homeLinks(body, skool)}`;
 }
 
 function platformView(code, body, tk, now) {
@@ -227,7 +231,7 @@ function platformView(code, body, tk, now) {
 <label>Tag ${sel('tkftag', tk.ftag, [['', 'All tags'], ...tagOpts.map((t) => [tagToken(t), t.key ? `${TAG_LABEL[t.key] || t.key}: ${t.value}` : t.value])])}</label>
 <label>Posted ${sel('tkfposted', tk.fposted, POSTED)}</label>
 <label>Format ${sel('tkfformat', tk.fformat, [['', 'All formats'], ...fmts.map((f) => [f, f[0].toUpperCase() + f.slice(1)])])}</label></div>`;
-  const cols = [['title', 'Piece'], ['posted', 'Posted'], ['', 'Tags'], ['views', 'Views'], ...(yt ? [['ctr', 'CTR'], ['avd', 'AVD']] : []), ['clicks', 'Clicks'], ['joins', 'Joins'], ['upsells', 'Upsells'], ['revenue', 'Revenue'], ['rpm', 'Rev / 1K views']];
+  const cols = [['title', 'Piece'], ['posted', 'Posted'], ['', 'Tags'], ['views', 'Views'], ...(yt ? [['ctr', 'CTR'], ['avd', 'AVD']] : []), ['clicks', 'Clicks'], ['joins', 'Sales'], ['cr', 'CR'], ['upsells', 'Upsells'], ['revenue', 'Revenue'], ['rpm', 'Rev / 1K views']];
   const th = cols.map(([k, l]) => {
     if (!k) return `<th>${l}</th>`;
     const on = tk.sort === k;
@@ -240,13 +244,13 @@ function platformView(code, body, tk, now) {
 <td class="tkpiece">${thumb ? `<img class="tkthumb" src="${esc(thumb)}" alt="" loading="lazy">` : '<span class="tkthumb none"></span>'}<span class="tkt">${esc(p.title || 'Untitled')}</span></td>
 <td class="nowrap">${esc(day(p.posted_at))}</td><td>${tagPills(p.tags)}</td><td class="r">${int(p.views)}</td>
 ${yt ? `<td class="r">${pct(p.ctr)}</td><td class="r">${dur(p.avd)}</td>` : ''}
-<td class="r">${int(p.clicks)}</td><td class="r">${int(p.joins)}</td><td class="r">${int(p.upsells)}</td><td class="r">${money(p.revenue)}</td><td class="r">${rpm(p.revenue, p.views)}</td></tr>`;
+<td class="r">${int(p.clicks)}</td><td class="r">${int(p.joins)}</td><td class="r">${crPct(p.joins, p.clicks)}</td><td class="r">${upsellsOf(p.upsells, body.wired)}</td><td class="r">${money(p.revenue)}</td><td class="r">${rpm(p.revenue, p.views)}</td></tr>`;
   }).join('');
   const table = shown.length
     ? `<div class="tkwrap"><table class="tktable"><thead><tr>${th}</tr></thead><tbody>${rows}</tbody></table></div>`
     : empty(all.length ? 'No pieces match these filters' : 'No data yet');
   const name = body.platform?.name || body.name || platformLabel(code);
-  return `<p class="tkcrumb"><a href="#track">All platforms</a> / ${esc(name)}</p>${card(name, totalsRow(body.kpis || body.totals))}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}`;
+  return `<p class="tkcrumb"><a href="#track">All platforms</a> / ${esc(name)}</p>${card(name, totalsRow(body.kpis || body.totals, body.wired))}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}`;
 }
 
 function pieceView(body, tk, skool) {
@@ -255,7 +259,7 @@ function pieceView(body, tk, skool) {
   const plat = codeOf(p.platform);
   const yt = plat === 'yt';
   const link = safeUrl(p.link?.url || body.link?.url || (typeof p.link === 'string' ? p.link : '') || p.short_url || (p.short_code ? `https://jonmac.ai/go/${p.short_code}` : ''));
-  const funnel = [['Views', int(f.views)], ...(yt || isNum(f.ctr) ? [['CTR', pct(f.ctr)]] : []), ...(yt || isNum(f.avd) ? [['AVD', dur(f.avd)]] : []), ['Clicks', int(f.clicks)], ['Leads', int(f.leads)], ['Joins', int(f.joins)], ['Upsells', int(f.upsells)], ['Revenue', money(f.revenue)]];
+  const funnel = [['Views', int(f.views)], ...(yt || isNum(f.ctr) ? [['CTR', pct(f.ctr)]] : []), ...(yt || isNum(f.avd) ? [['AVD', dur(f.avd)]] : []), ['Clicks', int(f.clicks)], ['Leads', int(f.leads)], ['Sales', int(f.joins)], ['CR', crPct(f.joins, f.clicks)], ['Upsells', upsellsOf(f.upsells, body.wired)], ['Revenue', money(f.revenue)]];
   const steps = funnel.map(([l, v]) => `<div class="tkstep"><span class="mut">${l}</span><b>${v}</b></div>`).join('<span class="tkarrow" aria-hidden="true">&#8250;</span>');
   const tags = tk.tags || Object.fromEntries(TAG_KEYS.map((k) => [k, tagsOf(p.tags).find((t) => t.key === k)?.value || '']));
   const tagForm = `<form class="tktagform" data-tktagform="${esc(p.id)}">${TAG_KEYS.map((k) => `<label>${TAG_LABEL[k]} <input name="${k}" data-tktag="${k}" value="${esc(tags[k] || '')}" maxlength="60"></label>`).join('')}<button type="submit" class="btn sm pri">Save tags</button>${tk.msg ? `<span class="mut tkmsg">${esc(tk.msg)}</span>` : ''}</form>`;
@@ -283,6 +287,7 @@ function healthList(h) {
   const out = [];
   if (n0(h.pieces_without_link) > 0) out.push({ text: `${int(h.pieces_without_link)} pieces have no tracking link`, severity: 'high' });
   if (n0(h.sales_no_source) > 0) out.push({ text: `${int(h.sales_no_source)} sales have no source`, severity: 'warn' });
+  if (h.lead_capture) out.push({ text: String(h.lead_capture), severity: 'warn' });
   return out;
 }
 function insightsView(d) {
@@ -349,6 +354,13 @@ export function skoolTotals(d) {
 }
 const skoolStats = (t) => `<div class="tkstats">${stat('Short links', int(t.links))}${stat('Clicks 7d', int(t.d7))}${stat('Clicks 30d', int(t.d30))}${stat('Clicks all', int(t.clicks))}${stat('Leads', int(t.leads))}${stat('Sales', int(t.sales))}${stat('Revenue', money(t.revenue))}${stat('Exact', int(t.exact))}${stat('Est.', int(t.est))}${stat('Not tied to a video', int(t.unattributed))}</div>`;
 const sinceNote = (d) => (d?.since ? `Since the reset at ${esc(whenUtc(d.since))}.` : 'All stats since the start.');
+// Home "Skool short links" panel: the same API, sales source and date range as the top row (home.links + home.totals).
+function homeLinks(body, skool) {
+  if (!body.links) return skoolSummary(skool);
+  const l = body.links, t = body.totals || {};
+  const stats = `<div class="tkstats">${stat('Short links', int(l.count))}${stat('Clicks', int(l.clicks))}${stat('Leads', int(l.leads))}${stat('Sales', int(t.joins))}${stat('CR', crPct(t.joins, l.clicks))}${stat('Revenue', money(t.revenue))}${stat('No source', int(t.no_source))}</div>`;
+  return card('Skool short links', `${stats}<p class="mut">Same date range as the top row. <a href="#track/links">Every link and sale</a></p>`, `<a href="${SKOOL.page}">Open /track</a>`);
+}
 function skoolSummary(d) {
   if (!d) return '';
   if (d.failed) return card('Skool short links', empty('Could not read the Skool tracker.'));

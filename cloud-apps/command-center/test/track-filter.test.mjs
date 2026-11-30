@@ -187,6 +187,19 @@ test('planted sweep: 3 links clicked in the same 10 s are hidden; a lone human c
   assert.equal(await n(e, 'skool_clicks'), 4); // nothing deleted
 });
 
+// The sweep filter groups per visitor: different people clicking different links in the same 10 s are all real.
+test('sweep is per visitor: two visitors clicking 3 links in the same 10 s are both kept; one visitor doing 3 is hidden', async () => {
+  const e = env();
+  const b = iso(Date.now() - 3600e3).slice(0, 17);
+  for (const s of ['pv1', 'pv2', 'pv3', 'pv4', 'pv5', 'pv6', 'pn1', 'pn2', 'pn3']) await e.DB.prepare('INSERT INTO skool_links (slug, title, created_at, capture) VALUES (?, ?, ?, 0)').bind(s, s, iso(Date.now() - 864e5)).run();
+  const add = (slug, sec, ip, ua) => e.DB.prepare('INSERT INTO skool_clicks (slug, at, ip, ua) VALUES (?, ?, ?, ?)').bind(slug, b + sec + '.000Z', ip, ua).run();
+  await add('pv1', '21', '1.1.1.1', 'Mozilla A'); await add('pv2', '23', '1.1.1.1', 'Mozilla A'); await add('pv3', '25', '2.2.2.2', 'Mozilla B'); // A: 2 links, B: 1 link, same 10 s
+  for (const [s, sec] of [['pv4', '31'], ['pv5', '33'], ['pv6', '35']]) await add(s, sec, '3.3.3.3', 'Mozilla C'); // C: 3 links in 10 s = sweep
+  for (const [s, sec] of [['pn1', '41'], ['pn2', '44'], ['pn3', '47']]) await add(s, sec, null, null); // no visitor field, 3 links spread over 6 s: kept
+  const rows = (await trackerData(e.DB)).rows, c = (s) => rows.find((r) => r.slug === s).clicks.all;
+  assert.deepEqual(['pv1', 'pv2', 'pv3', 'pv4', 'pv5', 'pv6', 'pn1', 'pn2', 'pn3'].map(c), [1, 1, 1, 0, 0, 0, 1, 1, 1]);
+});
+
 test('old /track 7d starts at Vancouver midnight 6 days back, same as the Track top row', async () => {
   const { ymdOf, addDays, dayStartUtc } = await import('../src/trackv2_api.js');
   const e = env(), now = Date.now(), start = dayStartUtc(addDays(ymdOf(now), -6));

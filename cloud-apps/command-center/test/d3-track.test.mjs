@@ -127,7 +127,7 @@ test('Platform: KPI cards, sortable table with YouTube CTR and AVD, filters, saf
   const html = renderTrack({ main: PLATFORM }, trackRoute('#track/yt'), {}, NOW);
   assert.match(html, /<a href="#track">All platforms<\/a> \/ YouTube/);
   assert.match(html, /<b>29,100<\/b>/);
-  for (const k of ['title', 'posted', 'views', 'ctr', 'avd', 'clicks', 'joins', 'upsells', 'revenue', 'rpm']) assert.match(html, new RegExp(`data-tksort="${k}"`), k);
+  for (const k of ['title', 'posted', 'views', 'ctr', 'avd', 'clicks', 'joins', 'cr', 'upsells', 'revenue', 'rpm']) assert.match(html, new RegExp(`data-tksort="${k}"`), k);
   assert.match(html, />Tags<\/th>/);
   assert.match(html, /<td class="r">4\.7%<\/td><td class="r">2:05<\/td>/);
   assert.match(html, /<td class="r">\$5,000<\/td><\/tr>/, 'revenue per 1,000 views');
@@ -152,7 +152,7 @@ test('Piece: funnel, day by day chart, tracking link with Copy, editable tags', 
   const html = renderTrack({ main: PIECE }, trackRoute('#track/piece/1'), {}, NOW);
   const funnel = html.slice(html.indexOf('class="tkfunnel"'));
   let at = -1;
-  for (const [l, v] of [['Views', '100'], ['CTR', '4.7%'], ['AVD', '2:05'], ['Clicks', '5'], ['Joins', '2'], ['Upsells', '1'], ['Revenue', '$500']]) {
+  for (const [l, v] of [['Views', '100'], ['CTR', '4.7%'], ['AVD', '2:05'], ['Clicks', '5'], ['Sales', '2'], ['CR', '40.0%'], ['Upsells', 'not connected'], ['Revenue', '$500']]) {
     const i = funnel.indexOf(`<span class="mut">${l}</span><b>${v}</b>`);
     assert.ok(i > at, `${l} in order`); at = i;
   }
@@ -279,4 +279,24 @@ test('No em dashes in the Track UI: the check catches a planted one, and the fil
     assert.equal(emDashes(v), 0, `view ${i}`);
     assert.doesNotMatch(v, /&mdash;|&#8212;|undefined|NaN|\[object Object\]/, `view ${i}`);
   }
+});
+
+// t_b186ff189c6741d1: Sales (not Joins), CR = sales / clicks, upsells "not connected" until Commas is live, home panel from home.links.
+test('Track numbers: Sales + CR on totals, tiles and panel; upsells not connected; lead-capture note in Insights', () => {
+  const home = { ok: true, totals: { views: 0, clicks: 200, leads: 3, joins: 5, upsells: 0, revenue: 150, no_source: 2 }, wired: { upsells: false, leads: true }, links: { count: 9, clicks: 180, leads: 3 },
+    platforms: [{ code: 'yt', name: 'YouTube', clicks: 100, joins: 3, upsells: 0, revenue: 90 }, { code: 'other', name: 'Other / no source', clicks: 0, joins: 2, upsells: 0, revenue: 60 }] };
+  const html = renderTrack({ main: home }, trackRoute('#track'), {}, NOW);
+  assert.doesNotMatch(html, /Joins|> joins/);
+  assert.match(html, /<span class="mut">Sales<\/span><b>5<\/b>/);
+  assert.match(html, /<span class="mut">CR<\/span><b>2\.5%<\/b>/); // 5 / 200
+  assert.match(html, /<b>3\.0%<\/b> CR/); // YouTube tile 3 / 100
+  assert.match(html, /<b>—<\/b> CR/); // Other tile: no clicks
+  assert.match(html, /Other \/ no source/);
+  assert.match(html, /<span class="mut">Upsells<\/span><b>not connected<\/b>/);
+  const panel = html.slice(html.lastIndexOf('Skool short links'));
+  for (const [l, v] of [['Short links', '9'], ['Clicks', '180'], ['Sales', '5'], ['CR', '2.8%'], ['No source', '2']]) assert.match(panel, new RegExp(`<span class="mut">${l}</span><b>${v.replace('.', '\.')}</b>`), l);
+  const on = renderTrack({ main: { ...home, wired: { upsells: true } } }, trackRoute('#track'), {}, NOW);
+  assert.match(on, /<span class="mut">Upsells<\/span><b>0<\/b>/);
+  const ins = renderTrack({ main: { ok: true, insights: [], health: { lead_capture: 'Lead capture is off since 11-25' } } }, trackRoute('#track/insights'), {});
+  assert.match(ins, /Lead capture is off since 11-25/);
 });

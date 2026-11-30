@@ -146,6 +146,11 @@ export function linksOfPiece(p, links) {
 const addLinks = (m, ls) => { for (const l of ls) { m.clicks += l.clicks; m.leads += l.leads; } };
 
 // ---- reads ----
+// Which money sources are connected: upsells come only from the Commas collector; the UI shows "not connected" until it is live.
+async function wiredOf(db) {
+  const commas = await db.prepare("SELECT status FROM tr_collectors WHERE name = 'commas'").first().catch(() => null);
+  return { upsells: commas?.status === 'live', leads: true };
+}
 async function home(db, rg, nowMs) {
   const pieces = (await db.prepare('SELECT id, platform FROM tr_pieces').all()).results;
   const platforms = (await db.prepare('SELECT code, name FROM tr_platforms ORDER BY created_at, code').all()).results;
@@ -165,8 +170,7 @@ async function home(db, rg, nowMs) {
   const tileOf = (code) => { if (code) return tile(code); const t = tile('other'); t.name = 'Other / no source'; return t; };
   for (const x of loose) { addSale(totals, x); addSale(tileOf(x.code).m, x); }
   for (const l of links) { addLinks(totals, [l]); addLinks(tileOf(l.code).m, [l]); }
-  const commas = await db.prepare("SELECT status FROM tr_collectors WHERE name = 'commas'").first().catch(() => null);
-  const wired = { upsells: commas?.status === 'live', leads: true };
+  const wired = await wiredOf(db);
   const linkTotals = { count: links.length, clicks: links.reduce((n, l) => n + l.clicks, 0), leads: links.reduce((n, l) => n + l.leads, 0) };
   const today = ymdOf(nowMs);
   const week = days(addDays(today, -6), today);
@@ -224,7 +228,7 @@ async function platformView(db, code, sp, rg, origin) {
     if (x !== y) return (x < y ? -1 : 1) * sign;
     return (b.revenue - a.revenue) || (b.clicks - a.clicks) || (b.views - a.views) || (a.id - b.id); // Jon's rank: revenue, clicks, views
   });
-  return { ok: true, ...rangeOut(rg), platform: plat, kpis: finish(kpis), sort, dir, pieces: list };
+  return { ok: true, ...rangeOut(rg), platform: plat, kpis: finish(kpis), sort, dir, pieces: list, wired: await wiredOf(db) };
 }
 
 async function pieceView(db, id, rg, origin, nowMs) {
@@ -244,7 +248,7 @@ async function pieceView(db, id, rg, origin, nowMs) {
   const s = await series(db, from, rg.to, 'piece', p.id);
   const life = await db.prepare('SELECT date, views_total, likes, comments FROM tr_daily WHERE piece_id = ? AND views_total IS NOT NULL ORDER BY date DESC LIMIT 1').bind(p.id).first();
   const lifetime = life ? { as_of: life.date, views: life.views_total, likes: life.likes, comments: life.comments } : null;
-  return { ok: true, ...rangeOut(rg), piece: pieceOut(origin, p), funnel, lifetime, daily: fill(s[p.id], days(from, rg.to)) };
+  return { ok: true, ...rangeOut(rg), piece: pieceOut(origin, p), funnel, lifetime, daily: fill(s[p.id], days(from, rg.to)), wired: await wiredOf(db) };
 }
 
 async function outliers(db, rg) {
