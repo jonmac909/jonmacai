@@ -4,6 +4,7 @@
 // 10-minute cron, in its own Worker invocation (src/cron.js startTrackCollectors -> POST TRACK_COLLECT_PATH).
 // Each tick spends at most QUERY_BUDGET D1 queries; every collector saves a cursor, so the next tick carries on
 // where the last one stopped until the day is complete. The first day is the 90-day backfill and makes the /go links.
+import { joinedFromRaw } from './skoolsource.js';
 import { attributeSale, createLink, PLATFORM_LABEL, platformCode, safeTarget, upsertPiece, WINDOW_DAYS } from './trackv2.js';
 import { pacific } from './channels.js';
 import { accessToken, getJson } from './youtube.js';
@@ -202,6 +203,7 @@ export function parseMembers(html, tab) {
       removed_at: status === 'churned' && removed > 0 ? iso(Math.round(removed / 1e6)) : null,
       cancelled_at: status === 'cancelling' && Number.isFinite(cancelled) ? iso(cancelled) : null,
       ltv_cents: Number.isFinite(ltv) && ltv > 0 ? Math.round(ltv) : 0,
+      joined_from: joinedFromRaw(m.metadata), // Skool's "Joined from" (src/skoolsource.js)
     };
   }).filter(Boolean);
   return { rows, total: Number(pp.total || 0) || 0 };
@@ -266,13 +268,13 @@ async function skoolPageWrites(db, rows, seen, nowMs, room) {
       sales.push([stmts.length, s.kind, hit.flagged]);
       stmts.push(saleStmt(db, s, hit, nowMs));
     }
-    const same = prev && MEMBER_FIELDS.every((k) => (k === 'email' || k === 'ig_handle' ? (cur[k] ?? prev[k]) : cur[k]) === prev[k]);
+    const same = prev && !(cur.joined_from && !prev.joined_from) && MEMBER_FIELDS.every((k) => (k === 'email' || k === 'ig_handle' ? (cur[k] ?? prev[k]) : cur[k]) === prev[k]);
     if (same && !list.length) continue;
-    stmts.push(db.prepare(`INSERT INTO tr_skool_members (member_id, name, email, ig_handle, status, approved_at, removed_at, cancelled_at, ltv_cents, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (member_id) DO UPDATE SET name = excluded.name, email = COALESCE(excluded.email, email),
+    stmts.push(db.prepare(`INSERT INTO tr_skool_members (member_id, name, email, ig_handle, status, approved_at, removed_at, cancelled_at, ltv_cents, updated_at, joined_from)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (member_id) DO UPDATE SET name = excluded.name, email = COALESCE(excluded.email, email), joined_from = COALESCE(excluded.joined_from, joined_from),
       ig_handle = COALESCE(excluded.ig_handle, ig_handle), status = excluded.status, approved_at = excluded.approved_at, removed_at = excluded.removed_at,
       cancelled_at = excluded.cancelled_at, ltv_cents = excluded.ltv_cents, updated_at = excluded.updated_at`)
-      .bind(cur.member_id, cur.name, cur.email, cur.ig_handle, cur.status, cur.approved_at, cur.removed_at, cur.cancelled_at, cur.ltv_cents, iso(nowMs)));
+      .bind(cur.member_id, cur.name, cur.email, cur.ig_handle, cur.status, cur.approved_at, cur.removed_at, cur.cancelled_at, cur.ltv_cents, iso(nowMs), cur.joined_from ?? null));
   }
   if (stmts.length > room()) return null;
   return { fresh, stmts, sales };

@@ -12,6 +12,7 @@ import { SLUG_RE, SHORT_VARIANTS, listRoutes, slugRefusal, ensureSlugRoute, load
 import { wordsApi } from './skoolwords.js';
 import { SORT_CSS, SORT_JS } from './tablesort.js';
 import { isTeamOrBot, isTestEmail, hiddenLead, clickFilter, isTestLink } from './trackfilter.js';
+import { joinedFrom, GROUP_CODE } from './skoolsource.js';
 
 // Every Skool landing page sends people to the about page, not the email opt-in (Jon 2026-11-25): a GET counts the click and forwards.
 export const SKOOL = 'https://www.skool.com/jonmac/about';
@@ -217,18 +218,9 @@ export async function statsResetAt(db) {
   } catch { return null; } // skool_settings missing (before migration 0031): no reset
 }
 
-export async function trackerData(db, nowMs = Date.now()) {
-  const d7 = iso(nowMs - 7 * 864e5), d30 = iso(nowMs - 30 * 864e5);
-  const since = await statsResetAt(db), from = since || ''; // ISO strings sort as text; '' is before everything
-  const F = await clickFilter(db); // team, bot and test rows are hidden here, never deleted (src/trackfilter.js)
-  const [links, clicks, sales, answers, leads] = await Promise.all([
-    db.prepare('SELECT slug, title, youtube_url, created_at, capture FROM skool_links ORDER BY created_at DESC').all(),
-    db.prepare(`SELECT slug, COUNT(*) AS total, SUM(at >= ?) AS d7, SUM(at >= ?) AS d30 FROM skool_clicks WHERE at >= ? AND ${F.clause} GROUP BY slug`).bind(d7, d30, from, ...F.params).all(),
-    db.prepare('SELECT id, email, name, at FROM skool_sales WHERE at >= ? ORDER BY at DESC LIMIT 2000').bind(from).all(),
-    db.prepare('SELECT email, answer FROM skool_answers').all(),
-    db.prepare('SELECT slug, email, at, ip, ua FROM skool_leads ORDER BY at DESC LIMIT 50000').all(),
-  ]);
-  const all = links.results || [];
+// Every link /track lists: skool_links rows (test links dropped), the six bio links and the one-word variants.
+async function trackerLinks(db) {
+  const all = (await db.prepare('SELECT slug, title, youtube_url, created_at, capture FROM skool_links ORDER BY created_at DESC').all()).results || [];
   const testSlugs = new Set(all.filter(isTestLink).map((l) => l.slug)); // test links: hidden with their clicks, leads and sales
   const L = all.filter((l) => !testSlugs.has(l.slug));
   // The six social bio links count even without a skool_links row; last, so a video link's answer match wins first.
@@ -240,6 +232,36 @@ export async function trackerData(db, nowMs = Date.now()) {
   for (const [slug, s] of Object.entries(variantsOf(words))) {
     if (!L.some((l) => l.slug === slug)) L.push({ slug, title: s.title, youtube_url: words[s.word].youtube_url || null, created_at: '', capture: 1, platform: s.platform });
   }
+  return { L, testSlugs };
+}
+
+// Paid Skool joins the members-page collector found (tr_sales, src/trackv2_collect.js), so /track does not depend on
+// Zapier alone (t_ba3f6a651f894329: the zap never posted a sale). Read only; Zapier's own copies (skool:zap:*) are skipped.
+// A roster join is dropped when a Zapier sale names the same person within 3 days.
+async function rosterSales(db, from, zap) {
+  let rows;
+  try {
+    rows = (await db.prepare(`SELECT s.id, s.email, s.amount, s.at, m.name, m.joined_from FROM tr_sales s LEFT JOIN tr_skool_members m ON m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
+      WHERE s.source = 'skool' AND s.kind = 'join' AND s.amount > 0 AND s.id NOT LIKE 'skool:zap:%' AND s.at >= ? ORDER BY s.at DESC LIMIT 2000`).bind(from).all()).results || [];
+  } catch { return []; } // tr_sales missing (before migration 0040)
+  const near = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) < 3 * 864e5;
+  const low = (x) => String(x || '').trim().toLowerCase();
+  return rows.filter((r) => !zap.some((z) => near(z.at, r.at) && ((r.email && low(z.email) === low(r.email)) || (r.name && low(z.name) === low(r.name)))));
+}
+
+export async function trackerData(db, nowMs = Date.now()) {
+  const d7 = iso(nowMs - 7 * 864e5), d30 = iso(nowMs - 30 * 864e5);
+  const since = await statsResetAt(db), from = since || ''; // ISO strings sort as text; '' is before everything
+  const F = await clickFilter(db); // team, bot and test rows are hidden here, never deleted (src/trackfilter.js)
+  const [clicks, zapSales, answers, leads, { L, testSlugs }] = await Promise.all([
+    db.prepare(`SELECT slug, COUNT(*) AS total, SUM(at >= ?) AS d7, SUM(at >= ?) AS d30 FROM skool_clicks WHERE at >= ? AND ${F.clause} GROUP BY slug`).bind(d7, d30, from, ...F.params).all(),
+    db.prepare('SELECT id, email, name, at, amount FROM skool_sales WHERE at >= ? ORDER BY at DESC LIMIT 2000').bind(from).all(),
+    db.prepare('SELECT email, answer FROM skool_answers').all(),
+    db.prepare('SELECT slug, email, at, ip, ua FROM skool_leads ORDER BY at DESC LIMIT 50000').all(),
+    trackerLinks(db),
+  ]);
+  const zap = zapSales.results || [];
+  const sales = { results: [...zap, ...(await rosterSales(db, from, zap))].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)) };
   const known = new Set(L.map((l) => l.slug)); // test-link leads are skipped: a real buyer's sale falls to a real link or 'not tied'
   const C = new Map((clicks.results || []).map((c) => [c.slug, c]));
   const A = new Map((answers.results || []).map((x) => [x.email, x.answer]));
@@ -265,7 +287,9 @@ export async function trackerData(db, nowMs = Date.now()) {
       const last = win.find((c) => c.at <= s.at && c.at >= from);
       if (last) { slug = last.slug; how = 'estimate'; }
     }
-    return { at: s.at, name: s.name, slug, how, answer };
+    const src = joinedFrom(s.joined_from);
+    if (!slug && src) how = 'source'; // no link match: Skool's "Joined from" names the site (an estimate, never a video)
+    return { at: s.at, name: s.name, slug, how, answer, amount: s.amount ?? null, source: src ? src.label : null, platform: src ? src.code : null };
   }).filter((x) => !testSlugs.has(x.slug));
   const rows = L.map((l) => {
     const c = C.get(l.slug) || {};
@@ -274,7 +298,28 @@ export async function trackerData(db, nowMs = Date.now()) {
     return { ...l, capture: l.capture === 1, emails: captured.get(l.slug) || 0, clicks: { d7: c.d7 || 0, d30: c.d30 || 0, all: c.total || 0 },
       sales: sure, estimated: est, conversion: c.total ? (sure + est) / c.total : null };
   });
-  return { rows, sales: list, unattributed: list.filter((x) => !x.slug).length, since };
+  const revenue = Math.round(list.reduce((t, x) => t + (Number(x.amount) || 0), 0) * 100) / 100;
+  return { rows, sales: list, unattributed: list.filter((x) => !x.slug).length, revenue, since };
+}
+
+// Clicks and leads per /track link between fromUtc and toUtc, counted exactly as trackerData counts them (same reset,
+// filters and test links), each with its /track group and tr_platforms code. The new Track page reads these (src/trackv2_api.js).
+export async function linkStats(db, fromUtc = '', toUtc = '9999') {
+  const since = await statsResetAt(db);
+  const from = since && since > fromUtc ? since : fromUtc;
+  const F = await clickFilter(db);
+  const [{ L }, clicks, leads] = await Promise.all([
+    trackerLinks(db),
+    db.prepare(`SELECT slug, COUNT(*) AS n FROM skool_clicks WHERE at >= ? AND at < ? AND ${F.clause} GROUP BY slug`).bind(from, toUtc, ...F.params).all(),
+    db.prepare('SELECT slug, email, at, ip, ua FROM skool_leads WHERE at >= ? AND at < ? LIMIT 50000').bind(from, toUtc).all(),
+  ]);
+  const C = new Map((clicks.results || []).map((c) => [c.slug, c.n]));
+  const E = new Map();
+  for (const x of leads.results || []) if (!hiddenLead(x)) E.set(x.slug, (E.get(x.slug) || 0) + 1);
+  return L.map((l) => {
+    const group = platformOf(l);
+    return { slug: l.slug, title: l.title, youtube_url: l.youtube_url, group, code: GROUP_CODE[group] || null, clicks: C.get(l.slug) || 0, leads: E.get(l.slug) || 0 };
+  });
 }
 
 async function addLink(request, env, nowMs) {
@@ -326,7 +371,8 @@ async function resetStats(request, env, nowMs) {
 }
 
 const pct = (x) => (x == null ? '–' : `${(x * 100).toFixed(1)}%`);
-const HOW = { email: 'email match (exact)', answer: 'their answer (exact)', estimate: 'estimate: last click within 24 h', none: 'unknown' };
+const HOW = { email: 'email match (exact)', answer: 'their answer (exact)', estimate: 'estimate: last click within 24 h', source: 'estimate: Skool says joined from', none: 'unknown' };
+const usd = (n) => (n == null ? '' : `$${Number(n).toFixed(2)}`);
 
 export function trackerPage(data, origin) {
   const row = (r) => `<tr><td>${r.youtube_url ? `<a href="${esc(r.youtube_url)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title)}</td>
@@ -341,22 +387,22 @@ export function trackerPage(data, origin) {
   const links = groups.length ? groups.map(([k, name, rs]) => `<h2 class="plat" id="p-${k}">${name} <span class="cnt">(${rs.length})</span></h2>${table(`links-${k}`, rs.map(row).join(''))}`).join('')
     : table('links', '<tr><td colspan="11">No links yet. Add one below.</td></tr>');
   const sales = data.sales.slice(0, 50).map((s) => `<tr><td>${esc(s.at.slice(0, 16).replace('T', ' '))} UTC</td><td>${esc(s.name || '')}</td>
-<td>${esc(s.slug || '–')}</td><td>${esc(HOW[s.how])}</td><td>${esc(s.answer || '')}</td></tr>`).join('');
+<td>${esc(s.slug || '–')}</td><td>${esc(HOW[s.how])}${s.how === 'source' ? ` ${esc(s.source)}` : ''}</td><td class="n">${esc(usd(s.amount))}</td><td>${esc(s.answer || '')}</td></tr>`).join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>Skool tracker</title><style>${BASE_CSS}${SORT_CSS}</style></head><body>${nav('videos')}
 <h1>Skool tracker</h1>
 <div class="row"><button class="cap" id="reset" type="button">Reset stats</button><span id="since">${data.since ? `Since ${esc(data.since.slice(0, 16).replace('T', ' '))} UTC. <a href="#" id="undo">Undo reset</a>` : 'Showing all stats since the start.'}</span></div>
-<p>Every short link forwards to skool.com/jonmac. Sales come from Zapier. Exact = the buyer's email was captured on the link, or they named the video in their answer; "est." means neither, so the sale goes to the last link clicked in the 24 hours before it.</p>
+<p>Every short link forwards to skool.com/jonmac. Sales come from the Skool members list (read daily) and Zapier. Exact = the buyer's email was captured on the link, or they named the video in their answer; "est." means neither, so the sale goes to the last link clicked in the 24 hours before it.</p>
 ${links}
 <p>Email step: when On, the short link first asks for an email in a pop-over, then forwards to Skool. On for every new link.</p>
-<p>Sales not tied to any video: ${data.unattributed}</p>
+<p>Sales: ${data.sales.length}, ${esc(usd(data.revenue || 0))}. Not tied to any video: ${data.unattributed}</p>
 <div class="panel"><strong>Email sequence</strong> <button class="cap" id="seq" data-on="${data.seq?.on ? 1 : 0}" aria-pressed="${!!data.seq?.on}">${data.seq?.on ? 'On' : 'Off'}</button>
 <p>${data.seq?.on ? 'ON: leads get the 7-day emails as they come due.' : 'OFF: nothing is sent to anyone.'} <a href="/track/emails">Read the 7 emails and send yourself a test</a>. ${data.seq && !data.seq.key ? 'Blocked: Resend key is missing.' : ''}</p></div>
 <h2>Add a link</h2><form id="add"><input name="slug" placeholder="slug, e.g. seedance-ugc" required pattern="[a-z0-9][a-z0-9-]{0,38}[a-z0-9]">
 <input name="title" placeholder="Video title" required><input name="youtube_url" placeholder="YouTube URL (optional)" type="url">
 <button class="go" type="submit">Add link</button><div id="msg"></div></form>
-<h2>Latest sales</h2><div class="wrap"><table class="sortable" id="sales" data-col="0" data-dir="-1"><thead><tr><th>When</th><th>Member</th><th>Video</th><th>How we know</th><th>Their answer</th></tr></thead>
-<tbody>${sales || '<tr><td colspan="5">No sales yet.</td></tr>'}</tbody></table></div>
+<h2>Latest sales</h2><div class="wrap"><table class="sortable" id="sales" data-col="0" data-dir="-1"><thead><tr><th>When</th><th>Member</th><th>Video</th><th>How we know</th><th class="n">Amount</th><th>Their answer</th></tr></thead>
+<tbody>${sales || '<tr><td colspan="6">No sales yet.</td></tr>'}</tbody></table></div>
 <script>
 ${SORT_JS}
 document.querySelectorAll('.copy').forEach((b)=>b.onclick=()=>navigator.clipboard.writeText(b.dataset.url).then(()=>{const t=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=t,1200)}));

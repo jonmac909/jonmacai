@@ -52,7 +52,7 @@ test('/track/api/data: the new page totals equal the old tracker for the same da
   assert.deepEqual(await counts(e), before, 'read-only: no row added, changed or removed');
   const sum = (f) => old.rows.reduce((s, x) => s + f(x), 0);
   const want = { links: old.rows.length, d7: sum((x) => x.clicks.d7), d30: sum((x) => x.clicks.d30), clicks: sum((x) => x.clicks.all), leads: sum((x) => x.emails),
-    exact: sum((x) => x.sales), est: sum((x) => x.estimated), unattributed: old.unattributed, sales: old.sales.length };
+    exact: sum((x) => x.sales), est: sum((x) => x.estimated), unattributed: old.unattributed, sales: old.sales.length, revenue: old.revenue };
   assert.deepEqual(skoolTotals(api), want);
   assert.deepEqual([want.clicks, want.leads, want.sales, want.exact, want.est, want.unattributed], [13, 2, 3, 1, 1, 1], 'the seed reads as planted');
   // Row by row, the same numbers /track draws, each under its /track group.

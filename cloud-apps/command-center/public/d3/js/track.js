@@ -181,7 +181,7 @@ function dayChart(daily) {
   return `<div class="tkchart" role="img" aria-label="Views by day">${bars}</div><div class="tkaxis mut"><span>${esc(rows[0].date)}</span><span>${esc(rows[rows.length - 1].date)}</span></div>`;
 }
 const stat = (label, value) => `<div class="tkstat"><span class="mut">${esc(label)}</span><b>${value}</b></div>`;
-const totalsRow = (t = {}) => `<div class="tkstats">${stat('Views', int(t.views))}${stat('Clicks', int(t.clicks))}${stat('Joins', int(t.joins))}${stat('Upsells', int(t.upsells))}${stat('Revenue', money(t.revenue))}</div>`;
+const totalsRow = (t = {}) => `<div class="tkstats">${stat('Views', int(t.views))}${stat('Clicks', int(t.clicks))}${stat('Leads', int(t.leads))}${stat('Joins', int(t.joins))}${stat('Upsells', int(t.upsells))}${stat('Revenue', money(t.revenue))}</div>`;
 const card = (title, body, extra = '') => `<section class="card tkcard">${title ? `<div class="hd"><h2>${esc(title)}</h2>${extra ? `<span class="sp">${extra}</span>` : ''}</div>` : ''}${body}</section>`;
 const empty = (text = 'No data yet') => `<p class="mut tkempty">${esc(text)}</p>`;
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -210,7 +210,7 @@ function homeView(body, skool) {
     const name = p.name || platformLabel(c);
     return `<button type="button" class="card tktile" data-tkgo="track/${esc(c)}" aria-label="Open ${esc(name)}">
 <span class="hd"><h2>${esc(name)}</h2><span class="sp mut">${p.pieces != null ? `${int(p.pieces)} pieces` : ''}</span></span>
-<span class="tkmini"><span><b>${int(p.views)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.joins)}</b> joins</span><span><b>${int(p.upsells)}</b> upsells</span><span><b>${money(p.revenue)}</b> revenue</span></span>
+<span class="tkmini"><span><b>${int(p.views)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.leads)}</b> leads</span><span><b>${int(p.joins)}</b> joins</span><span><b>${int(p.upsells)}</b> upsells</span><span><b>${money(p.revenue)}</b> revenue</span></span>
 ${sparkline(p.trend)}</button>`;
   }).join('');
   return `${card('All platforms', totalsRow(body.totals))}<div class="tktiles">${tiles}</div>${skoolSummary(skool)}`;
@@ -255,7 +255,7 @@ function pieceView(body, tk, skool) {
   const plat = codeOf(p.platform);
   const yt = plat === 'yt';
   const link = safeUrl(p.link?.url || body.link?.url || (typeof p.link === 'string' ? p.link : '') || p.short_url || (p.short_code ? `https://jonmac.ai/go/${p.short_code}` : ''));
-  const funnel = [['Views', int(f.views)], ...(yt || isNum(f.ctr) ? [['CTR', pct(f.ctr)]] : []), ...(yt || isNum(f.avd) ? [['AVD', dur(f.avd)]] : []), ['Clicks', int(f.clicks)], ['Joins', int(f.joins)], ['Upsells', int(f.upsells)], ['Revenue', money(f.revenue)]];
+  const funnel = [['Views', int(f.views)], ...(yt || isNum(f.ctr) ? [['CTR', pct(f.ctr)]] : []), ...(yt || isNum(f.avd) ? [['AVD', dur(f.avd)]] : []), ['Clicks', int(f.clicks)], ['Leads', int(f.leads)], ['Joins', int(f.joins)], ['Upsells', int(f.upsells)], ['Revenue', money(f.revenue)]];
   const steps = funnel.map(([l, v]) => `<div class="tkstep"><span class="mut">${l}</span><b>${v}</b></div>`).join('<span class="tkarrow" aria-hidden="true">&#8250;</span>');
   const tags = tk.tags || Object.fromEntries(TAG_KEYS.map((k) => [k, tagsOf(p.tags).find((t) => t.key === k)?.value || '']));
   const tagForm = `<form class="tktagform" data-tktagform="${esc(p.id)}">${TAG_KEYS.map((k) => `<label>${TAG_LABEL[k]} <input name="${k}" data-tktag="${k}" value="${esc(tags[k] || '')}" maxlength="60"></label>`).join('')}<button type="submit" class="btn sm pri">Save tags</button>${tk.msg ? `<span class="mut tkmsg">${esc(tk.msg)}</span>` : ''}</form>`;
@@ -337,15 +337,15 @@ ${missing.length ? `<p class="mut tkseeds">Starting list, not added yet: ${missi
 const dayOf = (iso) => String(iso || '').slice(0, 10);
 const whenUtc = (iso) => `${String(iso || '').slice(0, 16).replace('T', ' ')} UTC`;
 export const convPct = (x) => (isNum(x) ? `${(x * 100).toFixed(1)}%` : 'n/a');
-export const HOW = { email: 'Exact: email match', answer: 'Exact: their answer', estimate: 'Est.: last click within 24 h', none: 'Unknown' };
+export const HOW = { email: 'Exact: email match', answer: 'Exact: their answer', estimate: 'Est.: last click within 24 h', source: 'Est.: Skool says joined from', none: 'Unknown' };
 // The totals the page shows, summed from the same rows /track lists (contract-tested against trackerData).
 export function skoolTotals(d) {
   const rows = arr(d?.rows);
   const sum = (f) => rows.reduce((s, r) => s + n0(f(r)), 0);
   return { links: rows.length, d7: sum((r) => r.clicks?.d7), d30: sum((r) => r.clicks?.d30), clicks: sum((r) => r.clicks?.all), leads: sum((r) => r.emails),
-    exact: sum((r) => r.sales), est: sum((r) => r.estimated), unattributed: n0(d?.unattributed), sales: arr(d?.sales).length };
+    exact: sum((r) => r.sales), est: sum((r) => r.estimated), unattributed: n0(d?.unattributed), sales: arr(d?.sales).length, revenue: arr(d?.sales).reduce((t, s) => t + n0(s.amount), 0) };
 }
-const skoolStats = (t) => `<div class="tkstats">${stat('Short links', int(t.links))}${stat('Clicks 7d', int(t.d7))}${stat('Clicks 30d', int(t.d30))}${stat('Clicks all', int(t.clicks))}${stat('Leads', int(t.leads))}${stat('Sales', int(t.sales))}${stat('Exact', int(t.exact))}${stat('Est.', int(t.est))}${stat('Not tied to a video', int(t.unattributed))}</div>`;
+const skoolStats = (t) => `<div class="tkstats">${stat('Short links', int(t.links))}${stat('Clicks 7d', int(t.d7))}${stat('Clicks 30d', int(t.d30))}${stat('Clicks all', int(t.clicks))}${stat('Leads', int(t.leads))}${stat('Sales', int(t.sales))}${stat('Revenue', money(t.revenue))}${stat('Exact', int(t.exact))}${stat('Est.', int(t.est))}${stat('Not tied to a video', int(t.unattributed))}</div>`;
 const sinceNote = (d) => (d?.since ? `Since the reset at ${esc(whenUtc(d.since))}.` : 'All stats since the start.');
 function skoolSummary(d) {
   if (!d) return '';
@@ -367,7 +367,7 @@ function linkRow(r) {
 const linkTable = (rows) => `<div class="tkwrap"><table class="tktable tkstatic"><thead>${LINK_HEAD}</thead><tbody>${rows.map(linkRow).join('')}</tbody></table></div>`;
 function salesTable(list) {
   if (!list.length) return empty('No sales yet');
-  return `<div class="tkwrap"><table class="tktable tkstatic"><thead><tr><th>When</th><th>Member</th><th>Video</th><th>How we know</th><th>Their answer</th></tr></thead><tbody>${list.slice(0, 50).map((s) => `<tr><td class="nowrap">${esc(whenUtc(s.at))}</td><td>${esc(s.name || '')}</td><td>${esc(s.slug || 'Not tied')}</td><td>${esc(HOW[s.how] || s.how || '')}</td><td>${esc(s.answer || '')}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="tkwrap"><table class="tktable tkstatic"><thead><tr><th>When</th><th>Member</th><th>Video</th><th>How we know</th><th>Amount</th><th>Their answer</th></tr></thead><tbody>${list.slice(0, 50).map((s) => `<tr><td class="nowrap">${esc(whenUtc(s.at))}</td><td>${esc(s.name || '')}</td><td>${esc(s.slug || 'Not tied')}</td><td>${esc(HOW[s.how] || s.how || '')}${s.how === 'source' && s.source ? ` ${esc(s.source)}` : ''}</td><td>${isNum(s.amount) ? money(s.amount) : ''}</td><td>${esc(s.answer || '')}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function linksView(d) {
   const rows = arr(d.rows);

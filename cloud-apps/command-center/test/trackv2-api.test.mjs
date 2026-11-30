@@ -124,7 +124,7 @@ test('GET /home: totals, per-platform tiles and a 7-day trend', async () => {
   const r = await call(env, '/home', { auth: 'bot' });
   assert.equal(r.status, 200);
   assert.equal(r.body.range, '7d');
-  assert.deepEqual(r.body.totals, { views: 2700, clicks: 3, joins: 1, upsells: 1, revenue: 250, no_source: 1 });
+  assert.deepEqual(r.body.totals, { views: 2700, clicks: 3, leads: 0, joins: 2, upsells: 1, revenue: 300, no_source: 1 }); // a sale no piece claims still counts (t_ba3f6a651f894329)
   const yt = r.body.platforms.find((p) => p.code === 'yt');
   assert.equal(yt.pieces, 2);
   assert.equal(yt.views, 2500);

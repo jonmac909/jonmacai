@@ -2,7 +2,9 @@
 // Writes: a bot token, or Jon's session with the X-CC header. Tables: migrations/0040_track_v2.sql, 0041_track_v2_api.sql.
 import { readSession } from './auth.js';
 import { botOf } from './bots.js';
-import { TZ, WINDOW_DAYS, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
+import { TZ, WINDOW_DAYS, PLATFORM_LABEL, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
+import { linkStats } from './skool.js';
+import { joinedFrom } from './skoolsource.js';
 
 const DEFAULT_TARGET = 'https://jonmac.ai/skool';
 const MAX_BODY = 16384;
@@ -53,7 +55,7 @@ export function parseRange(sp, nowMs = Date.now()) {
 
 // ---- metrics ----
 const r2 = (n) => (n == null ? null : Math.round(n * 100) / 100);
-const blank = () => ({ views: 0, impressions: 0, ctr: null, avd: null, platform_clicks: 0, clicks: 0, joins: 0, upsells: 0, renewals: 0, cancels: 0, revenue: 0, rpm: null, _ctrw: 0, _ctrn: 0, _avdw: 0, _avdn: 0 });
+const blank = () => ({ views: 0, impressions: 0, ctr: null, avd: null, platform_clicks: 0, clicks: 0, leads: 0, joins: 0, upsells: 0, renewals: 0, cancels: 0, revenue: 0, rpm: null, _ctrw: 0, _ctrn: 0, _avdw: 0, _avdn: 0 });
 function finish(m) {
   m.ctr = m._ctrn ? r2(m._ctrw / m._ctrn) : null;
   m.avd = m._avdn ? r2(m._avdw / m._avdn) : null;
@@ -63,7 +65,7 @@ function finish(m) {
   return m;
 }
 function add(into, m) {
-  for (const k of ['views', 'impressions', 'platform_clicks', 'clicks', 'joins', 'upsells', 'renewals', 'cancels', 'revenue', '_ctrw', '_ctrn', '_avdw', '_avdn']) into[k] += m[k] || 0;
+  for (const k of ['views', 'impressions', 'platform_clicks', 'clicks', 'leads', 'joins', 'upsells', 'renewals', 'cancels', 'revenue', '_ctrw', '_ctrn', '_avdw', '_avdn']) into[k] += m[k] || 0;
 }
 const KIND_FIELD = { join: 'joins', upsell: 'upsells', renewal: 'renewals', cancel: 'cancels' };
 
@@ -120,9 +122,28 @@ const linkOf = (origin, p) => (p.short_code ? { code: p.short_code, url: `${orig
 const pieceOut = (origin, p) => ({ id: p.id, platform: p.platform, external_id: p.external_id, title: p.title, url: p.url, thumbnail: p.thumbnail, posted_at: p.posted_at, format: p.format, tags: parseTags(p.tags), link: linkOf(origin, p) });
 const rangeOut = (rg) => ({ range: rg.range, from: rg.from, to: rg.to, tz: TZ });
 
-async function noSource(db, rg) {
-  return (await db.prepare('SELECT COUNT(*) n FROM tr_sales WHERE matched_piece IS NULL AND at >= ? AND at < ?').bind(rg.fromUtc, rg.toUtc).first()).n;
+// Sales no piece claims (t_ba3f6a651f894329): they still count in the totals, and on the platform Skool's "Joined from"
+// names when it is one (code). known = Skool named any source (YouTube, Skool network, Google, Direct, ...).
+async function looseSales(db, rg) {
+  const rows = (await db.prepare(`SELECT s.kind, s.amount, m.joined_from FROM tr_sales s
+    LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
+    WHERE s.matched_piece IS NULL AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(rg.fromUtc, rg.toUtc).all()).results;
+  return rows.map((r) => {
+    const src = joinedFrom(r.joined_from);
+    return { code: src?.code || null, known: !!src, kind: r.kind, amt: r.kind === 'cancel' ? 0 : Number(r.amount) || 0 };
+  });
 }
+const addSale = (m, x) => { m[KIND_FIELD[x.kind]] += 1; m.revenue += x.amt; };
+async function noSource(db, rg) { return (await looseSales(db, rg)).filter((x) => !x.known).length; }
+
+// The jonmac.ai/track short links of a piece (src/skool.js linkStats rows): same platform, and the same YouTube video id or title.
+const ytId = (u) => (String(u || '').match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i) || [])[1] || '';
+const normTitle = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+export function linksOfPiece(p, links) {
+  const id = ytId(p.url), t = normTitle(p.title);
+  return links.filter((l) => l.code === p.platform && ((id && ytId(l.youtube_url) === id) || (t && normTitle(l.title) === t)));
+}
+const addLinks = (m, ls) => { for (const l of ls) { m.clicks += l.clicks; m.leads += l.leads; } };
 
 // ---- reads ----
 async function home(db, rg, nowMs) {
@@ -137,12 +158,17 @@ async function home(db, rg, nowMs) {
     const m = per.get(p.id);
     if (m) { add(t.m, m); add(totals, m); }
   }
+  // Short-link clicks and leads (jonmac.ai/track) by their /track group, and sales no piece claims by Skool's "Joined from".
+  const tile = (code) => byPlat.get(code) || byPlat.set(code, { code, name: PLATFORM_LABEL[code] || code, pieces: 0, m: blank() }).get(code);
+  const [loose, links] = await Promise.all([looseSales(db, rg), linkStats(db, rg.fromUtc, rg.toUtc)]);
+  for (const x of loose) { addSale(totals, x); if (x.code) addSale(tile(x.code).m, x); }
+  for (const l of links) { addLinks(totals, [l]); if (l.code) addLinks(tile(l.code).m, [l]); }
   const today = ymdOf(nowMs);
   const week = days(addDays(today, -6), today);
   const trend = await series(db, week[0], today, 'platform');
-  const pick = ({ views, clicks, joins, upsells, revenue }) => ({ views, clicks, joins, upsells, revenue });
-  const tiles = [...byPlat.values()].filter((t) => t.pieces > 0).map((t) => ({ code: t.code, name: t.name, pieces: t.pieces, ...pick(finish(t.m)), trend: fill(trend[t.code], week) }));
-  return { ok: true, ...rangeOut(rg), totals: { ...pick(finish(totals)), no_source: await noSource(db, rg) }, platforms: tiles };
+  const pick = ({ views, clicks, leads, joins, upsells, revenue }) => ({ views, clicks, leads, joins, upsells, revenue });
+  const tiles = [...byPlat.values()].filter((t) => t.pieces > 0 || t.m.clicks || t.m.leads || t.m.joins || t.m.revenue).map((t) => ({ code: t.code, name: t.name, pieces: t.pieces, ...pick(finish(t.m)), trend: fill(trend[t.code], week) }));
+  return { ok: true, ...rangeOut(rg), totals: { ...pick(finish(totals)), no_source: loose.filter((x) => !x.known).length }, platforms: tiles };
 }
 
 function tagMatch(tags, wants) {
@@ -171,12 +197,21 @@ async function platformView(db, code, sp, rg, origin) {
   rows = rows.filter((p) => (!format || p.format === format) && (!wants.length || tagMatch(parseTags(p.tags), wants))
     && (!pf || (p.posted_at && p.posted_at >= iso(dayStartUtc(pf)))) && (!pt || (p.posted_at && p.posted_at < iso(dayStartUtc(addDays(pt, 1))))));
   const per = await pieceMetrics(db, rg);
+  const links = (await linkStats(db, rg.fromUtc, rg.toUtc)).filter((l) => l.code === code);
   const kpis = blank();
+  const used = new Set(); // a short link counts on one piece only (the first that matches), so the totals never count it twice
   const list = rows.map((p) => {
-    const m = per.get(p.id) || blank();
+    const m = { ...(per.get(p.id) || blank()) };
+    const mine = linksOfPiece(p, links).filter((l) => !used.has(l.slug));
+    for (const l of mine) used.add(l.slug);
+    addLinks(m, mine);
     add(kpis, m);
-    return { ...pieceOut(origin, p), ...finish({ ...m }) };
+    return { ...pieceOut(origin, p), ...finish(m) };
   });
+  if (!format && !wants.length && !pf && !pt) { // unfiltered: the platform's other short links and its Joined-from sales count too
+    addLinks(kpis, links.filter((l) => !used.has(l.slug)));
+    for (const x of await looseSales(db, rg)) if (x.code === code) addSale(kpis, x);
+  }
   const val = (p) => p[sort] ?? (sort === 'title' || sort === 'posted_at' ? '' : -Infinity);
   const sign = dir === 'asc' ? 1 : -1;
   list.sort((a, b) => {
@@ -190,7 +225,9 @@ async function platformView(db, code, sp, rg, origin) {
 async function pieceView(db, id, rg, origin, nowMs) {
   const p = await db.prepare('SELECT * FROM tr_pieces WHERE id = ?').bind(id).first();
   if (!p) throw new Bad(404, 'No such piece');
-  const funnel = finish((await pieceMetrics(db, rg, p.id)).get(p.id) || blank());
+  const raw = { ...((await pieceMetrics(db, rg, p.id)).get(p.id) || blank()) };
+  addLinks(raw, linksOfPiece(p, await linkStats(db, rg.fromUtc, rg.toUtc)));
+  const funnel = finish(raw);
   let from = rg.from;
   if (!from) {
     const first = await db.prepare('SELECT MIN(date) d FROM tr_daily WHERE piece_id = ?').bind(p.id).first();
