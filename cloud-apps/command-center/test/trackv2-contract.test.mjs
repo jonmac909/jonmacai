@@ -149,7 +149,39 @@ test('home: tiles sum to totals via Other / no source; wired flags; short-link n
   assert.equal(other.joins, 2);
   for (const k of ['joins', 'revenue', 'clicks']) assert.equal(b.platforms.reduce((n, p) => n + p[k], 0), b.totals[k], k);
   assert.deepEqual(b.wired, { upsells: false, leads: true });
-  assert.deepEqual(Object.keys(b.links).sort(), ['clicks', 'count', 'leads']);
+  assert.deepEqual(Object.keys(b.links).sort(), ['clicks', 'count', 'leads', 'since']);
   const ins = (await fetchAs(env, 'GET', `${API_BASE}/track2/insights?range=7d`)).body;
   assert.match(ins.health.lead_capture, /off since 11-25/);
+});
+
+// t_b186ff189c6741d1 click fallback (11-30): Skool's Direct / Google / discovery name no platform, so the tile takes the
+// platform of /track's 24 h last-click estimate. Planted faults: a Direct sale with an IG click 2 h before it left in Other;
+// a YouTube sale with an IG click must stay YouTube (Skool wins).
+test('home: click fallback credits a Direct sale to IG; Skool YouTube beats an IG click; panel and totals still match', async () => {
+  const { env, db } = await seeded();
+  const at = isoAt(addDays(today, -1)), before = new Date(Date.parse(at) - 2 * 3600e3).toISOString();
+  const member = (id, jf) => db.prepare("INSERT INTO tr_skool_members (member_id, name, status, ltv_cents, updated_at, joined_from) VALUES (?, 'M', 'active', 0, 'x', ?)").bind(id, jf).run();
+  const sale = (id, amt) => db.prepare("INSERT INTO tr_sales (id, source, kind, amount, currency, at, created_at) VALUES (?, 'skool', 'join', ?, 'USD', ?, 'x')").bind(id, amt, at).run();
+  const tiles = async () => { const b = (await fetchAs(env, 'GET', `${API_BASE}/track2/home?range=7d`)).body; const t = (c) => b.platforms.find((p) => p.code === c) || { joins: 0, revenue: 0 }; return { b, t }; };
+  await member('d1', 'direct:'); await sale('skool:d1:join:1', 9);
+  await member('y1', 'external:youtube.com'); await sale('skool:y1:join:1', 39);
+  let { b, t } = await tiles();
+  assert.deepEqual([t('other').joins, t('other').revenue], [1, 9], 'no click yet: the Direct sale is Other / no source');
+  const yt0 = [t('yt').joins, t('yt').revenue], ig0 = [t('ig').joins, t('ig').revenue];
+  await db.prepare('INSERT INTO skool_clicks (slug, at) VALUES (?, ?)').bind('ig', before).run();
+  await db.prepare('INSERT INTO skool_clicks (slug, at) VALUES (?, ?)').bind('ig', new Date(Date.parse(at) - 30 * 3600e3).toISOString()).run(); // over 24 h: ignored
+  ({ b, t } = await tiles());
+  assert.deepEqual([t('ig').joins, t('ig').revenue], [ig0[0] + 1, ig0[1] + 9], 'Direct sale credited to IG by the last click');
+  assert.equal(t('other').joins, 0, 'fault: Direct sale left in Other');
+  assert.deepEqual([t('yt').joins, t('yt').revenue], yt0, 'Skool says YouTube: YouTube keeps its sale, the IG click does not take it');
+  assert.ok(yt0[0] >= 1 && yt0[1] >= 39);
+  assert.equal(b.totals.no_source, 0);
+  for (const k of ['joins', 'revenue', 'clicks']) assert.equal(b.platforms.reduce((n, p) => n + p[k], 0), b.totals[k], k);
+  const html = renderTrack({ main: b }, { view: 'home' }, {});
+  assert.equal((html.match(/<span class="mut">No source<\/span><b>(\d+)<\/b>/) || [])[1], String(t('other').joins), 'panel No source = Other tile');
+  // A team-IP click is filtered exactly as /track filters it: the sale falls back to Other.
+  await db.prepare('DELETE FROM skool_clicks').run();
+  await db.prepare('INSERT INTO skool_clicks (slug, at, ip) VALUES (?, ?, ?)').bind('ig', before, '216.232.165.114').run();
+  ({ b, t } = await tiles());
+  assert.deepEqual([t('other').joins, t('ig').joins], [1, ig0[0]], 'team-IP click never credits a sale');
 });

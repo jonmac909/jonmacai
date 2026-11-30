@@ -361,7 +361,7 @@ function homeLinks(body, skool) {
   if (!body.links) return skoolSummary(skool);
   const l = body.links, t = body.totals || {};
   const stats = `<div class="tkstats">${stat('Short links', int(l.count))}${stat('Clicks', int(l.clicks))}${stat('Leads', int(l.leads))}${stat('Sales', int(t.joins))}${stat('CR', crPct(t.joins, l.clicks))}${stat('Revenue', money(t.revenue))}${stat('No source', int(noSourceSales(body)))}</div>`;
-  return card('Skool short links', `${stats}<p class="mut">Same date range as the top row. <a href="#track/links">Every link and sale</a></p>`, `<a href="${SKOOL.page}">Open /track</a>`);
+  return card('Skool short links', `${stats}<p class="mut">Same date range as the top row${l.since ? `; clicks and leads since ${esc(String(l.since).slice(5))} reset` : ''}. <a href="#track/links">Every link and sale</a></p>`, `<a href="${SKOOL.page}">Open /track</a>`);
 }
 function skoolSummary(d) {
   if (!d) return '';

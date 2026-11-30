@@ -3,7 +3,7 @@
 import { readSession } from './auth.js';
 import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
-import { linkStats } from './skool.js';
+import { linkStats, lastClickCodes, statsResetAt } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
 
 const DEFAULT_TARGET = 'https://jonmac.ai/skool';
@@ -124,14 +124,21 @@ const rangeOut = (rg) => ({ range: rg.range, from: rg.from, to: rg.to, tz: TZ })
 
 // Sales no piece claims (t_ba3f6a651f894329): they still count in the totals, and on the platform Skool's "Joined from"
 // names when it is one (code). known = Skool named any source (YouTube, Skool network, Google, Direct, ...).
+// Click fallback (t_b186ff189c6741d1, 11-30): when Skool names no platform (Direct, Google, Skool discovery, unknown), the
+// sale takes the platform of the link /track's 24 h last-click estimate credits (src/skool.js lastClickCodes). Skool's
+// platform always wins when it names one.
 async function looseSales(db, rg) {
-  const rows = (await db.prepare(`SELECT s.kind, s.amount, m.joined_from FROM tr_sales s
+  const rows = (await db.prepare(`SELECT s.kind, s.amount, s.at, m.joined_from FROM tr_sales s
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
     WHERE s.matched_piece IS NULL AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(rg.fromUtc, rg.toUtc).all()).results;
-  return rows.map((r) => {
+  const out = rows.map((r) => {
     const src = joinedFrom(r.joined_from);
-    return { code: src?.code || null, known: !!src, kind: r.kind, amt: r.kind === 'cancel' ? 0 : Number(r.amount) || 0 };
+    return { code: src?.code || null, known: !!src, at: r.at, kind: r.kind, amt: r.kind === 'cancel' ? 0 : Number(r.amount) || 0 };
   });
+  const open = out.filter((x) => !x.code && x.at);
+  const codes = await lastClickCodes(db, open.map((x) => x.at));
+  open.forEach((x, i) => { if (codes[i]) { x.code = codes[i]; x.by = 'click'; } });
+  return out;
 }
 const addSale = (m, x) => { m[KIND_FIELD[x.kind]] += 1; m.revenue += x.amt; };
 // No source = joins with no platform code: exactly the sales on the Other / no source tile.
@@ -173,7 +180,9 @@ async function home(db, rg, nowMs) {
   for (const x of loose) { addSale(totals, x); addSale(tileOf(x.code).m, x); }
   for (const l of links) { addLinks(totals, [l]); addLinks(tileOf(l.code).m, [l]); }
   const wired = await wiredOf(db);
-  const linkTotals = { count: links.length, clicks: links.reduce((n, l) => n + l.clicks, 0), leads: links.reduce((n, l) => n + l.leads, 0) };
+  const reset = await statsResetAt(db); // short-link clicks and leads count only since the /track reset (linkStats)
+  const linkTotals = { count: links.length, clicks: links.reduce((n, l) => n + l.clicks, 0), leads: links.reduce((n, l) => n + l.leads, 0),
+    since: reset && reset > rg.fromUtc ? ymdOf(Date.parse(reset)) : null };
   const today = ymdOf(nowMs);
   const week = days(addDays(today, -6), today);
   const trend = await series(db, week[0], today, 'platform');

@@ -250,6 +250,25 @@ async function rosterSales(db, from, zap) {
   return rows.filter((r) => !zap.some((z) => near(z.at, r.at) && ((r.email && low(z.email) === low(r.email)) || (r.name && low(z.name) === low(r.name)))));
 }
 
+// The 24 h last-click estimate, shared by /track (trackerData) and the Track tiles (src/trackv2_api.js looseSales):
+// filtered clicks (team, bot, sweep: clickFilter) from 24 h before the oldest sale to the newest, newest first; a test-link
+// click never claims a real sale.
+async function clickWindow(db, F, testSlugs, oldestAt, newestAt) {
+  const rows = (await db.prepare(`SELECT slug, at FROM skool_clicks WHERE at >= ? AND at <= ? AND ${F.clause} ORDER BY at DESC LIMIT 50000`)
+    .bind(iso(Date.parse(oldestAt) - ESTIMATE_HOURS * 3600e3), newestAt, ...F.params).all()).results || [];
+  return rows.filter((c) => !testSlugs.has(c.slug));
+}
+const lastClickIn = (win, at) => { const from = iso(Date.parse(at) - ESTIMATE_HOURS * 3600e3); return win.find((c) => c.at <= at && c.at >= from) || null; };
+// For each sale time: the tr_platforms code of the link /track's estimate would credit (its /track group), or null.
+export async function lastClickCodes(db, ats) {
+  if (!ats.length) return [];
+  const sorted = [...ats].sort();
+  const [F, { L, testSlugs }] = await Promise.all([clickFilter(db), trackerLinks(db)]);
+  const win = await clickWindow(db, F, testSlugs, sorted[0], sorted[sorted.length - 1]);
+  const code = new Map(L.map((l) => [l.slug, GROUP_CODE[platformOf(l)] || null]));
+  return ats.map((at) => { const c = lastClickIn(win, at); return c ? code.get(c.slug) || null : null; });
+}
+
 export async function trackerData(db, nowMs = Date.now()) {
   const today = ymdOf(nowMs); // 7d / 30d start at Vancouver midnight, same window as Track's top row (parseRange)
   const d7 = iso(dayStartUtc(addDays(today, -6))), d30 = iso(dayStartUtc(addDays(today, -29)));
@@ -277,16 +296,14 @@ export async function trackerData(db, nowMs = Date.now()) {
   }
   // The clicks any estimate could use, read once (newest first): from 24 h before the oldest sale to the newest sale.
   const S = (sales.results || []).filter((s) => !isTestEmail(s.email));
-  const win = (S.length ? (await db.prepare(`SELECT slug, at FROM skool_clicks WHERE at >= ? AND at <= ? AND ${F.clause} ORDER BY at DESC LIMIT 50000`)
-    .bind(iso(Date.parse(S[S.length - 1].at) - ESTIMATE_HOURS * 3600e3), S[0].at, ...F.params).all()).results || [] : []).filter((c) => !testSlugs.has(c.slug)); // a test-link click never claims a real sale
+  const win = S.length ? await clickWindow(db, F, testSlugs, S[S.length - 1].at, S[0].at) : [];
   const list = S.map((s) => {
     const answer = s.email ? A.get(s.email) ?? null : null;
     const lead = s.email ? (byEmail.get(s.email) || []).find((x) => x.at <= s.at && !testSlugs.has(x.slug)) : null; // newest email captured before the sale
     let slug = lead ? lead.slug : answer ? matchAnswer(answer, L) : null;
     let how = lead ? 'email' : slug ? 'answer' : 'none';
     if (!slug) {
-      const from = iso(Date.parse(s.at) - ESTIMATE_HOURS * 3600e3);
-      const last = win.find((c) => c.at <= s.at && c.at >= from);
+      const last = lastClickIn(win, s.at);
       if (last) { slug = last.slug; how = 'estimate'; }
     }
     const src = joinedFrom(s.joined_from);
