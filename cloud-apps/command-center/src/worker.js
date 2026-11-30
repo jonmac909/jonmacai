@@ -2,6 +2,7 @@ import { handleApi } from './api.js';
 import { handleCron, trackCollectRoute, trackIngestRoute } from './cron.js';
 import { TRACK_COLLECT_PATH, TRACK_INGEST_PATH } from './trackv2_collect.js';
 import { readSession } from './auth.js';
+import { withTeamCookie } from './trackfilter.js';
 import { handleCall } from './call.js';
 import { reviewProxy } from './videoreview.js';
 import { reviewHook } from './reviewhook.js';
@@ -35,6 +36,11 @@ async function asset(request, env, assetPath) {
 }
 
 const notFound = () => new Response('Not found', { status: 404 });
+// A dashboard page: signed in gets the page plus the jm_team cookie (its later clicks on our links are never counted
+// on Track, src/trackfilter.js); signed out gets the sign-in page.
+async function signedInPage(request, env, page, login) {
+  return (await readSession(request, env)) ? withTeamCookie(request, await asset(request, env, page)) : asset(request, env, login);
+}
 // The asset a path could reach: decoded, with repeated slashes and dot segments folded.
 function assetTarget(p) {
   try { return new URL(decodeURIComponent(p).replace(/[\\/]+/g, '/'), 'https://a').pathname; } catch { return p; }
@@ -103,7 +109,7 @@ export default {
     }
     if (url.pathname.startsWith(`${D2}/`)) {
       const path = url.pathname.slice(D2.length);
-      if (path === '/' || path === '/index.html') return asset(request, env, (await readSession(request, env)) ? '/d2/index.html' : '/d2/login.html');
+      if (path === '/' || path === '/index.html') return signedInPage(request, env, '/d2/index.html', '/d2/login.html');
       return D2_FILE.test(path) ? asset(request, env, `/d2${path}`) : notFound();
     }
     // Public deploy check: exactly this path, answered before any sign-in. Commit = the deploy's version tag (wrangler deploy --tag <sha>).
@@ -121,11 +127,11 @@ export default {
         const to = (await readSession(request, env)) ? `${D3}/#cards` : `${D3}/`;
         return new Response(null, { status: 302, headers: { Location: new URL(to, request.url).toString(), ...PRIVATE_HEADERS } });
       }
-      if (path === '/' || path === '/index.html') return asset(request, env, (await readSession(request, env)) ? '/d3/index.html' : '/d3/login.html');
+      if (path === '/' || path === '/index.html') return signedInPage(request, env, '/d3/index.html', '/d3/login.html');
       return D2_FILE.test(path) ? asset(request, env, `/d3${path}`) : notFound();
     }
     // jonmac.ai/jacq (card t_9f5156f3507742d6): the detailed Budget page, same sign-in as /dash; its css and js are /dash's.
-    if (url.pathname === JACQ || url.pathname === `${JACQ}/`) return asset(request, env, (await readSession(request, env)) ? '/d3/jacq.html' : '/d3/login.html');
+    if (url.pathname === JACQ || url.pathname === `${JACQ}/`) return signedInPage(request, env, '/d3/jacq.html', '/d3/login.html');
     // Ana phones Jon: Twilio's keypad answer in, Ana's poll out (src/twilioanswer.js).
     if (url.pathname === TWILIO_ANSWER || url.pathname.startsWith(`${TWILIO_ANSWER}/`)) return handleTwilioAnswer(request, env);
     // Live GPU Monitor (src/monitor.js): signed-in page and data, pusher-only POST.
@@ -170,10 +176,7 @@ export default {
     if (assetPath === '/call') assetPath = '/call.html';
     if (assetPath === '/privacy') assetPath = '/privacy.html'; // public: Google's consent screen links here
     const html = assetPath === '/index.html' || assetPath === '/login.html' || assetPath === '/call.html';
-    if (html && assetPath !== '/login.html') {
-      const session = await readSession(request, env);
-      if (!session) assetPath = '/login.html';
-    }
+    if (html && assetPath !== '/login.html') return signedInPage(request, env, assetPath, '/login.html');
     return asset(request, env, assetPath);
   },
   async scheduled(event, env, ctx) {

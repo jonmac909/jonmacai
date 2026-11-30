@@ -9,7 +9,8 @@ export const TEAM_IPS = [
 ];
 
 // Headless browsers, scripts, crawlers and link-preview fetchers. web_look.py runs headless Chromium ("HeadlessChrome").
-export const BOT_UA_RE = /headless|playwright|puppeteer|selenium|phantomjs|lighthouse|python|requests|aiohttp|httpx|curl|wget|node-fetch|undici|axios|okhttp|go-http|java\/|libwww|\bbot\b|bot\/|adsbot|telegrambot|crawl|spider|slurp|preview|facebookexternalhit|embedly|whatsapp|slack|vkshare|quora link/i;
+// Our own agents and tools too (t_track-click-audit): node, wrangler, web_look, OpenBot, Claude, Deno, PowerShell, Go.
+export const BOT_UA_RE = /\bnode\b|wrangler|web[_-]?look|openbot|claude|deno\/|powershell|windowspowershell|headless|playwright|puppeteer|selenium|phantomjs|lighthouse|python|requests|aiohttp|httpx|curl|wget|node-fetch|undici|axios|okhttp|go-http|java\/|libwww|\bbot\b|bot\/|adsbot|telegrambot|crawl|spider|slurp|preview|facebookexternalhit|embedly|whatsapp|slack|vkshare|quora link/i;
 export const isBotUA = (ua) => BOT_UA_RE.test(String(ua || '')); // every script and headless browser above names itself
 
 // Test sign-ups: "test" as a whole word in the local part (test, test123, test.x, jon+test, x.test) or the domain
@@ -80,25 +81,75 @@ export const isTeamOrBot = (ip, ua) => isTeamIp(ip) || isBotUA(ua);
 // A stored lead row is hidden on /track when its email is a test, or (new rows) its IP or user agent is team or bot.
 export const hiddenLead = (x) => isTestEmail(x.email) || (x.ip != null && isTeamIp(x.ip)) || (x.ua != null && isBotUA(x.ua));
 
-// The read-time click filter for SQL. The IPs and user agents already stored are checked here in JS (CIDR is not SQL),
-// then passed back as two JSON lists: `WHERE ... AND ${clause}` with .bind(...params).
+// ---- Team browser cookie (t_track-click-audit) ----
+// A browser that opened the dashboard signed in gets jm_team=1 for a year on .jonmac.ai, so its later clicks on our own
+// short links (/go/..., jonmac.ai/<slug>) are stored with team = 1 and never counted. Nothing else reads it.
+export const TEAM_COOKIE = 'jm_team';
+export const hasTeamCookie = (request) => /(?:^|;\s*)jm_team=1(?:;|$)/.test(request.headers.get('Cookie') || '');
+export function withTeamCookie(request, response) {
+  if (hasTeamCookie(request)) return response;
+  const host = new URL(request.url).hostname;
+  const domain = host === 'jonmac.ai' || host.endsWith('.jonmac.ai') ? '; Domain=.jonmac.ai' : '';
+  const headers = new Headers(response.headers);
+  headers.append('Set-Cookie', `${TEAM_COOKIE}=1; Max-Age=31536000${domain}; Path=/; Secure; HttpOnly; SameSite=Lax`);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+// ---- THE click filter: every Track click count goes through clickFilter (one place, src/trackfilter.js) ----
+// Read time only: rows are never deleted or changed. A click is removed for the first reason it matches, in this order:
+//   team_ip       its IP is in TEAM_IPS (exact or CIDR)
+//   team_cookie   it carried the jm_team cookie (a signed-in dashboard browser)
+//   bot_ua        its user agent is a bot, script, headless browser or one of our own tools (BOT_UA_RE)
+//   team_referrer it came from YouTube Studio or the dashboard (old rows with no IP)
+//   sweep         one visitor hit 3+ different links in one 10 s bucket (a link check, never a person)
 // Link-check sweeps (t_b186ff189c6741d1): one visitor (same ip + ua) hitting 3+ different short links in one 10 s bucket
 // (at = ISO text, first 18 chars) is a team or script sweep, never a person. Grouped per visitor, never across visitors.
 // Old rows with no ip and no ua (before 2026-11-26 capture) have no visitor: only 3+ different links in one 2 s bucket count.
-// Hidden by this filter only; no row is deleted.
-const SWEEP_KEY = "CASE WHEN ip IS NULL AND ua IS NULL THEN 'n|' || substr(at, 1, 17) || (CAST(substr(at, 18, 2) AS INTEGER) / 2)"
-  + " ELSE 'v|' || COALESCE(ip, '') || '|' || COALESCE(ua, '') || '|' || substr(at, 1, 18) END";
-export const SWEEP_SQL = `(${SWEEP_KEY}) NOT IN (SELECT ${SWEEP_KEY} FROM skool_clicks GROUP BY 1 HAVING COUNT(DISTINCT slug) >= 3)`;
-export async function clickFilter(db) {
-  const [ips, uas] = await Promise.all([
-    db.prepare('SELECT DISTINCT ip FROM skool_clicks WHERE ip IS NOT NULL').all(),
-    db.prepare('SELECT DISTINCT ua FROM skool_clicks WHERE ua IS NOT NULL').all(),
-  ]);
-  const badIps = (ips.results || []).map((r) => r.ip).filter(isTeamIp);
-  const badUas = (uas.results || []).map((r) => r.ua).filter(isBotUA);
+export const REASONS = ['team_ip', 'team_cookie', 'bot_ua', 'team_referrer', 'sweep'];
+// The click tables and the column that names the link clicked.
+export const CLICK_TABLES = { skool_clicks: 'slug', tr_clicks: 'piece_id' };
+const sweepKey = (a) => `CASE WHEN ${a}ip IS NULL AND ${a}ua IS NULL THEN 'n|' || substr(${a}at, 1, 17) || (CAST(substr(${a}at, 18, 2) AS INTEGER) / 2)`
+  + ` ELSE 'v|' || COALESCE(${a}ip, '') || '|' || COALESCE(${a}ua, '') || '|' || substr(${a}at, 1, 18) END`;
+const teamReferrer = (a) => TEAM_REFERRER_SQL.replace(/referrer/g, `${a}referrer`);
+// Each reason as one SQL test that is never NULL (true or false), with its own bind values in text order.
+export function reasonSql(table = 'skool_clicks', alias = '') {
+  const link = CLICK_TABLES[table];
+  if (!link) throw new Error(`not a click table: ${table}`);
+  const a = alias ? `${alias}.` : '';
   return {
-    clause: `(ip IS NULL OR ip NOT IN (SELECT value FROM json_each(?))) AND (ua IS NULL OR ua NOT IN (SELECT value FROM json_each(?)))`
-      + ` AND NOT (referrer IS NOT NULL AND (${TEAM_REFERRER_SQL}))` + ` AND ${SWEEP_SQL}`,
-    params: [JSON.stringify(badIps), JSON.stringify(badUas)],
+    team_ip: `(${a}ip IS NOT NULL AND ${a}ip IN (SELECT value FROM json_each(?)))`,
+    team_cookie: `COALESCE(${a}team, 0) = 1`,
+    bot_ua: `(${a}ua IS NOT NULL AND ${a}ua IN (SELECT value FROM json_each(?)))`,
+    team_referrer: `(${a}referrer IS NOT NULL AND (${teamReferrer(a)}))`,
+    sweep: `(${sweepKey(a)}) IN (SELECT ${sweepKey('')} FROM ${table} GROUP BY 1 HAVING COUNT(DISTINCT ${link}) >= 3)`,
   };
+}
+
+// clause: `WHERE ... AND ${clause}` with .bind(..., ...params). The team IPs and bot user agents already stored are
+// found here in JS (CIDR is not SQL) and passed as two JSON lists.
+export async function clickFilter(db, table = 'skool_clicks', alias = '') {
+  const R = reasonSql(table, alias);
+  const [ips, uas] = await Promise.all([
+    db.prepare(`SELECT DISTINCT ip FROM ${table} WHERE ip IS NOT NULL`).all(),
+    db.prepare(`SELECT DISTINCT ua FROM ${table} WHERE ua IS NOT NULL`).all(),
+  ]);
+  const params = [JSON.stringify((ips.results || []).map((r) => r.ip).filter(isTeamIp)), JSON.stringify((uas.results || []).map((r) => r.ua).filter(isBotUA))];
+  return {
+    clause: `NOT (${REASONS.map((k) => R[k]).join(' OR ')})`,
+    reason: `CASE ${REASONS.map((k) => `WHEN ${R[k]} THEN '${k}'`).join(' ')} ELSE 'kept' END`,
+    params,
+  };
+}
+
+// The click audit: every stored click in [fromUtc, toUtc) of one table, by the first reason that removes it, or kept.
+// total = kept + the sum of removed, always.
+export async function clickAudit(db, table, fromUtc = '', toUtc = '9999') {
+  const F = await clickFilter(db, table);
+  const rows = (await db.prepare(`SELECT ${F.reason} AS r, COUNT(*) AS n FROM ${table} WHERE at >= ? AND at < ? GROUP BY 1`)
+    .bind(...F.params, fromUtc, toUtc).all()).results || [];
+  const removed = Object.fromEntries(REASONS.map((k) => [k, 0]));
+  let kept = 0;
+  for (const r of rows) if (r.r === 'kept') kept += r.n; else removed[r.r] += r.n;
+  const out = Object.values(removed).reduce((t, n) => t + n, 0);
+  return { total: kept + out, removed, removed_total: out, kept };
 }
