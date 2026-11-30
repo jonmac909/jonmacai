@@ -596,6 +596,110 @@ export async function collectYouTubePublic(env, { fetchFn = globalThis.fetch, no
   return { counts, note: YT_PUBLIC_NOTE, error: errors.join('; ') || null, done: true };
 }
 
+// ---- YouTube feed discovery: every hour, from the existing 10-minute cron tick (runTick) ----------------------
+// Each new upload on either channel becomes a piece with its /go link, starting tags and real views the same hour,
+// not at tomorrow's daily run. The health check: every feed video missing from Track (tr_collectors youtube_feed).
+export const YT_FEED = 'youtube_feed';
+export const FEED_EVERY_MS = 55 * 60e3; // the 10-minute tick runs it at most once an hour
+const FEED_BUDGET = 200; // its own query cap, apart from the daily collectors' 400
+const FEED_TIMEOUT_MS = 8000;
+const HOOKS = [
+  [/^how (to|i)\b/i, 'How-to'],
+  [/\b(tested|tried|got access)\b/i, 'I tested it'],
+  [/\?|^(what|which|why|is|can|should|does|do)\b/i, 'Question'],
+  [/\b(insane|scary|yikes|dead|changed everything|hacking|shock)/i, 'Hot take / shock'],
+];
+const TOPICS = [
+  [/antigravity|gemini|google ai/i, 'Gemini / Antigravity'],
+  [/claude skills?\b/i, 'Claude skills'],
+  [/video edit|edit\w* .*videos?|motion graphics|sound design/i, 'AI video editing'],
+  [/\bugc\b|\bads?\b|tiktok shop|seedance|topview/i, 'AI UGC ads'],
+  [/agent|openbot|ai employee/i, 'AI agents'],
+  [/\bgpt|claude|opus|mythos|grok|llm|model/i, 'AI model test'],
+];
+// Starting tags from the title, in the same words as the hand-set ones; only for a piece with no tags yet.
+export function ytAutoTags(title, format = 'long') {
+  const t = String(title || '');
+  const pick = (rules, none) => (rules.find(([re]) => re.test(t)) || [null, none])[1];
+  return { topic: pick(TOPICS, 'AI tools'), hook: pick(HOOKS, 'Statement / demo'), format, length: format === 'short' ? 'Short-form' : 'Long-form', cta: 'Skool link in description' };
+}
+
+// Feed video ids with no piece in Track yet.
+export async function ytFeedMissing(db, ids) {
+  const want = [...new Set(ids)];
+  const have = new Set();
+  for (const part of chunks(want, 50)) {
+    for (const r of (await db.prepare(`SELECT external_id FROM tr_pieces WHERE platform = 'yt' AND external_id IN (${marks(part.length)})`).bind(...part).all()).results || []) have.add(r.external_id);
+  }
+  return want.filter((id) => !have.has(id));
+}
+
+export async function discoverYouTube(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), force = false, feedBudget = FEED_BUDGET } = {}) {
+  if (!env?.DB) return null;
+  const last = await env.DB.prepare('SELECT last_run_at FROM tr_collectors WHERE name = ?').bind(YT_FEED).first();
+  if (!force && last?.last_run_at && nowMs - Date.parse(last.last_run_at) < FEED_EVERY_MS) return null;
+  try {
+    return await feedRun(meter(env.DB, feedBudget), fetchFn, nowMs);
+  } catch (err) {
+    // Still stamp the hour, so a failing run is shown and is not retried every 10 minutes.
+    await setCollector(env.DB, YT_FEED, { status: 'blocked', reason: `failed: ${String(err?.message || err).slice(0, 200)}`, error: String(err?.message || err).slice(0, 300) }, nowMs);
+    throw err;
+  }
+}
+
+async function feedRun(db, fetchFn, nowMs) {
+  const oauth = new Set(((await db.prepare('SELECT channel FROM yt_api').all()).results || []).map((r) => r.channel));
+  const videos = [], errors = [];
+  for (const [slug, id] of Object.entries(YT_CHANNEL_IDS)) {
+    try {
+      const res = await fetchFn(`https://www.youtube.com/feeds/videos.xml?channel_id=${id}`, { headers: { 'User-Agent': CHROME_UA }, signal: AbortSignal.timeout(FEED_TIMEOUT_MS) });
+      if (!res.ok) { errors.push(`${YT_CHANNELS[slug]}: feed answered ${res.status}`); continue; }
+      const xml = await res.text();
+      const shorts = new Set([...xml.matchAll(/youtube\.com\/shorts\/([\w-]{11})/g)].map((m) => m[1]));
+      const got = parseYtFeed(xml);
+      if (!got.length) { errors.push(`${YT_CHANNELS[slug]}: feed had no videos`); continue; } // a consent page or a new layout, not an empty channel
+      for (const v of got) videos.push({ ...v, account: slug, short: shorts.has(v.id) });
+    } catch (err) { errors.push(`${YT_CHANNELS[slug]}: ${String(err?.message || err).slice(0, 120)}`); }
+  }
+  const ids = videos.map((v) => v.id);
+  const added = await ytFeedMissing(db, ids);
+  const counts = { pieces: 0, links: 0, rows: 0, tagged: 0 };
+  const now = iso(nowMs);
+  for (const part of chunks(videos, 50)) {
+    if (lifetimeCost(part.length) + part.length + 3 > left(db)) break; // the rest waits for the next hour
+    // Format: short when the feed links /shorts/; a new piece is otherwise long; a known piece keeps the format it has.
+    const piece = (v) => ({ platform: 'yt', external_id: v.id, account: v.account, title: v.title, url: `https://www.youtube.com/watch?v=${v.id}`, thumbnail: v.thumbnail, posted_at: v.posted_at,
+      format: v.short ? 'short' : added.includes(v.id) ? 'long' : null });
+    // A channel with Jon's Google login gets its views from the youtube collector: here only its piece, link and tags.
+    const counted = part.filter((v) => !oauth.has(v.account));
+    if (counted.length) await storeLifetime(db, counted.map((v) => ({ piece: piece(v), total: v.views, metrics: { likes: v.likes } })), dayOf(nowMs), nowMs, counts);
+    const rest = part.filter((v) => oauth.has(v.account));
+    if (rest.length) {
+      const made = await ensurePieces(db, rest.map(piece), nowMs);
+      counts.pieces += made.size; counts.links += [...made.values()].filter((m) => m.made).length;
+    }
+    const bare = new Set(((await db.prepare(`SELECT external_id FROM tr_pieces WHERE platform = 'yt' AND (tags IS NULL OR tags = '{}') AND external_id IN (${marks(part.length)})`)
+      .bind(...part.map((v) => v.id)).all()).results || []).map((r) => r.external_id));
+    const tagged = await db.batch(part.filter((v) => bare.has(v.id)).map((v) => db.prepare("UPDATE tr_pieces SET tags = ?, updated_at = ? WHERE platform = 'yt' AND external_id = ? AND (tags IS NULL OR tags = '{}')")
+      .bind(JSON.stringify(ytAutoTags(v.title, v.short ? 'short' : 'long')), now, v.id)));
+    counts.tagged += (tagged || []).reduce((n, r) => n + (r?.meta?.changes || 0), 0);
+  }
+  const missing = await ytFeedMissing(db, ids);
+  const reason = missing.length ? `${missing.length} feed video(s) missing from Track: ${missing.slice(0, 10).join(', ')}`
+    : errors.length ? `feed not read: ${errors.join('; ')}` : `every feed video is in Track (${ids.length} checked)`;
+  await setCollector(db, YT_FEED, { status: missing.length || errors.length ? 'blocked' : 'live', reason, error: errors.join('; ') || null, ok: !missing.length && !errors.length,
+    items: ids.length, cursor: { checked: ids.length, missing, added, checked_at: now } }, nowMs);
+  return { counts, checked: ids.length, added, missing, error: errors.join('; ') || null };
+}
+
+// One tick of the existing cron: the hourly feed discovery, then the daily collectors. A feed failure never stops them.
+export async function runTick(env, opts = {}) {
+  let feed = null;
+  try { feed = await discoverYouTube(env, opts); } catch (err) { console.error('youtube feed', err?.message || err); }
+  const daily = await runDaily(env, opts);
+  return daily || feed ? { ...(daily || {}), complete: daily ? daily.complete : null, feed } : null;
+}
+
 // ---- import: public lifetime counts pushed from GPU1 (tools/yt_public_pull.py, yt-dlp), YouTube only ----------
 // Body { pieces: [{ external_id, account, title, url, thumbnail, posted_at, format, views, likes, comments }] }, at most 100.
 // Insert or update only: pieces, their links and today's lifetime row (first read: the lifetime on the posted day).

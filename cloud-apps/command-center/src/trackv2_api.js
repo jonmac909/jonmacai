@@ -468,8 +468,12 @@ async function addCompetitor(db, b) {
 }
 // Each collector's state (migration 0042 tr_collectors): live or blocked, why, and its last good run.
 async function collectors(db) {
-  const rows = (await db.prepare('SELECT name, status, reason, last_ok_at, last_run_at, last_error FROM tr_collectors ORDER BY name').all()).results;
-  return { ok: true, collectors: rows.map((c) => ({ name: c.name, status: c.status, reason: c.reason || c.last_error || null, last_run: c.last_ok_at || c.last_run_at || null })) };
+  const rows = (await db.prepare('SELECT name, status, reason, last_ok_at, last_run_at, last_error, cursor FROM tr_collectors ORDER BY name').all()).results;
+  // youtube_feed health: every video in the channel feeds that has no Track piece (empty = all in Track).
+  const feed = rows.find((c) => c.name === 'youtube_feed');
+  let yt = null;
+  try { const c = JSON.parse(feed?.cursor || 'null'); if (c) yt = { checked: c.checked ?? 0, missing: Array.isArray(c.missing) ? c.missing : [], checked_at: c.checked_at || null }; } catch { /* bad cursor: unknown */ }
+  return { ok: true, youtube_feed: yt, collectors: rows.map((c) => ({ name: c.name, status: c.status, reason: c.reason || c.last_error || null, last_run: c.last_ok_at || c.last_run_at || null })) };
 }
 
 // Off the watch list; the row and its outliers stay.
