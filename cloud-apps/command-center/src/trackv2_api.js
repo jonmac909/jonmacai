@@ -3,11 +3,12 @@
 import { readSession } from './auth.js';
 import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
-import { linkStats, lastClickCodes, statsResetAt } from './skool.js';
+import { linkStats, lastClicks, statsResetAt } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
 
 const DEFAULT_TARGET = 'https://jonmac.ai/skool';
 const MAX_BODY = 16384;
+const MAX_DOC = 200000; // one insights doc (markdown)
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 const VID_RE = /^[0-9a-f]{32}$/;
 const FORMATS = ['long', 'short', 'carousel', 'post'];
@@ -126,7 +127,8 @@ const rangeOut = (rg) => ({ range: rg.range, from: rg.from, to: rg.to, tz: TZ })
 // names when it is one (code). known = Skool named any source (YouTube, Skool network, Google, Direct, ...).
 // Click fallback (t_b186ff189c6741d1, 11-30): when Skool names no platform (Direct, Google, Skool discovery, unknown), the
 // sale takes the platform of the link /track's 24 h last-click estimate credits (src/skool.js lastClickCodes). Skool's
-// platform always wins when it names one.
+// platform always wins when it names one. slug = that estimate's link, kept only when its platform is the sale's, so a
+// piece that owns the link (linkOwners) can show the sale on its row (t_b186ff189c6741d1, 11-30; sales rows never change).
 async function looseSales(db, rg) {
   const rows = (await db.prepare(`SELECT s.kind, s.amount, s.at, m.joined_from FROM tr_sales s
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
@@ -135,9 +137,14 @@ async function looseSales(db, rg) {
     const src = joinedFrom(r.joined_from);
     return { code: src?.code || null, known: !!src, at: r.at, kind: r.kind, amt: r.kind === 'cancel' ? 0 : Number(r.amount) || 0 };
   });
-  const open = out.filter((x) => !x.code && x.at);
-  const codes = await lastClickCodes(db, open.map((x) => x.at));
-  open.forEach((x, i) => { if (codes[i]) { x.code = codes[i]; x.by = 'click'; } });
+  const timed = out.filter((x) => x.at);
+  const hits = await lastClicks(db, timed.map((x) => x.at));
+  timed.forEach((x, i) => {
+    const c = hits[i];
+    if (!c?.code) return;
+    if (!x.code) { x.code = c.code; x.by = 'click'; }
+    if (x.code === c.code) x.slug = c.slug;
+  });
   return out;
 }
 const addSale = (m, x) => { m[KIND_FIELD[x.kind]] += 1; m.revenue += x.amt; };
@@ -153,6 +160,19 @@ export function linksOfPiece(p, links) {
   return links.filter((l) => l.code === p.platform && ((id && ytId(l.youtube_url) === id) || (t && normTitle(l.title) === t)));
 }
 const addLinks = (m, ls) => { for (const l of ls) { m.clicks += l.clicks; m.leads += l.leads; } };
+// slug -> piece id over one platform's pieces (all of them, so filters never move a link): a tr_slug_pieces row
+// (migration 0045) wins, else the first piece linksOfPiece matches. links = that platform's linkStats rows.
+async function linkOwners(db, pieces, links) {
+  let rows = [];
+  try { rows = (await db.prepare('SELECT slug, piece_id FROM tr_slug_pieces').all()).results; } catch { /* before migration 0045 */ }
+  const ids = new Set(pieces.map((p) => p.id));
+  const own = new Map();
+  for (const r of rows) if (ids.has(r.piece_id) && links.some((l) => l.slug === r.slug)) own.set(r.slug, r.piece_id);
+  for (const p of pieces) for (const l of linksOfPiece(p, links)) if (!own.has(l.slug)) own.set(l.slug, p.id);
+  return own;
+}
+// The piece a loose sale counts on: the owner of its estimate's link, same platform only.
+const saleOwner = (x, own, code) => (x.slug && x.code === code ? own.get(x.slug) ?? null : null);
 
 // ---- reads ----
 // Which money sources are connected: upsells come only from the Commas collector; the UI shows "not connected" until it is live.
@@ -213,24 +233,23 @@ async function platformView(db, code, sp, rg, origin) {
   const pf = sp.get('posted_from');
   const pt = sp.get('posted_to');
   if ((pf && !validYmd(pf)) || (pt && !validYmd(pt))) throw new Bad(400, 'Bad posted_from/posted_to: use YYYY-MM-DD');
-  let rows = (await db.prepare('SELECT * FROM tr_pieces WHERE platform = ?').bind(code).all()).results;
-  rows = rows.filter((p) => (!format || p.format === format) && (!wants.length || tagMatch(parseTags(p.tags), wants))
+  const all = (await db.prepare('SELECT * FROM tr_pieces WHERE platform = ? ORDER BY id').bind(code).all()).results;
+  const rows = all.filter((p) => (!format || p.format === format) && (!wants.length || tagMatch(parseTags(p.tags), wants))
     && (!pf || (p.posted_at && p.posted_at >= iso(dayStartUtc(pf)))) && (!pt || (p.posted_at && p.posted_at < iso(dayStartUtc(addDays(pt, 1))))));
   const per = await pieceMetrics(db, rg);
-  const links = (await linkStats(db, rg.fromUtc, rg.toUtc)).filter((l) => l.code === code);
+  const [links, loose] = await Promise.all([linkStats(db, rg.fromUtc, rg.toUtc).then((ls) => ls.filter((l) => l.code === code)), looseSales(db, rg)]);
+  const own = await linkOwners(db, all, links); // a short link (and its sales) counts on one piece only, so totals never double
   const kpis = blank();
-  const used = new Set(); // a short link counts on one piece only (the first that matches), so the totals never count it twice
   const list = rows.map((p) => {
     const m = { ...(per.get(p.id) || blank()) };
-    const mine = linksOfPiece(p, links).filter((l) => !used.has(l.slug));
-    for (const l of mine) used.add(l.slug);
-    addLinks(m, mine);
+    addLinks(m, links.filter((l) => own.get(l.slug) === p.id));
+    for (const x of loose) if (saleOwner(x, own, code) === p.id) addSale(m, x);
     add(kpis, m);
     return { ...pieceOut(origin, p), ...finish(m) };
   });
   if (!format && !wants.length && !pf && !pt) { // unfiltered: the platform's other short links and its Joined-from sales count too
-    addLinks(kpis, links.filter((l) => !used.has(l.slug)));
-    for (const x of await looseSales(db, rg)) if (x.code === code) addSale(kpis, x);
+    addLinks(kpis, links.filter((l) => !own.has(l.slug)));
+    for (const x of loose) if (x.code === code && saleOwner(x, own, code) == null) addSale(kpis, x);
   }
   const val = (p) => p[sort] ?? (sort === 'title' || sort === 'posted_at' ? '' : -Infinity);
   const sign = dir === 'asc' ? 1 : -1;
@@ -246,7 +265,10 @@ async function pieceView(db, id, rg, origin, nowMs) {
   const p = await db.prepare('SELECT * FROM tr_pieces WHERE id = ?').bind(id).first();
   if (!p) throw new Bad(404, 'No such piece');
   const raw = { ...((await pieceMetrics(db, rg, p.id)).get(p.id) || blank()) };
-  addLinks(raw, linksOfPiece(p, await linkStats(db, rg.fromUtc, rg.toUtc)));
+  const links = (await linkStats(db, rg.fromUtc, rg.toUtc)).filter((l) => l.code === p.platform);
+  const own = await linkOwners(db, (await db.prepare('SELECT * FROM tr_pieces WHERE platform = ? ORDER BY id').bind(p.platform).all()).results, links);
+  addLinks(raw, links.filter((l) => own.get(l.slug) === p.id));
+  for (const x of await looseSales(db, rg)) if (saleOwner(x, own, p.platform) === p.id) addSale(raw, x);
   const funnel = finish(raw);
   let from = rg.from;
   if (!from) {
@@ -271,17 +293,34 @@ async function outliers(db, rg) {
 }
 
 const LEAD_NOTE = 'Lead capture is off since 11-25: short links skip the email step';
-async function insights(db, rg) {
+// Sydney's daily insights doc (tr_insight_docs, migration 0045): the latest, or the one for ?date=YYYY-MM-DD.
+async function insightDoc(db, date) {
+  if (date && !validYmd(date)) throw new Bad(400, 'Bad date: use YYYY-MM-DD');
+  try {
+    return await db.prepare(`SELECT date, text, by, updated_at FROM tr_insight_docs ${date ? 'WHERE date = ?' : ''} ORDER BY date DESC LIMIT 1`).bind(...(date ? [date] : [])).first() || null;
+  } catch { return null; } // before migration 0045
+}
+// One doc per Vancouver day: a second post the same day replaces it.
+async function postInsightDoc(db, b, who, nowMs) {
+  const date = b.date == null || b.date === '' ? ymdOf(nowMs) : String(b.date);
+  if (!validYmd(date)) throw new Bad(400, 'date must be YYYY-MM-DD');
+  const text = typeof b.text === 'string' ? b.text.trim() : '';
+  if (!text) throw new Bad(400, 'text (markdown) is required');
+  await db.prepare(`INSERT INTO tr_insight_docs (date, text, by, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT (date) DO UPDATE SET text = excluded.text, by = excluded.by, updated_at = excluded.updated_at`).bind(date, text, String(who).slice(0, 40), iso(nowMs)).run();
+  return { ok: true, doc: await insightDoc(db, date) };
+}
+async function insights(db, rg, date) {
   const rows = (await db.prepare(`SELECT id, date, kind, text, piece_id, platform FROM tr_insights WHERE date >= ? AND date <= ? ORDER BY date DESC, id DESC LIMIT 300`)
     .bind(rg.from || '0000-00-00', rg.to).all()).results;
   const noLink = (await db.prepare('SELECT COUNT(*) n FROM tr_pieces WHERE short_code IS NULL').first()).n;
-  return { ok: true, ...rangeOut(rg), insights: rows, health: { pieces_without_link: noLink, sales_no_source: await noSource(db, rg), lead_capture: LEAD_NOTE } };
+  return { ok: true, ...rangeOut(rg), insights: rows, doc: await insightDoc(db, date), health: { pieces_without_link: noLink, sales_no_source: await noSource(db, rg), lead_capture: LEAD_NOTE } };
 }
 
 // ---- writes ----
-async function readBody(request) {
+async function readBody(request, max = MAX_BODY) {
   const raw = await request.text();
-  if (raw.length > MAX_BODY) throw new Bad(413, 'Body too large');
+  if (raw.length > max) throw new Bad(413, 'Body too large');
   try { const b = raw.trim() ? JSON.parse(raw) : {}; if (b && typeof b === 'object' && !Array.isArray(b)) return b; } catch { /* below */ }
   throw new Bad(400, 'Body must be a JSON object');
 }
@@ -414,7 +453,8 @@ export async function handleTrackApi(request, env, rest) {
     const m = request.method;
     const db = env.DB;
     const write = !['GET', 'HEAD'].includes(m);
-    if (!(await whoIs(request, env, write))) return json({ error: 'Sign in' }, 401);
+    const who = await whoIs(request, env, write);
+    if (!who) return json({ error: 'Sign in' }, 401);
     if (!db) throw new Bad(503, 'No database');
     const origin = url.origin;
     const seg = rest.split('/').filter(Boolean);
@@ -436,7 +476,8 @@ export async function handleTrackApi(request, env, rest) {
     }
     if (seg[0] === 'collectors' && seg.length === 1 && m === 'GET') return json(await collectors(db));
     if (seg[0] === 'outliers' && seg.length === 1 && m === 'GET') return json(await outliers(db, parseRange(sp, now)));
-    if (seg[0] === 'insights' && seg.length === 1 && m === 'GET') return json(await insights(db, parseRange(sp, now)));
+    if (seg[0] === 'insights' && seg.length === 1 && m === 'GET') return json(await insights(db, parseRange(sp, now), sp.get('date')));
+    if (seg[0] === 'insights' && seg.length === 1 && m === 'POST') return json(await postInsightDoc(db, await readBody(request, MAX_DOC), who, now));
     if (seg[0] === 'visitors' && seg.length === 1 && m === 'POST') return json(await linkVisitor(db, await readBody(request), now));
     return json({ error: 'Not found' }, 404);
   } catch (err) {

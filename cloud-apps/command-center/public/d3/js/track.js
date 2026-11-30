@@ -290,8 +290,42 @@ function healthList(h) {
   if (h.lead_capture) out.push({ text: String(h.lead_capture), severity: 'warn' });
   return out;
 }
+// The daily insights doc (markdown from Sydney): every line is escaped first, then only headings, bullets, tables,
+// **bold** and `code` become tags, so no HTML in the doc ever runs.
+export function mdLite(md) {
+  const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
+  const out = [];
+  let list = null;
+  let table = null;
+  const flush = () => {
+    if (list) out.push(`<ul class="tklist">${list.join('')}</ul>`);
+    if (table) out.push(`<div class="tkwrap"><table class="tktable tkstatic">${table.join('')}</table></div>`);
+    list = null; table = null;
+  };
+  for (const raw of String(md ?? '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith('|')) {
+      if (list) flush();
+      const cells = line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+      if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue; // the |---|---| row
+      const tag = table ? 'td' : 'th';
+      (table ??= []).push(`<tr>${cells.map((c) => `<${tag}>${inline(c)}</${tag}>`).join('')}</tr>`);
+      continue;
+    }
+    const li = line.match(/^[-*]\s+(.*)$/);
+    if (li) { if (table) flush(); (list ??= []).push(`<li>${inline(li[1])}</li>`); continue; }
+    flush();
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) out.push(h[1].length <= 2 ? `<h3>${inline(h[2])}</h3>` : `<h4>${inline(h[2])}</h4>`);
+    else if (line) out.push(`<p>${inline(line)}</p>`);
+  }
+  flush();
+  return out.join('');
+}
+
 function insightsView(d) {
   const body = d.main || {};
+  const doc = body.doc && typeof body.doc.text === 'string' ? body.doc : null;
   const ins = arr(body.insights).filter((x) => !['health', 'trend', 'outlier'].includes(x?.kind)).map((x) => ({ text: textOf(x), kind: x?.kind || '' })).filter((x) => x.text);
   const insHtml = ins.length ? `<ul class="tklist">${ins.map((x) => `<li>${x.kind ? `<span class="pill ${isBad(x.kind) ? 'bad' : 'ok'}">${isBad(x.kind) ? 'Not working' : 'Works'}</span> ` : ''}${esc(x.text)}</li>`).join('')}</ul>` : empty('No insights yet');
   const health = [...healthList(body.health), ...arr(body.insights).filter((x) => x?.kind === 'health')].map((x) => ({ text: textOf(x), sev: x?.severity || '' })).filter((x) => x.text);
@@ -302,7 +336,9 @@ function insightsView(d) {
   const colHtml = col.failed ? empty('Could not read the collectors') : cols.length
     ? `<ul class="tklist">${cols.map((c) => `<li><span class="pill ${isLive(c) ? 'ok' : 'bad'}">${isLive(c) ? 'Live' : 'Blocked'}</span> <b>${esc(c.name || platformLabel(codeOf(c.platform)) || 'Collector')}</b>${!isLive(c) && c.reason ? ` <span class="mut">${esc(c.reason)}</span>` : ''}${c.last_run ? ` <span class="mut">Last run ${esc(day(c.last_run))}</span>` : ''}</li>`).join('')}</ul>`
     : empty('No collectors yet');
-  return `${card('Daily insights', insHtml, body.date ? `<span class="mut">${esc(body.date)}</span>` : '')}${card('Tracking health', healthHtml)}${outlierCards(d.outliers)}${card('Collectors', colHtml)}`;
+  const docHtml = doc ? card('Daily insights', `<div class="tkmd">${mdLite(doc.text)}</div>`, `<span class="mut">${esc(doc.date)}</span>`) : '';
+  const notes = !doc || ins.length ? card(doc ? 'More notes' : 'Daily insights', insHtml, body.date ? `<span class="mut">${esc(body.date)}</span>` : '') : '';
+  return `${docHtml}${notes}${card('Tracking health', healthHtml)}${outlierCards(d.outliers)}${card('Collectors', colHtml)}`;
 }
 
 function outlierCards(o = {}) {

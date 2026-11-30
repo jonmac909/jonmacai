@@ -501,6 +501,7 @@ html[data-theme="dark"] body{background:#0b0b0c}
 .d3 .tkv2 .tklink code{padding:6px 10px;border-radius:8px;background:var(--card2);color:var(--ink);word-break:break-all}
 .d3 .tkv2 .tklist{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px;font-size:14px;color:var(--ink2)}
 .d3 .tkv2 .tklist li{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.d3 .tkv2 .tkmd{font-size:14px;color:var(--ink2);line-height:1.5}.d3 .tkv2 .tkmd h3,.d3 .tkv2 .tkmd h4{margin:14px 0 6px;color:var(--ink)}.d3 .tkv2 .tkmd ul{list-style:disc;padding-left:20px;display:block}.d3 .tkv2 .tkmd ul li{display:list-item}.d3 .tkv2 .tkmd p{margin:6px 0}
 .d3 .tkv2 .tkseeds{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 @media (max-width:640px){
   .d3 .tkv2 .tkrange{margin-left:0}

@@ -259,15 +259,16 @@ async function clickWindow(db, F, testSlugs, oldestAt, newestAt) {
   return rows.filter((c) => !testSlugs.has(c.slug));
 }
 const lastClickIn = (win, at) => { const from = iso(Date.parse(at) - ESTIMATE_HOURS * 3600e3); return win.find((c) => c.at <= at && c.at >= from) || null; };
-// For each sale time: the tr_platforms code of the link /track's estimate would credit (its /track group), or null.
-export async function lastClickCodes(db, ats) {
+// For each sale time: the link /track's estimate would credit, { slug, code } (code = its /track group's tr_platforms code), or null.
+export async function lastClicks(db, ats) {
   if (!ats.length) return [];
   const sorted = [...ats].sort();
   const [F, { L, testSlugs }] = await Promise.all([clickFilter(db), trackerLinks(db)]);
   const win = await clickWindow(db, F, testSlugs, sorted[0], sorted[sorted.length - 1]);
   const code = new Map(L.map((l) => [l.slug, GROUP_CODE[platformOf(l)] || null]));
-  return ats.map((at) => { const c = lastClickIn(win, at); return c ? code.get(c.slug) || null : null; });
+  return ats.map((at) => { const c = lastClickIn(win, at); return c ? { slug: c.slug, code: code.get(c.slug) || null } : null; });
 }
+export async function lastClickCodes(db, ats) { return (await lastClicks(db, ats)).map((c) => c?.code || null); }
 
 export async function trackerData(db, nowMs = Date.now()) {
   const today = ymdOf(nowMs); // 7d / 30d start at Vancouver midnight, same window as Track's top row (parseRange)
