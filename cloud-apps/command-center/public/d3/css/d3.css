@@ -484,6 +484,8 @@ html[data-theme="dark"] body{background:#0b0b0c}
 .d3 .tkv2 .tktable .nowrap{white-space:nowrap}
 .d3 .tkv2 .tktable tbody tr{cursor:pointer}
 .d3 .tkv2 .tktable tbody tr:hover td{background:var(--card2)}
+.d3 .tkv2 .tktable.tkstatic tbody tr{cursor:default}
+.d3 .tkv2 .tktable .btn.on{background:var(--card2);font-weight:600}
 .d3 .tkv2 .tksort{background:none;border:0;padding:0;font:inherit;color:inherit}
 .d3 .tkv2 .tkpiece{display:flex;align-items:center;gap:10px;min-width:220px;color:var(--ink);font-weight:600}
 .d3 .tkv2 .tkthumb{width:64px;height:36px;flex:none;border-radius:6px;object-fit:cover;background:var(--card2)}
@@ -566,6 +568,58 @@ html[data-theme="dark"] body{background:#0b0b0c}
 .d3 .bgt b{font-weight:600;overflow-wrap:anywhere}.d3 .bgt strong{white-space:nowrap}
 @media (max-width:760px){.d3 .bgcards{gap:6px}.d3 .bgc{padding:10px 8px}.d3 .bgc b{font-size:18px}.d3 .bgdp{max-height:92dvh;padding:12px}}
 @media (min-width:900px){.d3 .bgd{align-items:center;padding:24px}.d3 .bgdp{max-height:80vh;border-radius:16px}} /* desktop: centered modal (t_f6d63d7298324b9c) */
+/* Old Track page (#track-old, track-legacy.js): the old Track page's own markup (public/js/pages/track.js, drawn unchanged inside .tkpage). These are the
+   few old rules that markup needs (public/css/components.css), copied here on D3's theme variables: /dash serves only
+   its own stylesheet, and the old one's global rules would restyle the rest of Dashboard 3. */
+.d3 .tkpage .wrap{display:flex;flex-direction:column;gap:16px}
+.d3 .tkpage .head{padding:6px 4px 2px}
+.d3 .tkpage .head p{margin-top:2px;color:var(--muted);font-size:13px}
+.d3 .tkpage .muted{color:var(--muted)}
+.d3 .tkpage .cctabs{display:flex;flex-direction:column;gap:.5rem}
+.d3 .tkpage .ccgrp{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem}
+.d3 .tkpage .ccgrp>b{flex:none;width:9.5rem;font-size:.74rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.d3 .tkpage .chip{display:inline-flex;align-items:center;gap:.4rem;width:auto;height:auto;border:1px solid var(--line);background:var(--card);border-radius:.6rem;padding:.45rem .8rem;font:inherit;font-size:.85rem;font-weight:500;color:var(--ink2);cursor:pointer}
+.d3 .tkpage .chip.on{background:var(--fill);color:#ffffff;border-color:transparent}
+.d3 .tkpage .ccn{font-size:.72rem;font-weight:600;color:var(--muted)}
+.d3 .tkpage .chip.on .ccn{color:inherit}
+.d3 .tkpage .cardhead{display:flex;justify-content:space-between;align-items:center;gap:.4rem 1rem;flex-wrap:wrap;margin:0;padding:0;border:0}
+.d3 .tkpage .cardhead h2{font-size:1.1rem}
+.d3 .tkpage .cardhead .meta{flex:1 1 24rem;font-size:.82rem;color:var(--muted)}
+.d3 .tkpage .tblwrap{overflow-x:auto}
+.d3 .tkpage table{border-collapse:collapse;width:100%;font-size:.92rem}
+.d3 .tkpage th{background:var(--card2);color:var(--muted);font-weight:500;font-size:.8rem;text-align:left;padding:.55rem .9rem;white-space:nowrap}
+.d3 .tkpage th:first-child{border-radius:.5rem 0 0 .5rem}
+.d3 .tkpage th:last-child{border-radius:0 .5rem .5rem 0}
+.d3 .tkpage td{padding:.8rem .9rem;border-bottom:1px solid var(--line);color:var(--ink2)}
+.d3 .tkpage tr:last-child td{border-bottom:0}
+.d3 .tkpage td:first-child{color:var(--ink);font-weight:600}
+.d3 .tkpage td small{display:block;font-weight:400;color:var(--muted);font-size:.82rem}
+.d3 .tkpage tbody tr[data-page]{cursor:pointer}
+.d3 .tkpage tbody tr[data-page]:hover td{background:var(--card2)}
+.d3 .tkpage tfoot td{font-weight:600;color:var(--ink);border-top:1px solid var(--line)}
+/* D3 has its own .num (the big display figures): inside the old tables it is only a right-aligned cell. */
+.d3 .tkpage td.num{font:inherit;letter-spacing:0;text-align:right}
+.d3 .tkpage th.num{font-family:var(--sans);font-size:.8rem;font-weight:500;line-height:inherit;letter-spacing:0;text-align:right}
+.d3 .tkpage .thsort{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer}
+.d3 .tkpage .tkcell{white-space:nowrap;font-size:.82rem}
+.d3 .tkpage .tktable th,.d3 .tkpage .tktable td{padding-inline:.6rem}
+.d3 .tkpage .tklink{font-size:.8rem;margin-right:.5rem}
+.d3 .tkpage .ccdiff{display:block;margin-top:.25rem;color:var(--muted);font-size:.8rem}
+.d3 .tkpage a.btn{text-decoration:none}
+.d3 .tkpage .pill{border-radius:1rem;padding:.12rem .6rem;font-size:.78rem;font-weight:600;border:1px solid var(--line);background:var(--card2);color:var(--ink2);box-shadow:none}
+.d3 .tkpage .pill::before{content:none}
+.d3 .tkpage .pill.ok{background:color-mix(in srgb,var(--ok) 13%,transparent);color:var(--ok-ink);border-color:color-mix(in srgb,var(--ok) 38%,transparent)}
+.d3 .tkpage .pill.risk{background:color-mix(in srgb,var(--warn) 15%,transparent);color:var(--warn-ink);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
+.d3 .tkpage .pill.crit{background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad-ink);border-color:color-mix(in srgb,var(--bad) 36%,transparent)}
+.d3 .tkpage .pill.blue{background:color-mix(in srgb,var(--fill) 14%,transparent);color:var(--link);border-color:transparent}
+.d3 .tkpage .pill.violet{background:rgba(139,92,246,.16);color:#7c3aed;border-color:transparent}
+.d3 .tkpage .pill.teal{background:rgba(20,184,166,.16);color:#0f766e;border-color:transparent}
+[data-theme="dark"] .d3 .tkpage .pill.violet{color:#c4b5fd}
+[data-theme="dark"] .d3 .tkpage .pill.teal{color:#5eead4}
+@media (max-width:640px){
+  .d3 .tkpage .ccgrp>b{width:100%}
+  .d3 .tkpage td,.d3 .tkpage th{padding:.6rem .5rem}
+}
 /* Home page (home.js; Jacqueline's handover, 12 Nov 2026): four widgets, the Schedule card, Progress as 2 x 2 cards.
    Colours are the dashboard's own tokens, so light and dark follow the theme; the four category colours (--c-*, set on .hm by
    home.js) are Jon's to change. Status shows on the dot only: red off track, amber at risk, grey on track. */

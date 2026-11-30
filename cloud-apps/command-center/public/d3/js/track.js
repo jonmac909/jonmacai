@@ -1,6 +1,6 @@
 // Dashboard 3 Track page v2 (spec t_b186ff189c6741d1, "Page layout"): every platform's pieces, their tracking links and
 // sales. Routes: #track (home), #track/<platform> (yt, ig, tt, li, fb, x, th or any code in the data), #track/piece/<id>,
-// #track/insights, #track/competitors. Plain ES module: the shell (app.js) loads the data with trackLoad and draws
+// #track/insights, #track/competitors, #track/links and #track/leads (the Skool link tracker, jonmac.ai/track). Plain ES module: the shell (app.js) loads the data with trackLoad and draws
 // renderTrack; clicks, changes, typing and forms go through trackClick, trackChange, trackInput and trackSubmit.
 
 import { esc } from './util.js';
@@ -18,6 +18,15 @@ export const API = {
   insights: '/track2/insights', // GET
   collectors: '/track2/collectors', // GET
 };
+// The Skool link tracker (jonmac.ai/track, src/skool.js): the same reads /track draws from, so every count matches it.
+// Absolute paths (no API_BASE). Only the email-step toggle writes here; add a link, reset and the sequence stay on /track.
+export const SKOOL = {
+  data: '/track/api/data', // GET trackerData + group per row, groups, seq
+  leads: '/track/api/leads', // GET leadsData
+  capture: '/track/api/capture', // POST { slug, capture }
+  page: '/track', leadsPage: '/track/leads', leadsCsv: '/track/leads.csv', emails: '/track/emails',
+};
+export const SHORT_HOST = 'jonmac.ai';
 
 export const PLATFORMS = [['yt', 'YouTube'], ['ig', 'Instagram'], ['tt', 'TikTok'], ['li', 'LinkedIn'], ['fb', 'Facebook'], ['x', 'X'], ['th', 'Threads']];
 const LABEL = Object.fromEntries(PLATFORMS);
@@ -42,7 +51,7 @@ export function trackRoute(hash) {
   if (String(parts[0] || '').toLowerCase() !== 'track') return { view: 'home' };
   const a = String(parts[1] || '').toLowerCase();
   if (!a) return { view: 'home' };
-  if (a === 'insights' || a === 'competitors') return { view: a };
+  if (a === 'insights' || a === 'competitors' || a === 'links' || a === 'leads') return { view: a };
   if (a === 'piece') return /^[\w-]{1,64}$/.test(parts[2] || '') ? { view: 'piece', id: parts[2] } : { view: 'home' };
   const code = codeOf(a);
   return code ? { view: 'platform', id: code } : { view: 'home' };
@@ -63,10 +72,12 @@ export function trackPaths(route, tk) {
     const f = [q, tk.ftag ? `tag=${encodeURIComponent(tk.ftag)}` : '', tk.fformat ? `format=${encodeURIComponent(tk.fformat)}` : ''].filter(Boolean).join('&');
     return { main: `${API.platform(route.id)}?${f}` };
   }
-  if (route.view === 'piece') return { main: `${API.piece(route.id)}?${q}` };
+  if (route.view === 'piece') return { main: `${API.piece(route.id)}?${q}`, skool: SKOOL.data };
+  if (route.view === 'links') return { main: SKOOL.data };
+  if (route.view === 'leads') return { main: SKOOL.leads };
   if (route.view === 'insights') return { main: API.insights, outliers: API.outliers, collectors: API.collectors };
   if (route.view === 'competitors') return { main: API.competitors, outliers: API.outliers };
-  return { main: `${API.home}?${q}` };
+  return { main: `${API.home}?${q}`, skool: SKOOL.data };
 }
 export const trackKey = (route, tk) => JSON.stringify(trackPaths(route, tk));
 
@@ -77,7 +88,7 @@ export async function trackLoad(route, tk, getJson) {
   const out = { key: trackKey(route, tk) };
   await Promise.all(Object.entries(paths).map(async ([slot, path]) => {
     try {
-      const r = await getJson(`${API_BASE}${path}`);
+      const r = await getJson(path.startsWith('/track/') ? path : `${API_BASE}${path}`);
       if (r.signedOut) out.signedOut = true;
       else out[slot] = r.body && r.body.ok !== false ? r.body : { failed: true, error: r.body?.error || '' };
     } catch (err) {
@@ -186,11 +197,11 @@ function header(route, tk) {
     ? `<div class="tkcustom"><label>From <input type="date" data-tkfrom value="${esc(tk.from)}"></label><label>To <input type="date" data-tkto value="${esc(tk.to)}"></label><button type="button" class="btn sm" data-tkapply>Apply</button></div>`
     : '';
   return `<div class="tkhead"><h1>Track</h1><p class="mut">Views, clicks, joins, upsells and revenue for every piece, on every platform. <a href="#track-old">Old Track page</a></p></div>
-<div class="tkbarrow"><nav class="tktabs" aria-label="Track">${tab('#track', 'Overview', home)}${tab('#track/insights', 'Insights', route.view === 'insights')}${tab('#track/competitors', 'Competitors', route.view === 'competitors')}</nav>${usesRange ? `<div class="seg tkrange" role="group" aria-label="Date range">${ranges}</div>` : ''}</div>${custom}`;
+<div class="tkbarrow"><nav class="tktabs" aria-label="Track">${tab('#track', 'Overview', home)}${tab('#track/links', 'Short links', route.view === 'links')}${tab('#track/leads', 'Leads', route.view === 'leads')}${tab('#track/insights', 'Insights', route.view === 'insights')}${tab('#track/competitors', 'Competitors', route.view === 'competitors')}</nav>${usesRange ? `<div class="seg tkrange" role="group" aria-label="Date range">${ranges}</div>` : ''}</div>${custom}`;
 }
 
 // ---- views ----
-function homeView(body) {
+function homeView(body, skool) {
   const rows = arr(body.platforms);
   const seen = new Map(rows.map((p) => [codeOf(p.platform || p.code), p]));
   const codes = [...PLATFORMS.map(([c]) => c), ...[...seen.keys()].filter((c) => c && !LABEL[c])];
@@ -202,7 +213,7 @@ function homeView(body) {
 <span class="tkmini"><span><b>${int(p.views)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.joins)}</b> joins</span><span><b>${int(p.upsells)}</b> upsells</span><span><b>${money(p.revenue)}</b> revenue</span></span>
 ${sparkline(p.trend)}</button>`;
   }).join('');
-  return `${card('All platforms', totalsRow(body.totals))}<div class="tktiles">${tiles}</div>`;
+  return `${card('All platforms', totalsRow(body.totals))}<div class="tktiles">${tiles}</div>${skoolSummary(skool)}`;
 }
 
 function platformView(code, body, tk, now) {
@@ -238,7 +249,7 @@ ${yt ? `<td class="r">${pct(p.ctr)}</td><td class="r">${dur(p.avd)}</td>` : ''}
   return `<p class="tkcrumb"><a href="#track">All platforms</a> / ${esc(name)}</p>${card(name, totalsRow(body.kpis || body.totals))}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}`;
 }
 
-function pieceView(body, tk) {
+function pieceView(body, tk, skool) {
   const p = body.piece || {};
   const f = body.funnel || p;
   const plat = codeOf(p.platform);
@@ -257,6 +268,7 @@ function pieceView(body, tk) {
 ${card(p.title || 'Piece', `<p class="mut">${esc(meta)}${url ? ` <a href="${esc(url)}" target="_blank" rel="noopener">Open post</a>` : ''}</p><div class="tkfunnel">${steps}</div>`)}
 ${card('Day by day', dayChart(body.daily))}
 ${card('Tracking link', linkBox)}
+${pieceLinks(p, skool)}
 ${card('Tags', tagForm)}`;
 }
 
@@ -321,6 +333,78 @@ ${missing.length ? `<p class="mut tkseeds">Starting list, not added yet: ${missi
 }
 
 // data: the trackLoad answer for this route (null while it loads). ui: S.ui. now: for the Posted filter.
+// ---- Skool short links (jonmac.ai/track): every link, lead and sale, read live from the tracker's own API ----
+const dayOf = (iso) => String(iso || '').slice(0, 10);
+const whenUtc = (iso) => `${String(iso || '').slice(0, 16).replace('T', ' ')} UTC`;
+export const convPct = (x) => (isNum(x) ? `${(x * 100).toFixed(1)}%` : 'n/a');
+export const HOW = { email: 'Exact: email match', answer: 'Exact: their answer', estimate: 'Est.: last click within 24 h', none: 'Unknown' };
+// The totals the page shows, summed from the same rows /track lists (contract-tested against trackerData).
+export function skoolTotals(d) {
+  const rows = arr(d?.rows);
+  const sum = (f) => rows.reduce((s, r) => s + n0(f(r)), 0);
+  return { links: rows.length, d7: sum((r) => r.clicks?.d7), d30: sum((r) => r.clicks?.d30), clicks: sum((r) => r.clicks?.all), leads: sum((r) => r.emails),
+    exact: sum((r) => r.sales), est: sum((r) => r.estimated), unattributed: n0(d?.unattributed), sales: arr(d?.sales).length };
+}
+const skoolStats = (t) => `<div class="tkstats">${stat('Short links', int(t.links))}${stat('Clicks 7d', int(t.d7))}${stat('Clicks 30d', int(t.d30))}${stat('Clicks all', int(t.clicks))}${stat('Leads', int(t.leads))}${stat('Sales', int(t.sales))}${stat('Exact', int(t.exact))}${stat('Est.', int(t.est))}${stat('Not tied to a video', int(t.unattributed))}</div>`;
+const sinceNote = (d) => (d?.since ? `Since the reset at ${esc(whenUtc(d.since))}.` : 'All stats since the start.');
+function skoolSummary(d) {
+  if (!d) return '';
+  if (d.failed) return card('Skool short links', empty('Could not read the Skool tracker.'));
+  return card('Skool short links', `${skoolStats(skoolTotals(d))}<p class="mut">${sinceNote(d)} <a href="#track/links">Every link and sale</a></p>`, `<a href="${SKOOL.page}">Open /track</a>`);
+}
+const LINK_HEAD = '<tr><th>Video</th><th>Added</th><th>Slug</th><th>Short link</th><th class="r">Clicks 7d</th><th class="r">30d</th><th class="r">All</th><th class="r">Leads</th><th class="r">Sales</th><th class="r">Conversion</th><th>Email step</th></tr>';
+function linkRow(r) {
+  const yt = safeUrl(r.youtube_url), url = `https://${SHORT_HOST}/${r.slug}`;
+  const sales = `${int(r.sales)}${n0(r.estimated) ? ` <span class="mut" title="estimated from the last click">+${int(r.estimated)} est.</span>` : ''}`;
+  // Only a skool_links row (it has an Added date) can switch; the bio and one-word links always ask for an email.
+  const capBtn = r.created_at
+    ? `<button type="button" class="btn sm${r.capture ? ' on' : ''}" data-tkcap="${esc(r.slug)}" data-on="${r.capture ? 1 : 0}" aria-pressed="${!!r.capture}">${r.capture ? 'On' : 'Off'}</button>`
+    : `<span class="mut">${r.capture ? 'On' : 'Off'} (built in)</span>`;
+  return `<tr><td class="tkpiece"><span class="tkt">${yt ? `<a href="${esc(yt)}" target="_blank" rel="noopener">${esc(r.title || r.slug)}</a>` : esc(r.title || r.slug)}</span></td>
+<td class="nowrap">${esc(dayOf(r.created_at)) || 'n/a'}</td><td>${esc(r.slug)}</td><td class="nowrap"><button type="button" class="btn sm" data-tkcopy="${esc(url)}" title="Copy ${esc(url)}">${esc(`${SHORT_HOST}/${r.slug}`)}</button></td>
+<td class="r">${int(r.clicks?.d7)}</td><td class="r">${int(r.clicks?.d30)}</td><td class="r">${int(r.clicks?.all)}</td><td class="r">${int(r.emails)}</td><td class="r">${sales}</td><td class="r">${convPct(r.conversion)}</td><td>${capBtn}</td></tr>`;
+}
+const linkTable = (rows) => `<div class="tkwrap"><table class="tktable tkstatic"><thead>${LINK_HEAD}</thead><tbody>${rows.map(linkRow).join('')}</tbody></table></div>`;
+function salesTable(list) {
+  if (!list.length) return empty('No sales yet');
+  return `<div class="tkwrap"><table class="tktable tkstatic"><thead><tr><th>When</th><th>Member</th><th>Video</th><th>How we know</th><th>Their answer</th></tr></thead><tbody>${list.slice(0, 50).map((s) => `<tr><td class="nowrap">${esc(whenUtc(s.at))}</td><td>${esc(s.name || '')}</td><td>${esc(s.slug || 'Not tied')}</td><td>${esc(HOW[s.how] || s.how || '')}</td><td>${esc(s.answer || '')}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function linksView(d) {
+  const rows = arr(d.rows);
+  const groups = (arr(d.groups).length ? arr(d.groups) : [['youtube', 'YouTube'], ['instagram', 'Instagram'], ['tiktok', 'TikTok'], ['x', 'X'], ['linkedin', 'LinkedIn'], ['facebook', 'Facebook'], ['other', 'Other']])
+    .map(([k, name]) => [name, rows.filter((r) => (r.group || 'other') === k)]).filter(([, rs]) => rs.length);
+  const seq = d.seq || {};
+  const tools = `<p class="mut">${sinceNote(d)} Every short link forwards to skool.com/jonmac. Sales come from Zapier. Exact means the buyer's email was captured on the link, or they named the video in their answer; est. means neither, so the sale goes to the last link clicked in the 24 hours before it.</p>
+<p class="mut">Add a link, reset stats or undo a reset on <a href="${SKOOL.page}">the Skool tracker (/track)</a>. Nothing here changes a count.</p>`;
+  return `<p class="tkcrumb"><a href="#track">All platforms</a> / Short links</p>
+${card('Skool short links', `${skoolStats(skoolTotals(d))}${tools}`, `<a href="${SKOOL.page}">Open /track</a>`)}
+${groups.length ? groups.map(([name, rs]) => card(`${name} (${rs.length})`, linkTable(rs))).join('') : card('Links', empty('No links yet'))}
+${card('Email sequence', `<p><span class="pill ${seq.on ? 'ok' : 'warn'}">${seq.on ? 'On' : 'Off'}</span> ${seq.on ? 'Leads get the 7-day emails as they come due.' : 'Nothing is sent to anyone.'}${seq.on && seq.key === false ? ' Blocked: Resend key is missing.' : ''} <a href="${SKOOL.emails}">Read the 7 emails</a>. Switch it on <a href="${SKOOL.page}">/track</a>.</p>
+<p class="mut">Email step: when On, the short link first asks for an email in a pop-over, then forwards to Skool.</p>`)}
+${card('Sales not tied to any video', `<p><b>${int(d.unattributed)}</b></p>`)}
+${card('Latest sales', salesTable(arr(d.sales)))}`;
+}
+function leadsView(d) {
+  const rows = arr(d.rows);
+  const table = rows.length
+    ? `<div class="tkwrap"><table class="tktable tkstatic"><thead><tr><th>Email</th><th>First video</th><th>Videos</th><th>First seen</th><th>Last seen</th><th>Bought</th><th>Emails</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.email)}</td><td>${esc(r.first_title || r.first_slug)}</td><td>${esc(arr(r.videos).join(', '))}</td><td class="nowrap">${esc(dayOf(r.first_seen))}</td><td class="nowrap">${esc(dayOf(r.last_seen))}</td><td>${r.bought ? `Yes${isNum(r.amount) ? ` (${money(r.amount)})` : ''}` : 'No'}</td><td>${esc(r.seq || '')}</td></tr>`).join('')}</tbody></table></div>`
+    : empty('No leads yet');
+  return `<p class="tkcrumb"><a href="#track">All platforms</a> / Leads</p>
+${card(`Leads (${int(n0(d.total) || rows.length)})`, table, `<a href="${SKOOL.leadsPage}">Search on /track/leads</a> <a href="${SKOOL.leadsCsv}">CSV</a>`)}`;
+}
+// The /track links for the same video as a piece: same YouTube video id, or the same title.
+const ytId = (u) => (String(u || '').match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i) || [])[1] || '';
+const normTitle = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+export function linksForPiece(p, rows) {
+  const id = ytId(p?.url), title = normTitle(p?.title);
+  return arr(rows).filter((r) => (id && ytId(r.youtube_url) === id) || (title && normTitle(r.title) === title));
+}
+function pieceLinks(p, skool) {
+  if (!skool || skool.failed) return '';
+  const mine = linksForPiece(p, skool.rows);
+  return mine.length ? card(`Skool short links (${mine.length})`, linkTable(mine), '<a href="#track/links">All short links</a>') : '';
+}
+
 export function renderTrack(data, route, ui = {}, now = Date.now()) {
   const tk = tkState(ui);
   const r = route || { view: 'home' };
@@ -328,10 +412,12 @@ export function renderTrack(data, route, ui = {}, now = Date.now()) {
   if (!data) body = card('', '<p class="mut">Loading Track</p>');
   else if (data.failed || data.signedOut) body = card('', `<p class="mut">${data.signedOut ? 'You are signed out.' : 'Could not load Track. It tries again when you open this page.'}</p>`);
   else if (r.view === 'platform') body = platformView(r.id, data.main || {}, tk, now);
-  else if (r.view === 'piece') body = pieceView(data.main || {}, tk);
+  else if (r.view === 'piece') body = pieceView(data.main || {}, tk, data.skool);
+  else if (r.view === 'links') body = linksView(data.main || {});
+  else if (r.view === 'leads') body = leadsView(data.main || {});
   else if (r.view === 'insights') body = insightsView(data);
   else if (r.view === 'competitors') body = competitorsView(data, tk);
-  else body = homeView(data.main || {});
+  else body = homeView(data.main || {}, data.skool);
   return `<div class="tkv2">${header(r, tk)}${body}</div>`;
 }
 
@@ -350,8 +436,18 @@ export function trackClick(e, ui, { render, reload, send, go, copy }) {
   }
   const cp = t.closest('[data-tkcopy]');
   if (cp) {
-    const say = (text) => { cp.textContent = text; setTimeout(() => { if (cp.isConnected) cp.textContent = 'Copy'; }, 1500); };
+    const was = cp.textContent || 'Copy';
+    const say = (text) => { cp.textContent = text; setTimeout(() => { if (cp.isConnected) cp.textContent = was; }, 1500); };
     copy(cp.dataset.tkcopy).then(() => say('Copied'), () => say('Could not copy'));
+    return true;
+  }
+  const cap = t.closest('[data-tkcap]');
+  if (cap) {
+    const slug = cap.dataset.tkcap, on = cap.dataset.on !== '1';
+    const ask = typeof confirm === 'function' ? confirm : () => true;
+    if (on && !ask(`Turn the email step ON for ${slug}? Visitors will be asked for an email before they reach Skool.`)) return true;
+    cap.disabled = true;
+    send('POST', SKOOL.capture, { slug, capture: on }).then((r) => { tk.msg = r.ok ? '' : `Could not save: ${r.error}`; reload(); });
     return true;
   }
   const seed = t.closest('[data-tkseed]');

@@ -422,7 +422,17 @@ export async function handleTracker(request, env) {
     const r = await sendTest(env, nowMs);
     return json(r.body, r.status);
   }
-  if (p === '/track/api/data' && request.method === 'GET') return json(await trackerData(env.DB, nowMs));
+  // Read-only JSON for the /dash Track page (#track/links, #track/leads): the same trackerData and leadsData /track and
+  // /track/leads draw, so every count matches; each row also names its /track group.
+  if (p === '/track/api/data' && request.method === 'GET') {
+    const data = await trackerData(env.DB, nowMs);
+    data.rows = data.rows.map((r) => ({ ...r, group: platformOf(r) }));
+    return json({ ...data, groups: [...PLATFORMS, ['other', 'Other']], seq: await seqStatus(env) });
+  }
+  if (p === '/track/api/leads' && request.method === 'GET') {
+    const q = (url.searchParams.get('q') || '').slice(0, 100), f = FILTERS.some(([k]) => k === url.searchParams.get('f')) ? url.searchParams.get('f') : 'all';
+    return json(await leadsData(env.DB, { q, f }));
+  }
   return json({ error: 'Not found' }, 404);
 }
 

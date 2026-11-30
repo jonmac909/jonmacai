@@ -342,7 +342,7 @@ if (navEl) {
 // A Home write (tick, task, goal): Jon's session plus the X-CC header. -> { ok, error }
 async function send(method, path, body) {
   try {
-    const res = await fetch(`/dashboard/api${path}`, {
+    const res = await fetch(path.startsWith('/track/') ? path : `/dashboard/api${path}`, { // /track/api/*: the Skool tracker's own writes
       method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CC': '1' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
