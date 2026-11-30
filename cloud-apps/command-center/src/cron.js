@@ -10,7 +10,7 @@ import { syncReach, syncStats } from './youtube.js';
 import { syncChargeWatch } from './chargewatch.js';
 import { pullFx } from './fx.js';
 import { syncSlugRoutes } from './skoolroutes.js';
-import { runDaily as runTrackCollectors, TRACK_COLLECT_PATH } from './trackv2_collect.js';
+import { runDaily as runTrackCollectors, TRACK_COLLECT_PATH, ingestPublic } from './trackv2_collect.js';
 
 const VIRAL_URL = 'https://app.viralview.io/api/internal/dashboard-summary';
 const MONEY_URL = 'https://moneyclaw.jonmac.ai/api/internal/dashboard-summary';
@@ -86,6 +86,21 @@ export async function trackCollectRoute(request, env, run = runTrackCollectors) 
     return Response.json({ ok: true, ran: !!out, complete: out?.complete ?? null });
   } catch (err) {
     console.error('track collectors', err?.message || err);
+    return Response.json({ ok: false }, { status: 500 });
+  }
+}
+
+// GPU1's public-count import (tools/yt_public_pull.py): only with TRACK_INGEST_KEY, insert or update only.
+export async function trackIngestRoute(request, env, ingest = ingestPublic) {
+  const key = request.headers.get('x-ingest-key') || '';
+  if (request.method !== 'POST' || !env.TRACK_INGEST_KEY || !sameKey(key, env.TRACK_INGEST_KEY)) return new Response('Not found', { status: 404 });
+  let body;
+  try { body = await request.json(); } catch { return Response.json({ ok: false, error: 'bad JSON' }, { status: 400 }); }
+  try {
+    return Response.json({ ok: true, ...(await ingest(env, body)) });
+  } catch (err) {
+    if (err instanceof RangeError) return Response.json({ ok: false, error: err.message }, { status: 400 });
+    console.error('track ingest', err?.message || err);
     return Response.json({ ok: false }, { status: 500 });
   }
 }

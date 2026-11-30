@@ -1,6 +1,6 @@
 import { handleApi } from './api.js';
-import { handleCron, trackCollectRoute } from './cron.js';
-import { TRACK_COLLECT_PATH } from './trackv2_collect.js';
+import { handleCron, trackCollectRoute, trackIngestRoute } from './cron.js';
+import { TRACK_COLLECT_PATH, TRACK_INGEST_PATH } from './trackv2_collect.js';
 import { readSession } from './auth.js';
 import { handleCall } from './call.js';
 import { reviewProxy } from './videoreview.js';
@@ -78,6 +78,7 @@ export default {
     if (url.hostname.endsWith('.workers.dev') && env.PREVIEW !== '1') return new Response('Not found', { status: 404 });
     // Track v2 collectors' own invocation, called by the cron through the SELF service binding (src/cron.js).
     if (url.pathname === TRACK_COLLECT_PATH) return trackCollectRoute(request, env);
+    if (url.pathname === TRACK_INGEST_PATH) return trackIngestRoute(request, env);
     if (url.pathname.startsWith('/v/')) return trackRedirect(request, env, ctx);
     // Track v2 short links jonmac.ai/go/<platform>-<id> (src/trackv2.js).
     if (url.pathname.startsWith('/go/')) return goRedirect(request, env, ctx);

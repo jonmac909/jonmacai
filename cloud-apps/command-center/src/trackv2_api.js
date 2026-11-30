@@ -237,7 +237,9 @@ async function pieceView(db, id, rg, origin, nowMs) {
   }
   if (Date.parse(rg.to) - Date.parse(from) > 3660 * 864e5) from = addDays(rg.to, -3660);
   const s = await series(db, from, rg.to, 'piece', p.id);
-  return { ok: true, ...rangeOut(rg), piece: pieceOut(origin, p), funnel, daily: fill(s[p.id], days(from, rg.to)) };
+  const life = await db.prepare('SELECT date, views_total, likes, comments FROM tr_daily WHERE piece_id = ? AND views_total IS NOT NULL ORDER BY date DESC LIMIT 1').bind(p.id).first();
+  const lifetime = life ? { as_of: life.date, views: life.views_total, likes: life.likes, comments: life.comments } : null;
+  return { ok: true, ...rangeOut(rg), piece: pieceOut(origin, p), funnel, lifetime, daily: fill(s[p.id], days(from, rg.to)) };
 }
 
 async function outliers(db, rg) {

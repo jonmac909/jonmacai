@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
 import {
-  collectSkool, collectYouTube, collectZernio, ensurePiece, meter, OverBudget, parseTikTokEmbed, QUERY_BUDGET, recordSale, runCollectors, runDaily, skoolSales, upsertDaily,
+  collectSkool, collectYouTube, collectYouTubePublic, collectZernio, ensurePiece, ingestPublic, parseYtFeed, zernioMissing, meter, OverBudget, parseTikTokEmbed, QUERY_BUDGET, recordSale, runCollectors, runDaily, skoolSales, upsertDaily,
 } from '../src/trackv2_collect.js';
 
 const NOW = Date.parse('2026-11-29T16:00:00Z'); // 09:00 Kelowna
@@ -14,7 +14,7 @@ test('missing keys are recorded as blocked collectors with reasons, and the rest
   const db = sqliteD1();
   const { out } = await runCollectors({ DB: db }, { fetchFn: noFetch, nowMs: NOW });
   const got = Object.fromEntries((await rows(db, 'SELECT name, status, reason FROM tr_collectors')).map((r) => [r.name, r]));
-  assert.deepEqual(Object.keys(got).sort(), ['commas', 'meta', 'skool', 'tiktok_public', 'youtube', 'zernio']);
+  assert.deepEqual(Object.keys(got).sort(), ['commas', 'meta', 'skool', 'tiktok_public', 'youtube', 'youtube_public', 'zernio']);
   for (const r of Object.values(got)) assert.equal(r.status, 'blocked', r.name);
   assert.equal(got.skool.reason, 'no Skool auth token in the Worker');
   assert.equal(got.zernio.reason, 'no Zernio key in the Worker');
@@ -152,7 +152,7 @@ test('TikTok embed: newest videos with plays and the post time from the id', () 
 test('runDaily: not before 07:00 Kelowna, and once every collector finished, done for the day', async () => {
   const db = sqliteD1();
   const env = { DB: db };
-  const tt = (html) => async (url) => (String(url).includes('tiktok.com') ? new Response(html, { status: 200 }) : noFetch());
+  const tt = (html) => async (url) => (String(url).includes('tiktok.com') ? new Response(html, { status: 200 }) : String(url).includes('youtube.com/feeds') ? new Response('<feed></feed>') : noFetch());
   const state = { source: { data: { '/embed/@jonmacofficial': { userInfo: {}, videoList: [{ id: '7713281529811701013', playCount: 5 }] } } } };
   const okTT = tt(`<script id="__FRONTITY_CONNECT_STATE__" type="application/json">${JSON.stringify(state)}</script>`);
   assert.equal(await runDaily(env, { fetchFn: okTT, nowMs: Date.parse('2026-11-29T13:59:00Z') }), null); // 06:59
@@ -315,4 +315,91 @@ test('planted: an old tick finishing after a newer claim does not free the newer
   assert.equal(r.complete, false);
   assert.equal((await db.prepare('SELECT started_at FROM tr_collect_runs').first()).started_at, newer, 'newer lease kept');
   assert.equal(await runDaily(env, { fetchFn: slow, nowMs: NOW + 10 * 60e3 }), null, 'lease still held');
+});
+
+// ---- YouTube public counts (feed + GPU1 import), Zernio's missing platforms ----
+const feed = (entries) => `<?xml version="1.0"?><feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">${entries.map(([id, title, at, views, likes]) => `<entry><yt:videoId>${id}</yt:videoId><title>${title}</title><published>${at}</published><media:group><media:thumbnail url="https://i1.ytimg.com/vi/${id}/hqdefault.jpg"/><media:community><media:starRating count="${likes}" average="5.00"/><media:statistics views="${views}"/></media:community></media:group></entry>`).join('')}</feed>`;
+const ytFeedFetch = (views) => async (url) => {
+  const u = new URL(url);
+  if (u.searchParams.get('channel_id') === 'UC21BTzNwbWbQF4d22iq950w') return new Response(feed([['AAAAAAAAAA1', 'Claude &amp; Codex', '2026-11-27T15:00:00+00:00', views, 9], ['OLDOLDOLD01', 'Old', '2026-06-01T15:00:00+00:00', 99, 1]]));
+  if (u.searchParams.get('channel_id') === 'UCVLKdNuEVq3dxNCU2EMxqOg') return new Response(feed([['BBBBBBBBBB2', 'AI UGC', '2026-11-28T15:00:00+00:00', 40, 2]]));
+  return new Response('', { status: 404 });
+};
+
+test('YouTube feed: parses id, title, date, views and likes', () => {
+  const v = parseYtFeed(feed([['AAAAAAAAAA1', 'A &amp; B', '2026-11-27T15:00:00+00:00', 120, 9]]));
+  assert.deepEqual(v, [{ id: 'AAAAAAAAAA1', title: 'A & B', posted_at: '2026-11-27T15:00:00+00:00', views: 120, likes: 9, thumbnail: 'https://i1.ytimg.com/vi/AAAAAAAAAA1/hqdefault.jpg' }]);
+});
+
+test('YouTube public: both channels give pieces with links and real views (lifetime on the posted day), last 90 days only', async () => {
+  const db = sqliteD1();
+  await collectYouTubePublic({ DB: db }, { fetchFn: ytFeedFetch(100), nowMs: NOW - 864e5 });
+  await collectYouTubePublic({ DB: db }, { fetchFn: ytFeedFetch(130), nowMs: NOW });
+  const ps = await rows(db, "SELECT external_id, account, short_code, title FROM tr_pieces WHERE platform = 'yt' ORDER BY external_id");
+  assert.deepEqual(ps.map((p) => [p.external_id, p.account, !!p.short_code]), [['AAAAAAAAAA1', 'jon-mac', true], ['BBBBBBBBBB2', 'jonmacai', true]]);
+  assert.equal(ps[0].title, 'Claude & Codex');
+  const sum = await db.prepare("SELECT SUM(d.views) s FROM tr_daily d JOIN tr_pieces p ON p.id = d.piece_id WHERE p.external_id = 'AAAAAAAAAA1'").first();
+  assert.equal(sum.s, 130);
+  const today = await db.prepare("SELECT d.views, d.views_total, d.likes FROM tr_daily d JOIN tr_pieces p ON p.id = d.piece_id WHERE p.external_id = 'AAAAAAAAAA1' AND d.date = '2026-11-29'").first();
+  assert.deepEqual(today, { views: 30, views_total: 130, likes: 9 });
+});
+
+test('YouTube public: a channel with a Google login is left to the youtube collector', async () => {
+  const db = sqliteD1();
+  await db.prepare("INSERT INTO yt_api (channel, channel_id, token, connected_at) VALUES ('jon-mac', 'UC21BTzNwbWbQF4d22iq950w', 'x', '2026-11-29')").run();
+  await collectYouTubePublic({ DB: db }, { fetchFn: ytFeedFetch(100), nowMs: NOW });
+  assert.deepEqual((await rows(db, "SELECT account FROM tr_pieces WHERE platform = 'yt'")).map((r) => r.account), ['jonmacai']);
+});
+
+test('planted: both YouTube feeds failing is a failed collector, not 0 views', async () => {
+  const db = sqliteD1();
+  await runCollectors({ DB: db }, { fetchFn: async () => new Response('', { status: 503 }), nowMs: NOW });
+  const r = await db.prepare("SELECT status, reason FROM tr_collectors WHERE name = 'youtube_public'").first();
+  assert.equal(r.status, 'blocked');
+  assert.match(r.reason, /feed answered 503/);
+  assert.equal((await db.prepare("SELECT COUNT(*) n FROM tr_pieces WHERE platform = 'yt'").first()).n, 0);
+});
+
+test('import: GPU1 counts are stored as pieces and lifetime rows, likes and comments kept, a rerun adds no row', async () => {
+  const db = sqliteD1();
+  const p = { external_id: 'CCCCCCCCCC3', account: 'jon-mac', title: 'Long one', posted_at: '2026-10-01T15:00:00Z', format: 'long', views: 5000, likes: 200, comments: 31 };
+  assert.deepEqual(await ingestPublic({ DB: db }, { pieces: [p] }, { nowMs: NOW }), { pieces: 1, links: 1, rows: 1 });
+  await ingestPublic({ DB: db }, { pieces: [p] }, { nowMs: NOW });
+  const d = await rows(db, "SELECT d.date, d.views, d.views_total, d.likes, d.comments FROM tr_daily d JOIN tr_pieces x ON x.id = d.piece_id WHERE x.external_id = 'CCCCCCCCCC3' ORDER BY d.date");
+  assert.deepEqual(d, [{ date: '2026-10-01', views: 5000, views_total: null, likes: null, comments: null }, { date: '2026-11-29', views: 0, views_total: 5000, likes: 200, comments: 31 }]);
+  assert.equal((await db.prepare("SELECT format FROM tr_pieces WHERE external_id = 'CCCCCCCCCC3'").first()).format, 'long');
+});
+
+test('planted: the import refuses other platforms, bad ids, negative or missing views, and too many pieces', async () => {
+  const db = sqliteD1();
+  const ok = { external_id: 'CCCCCCCCCC3', account: 'jon-mac', views: 5 };
+  for (const bad of [{ ...ok, account: 'jonmacbiz' }, { ...ok, external_id: "x'; DROP" }, { ...ok, views: -1 }, { ...ok, views: null }, { ...ok, likes: 1.5 }]) {
+    await assert.rejects(ingestPublic({ DB: db }, { pieces: [bad] }, { nowMs: NOW }), RangeError);
+  }
+  await assert.rejects(ingestPublic({ DB: db }, { pieces: Array(101).fill(ok) }, { nowMs: NOW }), RangeError);
+  await assert.rejects(ingestPublic({ DB: db }, {}, { nowMs: NOW }), RangeError);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM tr_pieces').first()).n, 0);
+});
+
+test('the import route needs TRACK_INGEST_KEY; a bad body is 400', async () => {
+  const { trackIngestRoute } = await import('../src/cron.js');
+  const req = (key, body = '{"pieces":[]}') => new Request('https://jonmac.ai/__internal/track-ingest', { method: 'POST', headers: key ? { 'x-ingest-key': key } : {}, body });
+  const env = { TRACK_INGEST_KEY: 'k3y', DB: sqliteD1() };
+  let ran = 0;
+  const fake = async () => { ran++; return { pieces: 0 }; };
+  assert.equal((await trackIngestRoute(req(null), env, fake)).status, 404);
+  assert.equal((await trackIngestRoute(req('k3x'), env, fake)).status, 404);
+  assert.equal((await trackIngestRoute(req('k3y'), { DB: env.DB }, fake)).status, 404);
+  assert.equal(ran, 0);
+  assert.equal((await trackIngestRoute(req('k3y', 'nope'), env, fake)).status, 400);
+  assert.equal((await trackIngestRoute(req('k3y', '{"pieces":"x"}'), env)).status, 400);
+  assert.deepEqual(await (await trackIngestRoute(req('k3y'), env, fake)).json(), { ok: true, pieces: 0 });
+});
+
+test('Zernio names the social accounts it has no connection for', async () => {
+  assert.equal(zernioMissing([{ platform: 'instagram' }, { platform: 'tiktok' }]), "Facebook, LinkedIn, X, Threads not connected in Zernio (needs Jon's connect there); no public view counts without a sign-in");
+  assert.equal(zernioMissing(['facebook', 'linkedin', 'twitter', 'threads'].map((platform) => ({ platform }))), null);
+  const db = sqliteD1();
+  await runCollectors({ DB: db, ZERNIO_API_KEY: 'sk_test' }, { fetchFn: zernioFetch(5), nowMs: NOW });
+  assert.match((await db.prepare("SELECT reason FROM tr_collectors WHERE name = 'zernio'").first()).reason, /^Facebook, LinkedIn, X, Threads not connected in Zernio/);
 });

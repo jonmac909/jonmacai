@@ -210,8 +210,8 @@ function homeView(body, skool) {
     const name = p.name || platformLabel(c);
     return `<button type="button" class="card tktile" data-tkgo="track/${esc(c)}" aria-label="Open ${esc(name)}">
 <span class="hd"><h2>${esc(name)}</h2><span class="sp mut">${p.pieces != null ? `${int(p.pieces)} pieces` : ''}</span></span>
-<span class="tkmini"><span><b>${int(p.views)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.leads)}</b> leads</span><span><b>${int(p.joins)}</b> joins</span><span><b>${int(p.upsells)}</b> upsells</span><span><b>${money(p.revenue)}</b> revenue</span></span>
-${sparkline(p.trend)}</button>`;
+${seen.has(c) ? `<span class="tkmini"><span><b>${int(p.views)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.leads)}</b> leads</span><span><b>${int(p.joins)}</b> joins</span><span><b>${int(p.upsells)}</b> upsells</span><span><b>${money(p.revenue)}</b> revenue</span></span>
+${sparkline(p.trend)}` : '<span class="mut">No posts tracked. Why: see Insights.</span>'}</button>`;
   }).join('');
   return `${card('All platforms', totalsRow(body.totals))}<div class="tktiles">${tiles}</div>${skoolSummary(skool)}`;
 }
@@ -264,8 +264,10 @@ function pieceView(body, tk, skool) {
     ? `<div class="tklink"><code>${esc(link)}</code><button type="button" class="btn sm" data-tkcopy="${esc(link)}">Copy</button></div>`
     : empty('No tracking link yet');
   const meta = [platformLabel(plat), day(p.posted_at), p.format].filter(Boolean).join(', ');
+  const lt = body.lifetime;
+  const life = lt ? `<p class="mut">All time: ${[[lt.views, 'views'], [lt.likes, 'likes'], [lt.comments, 'comments']].filter(([v]) => isNum(v)).map(([v, l]) => `${int(v)} ${l}`).join(', ')} (read ${esc(day(`${lt.as_of}T12:00:00Z`))})</p>` : '';
   return `<p class="tkcrumb"><a href="#track">All platforms</a>${plat ? ` / <a href="#track/${esc(plat)}">${esc(platformLabel(plat))}</a>` : ''} / ${esc(p.title || 'Piece')}</p>
-${card(p.title || 'Piece', `<p class="mut">${esc(meta)}${url ? ` <a href="${esc(url)}" target="_blank" rel="noopener">Open post</a>` : ''}</p><div class="tkfunnel">${steps}</div>`)}
+${card(p.title || 'Piece', `<p class="mut">${esc(meta)}${url ? ` <a href="${esc(url)}" target="_blank" rel="noopener">Open post</a>` : ''}</p>${life}<div class="tkfunnel">${steps}</div>`)}
 ${card('Day by day', dayChart(body.daily))}
 ${card('Tracking link', linkBox)}
 ${pieceLinks(p, skool)}

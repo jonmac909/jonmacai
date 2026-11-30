@@ -119,12 +119,13 @@ export async function ensurePieces(db, list, nowMs = Date.now()) {
 }
 
 // One row per (piece, day): a rerun fills in or replaces numbers, never adds a second row.
-const dailyStmt = (db, pieceId, date, m, nowMs) => db.prepare(`INSERT INTO tr_daily (piece_id, date, views, impressions, ctr, avd, clicks, views_total, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+const dailyStmt = (db, pieceId, date, m, nowMs) => db.prepare(`INSERT INTO tr_daily (piece_id, date, views, impressions, ctr, avd, clicks, views_total, likes, comments, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (piece_id, date) DO UPDATE SET views = COALESCE(excluded.views, views), impressions = COALESCE(excluded.impressions, impressions),
       ctr = COALESCE(excluded.ctr, ctr), avd = COALESCE(excluded.avd, avd), clicks = COALESCE(excluded.clicks, clicks),
-      views_total = COALESCE(excluded.views_total, views_total), updated_at = excluded.updated_at`)
-  .bind(pieceId, date, num(m.views), num(m.impressions), num(m.ctr), num(m.avd), num(m.clicks), num(m.views_total), iso(nowMs));
+      views_total = COALESCE(excluded.views_total, views_total), likes = COALESCE(excluded.likes, likes), comments = COALESCE(excluded.comments, comments),
+      updated_at = excluded.updated_at`)
+  .bind(pieceId, date, num(m.views), num(m.impressions), num(m.ctr), num(m.avd), num(m.clicks), num(m.views_total), num(m.likes), num(m.comments), iso(nowMs));
 export async function upsertDaily(db, pieceId, date, m, nowMs = Date.now()) {
   await dailyStmt(db, pieceId, date, m, nowMs).run();
 }
@@ -478,6 +479,15 @@ async function storeLifetime(db, list, today, nowMs, counts) {
 const lifetimeCost = (n) => piecesCost(n) + n + 1 + Math.ceil(n / 90);
 const fitting = (db, max) => { let n = Math.min(max, 50); while (n > 0 && lifetimeCost(n) > left(db)) n--; return n; };
 
+// The social accounts with no Zernio connection: their cards say "No posts tracked" and Insights gives this reason.
+// No public counts without a sign-in exist for them (X, Threads, LinkedIn and Facebook post views are owner-only).
+const SOCIAL = { facebook: 'Facebook', linkedin: 'LinkedIn', twitter: 'X', threads: 'Threads' };
+export function zernioMissing(accounts) {
+  const have = new Set(accounts.map((a) => String(a.platform || '').toLowerCase().replace(/^x$/, 'twitter')));
+  const miss = Object.entries(SOCIAL).filter(([k]) => !have.has(k)).map(([, v]) => v);
+  return miss.length ? `${miss.join(', ')} not connected in Zernio (needs Jon's connect there); no public view counts without a sign-in` : null;
+}
+
 // cursor: { page, off } = the analytics page and the post on it to carry on from.
 export async function collectZernio(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), cursor = null, fresh = true } = {}) {
   const key = String(env.ZERNIO_API_KEY || '').trim();
@@ -492,6 +502,7 @@ export async function collectZernio(env, { fetchFn = globalThis.fetch, nowMs = D
   const accounts = ((await get('/accounts')).accounts || []).filter((a) => a.isActive !== false);
   const from = dayOf(nowMs - BACKFILL_DAYS * 864e5); // lifetime numbers for every post of the last 90 days
   const counts = { pieces: 0, links: 0, rows: 0, platforms: [...new Set(accounts.map((a) => a.platform))].join(',') };
+  const note = zernioMissing(accounts);
   const today = dayOf(nowMs);
   let page = !fresh && cursor ? Math.max(1, cursor.page | 0) : 1;
   let off = !fresh && cursor ? Math.max(0, cursor.off | 0) : 0;
@@ -500,13 +511,13 @@ export async function collectZernio(env, { fetchFn = globalThis.fetch, nowMs = D
     const posts = (j.posts || []).map(zernioPiece).filter((x) => x.piece.platform && x.piece.external_id && x.piece.platform !== 'yt'); // YouTube comes from Google itself
     while (off < posts.length) {
       const n = fitting(env.DB, posts.length - off);
-      if (!n) return { counts, cursor: { page, off }, done: false };
+      if (!n) return { counts, note, cursor: { page, off }, done: false };
       await storeLifetime(env.DB, posts.slice(off, off + n), today, nowMs, counts);
       off += n;
     }
     if (!j.pagination || page >= (j.pagination.pages || 1)) break;
   }
-  return { counts, cursor: null, done: true };
+  return { counts, note, cursor: null, done: true };
 }
 
 // ---- TikTok public embed (tools/social_public.py): newest videos' plays, a fallback when Zernio misses one -----
@@ -549,12 +560,69 @@ export async function collectTikTokPublic(env, { fetchFn = globalThis.fetch, now
   return { counts, done: true };
 }
 
+// ---- YouTube public counts, no Google login: each channel's feed (newest 15 videos: views, likes) ----------------
+// Watch time, CTR and per-day views still need Jon's Google Allow (collector youtube); a channel with that login is skipped here.
+export const YT_CHANNEL_IDS = { 'jon-mac': 'UC21BTzNwbWbQF4d22iq950w', jonmacai: 'UCVLKdNuEVq3dxNCU2EMxqOg' };
+const unxml = (s) => (s == null ? null : String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'));
+export function parseYtFeed(xml) {
+  return [...String(xml).matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map(([, e]) => {
+    const g = (re) => re.exec(e)?.[1] ?? null;
+    return { id: g(/<yt:videoId>([\w-]{11})<\/yt:videoId>/), title: unxml(g(/<title>([\s\S]*?)<\/title>/))?.slice(0, 200) || null, posted_at: g(/<published>([^<]+)<\/published>/),
+      views: num(g(/<media:statistics views="(\d+)"/)), likes: num(g(/<media:starRating count="(\d+)"/)), thumbnail: g(/<media:thumbnail url="([^"]+)"/) };
+  }).filter((v) => v.id);
+}
+export const YT_PUBLIC_NOTE = 'public counts from the YouTube feed (newest 15 videos per channel); older videos come from the GPU1 import';
+export async function collectYouTubePublic(env, { fetchFn = globalThis.fetch, nowMs = Date.now() } = {}) {
+  const db = env.DB;
+  const oauth = new Set(((await db.prepare('SELECT channel FROM yt_api').all()).results || []).map((r) => r.channel));
+  const since = nowMs - BACKFILL_DAYS * 864e5;
+  const today = dayOf(nowMs);
+  const counts = { pieces: 0, links: 0, rows: 0 };
+  const errors = [];
+  for (const [slug, id] of Object.entries(YT_CHANNEL_IDS)) {
+    if (oauth.has(slug)) continue;
+    const res = await fetchFn(`https://www.youtube.com/feeds/videos.xml?channel_id=${id}`, { headers: { 'User-Agent': CHROME_UA } });
+    if (!res.ok) { errors.push(`${YT_CHANNELS[slug]}: feed answered ${res.status}`); continue; }
+    const list = parseYtFeed(await res.text()).filter((v) => !(Date.parse(v.posted_at) < since)).map((v) => ({
+      piece: { platform: 'yt', external_id: v.id, account: slug, title: v.title, url: `https://www.youtube.com/watch?v=${v.id}`, thumbnail: v.thumbnail, posted_at: v.posted_at },
+      total: v.views, metrics: { likes: v.likes },
+    }));
+    if (lifetimeCost(list.length) > left(db)) return { counts, note: YT_PUBLIC_NOTE, done: false };
+    if (list.length) await storeLifetime(db, list, today, nowMs, counts);
+  }
+  if (errors.length === Object.keys(YT_CHANNEL_IDS).length) throw new Error(errors.join('; '));
+  return { counts, note: YT_PUBLIC_NOTE, error: errors.join('; ') || null, done: true };
+}
+
+// ---- import: public lifetime counts pushed from GPU1 (tools/yt_public_pull.py, yt-dlp), YouTube only ----------
+// Body { pieces: [{ external_id, account, title, url, thumbnail, posted_at, format, views, likes, comments }] }, at most 100.
+// Insert or update only: pieces, their links and today's lifetime row (first read: the lifetime on the posted day).
+export const TRACK_INGEST_PATH = '/__internal/track-ingest';
+export async function ingestPublic(env, body, { nowMs = Date.now() } = {}) {
+  const raw = Array.isArray(body?.pieces) ? body.pieces : null;
+  if (!raw || raw.length > 100) throw new RangeError('pieces must be a list of at most 100');
+  const intOrNull = (x) => (x == null ? null : Number.isInteger(x) && x >= 0 ? x : NaN);
+  const list = [];
+  for (const p of raw) {
+    const id = String(p?.external_id || '');
+    const m = { views: intOrNull(p?.views), likes: intOrNull(p?.likes), comments: intOrNull(p?.comments) };
+    if (!/^[\w-]{11}$/.test(id) || !YT_CHANNELS[p.account] || Object.values(m).some(Number.isNaN) || m.views == null) throw new RangeError(`bad piece ${id.slice(0, 20)}`);
+    const posted = p.posted_at && Number.isFinite(Date.parse(p.posted_at)) ? new Date(Date.parse(p.posted_at)).toISOString() : null;
+    list.push({ piece: { platform: 'yt', external_id: id, account: p.account, title: p.title ? String(p.title).slice(0, 200) : null, url: `https://www.youtube.com/watch?v=${id}`,
+      thumbnail: p.thumbnail || null, posted_at: posted, format: ['short', 'long'].includes(p.format) ? p.format : null }, total: m.views, metrics: { likes: m.likes, comments: m.comments } });
+  }
+  const db = meter(env.DB, QUERY_BUDGET);
+  const counts = { pieces: 0, links: 0, rows: 0 };
+  for (const part of chunks(list, 50)) await storeLifetime(db, part, dayOf(nowMs), nowMs, counts);
+  return counts;
+}
+
 // ---- runner --------------------------------------------------------------------------------------------------
 // No key exists for these yet: listed so the page shows them as blocked with the reason.
 const KEYLESS = { meta: ['META_ACCESS_TOKEN', 'no Meta token (Facebook; Instagram comes through Zernio)'], commas: ['COMMAS_API_KEY', 'no Jon Mac Commas key'] };
 
 export const COLLECTORS = {
-  skool: collectSkool, youtube: collectYouTube, zernio: collectZernio, tiktok_public: collectTikTokPublic,
+  skool: collectSkool, youtube: collectYouTube, youtube_public: collectYouTubePublic, zernio: collectZernio, tiktok_public: collectTikTokPublic,
 };
 
 // tr_collectors.cursor: { day, done, fails, days, state }. An older bare Skool cursor { tab, page } is kept as its state.
