@@ -453,7 +453,7 @@ export const ZERNIO_PLATFORMS = { instagram: 'ig', tiktok: 'tt', linkedin: 'li',
 const FORMAT = { REELS: 'short', REEL: 'short', STORY: 'story', CAROUSEL_ALBUM: 'carousel', FEED: 'post', IMAGE: 'post' };
 export const postFormat = (code, kind, media) => (code === 'tt' ? 'short' : FORMAT[String(kind || '').toUpperCase()] || (media === 'video' ? 'short' : media === 'carousel' ? 'carousel' : 'post'));
 // TikTok's id is the video id in its link (Zernio can give a publish id instead).
-export const nativeId = (code, id, url) => (code === 'tt' && /\/video\/(\d{10,25})/.exec(url || '')?.[1]) || String(id || '').trim();
+export const nativeId = (code, id, url) => (code === 'tt' && /\/(?:video|photo)\/(\d{10,25})/.exec(url || '')?.[1]) || String(id || '').trim();
 
 // The pieces these posts already are, by id or by link: Map "<platform> <external_id>" -> { id, external_id, format, bare }.
 export async function samePosts(db, pieces) {
@@ -721,10 +721,10 @@ async function feedRun(db, fetchFn, nowMs) {
       const made = await ensurePieces(db, rest.map(piece), nowMs);
       counts.pieces += made.size; counts.links += [...made.values()].filter((m) => m.made).length;
     }
-    const bare = new Set(((await db.prepare(`SELECT external_id FROM tr_pieces WHERE platform = 'yt' AND (tags IS NULL OR tags = '{}') AND external_id IN (${marks(part.length)})`)
-      .bind(...part.map((v) => v.id)).all()).results || []).map((r) => r.external_id));
+    const bare = new Map(((await db.prepare(`SELECT external_id, format FROM tr_pieces WHERE platform = 'yt' AND (tags IS NULL OR tags = '{}') AND external_id IN (${marks(part.length)})`)
+      .bind(...part.map((v) => v.id)).all()).results || []).map((r) => [r.external_id, r.format]));
     const tagged = await db.batch(part.filter((v) => bare.has(v.id)).map((v) => db.prepare("UPDATE tr_pieces SET tags = ?, updated_at = ? WHERE platform = 'yt' AND external_id = ? AND (tags IS NULL OR tags = '{}')")
-      .bind(JSON.stringify(ytAutoTags(v.title, v.short ? 'short' : 'long')), now, v.id)));
+      .bind(JSON.stringify(ytAutoTags(v.title, v.short ? 'short' : bare.get(v.id) || 'long')), now, v.id)));
     counts.tagged += (tagged || []).reduce((n, r) => n + (r?.meta?.changes || 0), 0);
   }
   const missing = await ytFeedMissing(db, ids);

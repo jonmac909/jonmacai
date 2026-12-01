@@ -31,13 +31,13 @@ export function zernioPosts(p) {
   for (const t of targets) {
     const status = t.status || p.status || 'published';
     const code = codeOf(t.platform || p.platform);
-    if (!code || code === 'yt' || status !== 'published' || t.removedFromPlatformAt || t.isOwner === false) continue;
-    const posted = t.publishedAt || p.publishedAt || p.scheduledFor || p.createdAt || null;
+    if (!code || code === 'yt' || status !== 'published' || t.removedFromPlatformAt || t.isOwner === false || String(p.mediaProductType || '').toUpperCase() === 'AD') continue;
+    const posted = t.publishedAt || p.publishedAt || p.scheduledFor || null;
     const url = safeTarget(t.platformPostUrl || p.platformPostUrl);
     const id = nativeId(code, t.platformPostId || (targets.length === 1 ? p.platformPostId : ''), url);
     const text = String(t.customContent || p.content || '');
     const acct = t.accountUsername || t.accountId?.username || t.accountId?.displayName || null;
-    out.push({ pending: !id || (code === 'tt' && !url), ref: id || `zernio:${p._id || 'unknown'}`, text, piece: { platform: code, external_id: id, url, account: acct ? String(acct).replace(/^@/, '') : null,
+    out.push({ at: posted || p.createdAt, pending: !id || (code === 'tt' && !url), ref: id || `zernio:${p._id || 'unknown'}`, text, piece: { platform: code, external_id: id, url, account: acct ? String(acct).replace(/^@/, '') : null,
       title: text.split('\n')[0].slice(0, 200) || null, thumbnail: p.thumbnailUrl || p.mediaItems?.[0]?.thumbnail?.url || null, posted_at: posted,
       format: postFormat(code, p.mediaProductType || t.platformSpecificData?.contentType, media) } });
   }
@@ -53,7 +53,21 @@ async function zernioRead(env, fetchFn, nowMs) {
   };
   const acc = (await get('/accounts')).accounts;
   if (!Array.isArray(acc)) throw new Error('Zernio /accounts had no list');
-  const accounts = acc.map((a) => ({ code: codeOf(a.platform), name: String(a.platform || ''), active: a.isActive !== false })).filter((a) => a.code);
+  const accounts = acc.map((a) => ({ code: codeOf(a.platform), name: String(a.platform || ''), id: String(a._id || a.id || ''), active: a.isActive !== false && !a.needsReconnection, type: String(a.accountType || a.metadata?.accountType || a.metadata?.connectionType || '') })).filter((a) => a.code);
+  // A platform whose Zernio sync is failing gives no new native posts: that must not read as "all in Track".
+  const stuck = new Map();
+  let healthError = null;
+  try {
+    const list = (await get('/accounts/health')).accounts;
+    if (!Array.isArray(list)) throw new Error('Zernio /accounts/health had no list');
+    for (const h of list) {
+      const code = codeOf(h.platform), s = h.analyticsSync?.status;
+      if (!code) continue;
+      if (h.needsReconnect) for (const a of accounts) { if (a.id && a.id === String(h.accountId)) a.active = false; }
+      if (s === 'failing' || s === 'stalled') stuck.set(code, `Zernio's sync is ${s}, so posts made on the platform itself cannot be seen`);
+      else if (h.analyticsOff) stuck.set(code, `Zernio's reading is off (${String(h.analyticsOff.code || 'no reason').slice(0, 60)}), so posts made on the platform itself cannot be seen`);
+    }
+  } catch (err) { if (err instanceof Blocked) throw err; healthError = String(err?.message || err).slice(0, 120); }
   const posts = [], cut = [];
   const since = nowMs - SOCIAL_DAYS * 864e5;
   for (const source of ['zernio', 'external']) {
@@ -66,7 +80,7 @@ async function zernioRead(env, fetchFn, nowMs) {
       if (page >= PAGES) { cut.push(source); break; }
     }
   }
-  return { accounts, posts: posts.filter((x) => !(Date.parse(x.piece.posted_at) < since)), cut };
+  return { accounts, stuck, healthError, posts: posts.filter((x) => !(Date.parse(x.piece.posted_at) < since)), cut };
 }
 
 async function tiktokRead(fetchFn, nowMs) {
@@ -155,7 +169,7 @@ async function socialRun(env, db, fetchFn, nowMs, st, { key, doZernio, doTt }) {
   for (const code of codes) {
     if (code !== 'tt' && !doZernio) continue;
     const mine = all.filter((x) => x.piece.platform === code);
-    const missing = mine.filter((x) => (x.pending ? nowMs - (Date.parse(x.piece.posted_at) || 0) > PENDING_MS && !(code === 'tt' && tt) : !after.has(keyOf(x)))).map((x) => x.ref);
+    const missing = mine.filter((x) => (x.pending ? nowMs - (Date.parse(x.at) || 0) > PENDING_MS && !(code === 'tt' && !st.tt_error) : !after.has(keyOf(x)))).map((x) => x.ref);
     // A source not read this tick never clears a flag it raised: the flag stays until its post is in Track.
     if (!z || (code === 'tt' && !tt)) {
       let prev = [];
@@ -172,11 +186,14 @@ async function socialRun(env, db, fetchFn, nowMs, st, { key, doZernio, doTt }) {
     else if (doZernio && !acc.length) ask = `needs Jon: zernio.com, Accounts, Connect, ${name} (not connected, so new posts cannot be seen)`;
     else if (doZernio && !acc.some((a) => a.active)) ask = `needs Jon: zernio.com, Accounts, Reconnect ${name} (its sign-in expired)`;
     else if (z?.cut.length) error = `more posts than one run reads (${z.cut.join(', ')}): the oldest were not checked`;
+    else if (z?.stuck.has(code)) error = z.stuck.get(code);
     const ttNote = code === 'tt' && st.tt_error ? `public page not read: ${st.tt_error}` : null;
+    const notes = [code === 'li' && acc.length && !acc.some((a) => /org|company|page/i.test(a.type)) && 'LinkedIn shows Zernio no posts made on a personal profile: only posts made in Zernio are seen',
+      z?.healthError && `account health not read: ${z.healthError}`].filter(Boolean).join('; ');
     const ok = !missing.length && ((!error && !ask) || viaPage);
     const reason = missing.length ? `${missing.length} post(s) missing from Track: ${missing.slice(0, 10).join(', ')}`
       : !ok ? error || ask
-      : [`every new post is in Track (${mine.length} checked${viaPage && (error || ask) ? ', from the public TikTok page' : ''})`, ttNote].filter(Boolean).join('; ');
+      : [`every new post is in Track (${mine.length} checked${viaPage && (error || ask) ? ', from the public TikTok page' : ''})`, ttNote, notes].filter(Boolean).join('; ');
     feeds[code] = { checked: mine.length, missing, connected: !ask && !error, status: ok ? 'live' : 'blocked' };
     await setCollector(db, row(code), { status: ok ? 'live' : 'blocked', reason, error: ok ? ttNote : reason, ok, items: mine.length, cursor: { checked: mine.length, missing, checked_at: now } }, nowMs);
   }
