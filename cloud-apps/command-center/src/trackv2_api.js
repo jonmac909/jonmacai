@@ -6,6 +6,7 @@ import { TZ, WINDOW_DAYS, PLATFORM_LABEL, attributeSale, createLink, platformCod
 import { linkStats, lastClicks, statsResetAt } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
 import { clickFilter, clickAudit } from './trackfilter.js';
+import { explainSales, METHODS, CONFIDENCE } from './trackv2_match.js';
 
 const DEFAULT_TARGET = 'https://jonmac.ai/skool';
 const MAX_BODY = 16384;
@@ -145,6 +146,7 @@ async function looseSales(db, rg) {
   const hits = await lastClicks(db, timed.map((x) => x.at));
   timed.forEach((x, i) => {
     const c = hits[i];
+    if (c) x.click = c; // kept for the how-matched view (src/trackv2_match.js)
     if (!c?.code) return;
     if (!x.code) { x.code = c.code; x.by = 'click'; }
     if (x.code === c.code) x.slug = c.slug;
@@ -177,6 +179,27 @@ async function linkOwners(db, pieces, links) {
 }
 // The piece a loose sale counts on: the owner of its estimate's link, same platform only.
 const saleOwner = (x, own, code) => (x.slug && x.code === code ? own.get(x.slug) ?? null : null);
+
+// How each of a platform's sales was tied to a piece, and the ones no piece claims (src/trackv2_match.js). pre: what
+// platformView / pieceView already read ({ all, links, loose, own }), so nothing is read twice.
+async function salesExplained(db, code, rg, pre = {}) {
+  const all = pre.all || (await db.prepare('SELECT * FROM tr_pieces WHERE platform = ? ORDER BY id').bind(code).all()).results;
+  const links = pre.links || (await linkStats(db, rg.fromUtc, rg.toUtc)).filter((l) => l.code === code);
+  const own = pre.own || await linkOwners(db, all, links);
+  const loose = pre.loose || await looseSales(db, rg);
+  const matched = (await db.prepare(`SELECT s.kind, s.amount, s.at, s.matched_piece, s.visitor_id, s.email, s.ig_handle, c.visitor_id click_vid, v.email click_email, v.ig_handle click_ig
+    FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
+    WHERE p.platform = ? AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(code, rg.fromUtc, rg.toUtc).all()).results;
+  return { all, ...explainSales({ code, pieceIds: all.map((p) => p.id), own, matched, loose }) };
+}
+async function salesView(db, sp, rg) {
+  const code = platformCode(sp.get('platform') || '');
+  if (!code) throw new Bad(400, 'platform is required');
+  const piece = sp.get('piece');
+  const x = await salesExplained(db, code, rg);
+  const pieces = x.all.filter((p) => x.byPiece.has(p.id) && (!piece || String(p.id) === piece)).map((p) => ({ id: p.id, title: p.title, sales: x.byPiece.get(p.id) }));
+  return { ok: true, ...rangeOut(rg), platform: code, methods: METHODS, confidence: CONFIDENCE, pieces, unmatched: piece ? [] : x.unmatched, totals: x.totals };
+}
 
 // ---- reads ----
 // Which money sources are connected: upsells come only from the Commas collector; the UI shows "not connected" until it is live.
@@ -255,6 +278,7 @@ async function platformView(db, code, sp, rg, origin) {
     addLinks(kpis, links.filter((l) => !own.has(l.slug)));
     for (const x of loose) if (x.code === code && saleOwner(x, own, code) == null) addSale(kpis, x);
   }
+  const ex = await salesExplained(db, code, rg, { all, links, loose, own });
   const val = (p) => p[sort] ?? (sort === 'title' || sort === 'posted_at' ? '' : -Infinity);
   const sign = dir === 'asc' ? 1 : -1;
   list.sort((a, b) => {
@@ -262,7 +286,7 @@ async function platformView(db, code, sp, rg, origin) {
     if (x !== y) return (x < y ? -1 : 1) * sign;
     return (b.revenue - a.revenue) || (b.clicks - a.clicks) || (b.views - a.views) || (a.id - b.id); // Jon's rank: revenue, clicks, views
   });
-  return { ok: true, ...rangeOut(rg), platform: plat, kpis: finish(kpis), sort, dir, pieces: list, wired: await wiredOf(db) };
+  return { ok: true, ...rangeOut(rg), platform: plat, kpis: finish(kpis), sort, dir, pieces: list, unmatched: ex.unmatched, sales_check: ex.totals, wired: await wiredOf(db) };
 }
 
 async function pieceView(db, id, rg, origin, nowMs) {
@@ -270,9 +294,12 @@ async function pieceView(db, id, rg, origin, nowMs) {
   if (!p) throw new Bad(404, 'No such piece');
   const raw = { ...((await pieceMetrics(db, rg, p.id)).get(p.id) || blank()) };
   const links = (await linkStats(db, rg.fromUtc, rg.toUtc)).filter((l) => l.code === p.platform);
-  const own = await linkOwners(db, (await db.prepare('SELECT * FROM tr_pieces WHERE platform = ? ORDER BY id').bind(p.platform).all()).results, links);
+  const all = (await db.prepare('SELECT * FROM tr_pieces WHERE platform = ? ORDER BY id').bind(p.platform).all()).results;
+  const own = await linkOwners(db, all, links);
   addLinks(raw, links.filter((l) => own.get(l.slug) === p.id));
-  for (const x of await looseSales(db, rg)) if (saleOwner(x, own, p.platform) === p.id) addSale(raw, x);
+  const loose = await looseSales(db, rg);
+  for (const x of loose) if (saleOwner(x, own, p.platform) === p.id) addSale(raw, x);
+  const sales = (await salesExplained(db, p.platform, rg, { all, links, loose, own })).byPiece.get(p.id) || [];
   const funnel = finish(raw);
   let from = rg.from;
   if (!from) {
@@ -286,7 +313,7 @@ async function pieceView(db, id, rg, origin, nowMs) {
   const s = await series(db, from, rg.to, 'piece', p.id);
   const life = await db.prepare('SELECT date, views_total, likes, comments FROM tr_daily WHERE piece_id = ? AND views_total IS NOT NULL ORDER BY date DESC LIMIT 1').bind(p.id).first();
   const lifetime = life ? { as_of: life.date, views: life.views_total, likes: life.likes, comments: life.comments } : null;
-  return { ok: true, ...rangeOut(rg), piece: pieceOut(origin, p), funnel, lifetime, daily: fill(s[p.id], days(from, rg.to)), wired: await wiredOf(db) };
+  return { ok: true, ...rangeOut(rg), piece: pieceOut(origin, p), funnel, lifetime, daily: fill(s[p.id], days(from, rg.to)), sales, wired: await wiredOf(db) };
 }
 
 // Click audit (t_track-click-audit): every stored Track click in the range (/go piece clicks and jonmac.ai short-link
@@ -491,6 +518,7 @@ export async function handleTrackApi(request, env, rest) {
       if (seg.length === 1 && m === 'POST') return json(await addCompetitor(db, await readBody(request)));
       if (seg.length === 2 && m === 'DELETE') return json(await removeCompetitor(db, idOf(seg[1])));
     }
+    if (seg[0] === 'sales' && seg.length === 1 && m === 'GET') return json(await salesView(db, sp, parseRange(sp, now)));
     if (seg[0] === 'collectors' && seg.length === 1 && m === 'GET') return json(await collectors(db));
     if (seg[0] === 'audit' && seg.length === 1 && m === 'GET') return json(await audit(db, parseRange(sp, now)));
     if (seg[0] === 'outliers' && seg.length === 1 && m === 'GET') return json(await outliers(db, parseRange(sp, now)));
