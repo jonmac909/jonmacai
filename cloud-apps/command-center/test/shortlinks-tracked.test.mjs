@@ -154,3 +154,33 @@ test('a real post that names a link wins over the link-named piece (IG caption),
   assert.equal(ig.pieces.find((p) => p.id === reel.id).clicks, 1);
   assert.equal(ig.pieces.find((p) => p.title === 'jonmac.ai/motionig').clicks, 0);
 });
+
+// A DB that fails the queries matching `bad`: 'read' = the query rejects, 'sync' = prepare itself throws.
+const failing = (db, bad, how = 'read') => Object.assign(Object.create(db), { prepare(sql) {
+  if (!bad.test(sql)) return db.prepare(sql);
+  if (how === 'sync') throw new Error('D1 down (planted)');
+  const fail = async () => { throw new Error('D1 down (planted)'); };
+  const st = { bind: () => st, first: fail, all: fail, run: fail, raw: fail };
+  return st;
+} });
+
+test('planted: a real GET /gemini still 302s to Skool when the skool_words read fails (was a 404)', async () => {
+  const { db } = await live();
+  db.sqlite.exec(M0050);
+  const env = { DB: failing(db, /FROM skool_words|FROM skool_links/), APEX: apex };
+  const r = await go(env, '/gemini');
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('Location'), GEMINI_TO);
+  assert.equal((await go(env, '/gemini', { method: 'HEAD' })).status, 302);
+});
+
+test('planted: a real GET /gemini still 302s when click logging throws (sync and async)', async () => {
+  for (const how of ['sync', 'read']) {
+    const { db } = await live();
+    db.sqlite.exec(M0050);
+    const env = { DB: failing(db, /INSERT INTO (skool_clicks|tr_clicks)/, how), APEX: apex };
+    const r = await go(env, '/gemini');
+    assert.equal(r.status, 302, how);
+    assert.equal(r.headers.get('Location'), GEMINI_TO, how);
+  }
+});
