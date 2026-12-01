@@ -119,6 +119,39 @@ test('ranges: 7d default, 30d, 90d, all, custom; bad ranges are 400', async () =
   }
 });
 
+test('ranges: today and yesterday are one Vancouver calendar day, midnight to midnight (t_track-today-yesterday)', () => {
+  const sp = (q) => new URLSearchParams(q);
+  const day = (q, at) => { const r = parseRange(sp(q), Date.parse(at)); return [r.range, r.from, r.to, r.fromUtc, r.toUtc]; };
+  // normal day, noon Vancouver
+  assert.deepEqual(day('range=today', '2026-11-29T20:00:00Z'), ['today', '2026-11-29', '2026-11-29', '2026-11-29T07:00:00.000Z', '2026-11-30T07:00:00.000Z']);
+  assert.deepEqual(day('range=yesterday', '2026-11-29T20:00:00Z'), ['yesterday', '2026-11-28', '2026-11-28', '2026-11-28T07:00:00.000Z', '2026-11-29T07:00:00.000Z']);
+  // 00:05 Vancouver: already the new day there, though UTC is 07:05
+  assert.deepEqual(day('range=today', '2026-11-30T07:05:00Z').slice(1, 3), ['2026-11-30', '2026-11-30']);
+  assert.deepEqual(day('range=yesterday', '2026-11-30T07:05:00Z').slice(1, 3), ['2026-11-29', '2026-11-29']);
+  // 23:55 Vancouver: still the old day, though UTC is already the next date
+  assert.deepEqual(day('range=today', '2026-11-30T06:55:00Z').slice(1, 3), ['2026-11-29', '2026-11-29']);
+  // DST change day (clocks forward 2026-03-08): starts 08:00Z (PST), ends 07:00Z (PDT), 23 hours long
+  assert.deepEqual(day('range=today', '2026-03-08T20:00:00Z').slice(3), ['2026-03-08T08:00:00.000Z', '2026-03-09T07:00:00.000Z']);
+  assert.deepEqual(day('range=yesterday', '2026-03-09T20:00:00Z').slice(1), ['2026-03-08', '2026-03-08', '2026-03-08T08:00:00.000Z', '2026-03-09T07:00:00.000Z']);
+  // the day before the change is a full PST day
+  assert.deepEqual(day('range=yesterday', '2026-03-08T20:00:00Z').slice(3), ['2026-03-07T08:00:00.000Z', '2026-03-08T08:00:00.000Z']);
+});
+
+test('Planted: every Track endpoint accepts range=today and range=yesterday (old code answered 400 Bad range)', async () => {
+  const { env, a } = await seeded();
+  const today = ymdOf(Date.now()), yest = addDays(today, -1);
+  for (const [range, d] of [['today', today], ['yesterday', yest]]) {
+    for (const path of ['/home', '/platforms/yt', `/pieces/${a.piece.id}`, '/sales?platform=yt', '/audit', '/outliers', '/insights']) {
+      const r = await call(env, `${path}${path.includes('?') ? '&' : '?'}range=${range}`, { auth: 'bot' });
+      assert.equal(r.status, 200, `${path}?range=${range}: ${r.body && r.body.error}`);
+      assert.deepEqual([r.body.range, r.body.from, r.body.to], [range, d, d], `${path}?range=${range}`);
+    }
+  }
+  // per-day stats rows use the Vancouver date: the seeded rows are all dated yesterday (1000 + 500 + 200 views)
+  assert.equal((await call(env, '/home?range=yesterday', { auth: 'bot' })).body.totals.views, 1700);
+  assert.equal((await call(env, '/home?range=today', { auth: 'bot' })).body.totals.views, 0);
+});
+
 test('GET /home: totals, per-platform tiles and a 7-day trend', async () => {
   const { env } = await seeded();
   const r = await call(env, '/home', { auth: 'bot' });

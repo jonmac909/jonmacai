@@ -198,6 +198,18 @@ test('Competitors: watch list with Remove, add form, the starting 8 not yet adde
   assert.match(renderTrack({ main: { competitors: [] }, outliers: {} }, trackRoute('#track/competitors'), {}), /No creators on the watch list yet/);
 });
 
+test('Today and Yesterday buttons render first and send range=today / range=yesterday (t_track-today-yesterday)', () => {
+  const html = renderTrack({ main: HOME }, trackRoute('#track'), {});
+  assert.match(html, /role="group" aria-label="Date range"><button type="button" data-tkrange="today" aria-pressed="false">Today<\/button><button type="button" data-tkrange="yesterday" aria-pressed="false">Yesterday<\/button><button type="button" data-tkrange="7d" aria-pressed="true">/);
+  for (const r of ['today', 'yesterday']) {
+    const ui = {}; const x = io();
+    assert.ok(trackClick({ target: el({ tkrange: r }) }, ui, x));
+    assert.deepEqual([ui.tk.range, x.log], [r, ['reload']]);
+    assert.match(renderTrack({ main: HOME }, trackRoute('#track'), ui), new RegExp(`data-tkrange="${r}" aria-pressed="true"`));
+    for (const h of ['#track', '#track/yt', '#track/piece/7']) assert.ok(trackPaths(trackRoute(h), ui.tk).main.endsWith(`?range=${r}`), `${h}: ${trackPaths(trackRoute(h), ui.tk).main}`);
+  }
+});
+
 test('Controls: range re-reads, sort only redraws, copy, open, seed, remove, filters, tag save and add', async () => {
   const ui = {};
   let x = io();

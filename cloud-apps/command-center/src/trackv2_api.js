@@ -40,20 +40,22 @@ export function dayStartUtc(ymd) {
 }
 const validYmd = (s) => YMD_RE.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`)) && addDays(s, 0) === s;
 
-// 7d (default), 30d, 90d, all, or custom from/to (YYYY-MM-DD, Vancouver days, both included).
+// today, yesterday (one Vancouver calendar day, midnight to midnight), 7d (default), 30d, 90d, all, or custom from/to (YYYY-MM-DD, Vancouver days, both included).
 export function parseRange(sp, nowMs = Date.now()) {
   const today = ymdOf(nowMs);
   let range = sp.get('range') || (sp.has('from') || sp.has('to') ? 'custom' : '7d');
   let from;
   let to = today;
   if (Object.hasOwn(RANGES, range)) from = addDays(today, 1 - RANGES[range]);
+  else if (range === 'today') from = today;
+  else if (range === 'yesterday') from = to = addDays(today, -1);
   else if (range === 'all') from = null;
   else if (range === 'custom') {
     from = sp.get('from') || '';
     to = sp.get('to') || today;
     if (!validYmd(from) || !validYmd(to) || from > to) throw new Bad(400, 'Bad range: from and to must be YYYY-MM-DD, from before to');
     if (Date.parse(to) - Date.parse(from) > 3660 * 864e5) throw new Bad(400, 'Bad range: 10 years at most');
-  } else throw new Bad(400, 'Bad range: use 7d, 30d, 90d, all or custom');
+  } else throw new Bad(400, 'Bad range: use today, yesterday, 7d, 30d, 90d, all or custom');
   return { range, from, to, fromUtc: from ? iso(dayStartUtc(from)) : '', toUtc: iso(dayStartUtc(addDays(to, 1))) };
 }
 
