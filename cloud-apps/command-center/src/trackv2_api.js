@@ -3,7 +3,7 @@
 import { readSession } from './auth.js';
 import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
-import { linkStats, lastClicks, statsResetAt } from './skool.js';
+import { linkStats, lastClicks, statsResetAt, OLD_SOCIAL } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
 
 const DEFAULT_TARGET = 'https://jonmac.ai/skool';
@@ -156,11 +156,17 @@ async function noSource(db, rg) { return noSourceOf(await looseSales(db, rg)); }
 // The jonmac.ai/track short links of a piece (src/skool.js linkStats rows): same platform, and the same YouTube video id or title.
 const ytId = (u) => (String(u || '').match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i) || [])[1] || '';
 const normTitle = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-// Or the piece's caption names the link itself, e.g. an IG reel captioned "jonmac.ai/reanimateig" (t_4b2d210fc3194eb0).
-const namesLink = (title, slug) => new RegExp(`jonmac[.]ai/${slug.replace(/[^a-z0-9-]/g, '')}(?![a-z0-9-])`, 'i').test(String(title || ''));
+// Or an IG reel's caption names the link itself, e.g. "jonmac.ai/reanimateig" (t_4b2d210fc3194eb0). Never a bio link
+// (jonmac.ai/ig, /tt, ...: those stay on the shared row) and never an empty slug (it would match any bare "jonmac.ai/").
+// OLD_SOCIAL is read at call time: skool.js imports this module too, so it is not set yet while modules load.
+const isBioSlug = (s) => Object.hasOwn(OLD_SOCIAL, s) || Object.values(OLD_SOCIAL).includes(s);
+const namesLink = (title, slug) => {
+  const s = String(slug || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
+  return !!s && !isBioSlug(s) && new RegExp(`jonmac[.]ai/${s}(?![a-z0-9-])`, 'i').test(String(title || ''));
+};
 export function linksOfPiece(p, links) {
   const id = ytId(p.url), t = normTitle(p.title);
-  return links.filter((l) => l.code === p.platform && ((id && ytId(l.youtube_url) === id) || (t && normTitle(l.title) === t) || namesLink(p.title, l.slug)));
+  return links.filter((l) => l.code === p.platform && ((id && ytId(l.youtube_url) === id) || (t && normTitle(l.title) === t) || (p.platform === 'ig' && namesLink(p.title, l.slug))));
 }
 const addLinks = (m, ls) => { for (const l of ls) { m.clicks += l.clicks; m.leads += l.leads; } };
 // slug -> piece id over one platform's pieces (all of them, so filters never move a link): a tr_slug_pieces row

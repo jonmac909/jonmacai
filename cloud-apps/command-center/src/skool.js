@@ -33,7 +33,7 @@ const forward = (to) => new Response(null, { status: 302, headers: { Location: t
 // (clicks and leads are stored under it) and Skool gets utm_source=<platform>&utm_medium=social&utm_campaign=bio.
 export const SOCIAL = { ig: 'instagram', tt: 'tiktok', x: 'x', fb: 'facebook', li: 'linkedin', youtube: 'youtube' };
 // Old /s/ social links: 301 to the short link, query string kept. /yt is another app, so /s/yt goes to /youtube.
-const OLD_SOCIAL = { ig: 'ig', tt: 'tt', x: 'x', fb: 'fb', li: 'li', yt: 'youtube' };
+export const OLD_SOCIAL = { ig: 'ig', tt: 'tt', x: 'x', fb: 'fb', li: 'li', yt: 'youtube' };
 export const isSocial = (slug) => Object.hasOwn(SOCIAL, slug);
 // One-word video links (src/skoolroutes.js SHORT_LINKS seed + D1 skool_words), e.g. jonmac.ai/neon: a video link with no skool_links row.
 // variants = shortWords(...).variants for this request (defaults to the seed only).
