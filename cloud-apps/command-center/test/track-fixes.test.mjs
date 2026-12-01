@@ -86,3 +86,54 @@ test('Overview: no click audit line, no * on the Views total, Skool cash card', 
   assert.match(html, /Skool cash/);
   assert.match(html, /<span class="mut">Subscriptions<\/span><b>\$769\.01<\/b>/);
 });
+
+// ---- Skool's own Cashflow (affiliates) --------------------------------------------------------------------------
+import { parseCashflow, skoolCashflowFor, cashflowUrl } from '../src/skoolcash.js';
+import { collectSkoolCashflow } from '../src/trackv2_collect.js';
+import { skoolCashCard } from '../public/d3/js/track.js';
+import { sqliteD1 } from './sqlited1.mjs';
+
+// Skool's analytics-v2 mrr_cashflow answer as the API gives it (Nov 2026 values as read on 2026-12-01).
+const FLOW = { data: { chart_data: { items: [
+  { date: '2026-10-01', one_time: 0, year: 152, month: 99, affiliates: -9, fees: -10.5, refunds: 0, disputes: 0, net: 231.5 },
+  { date: '2026-11-01', one_time: 0, year: 454.010009765625, month: 315, affiliates: -17.100000381469727, fees: -31.030000686645508, refunds: 0, disputes: 0, net: 720.8800048828125 },
+  { date: '2026-12-01', one_time: 0, year: 0, month: 0, affiliates: 0, fees: 0, refunds: 0, disputes: 0, net: 0 },
+] } } };
+const LAST_MONTH = { from: '2026-11-01', to: '2026-11-30' };
+
+test('Skool cash: Nov from Skool Cashflow is $721 net after affiliates (estimate alone misses it)', () => {
+  const c = skoolCashflowFor(parseCashflow(FLOW), LAST_MONTH, '2026-12-01');
+  assert.ok(Math.abs(c.net - 721) <= 1, `net ${c.net}`);
+  assert.equal(c.affiliates, -17.1);
+  assert.equal(c.fees, -31.03);
+  assert.equal(c.subs, 769.01);
+  assert.ok(Math.abs(skoolCash(MEMBERS, ...NOV, NOW).net - 721) > 1); // planted: members-list estimate has no affiliates
+  assert.equal(skoolCashflowFor(parseCashflow(FLOW), { from: '2026-11-03', to: '2026-11-30' }, '2026-12-01'), null); // part month: estimate
+  assert.equal(skoolCashflowFor(parseCashflow(FLOW), { from: '2026-09-01', to: '2026-11-30' }, '2026-12-01'), null); // Sept missing
+  assert.equal(skoolCashflowFor(parseCashflow(FLOW), { from: '2026-10-01', to: '2026-11-30' }, '2026-12-01').net, 952.38);
+  assert.equal(skoolCashflowFor(parseCashflow(FLOW), { from: '2026-12-01', to: '2026-12-01' }, '2026-12-01').months, 1); // this month to today
+  assert.equal(parseCashflow({ token: 'x' }), null);
+  const html = skoolCashCard(skoolCashflowFor(parseCashflow(FLOW), LAST_MONTH, '2026-12-01'));
+  assert.match(html, /<span class="mut">Affiliates<\/span><b>-\$17\.10<\/b>/);
+  assert.match(html, /<span class="mut">Net cash<\/span><b>\$720\.88<\/b>/);
+});
+
+test('skool_cashflow collector: reads the chart with the members token, waits out a build token, stores months', async () => {
+  const db = sqliteD1();
+  const seen = [];
+  let n = 0;
+  const fetchFn = async (url, init) => {
+    seen.push([url, init.headers.Cookie]);
+    return new Response(JSON.stringify(n++ ? FLOW : { token: 'job1' }), { status: 200 });
+  };
+  const r = await collectSkoolCashflow({ DB: db, SKOOL_AUTH_TOKEN: 'tok' }, { fetchFn, nowMs: NOW, wait: async () => {} });
+  assert.equal(r.counts.months, 3);
+  assert.equal(seen[0][0], cashflowUrl());
+  assert.match(seen[1][0], /token=job1/);
+  assert.equal(seen[0][1], 'auth_token=tok');
+  const rows = (await db.prepare('SELECT * FROM tr_skool_cashflow ORDER BY ym').all()).results;
+  assert.deepEqual(rows.map((x) => [x.ym, x.net, x.affiliates]), [['2026-10', 23150, -900], ['2026-11', 72088, -1710], ['2026-12', 0, 0]]);
+  await collectSkoolCashflow({ DB: db, SKOOL_AUTH_TOKEN: 'tok' }, { fetchFn: async () => new Response(JSON.stringify(FLOW)), nowMs: NOW + 1, wait: async () => {} }); // upsert, no dupes
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tr_skool_cashflow').first()).n, 3);
+  await assert.rejects(collectSkoolCashflow({ DB: db, SKOOL_AUTH_TOKEN: 'tok' }, { fetchFn: async () => new Response('', { status: 401 }), wait: async () => {} }), /token expired/);
+});

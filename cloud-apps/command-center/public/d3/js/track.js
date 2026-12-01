@@ -229,7 +229,11 @@ export function auditLine(a) {
 export function skoolCashCard(c) {
   if (!c) return '';
   if (c.ok === false) return card('Skool cash', empty(`Not available: ${c.error || 'no data'}`));
-  return card('Skool cash', `<div class="tkstats">${stat('Subscriptions', money(c.subs))}${stat('Skool fees (est.)', money(-n0(c.fees)))}${stat('Net before affiliates', money(c.net))}${stat('Payments', int(c.payments))}</div><p class="mut">${int(c.joins)} new, ${int(c.renewals)} renewals. Fees are 2.9% + 30c a payment. Affiliate payouts are not taken off: Skool's members list doesn't show them. Revenue above counts only sales Track ties to content.</p>`);
+  if (c.source === 'skool') { // Skool's own Cashflow numbers (whole months)
+    const opt = [['1-time', c.one_time], ['Refunds', c.refunds], ['Disputes', c.disputes]].filter(([, v]) => n0(v)).map(([l, v]) => stat(l, money(v))).join('');
+    return card('Skool cash', `<div class="tkstats">${stat('Subscriptions', money(c.subs))}${opt}${stat('Affiliates', money(c.affiliates))}${stat('Fees', money(c.fees))}${stat('Net cash', money(c.net))}</div><p class="mut">From Skool's Cashflow page${c.months > 1 ? ` (${int(c.months)} months)` : ''}: annual ${money(c.annual)}, monthly ${money(c.monthly)}. Revenue above counts only sales Track ties to content.</p>`);
+  }
+  return card('Skool cash', `<div class="tkstats">${stat('Subscriptions', money(c.subs))}${stat('Skool fees (est.)', money(-n0(c.fees)))}${stat('Net before affiliates', money(c.net))}${stat('Payments', int(c.payments))}</div><p class="mut">${int(c.joins)} new, ${int(c.renewals)} renewals. Fees are 2.9% + 30c a payment. Estimate: affiliate payouts are not taken off. Pick a whole month (This month, Last month) for Skool's own Cashflow figures. Revenue above counts only sales Track ties to content.</p>`);
 }
 // MRR cards at the top of Overview: the amount, and the change against 30 days ago.
 function mrrCard(title, c) {

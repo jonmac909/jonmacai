@@ -5,6 +5,7 @@
 // Each tick spends at most QUERY_BUDGET D1 queries; every collector saves a cursor, so the next tick carries on
 // where the last one stopped until the day is complete. The first day is the 90-day backfill and makes the /go links.
 import { joinedFromRaw } from './skoolsource.js';
+import { cashflowUrl, parseCashflow, CASHFLOW_FIELDS } from './skoolcash.js';
 import { clickFilter } from './trackfilter.js';
 import { attributeSale, createLink, PLATFORM_LABEL, platformCode, safeTarget, upsertPiece, WINDOW_DAYS } from './trackv2.js';
 import { pacific } from './channels.js';
@@ -669,12 +670,36 @@ export async function collectCommas(env, { fetchFn = globalThis.fetch, nowMs = D
   return { counts, note: 'Viral View Commas org, Clone funnel products only', ...(page > COMMAS_PAGES ? { error: `stopped at ${COMMAS_PAGES} pages` } : {}) };
 }
 
+// Skool's Cashflow chart (t_4e68c68a24c444f7): affiliates, fees, refunds and disputes the members list lacks.
+// One API read with the members-list token; Skool may first answer { token } while it builds the chart, then it is asked again.
+export async function collectSkoolCashflow(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  const token = String(env.SKOOL_AUTH_TOKEN || '').trim();
+  if (!token) throw new Blocked('no Skool auth token in the Worker');
+  let rows = null, job = '';
+  for (let i = 0; i < 4 && !rows; i++) {
+    if (i) await wait(1500);
+    const res = await fetchFn(cashflowUrl(undefined, job), { headers: { 'User-Agent': CHROME_UA, Cookie: `auth_token=${token}` } });
+    if (res.status === 401 || res.status === 403) throw new Blocked(`Skool sign-in token expired (cashflow answered ${res.status})`);
+    if (!res.ok) throw new Error(`Skool cashflow answered ${res.status}`);
+    const body = await res.json();
+    rows = parseCashflow(body);
+    job = body?.token || job;
+    if (!rows && !body?.token) throw new Error('Skool cashflow answer has no chart (Skool changed it?)');
+  }
+  if (!rows) throw new Error('Skool cashflow still building after 4 tries');
+  const db = env.DB;
+  const cols = ['ym', ...CASHFLOW_FIELDS, 'updated_at'];
+  await db.batch(rows.map((r) => db.prepare(`INSERT INTO tr_skool_cashflow (${cols.join(', ')}) VALUES (${marks(cols.length)})
+    ON CONFLICT (ym) DO UPDATE SET ${cols.slice(1).map((c) => `${c} = excluded.${c}`).join(', ')}`).bind(r.ym, ...CASHFLOW_FIELDS.map((k) => r[k]), iso(nowMs))));
+  return { counts: { months: rows.length } };
+}
+
 // ---- runner --------------------------------------------------------------------------------------------------
 // No key exists for these yet: listed so the page shows them as blocked with the reason.
 const KEYLESS = { meta: ['META_ACCESS_TOKEN', 'no Meta token (Facebook; Instagram comes through Zernio)'] };
 
 export const COLLECTORS = {
-  skool: collectSkool, youtube: collectYouTube, youtube_public: collectYouTubePublic, zernio: collectZernio, tiktok_public: collectTikTokPublic,
+  skool: collectSkool, skool_cashflow: collectSkoolCashflow, youtube: collectYouTube, youtube_public: collectYouTubePublic, zernio: collectZernio, tiktok_public: collectTikTokPublic,
   commas: collectCommas,
 };
 

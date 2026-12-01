@@ -14,9 +14,10 @@ test('missing keys are recorded as blocked collectors with reasons, and the rest
   const db = sqliteD1();
   const { out } = await runCollectors({ DB: db }, { fetchFn: noFetch, nowMs: NOW });
   const got = Object.fromEntries((await rows(db, 'SELECT name, status, reason FROM tr_collectors')).map((r) => [r.name, r]));
-  assert.deepEqual(Object.keys(got).sort(), ['commas', 'meta', 'skool', 'tiktok_public', 'youtube', 'youtube_public', 'zernio']);
+  assert.deepEqual(Object.keys(got).sort(), ['commas', 'meta', 'skool', 'skool_cashflow', 'tiktok_public', 'youtube', 'youtube_public', 'zernio']);
   for (const r of Object.values(got)) assert.equal(r.status, 'blocked', r.name);
   assert.equal(got.skool.reason, 'no Skool auth token in the Worker');
+  assert.equal(got.skool_cashflow.reason, 'no Skool auth token in the Worker');
   assert.equal(got.zernio.reason, 'no Zernio key in the Worker');
   assert.equal(got.meta.reason, 'no Meta token (Facebook; Instagram comes through Zernio)');
   assert.equal(got.commas.reason, 'no Commas key in the Worker');
