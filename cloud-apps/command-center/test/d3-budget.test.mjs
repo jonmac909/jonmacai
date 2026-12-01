@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { budgetView, BUDGETS, isTravel, windows } from '../src/budget.js';
+import { budgetView, BUDGETS, isTravel, windows, weeklyOf } from '../src/budget.js';
 import { renderBudget, budgetClick } from '../public/d3/js/budget.js';
 import { isMcPage } from '../public/d3/js/moneyclaw.js';
 
@@ -21,13 +21,35 @@ const ROWS = [
   T('2026-11-05', 'SAMPLE Rent', 3200, 'Housing', 'personal'),
 ];
 
-test('windows: yesterday, the 7 days before today, the 1st to today', () => {
+test('windows: this week Monday to today, the 7 days ending today, the 1st to today (t_d9e3779c39794c8f)', () => {
   assert.deepEqual(windows('2026-11-21'), {
-    yesterday: { label: 'Yesterday', from: '2026-11-20', to: '2026-11-20' },
-    week: { label: 'Last 7 days', from: '2026-11-14', to: '2026-11-20' },
+    thisweek: { label: 'This week', from: '2026-11-16', to: '2026-11-21' },
+    week: { label: 'Last 7 days', from: '2026-11-15', to: '2026-11-21' },
     month: { label: 'This month', from: '2026-11-01', to: '2026-11-21' },
   });
-  assert.deepEqual(windows('2026-03-01').week, { label: 'Last 7 days', from: '2026-02-22', to: '2026-02-28' });
+  assert.deepEqual(windows('2026-11-30').thisweek, { label: 'This week', from: '2026-11-30', to: '2026-11-30' }); // Monday
+  assert.deepEqual(windows('2026-12-06').thisweek, { label: 'This week', from: '2026-11-30', to: '2026-12-06' }); // Sunday
+  assert.deepEqual(windows('2026-03-01').week, { label: 'Last 7 days', from: '2026-02-23', to: '2026-03-01' });
+});
+
+test('weekly budget = monthly x 12 / 52, no daily budget left', () => {
+  assert.equal(weeklyOf(3000), 692);
+  assert.equal(weeklyOf(7500), 1731);
+  assert.deepEqual(BUDGETS, { business: { thisweek: 692, week: 692, month: 3000 }, personal: { thisweek: 1731, week: 1731, month: 7500 } });
+});
+
+// Planted fault (Jon 12-01 "its Dec now why is it showing Nov?"): on Dec 1 Kelowna, This month must be December.
+test('Dec 1 Kelowna: This month is Dec 1 - Dec 1, This week Nov 30 - Dec 1, even with MoneyClaw still on November', () => {
+  const now = Date.parse('2026-12-01T18:00:00Z'); // 10:00 Dec 1 in Kelowna
+  const s = { budgetSimple: { ...SIMPLE, today: '2026-12-01', month: '2026-11' }, budgetTransactions: [T('2026-12-01', 'SAMPLE Dropbox', 278.45, 'Software', 'business'), T('2026-11-30', 'SAMPLE Fuel', 50, 'Fuel', 'business')] };
+  const b = budgetView(s, now);
+  const m = b.groups.business.periods.month;
+  assert.deepEqual([b.month, m.from, m.to, m.spent, m.daysGone, m.daysInMonth], ['2026-12', '2026-12-01', '2026-12-01', 278.45, 1, 31]);
+  const w = b.groups.business.periods.thisweek;
+  assert.deepEqual([w.label, w.from, w.to, w.spent, w.budget], ['This week', '2026-11-30', '2026-12-01', 328.45, 692]);
+  assert.equal(b.groups.personal.periods.thisweek.budget, 1731);
+  assert.equal(b.groups.business.periods.week.to, '2026-12-01');
+  assert.equal(budgetView(s, now, '2026-11').groups.business.periods.month.label, 'November 2026'); // November is a past month now
 });
 
 test('six numbers, Travel excluded, biggest first, over budget is red', () => {
@@ -36,20 +58,19 @@ test('six numbers, Travel excluded, biggest first, over budget is red', () => {
   assert.equal(b.transactionsLoaded, true);
   const bz = b.groups.business.periods;
   const pz = b.groups.personal.periods;
-  assert.equal(bz.yesterday.spent, 60);
-  assert.equal(bz.yesterday.green, true);
-  assert.equal(bz.week.spent, 580);
-  assert.deepEqual(bz.week.transactions.map((t) => t.merchant), ['SAMPLE AWS', 'SAMPLE Mic', 'SAMPLE Adobe']); // biggest first
+  assert.equal(bz.thisweek.spent, 485);
+  assert.equal(bz.thisweek.green, true);
+  assert.equal(bz.week.spent, 485);
+  assert.deepEqual(bz.week.transactions.map((t) => t.merchant), ['SAMPLE AWS', 'SAMPLE Adobe', 'SAMPLE Today Lunch']); // biggest first
   assert.equal(bz.week.green, true);
   assert.equal(bz.month.spent, 1604);
-  assert.equal(pz.yesterday.spent, 300);
-  assert.equal(pz.yesterday.over, true);
-  assert.equal(pz.yesterday.green, false); // over budget -> red
+  assert.equal(pz.thisweek.spent, 300);
+  assert.equal(pz.thisweek.over, false);
+  assert.equal(pz.thisweek.green, true);
   assert.equal(pz.month.spent, 3500);
   for (const g of Object.values(b.groups)) for (const p of Object.values(g.periods)) assert.ok(!p.transactions.some((t) => isTravel(t.category)), 'Travel row leaked');
   assert.equal(isTravel('hotel/accommodation'), true);
   assert.equal(isTravel('Software'), false);
-  assert.deepEqual(BUDGETS, { business: { yesterday: 99, week: 692, month: 3000 }, personal: { yesterday: 247, week: 1731, month: 7500 } });
 });
 
 test('on track for month: month-to-date / days elapsed * days in month <= budget', () => {
@@ -67,20 +88,20 @@ test('Vancouver day edges: an evening there is still that day, though UTC has mo
   const rows = { budgetTransactions: [T('2026-11-20', 'SAMPLE late', 50, 'Software', 'business'), T('2026-11-19', 'SAMPLE before', 10, 'Software', 'business')] };
   const late = budgetView(rows, Date.parse('2026-11-21T06:30:00Z')); // 22:30 or 23:30 on Nov 20 in Vancouver
   assert.equal(late.today, '2026-11-20');
-  assert.equal(late.groups.business.periods.yesterday.spent, 10);
+  assert.equal(late.groups.business.periods.thisweek.spent, 60);
   const early = budgetView(rows, Date.parse('2026-11-21T08:30:00Z')); // 00:30 or 01:30 on Nov 21 in Vancouver
   assert.equal(early.today, '2026-11-21');
-  assert.equal(early.groups.business.periods.yesterday.spent, 50);
+  assert.equal(early.groups.business.periods.thisweek.spent, 60);
   const firstOfMonth = budgetView({ budgetTransactions: [T('2026-11-30', 'SAMPLE', 40, 'Software', 'business')] }, Date.parse('2026-12-01T19:00:00Z'));
   assert.equal(firstOfMonth.groups.business.periods.month.spent, 0); // Nov 30 is not December
-  assert.equal(firstOfMonth.groups.business.periods.yesterday.spent, 40);
+  assert.equal(firstOfMonth.groups.business.periods.thisweek.spent, 40);
 });
 
 test('no budgetTransactions: MoneyClaw totals where it has them, lists say not loaded', () => {
   const b = budgetView({ expenses: { business: { yesterday: { total: 12 }, week: { totalCents: 80000 } }, personal: {} } }, NOW);
   assert.equal(b.transactionsLoaded, false);
   assert.equal(b.note, 'transactions not loaded yet');
-  assert.equal(b.groups.business.periods.yesterday.spent, 12);
+  assert.equal(b.groups.business.periods.thisweek.spent, null);
   assert.equal(b.groups.business.periods.week.spent, 800);
   assert.equal(b.groups.business.periods.week.green, false);
   assert.equal(b.groups.business.periods.month.spent, null);
@@ -115,29 +136,32 @@ const SIMPLE = {
       yesterday: SP('yesterday', '2026-11-20', '2026-11-20', 247, 300, [tx('SAMPLE Costco', 300, 'Groceries', 'Groceries')], [cat('Groceries', 300, 40, true, 1)], { spent: 300, txns: [tx('SAMPLE Costco', 300, 'Groceries', 'Groceries')], categories: [cat('Groceries', 300, 40, true, 1)] }),
       week: SP('week', '2026-11-14', '2026-11-20', 1731, 300, [tx('SAMPLE Costco', 300, 'Groceries', 'Groceries')], [], { spent: 300, txns: [tx('SAMPLE Costco', 300, 'Groceries', 'Groceries')], categories: [] }),
       month: SP('month', '2026-11-01', '2026-11-20', 7500, 3500, [tx('SAMPLE Rent', 3200, 'Housing', 'Rent', '2026-11-05'), tx('SAMPLE Costco', 300, 'Groceries', 'Groceries')], [cat('Rent', 3200, 3200, false, 1, 'fixed')],
-        { spent: 3500, txns: [], categories: [] }, { paceBudget: 5000, daysGone: 20, daysInMonth: 30, onTrack: true }),
+        { spent: 3500, txns: [tx('SAMPLE Rent', 3200, 'Housing', 'Rent', '2026-11-05'), tx('SAMPLE Costco', 300, 'Groceries', 'Groceries')], categories: [] }, { paceBudget: 5000, daysGone: 20, daysInMonth: 30, onTrack: true }),
     } },
   ],
 };
 
-test('budgetSimple from MoneyClaw wins: the same numbers as its /budget page, Travel block and categories kept', () => {
+test('budgetSimple from MoneyClaw: its charges and line budgets, windows counted to today, Travel block and categories kept', () => {
   const b = budgetView({ budgetSimple: SIMPLE, budgetTransactions: ROWS, asOf: '2026-11-21' }, NOW);
   assert.equal(b.source, 'moneyclaw');
   assert.equal(b.transactionsLoaded, true);
   const bm = b.groups.business.periods.month;
-  assert.deepEqual([bm.label, bm.from, bm.to, bm.spent, bm.budget, bm.over, bm.green, bm.onTrack, bm.paceBudget], ['This month', '2026-11-01', '2026-11-20', 2100, 3000, false, true, false, 2000]);
-  assert.deepEqual([bm.withTravel.spent, bm.withTravel.onTrack], [3000, false]);
-  assert.equal(b.groups.business.periods.week.spent, 400); // MoneyClaw's number, not the row calculation (580)
-  assert.equal(b.groups.business.periods.week.withTravel.spent, 1300);
-  assert.equal(b.groups.personal.periods.yesterday.green, false);
-  assert.equal(b.groups.business.periods.week.categories[0].name, 'Software');
+  assert.deepEqual([bm.label, bm.from, bm.to, bm.spent, bm.budget, bm.over, bm.green, bm.onTrack, bm.paceBudget], ['This month', '2026-11-01', '2026-11-21', 2125, 3000, false, true, false, 2100]); // + today's 25 lunch
+  assert.deepEqual([bm.withTravel.spent, bm.withTravel.onTrack], [3025, false]);
+  assert.equal(b.groups.business.periods.week.spent, 425);
+  assert.equal(b.groups.business.periods.week.withTravel.spent, 1325);
+  assert.equal(b.groups.personal.periods.thisweek.spent, 300);
+  const sw = b.groups.business.periods.thisweek.categories.find((c) => c.name === 'Software');
+  assert.deepEqual([sw.spent, sw.budget, sw.per, sw.over], [400, 461.54, 'week', false]); // 2000 a month -> 461.54 a week
+  const rent = b.groups.personal.periods.thisweek.categories.find((c) => c.name === 'Rent');
+  assert.deepEqual([rent.budget, rent.basis, rent.per], [738.46, 'fixed', 'week']);
   assert.equal(b.groups.business.periods.week.transactions[0].line, 'Software');
   // Brief fields still there (brief_page.py budget_card reads label, spent, budget, green, onTrack).
-  for (const g of ['business', 'personal']) for (const k of ['yesterday', 'week', 'month']) {
+  for (const g of ['business', 'personal']) for (const k of ['thisweek', 'week', 'month']) {
     const p = b.groups[g].periods[k];
     for (const f of ['label', 'spent', 'budget', 'green']) assert.ok(p[f] !== undefined, `${g}.${k}.${f}`);
   }
-  assert.equal(budgetView({ budgetSimple: { groups: [] }, budgetTransactions: ROWS }, NOW).groups.business.periods.week.spent, 580); // broken block: old calculation
+  assert.equal(budgetView({ budgetSimple: { groups: [] }, budgetTransactions: ROWS }, NOW).groups.business.periods.week.spent, 485); // broken block: rows only
 });
 
 test('page: 2 rows x 3 cards, Travel switch both ways, categories then transactions, no MoneyClaw frame or sign-in', () => {
@@ -146,8 +170,10 @@ test('page: 2 rows x 3 cards, Travel switch both ways, categories then transacti
   assert.equal((off.match(/data-bgopen=/g) || []).length, 6);
   assert.match(off, /<h2>Business<\/h2>[\s\S]*<h2>Personal<\/h2>/);
   assert.match(off, /class="bgc ok" data-bgopen="business\/week">[\s\S]*?\$400</);
-  assert.match(off, /class="bgc bad" data-bgopen="personal\/yesterday"/);
-  assert.match(off, /Over pace<i>\$2,000 budget for 20 of 30 days/);
+  assert.match(off, /class="bgc ok" data-bgopen="personal\/thisweek">\s*<small>This week/);
+  assert.doesNotMatch(off, /Yesterday|yesterday/);
+  assert.match(off, /this week, last 7 days, this month/);
+  assert.match(off, /On track<i>\$2,100 budget for 21 of 30 days/);
   assert.match(off, /role="switch" aria-checked="false" data-bgtravel="1"[\s\S]*Travel not counted/);
   assert.match(off, /href="https:\/\/moneyclaw\.jonmac\.ai\/budget\/"[^>]*>Open in MoneyClaw/);
   assert.doesNotMatch(off, /<iframe|Signed out of MoneyClaw|Sign in to MoneyClaw|Hotel Lisbon/);
@@ -165,7 +191,7 @@ test('page: 2 rows x 3 cards, Travel switch both ways, categories then transacti
   budgetClick({ target: { closest: (sel) => (sel === '[data-bgopen]' ? { dataset: { bgopen: 'business/week' } } : null) } }, ui);
   assert.deepEqual(ui.bgOpen, { g: 'business', k: 'week', view: 'cats', line: null });
   const cats = renderBudget(null, data, ui);
-  assert.match(cats, /class="bgd"[\s\S]*Business · Last 7 days[\s\S]*All 1 transaction[\s\S]*data-bgcat="Software"[\s\S]*\$400\.00[\s\S]*\$700\.00 budget/);
+  assert.match(cats, /class="bgd"[\s\S]*Business · Last 7 days[\s\S]*All 1 transaction[\s\S]*data-bgcat="Software"[\s\S]*\$400\.00[\s\S]*\$461\.54 a week/);
   ui.bgTravel = true;
   assert.match(renderBudget(null, data, ui), /All 2 transactions[\s\S]*data-bgcat="Travel"[\s\S]*bgcat ok" data-bgcat="Software"/);
   budgetClick({ target: { closest: (sel) => (sel === '[data-bgcat]' ? { dataset: { bgcat: 'Travel' } } : null) } }, ui);

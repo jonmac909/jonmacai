@@ -10,6 +10,7 @@ import { sha256Hex } from '../src/bots.js';
 import { signSession, COOKIE } from '../src/auth.js';
 import { upsertSnapshot } from '../src/db.js';
 import { budgetView, budgetMonths } from '../src/budget.js';
+import { vanYmd } from '../src/periods.js';
 import { renderJacq, jacqClick, pct } from '../public/d3/js/jacq.js';
 import { sqliteD1 } from './sqlited1.mjs';
 
@@ -87,7 +88,7 @@ test('month param: a past month is MoneyClaw\'s own view of it; this month or no
   assert.deepEqual(oct.months, ['2026-11', '2026-10']);
   assert.equal(budgetView(SUMMARY, NOW, '2026-09'), null);
   assert.equal(budgetView({ budgetSimple: NOV }, NOW, '2026-10'), null);
-  assert.deepEqual(budgetMonths({ budgetSimple: NOV, budgetMonths: { '2026-08': OCT, bad: OCT, '2026-10': OCT } }), ['2026-11', '2026-10', '2026-08']);
+  assert.deepEqual(budgetMonths({ budgetSimple: NOV, budgetMonths: { '2026-08': OCT, bad: OCT, '2026-10': OCT } }, NOW), ['2026-11', '2026-10', '2026-08']);
 });
 
 test('API: GET /budget?month=YYYY-MM answers that month, 404 when MoneyClaw has not sent it, 400 when malformed', async () => {
@@ -102,11 +103,13 @@ test('API: GET /budget?month=YYYY-MM answers that month, 404 when MoneyClaw has 
   assert.equal(oct.body.budget.month, '2026-10');
   assert.equal(oct.body.budget.groups.business.periods.month.spent, 1500);
   const cur = await call('/budget');
-  assert.equal(cur.body.budget.month, '2026-11');
-  assert.deepEqual(cur.body.budget.months, ['2026-11', '2026-10']);
+  const thisMonth = vanYmd(Date.now()).slice(0, 7); // the API counts from now (Kelowna): this month leads the picker
+  const months = [...new Set([thisMonth, '2026-11', '2026-10'])];
+  assert.equal(cur.body.budget.month, thisMonth);
+  assert.deepEqual(cur.body.budget.months, months);
   const miss = await call('/budget?month=2026-09');
   assert.equal(miss.status, 404);
-  assert.deepEqual(miss.body.months, ['2026-11', '2026-10']); // the picker can go back
+  assert.deepEqual(miss.body.months, months); // the picker can go back
   assert.equal((await call('/budget?month=oct')).status, 400);
 });
 

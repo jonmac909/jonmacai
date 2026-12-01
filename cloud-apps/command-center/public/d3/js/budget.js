@@ -1,5 +1,5 @@
 // Budget page (cards t_13a6d327341447f0, t_9a6930f719354c07): the dashboard's own copy of MoneyClaw's /budget page, no
-// MoneyClaw frame and no MoneyClaw sign-in. Business and Personal rows, each with Yesterday, Last 7 days and This month
+// MoneyClaw frame and no MoneyClaw sign-in. Business and Personal rows, each with This week, Last 7 days and This month
 // cards (red over budget, green under; This month also says On track or Over pace). The Travel switch counts travel too
 // (off by default, remembered in this browser), as on MoneyClaw's page. Tapping a card opens its categories, then the
 // transactions behind one category (or all of them).
@@ -10,7 +10,7 @@ import { MC_ORIGIN } from './moneyclaw.js';
 
 const money = (n) => (n == null ? '-' : `${n < 0 ? '-' : ''}$${Math.abs(Math.round(Number(n))).toLocaleString('en-CA')}`);
 const money2 = (n) => `${Number(n) < -0.005 ? '-' : ''}$${Math.abs(Number(n || 0)).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const PERIODS = ['yesterday', 'week', 'month'];
+const PERIODS = ['thisweek', 'week', 'month'];
 const TRAVEL_KEY = 'd3-budget-travel';
 
 export function budgetTravel() {
@@ -46,8 +46,8 @@ function card(g, k, p0, travel) {
 function basisNote(c) {
   if (c.budget == null) return 'no budget';
   if (c.basis === 'yearly') return `${money(c.budget)} a year${c.due ? `, due ${c.due}` : ''}`;
-  if (c.basis === 'fixed') return `${money(c.budget)} fixed bill`;
-  return `${money2(c.budget)} budget`;
+  if (c.basis === 'fixed') return `${money(c.budget)}${c.per === 'week' ? ' a week,' : ''} fixed bill`;
+  return `${money2(c.budget)}${c.per === 'week' ? ' a week' : ' budget'}`;
 }
 
 function txnRows(rows) {
@@ -92,7 +92,7 @@ export function drawer(b, open, travel) { // also jonmac.ai/jacq (jacq.js)
 // data: the API body ({ ok, budget }), null while loading, or { error }. ui: { bgOpen, bgTravel }.
 export function renderBudget(d2resp, data, ui = {}) {
   const link = `<a class="btn sm sp" href="${MC_ORIGIN}/budget/" target="_blank" rel="noopener">Open in MoneyClaw</a>`;
-  const head = headerOnly(d2resp, 'Budget', 'Business and personal: yesterday, last 7 days, this month', link);
+  const head = headerOnly(d2resp, 'Budget', 'Business and personal: this week, last 7 days, this month', link);
   if (!data) return `${head}<section class="card"><p class="mut">Loading</p></section>`;
   if (data.error || !data.budget) return `${head}<section class="card"><p class="mut">${esc(data.error || 'Budget could not be read.')}</p></section>`;
   const b = data.budget;
