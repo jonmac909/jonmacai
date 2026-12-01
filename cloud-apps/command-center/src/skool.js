@@ -31,7 +31,11 @@ const forward = (to) => new Response(null, { status: 302, headers: { Location: t
 // A link with the email step on (skool_links.capture = 1) shows a one-field page first; its POST stores the email and forwards.
 // Social bio links (Jon 2026-11-24): jonmac.ai/<short> always shows the email lander; the slug is the platform's record
 // (clicks and leads are stored under it) and Skool gets utm_source=<platform>&utm_medium=social&utm_campaign=bio.
-export const SOCIAL = { ig: 'instagram', tt: 'tiktok', x: 'x', fb: 'facebook', li: 'linkedin', youtube: 'youtube' };
+export const SOCIAL = { ig: 'instagram', tt: 'tiktok', x: 'x', fb: 'facebook', li: 'linkedin', youtube: 'youtube', ig2: 'instagram' };
+// jonmac.ai/ig2 (t_30e54b302e0047d1): Jon's 2nd Instagram @jonmacofficial, same lander as /ig (@jonmacbiz) with its own
+// utm_campaign, so Skool and Track tell the two accounts apart. Every other bio link keeps utm_campaign=bio.
+export const SOCIAL_CAMPAIGN = { ig2: 'jonmacofficial' };
+const SOCIAL_TITLE = { ig2: 'instagram bio link @jonmacofficial' };
 // Old /s/ social links: 301 to the short link, query string kept. /yt is another app, so /s/yt goes to /youtube.
 export const OLD_SOCIAL = { ig: 'ig', tt: 'tt', x: 'x', fb: 'fb', li: 'li', yt: 'youtube' };
 export const isSocial = (slug) => Object.hasOwn(SOCIAL, slug);
@@ -75,7 +79,7 @@ export async function skoolRedirect(request, env, ctx) {
   if (!(social || SLUG_RE.test(slug)) || !['GET', 'HEAD', 'POST'].includes(request.method)) return forward(to);
   to.searchParams.set('utm_source', social ? SOCIAL[slug] : short ? V[slug].platform : 'youtube');
   to.searchParams.set('utm_medium', social ? 'social' : 'video');
-  to.searchParams.set('utm_campaign', social ? 'bio' : short ? V[slug].word : slug);
+  to.searchParams.set('utm_campaign', social ? SOCIAL_CAMPAIGN[slug] || 'bio' : short ? V[slug].word : slug);
   if (!env.DB) return forward(to);
   let link = null;
   if (social || short) link = { capture: 1 }; // no skool_links row needed: always the lander (a /track video link's default)
@@ -219,14 +223,14 @@ export async function statsResetAt(db) {
   } catch { return null; } // skool_settings missing (before migration 0031): no reset
 }
 
-// Every link /track lists: skool_links rows (test links dropped), the six bio links and the one-word variants.
+// Every link /track lists: skool_links rows (test links dropped), the bio links and the one-word variants.
 async function trackerLinks(db) {
   const all = (await db.prepare('SELECT slug, title, youtube_url, created_at, capture FROM skool_links ORDER BY created_at DESC').all()).results || [];
   const testSlugs = new Set(all.filter(isTestLink).map((l) => l.slug)); // test links: hidden with their clicks, leads and sales
   const L = all.filter((l) => !testSlugs.has(l.slug));
-  // The six social bio links count even without a skool_links row; last, so a video link's answer match wins first.
+  // The social bio links count even without a skool_links row; last, so a video link's answer match wins first.
   for (const [slug, platform] of Object.entries(SOCIAL)) {
-    if (!L.some((l) => l.slug === slug)) L.push({ slug, title: `${platform} bio link`, youtube_url: null, created_at: '', capture: 1, platform });
+    if (!L.some((l) => l.slug === slug)) L.push({ slug, title: SOCIAL_TITLE[slug] || `${platform} bio link`, youtube_url: null, created_at: '', capture: 1, platform });
   }
   // The one-word video links count the same way, one row per platform variant (neon, neonx, ...), under its own slug.
   const words = await loadWords(db); // the seed plus registered words (skool_words)

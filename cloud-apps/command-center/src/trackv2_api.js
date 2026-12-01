@@ -4,7 +4,7 @@ import { readSession } from './auth.js';
 import { explainSales, METHODS, CONFIDENCE } from './trackv2_match.js';
 import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
-import { linkStats, lastClicks, statsResetAt, OLD_SOCIAL } from './skool.js';
+import { linkStats, lastClicks, statsResetAt, OLD_SOCIAL, SOCIAL } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
 import { clickFilter, clickAudit } from './trackfilter.js';
 import { mrrView } from './mrr.js';
@@ -148,7 +148,11 @@ const fill = (byDay, list) => list.map((date) => ({ date, ...(byDay?.[date] || {
 
 const parseTags = (t) => { try { const o = JSON.parse(t || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } };
 const linkOf = (origin, p) => (p.short_code ? { code: p.short_code, url: `${origin}/go/${p.short_code}`, target: p.target_url } : null);
-const pieceOut = (origin, p) => ({ id: p.id, platform: p.platform, external_id: p.external_id, title: p.title, url: p.url, thumbnail: p.thumbnail, posted_at: p.posted_at, format: p.format, tags: parseTags(p.tags), link: linkOf(origin, p) });
+// One Track row per Instagram account (t_30e54b302e0047d1): the bio link pieces (migration 0051, or 0050's 'link:ig') are
+// named after their account, whichever migration made them.
+const IG_ACCOUNTS = { 'link:ig': '@jonmacbiz bio link (jonmac.ai/ig)', 'link:ig2': '@jonmacofficial bio link (jonmac.ai/ig2)' };
+const pieceTitle = (p) => (p.platform === 'ig' && Object.hasOwn(IG_ACCOUNTS, p.external_id) ? IG_ACCOUNTS[p.external_id] : p.title);
+const pieceOut = (origin, p) => ({ id: p.id, platform: p.platform, external_id: p.external_id, title: pieceTitle(p), url: p.url, thumbnail: p.thumbnail, posted_at: p.posted_at, format: p.format, tags: parseTags(p.tags), link: linkOf(origin, p) });
 const rangeOut = (rg) => ({ range: rg.range, from: rg.from, to: rg.to, tz: TZ });
 
 // Sales no piece claims (t_ba3f6a651f894329): they still count in the totals, and on the platform Skool's "Joined from"
@@ -187,7 +191,7 @@ const normTitle = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' 
 // Or an IG reel's caption names the link itself, e.g. "jonmac.ai/reanimateig" (t_4b2d210fc3194eb0). Never a bio link
 // (jonmac.ai/ig, /tt, ...: those stay on the shared row) and never an empty slug (it would match any bare "jonmac.ai/").
 // OLD_SOCIAL is read at call time: skool.js imports this module too, so it is not set yet while modules load.
-const isBioSlug = (s) => Object.hasOwn(OLD_SOCIAL, s) || Object.values(OLD_SOCIAL).includes(s);
+const isBioSlug = (s) => Object.hasOwn(OLD_SOCIAL, s) || Object.values(OLD_SOCIAL).includes(s) || Object.hasOwn(SOCIAL, s);
 const namesLink = (title, slug) => {
   const s = String(slug || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
   return !!s && !isBioSlug(s) && new RegExp(`jonmac[.]ai/${s}(?![a-z0-9-])`, 'i').test(String(title || ''));
