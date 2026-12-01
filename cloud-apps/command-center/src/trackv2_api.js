@@ -161,9 +161,11 @@ async function noSource(db, rg) { return noSourceOf(await looseSales(db, rg)); }
 // The jonmac.ai/track short links of a piece (src/skool.js linkStats rows): same platform, and the same YouTube video id or title.
 const ytId = (u) => (String(u || '').match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i) || [])[1] || '';
 const normTitle = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// Or the piece's caption names the link itself, e.g. an IG reel captioned "jonmac.ai/reanimateig" (t_4b2d210fc3194eb0).
+const namesLink = (title, slug) => new RegExp(`jonmac[.]ai/${slug.replace(/[^a-z0-9-]/g, '')}(?![a-z0-9-])`, 'i').test(String(title || ''));
 export function linksOfPiece(p, links) {
   const id = ytId(p.url), t = normTitle(p.title);
-  return links.filter((l) => l.code === p.platform && ((id && ytId(l.youtube_url) === id) || (t && normTitle(l.title) === t)));
+  return links.filter((l) => l.code === p.platform && ((id && ytId(l.youtube_url) === id) || (t && normTitle(l.title) === t) || namesLink(p.title, l.slug)));
 }
 const addLinks = (m, ls) => { for (const l of ls) { m.clicks += l.clicks; m.leads += l.leads; } };
 // slug -> piece id over one platform's pieces (all of them, so filters never move a link): a tr_slug_pieces row
@@ -274,9 +276,14 @@ async function platformView(db, code, sp, rg, origin) {
     add(kpis, m);
     return { ...pieceOut(origin, p), ...finish(m) };
   });
+  let shared = null;
   if (!format && !wants.length && !pf && !pt) { // unfiltered: the platform's other short links and its Joined-from sales count too
-    addLinks(kpis, links.filter((l) => !own.has(l.slug)));
-    for (const x of loose) if (x.code === code && saleOwner(x, own, code) == null) addSale(kpis, x);
+    const m = blank(), free = links.filter((l) => !own.has(l.slug));
+    addLinks(m, free);
+    for (const x of loose) if (x.code === code && saleOwner(x, own, code) == null) addSale(m, x);
+    add(kpis, m);
+    // IG (t_4b2d210fc3194eb0): what no post owns (bio link, DM links not mapped to a post) is one row, so rows add up to the tile.
+    if (code === 'ig') shared = { title: 'IG shared link (bio/DM), not per post', ...finish(m), links: free.filter((l) => l.clicks || l.leads).map((l) => ({ slug: l.slug, clicks: l.clicks })) };
   }
   const ex = await salesExplained(db, code, rg, { all, links, loose, own });
   const val = (p) => p[sort] ?? (sort === 'title' || sort === 'posted_at' ? '' : -Infinity);
@@ -286,7 +293,7 @@ async function platformView(db, code, sp, rg, origin) {
     if (x !== y) return (x < y ? -1 : 1) * sign;
     return (b.revenue - a.revenue) || (b.clicks - a.clicks) || (b.views - a.views) || (a.id - b.id); // Jon's rank: revenue, clicks, views
   });
-  return { ok: true, ...rangeOut(rg), platform: plat, kpis: finish(kpis), sort, dir, pieces: list, filtered: !!(format || wants.length || pf || pt), unmatched: ex.unmatched, sales_check: ex.totals, wired: await wiredOf(db) };
+  return { ok: true, ...rangeOut(rg), platform: plat, kpis: finish(kpis), sort, dir, pieces: list, shared, filtered: !!(format || wants.length || pf || pt), unmatched: ex.unmatched, sales_check: ex.totals, wired: await wiredOf(db) };
 }
 
 async function pieceView(db, id, rg, origin, nowMs) {

@@ -277,8 +277,12 @@ function platformView(code, body, tk, now) {
 ${yt ? `<td class="r">${pct(p.ctr)}</td><td class="r">${dur(p.avd)}</td>` : ''}
 <td class="r">${int(p.clicks)}</td><td class="r">${int(p.joins)}</td><td class="r">${crPct(p.joins, p.clicks)}</td><td class="r">${upsellsOf(p.upsells, body.wired)}</td><td class="r">${money(p.revenue)}</td><td class="r">${rpm(p.revenue, p.views)}</td></tr>`;
   }).join('');
-  const table = shown.length
-    ? `<div class="tkwrap"><table class="tktable"><thead><tr>${th}</tr></thead><tbody>${rows}</tbody></table></div>`
+  // IG: clicks and sales no post owns (bio link, unmapped DM links), so piece rows plus this row equal the tile. Unfiltered only.
+  const sh = body.shared && !tk.ftag && !tk.fposted && !tk.fformat ? body.shared : null;
+  const shRow = sh ? `<tr class="tkshared"><td class="tkpiece"><span class="tkthumb none"></span><span class="tkt">${esc(sh.title)}</span>${arr(sh.links).length ? `<span class="mut"> ${esc(arr(sh.links).map((l) => `${l.slug} ${int(l.clicks)}`).join(', '))}</span>` : ''}</td>
+<td></td><td></td><td class="r"></td>${yt ? '<td></td><td></td>' : ''}<td class="r">${int(sh.clicks)}</td><td class="r">${int(sh.joins)}</td><td class="r">${crPct(sh.joins, sh.clicks)}</td><td class="r">${upsellsOf(sh.upsells, body.wired)}</td><td class="r">${money(sh.revenue)}</td><td class="r"></td></tr>` : '';
+  const table = shown.length || sh
+    ? `<div class="tkwrap"><table class="tktable"><thead><tr>${th}</tr></thead><tbody>${rows}${shRow}</tbody></table></div>`
     : empty(all.length ? 'No pieces match these filters' : 'No data yet');
   const name = body.platform?.name || body.name || platformLabel(code);
   return `<p class="tkcrumb"><a href="#track">All platforms</a> / ${esc(name)}</p>${card(name, totalsRow(body.kpis || body.totals, body.wired))}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}${unmatchedCard(code, body, !!(tk.ftag || tk.fformat || tk.fposted))}`;
