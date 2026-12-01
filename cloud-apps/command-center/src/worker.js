@@ -91,7 +91,7 @@ export default {
     if (url.pathname === '/hq') return hqRedirect(request, env, ctx); // AgentHQ DFY checkout, tracked; every other path under the hq* route is the main site's
     // Skool short links and the /track page (src/skool.js).
     if (url.pathname.startsWith('/s/')) return skoolRedirect(request, env, ctx);
-    if (url.pathname === '/skool' || url.pathname === '/skool/') return skoolHome(request); // jonmac.ai/skool -> AI Income Lab
+    if (url.pathname === '/skool' || url.pathname === '/skool/') return skoolHome(request, env, ctx); // jonmac.ai/skool -> AI Income Lab
     // Unlisted Reviewer Bonus Vault (Jon 2026-11-27): static page + 3 allowlisted downloads, X-Robots-Tag noindex.
     if (url.pathname === REVIEWER_VAULT || url.pathname.startsWith(`${REVIEWER_VAULT}/`)) {
       if (request.method !== 'GET' && request.method !== 'HEAD') {

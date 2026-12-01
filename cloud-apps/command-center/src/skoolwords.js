@@ -5,6 +5,8 @@
 // Secret LINK_REGISTER_TOKEN (D:\AgentTeam\secrets\link-register.token on GPU1); unset = the endpoint refuses (503).
 import { timingSafeEqualString } from './auth.js';
 import { YT_RE } from './skool.js';
+import { ensureTracked } from './shortlinks.js';
+import { GROUP_CODE } from './skoolsource.js';
 import {
   WORD_RE, SHORT_LINKS, SHORT_PLATFORMS, SOCIAL_SLUGS, OTHER_ROUTES, HOST, SCRIPT,
   loadWords, videoLinks, listRoutes, slugRefusal, ensureSlugRoute, wordPattern,
@@ -79,6 +81,15 @@ export async function wordsApi(request, env, nowMs = Date.now()) {
   const routes = await listRoutes(env);
   const why = await wordRefusal(env, word, words, routes);
   if (why) return no(why, 409);
+  // Every short link is a tracked link (t_ed1892c74ff14862): all six are tied to a Track piece first, or the word is refused.
+  try {
+    for (const [suffix, [platform]] of Object.entries(SHORT_PLATFORMS)) {
+      await ensureTracked(env.DB, { slug: word + suffix, code: GROUP_CODE[platform], title, youtube_url: suffix ? null : yt || null }, nowMs);
+    }
+  } catch (err) {
+    console.error('word not tracked', word, err.message);
+    return no(`Not made: jonmac.ai/${word} could not be tied to a Track piece (${err.message})`, 500);
+  }
   await env.DB.prepare(CREATE).run();
   const r = await env.DB.prepare('INSERT OR IGNORE INTO skool_words (word, title, youtube_url, created_at) VALUES (?, ?, ?, ?)')
     .bind(word, title, yt || null, new Date(nowMs).toISOString()).run();
