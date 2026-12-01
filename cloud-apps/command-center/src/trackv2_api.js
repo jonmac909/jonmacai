@@ -1,12 +1,12 @@
 // Track v2 JSON API (spec t_b186ff189c6741d1) at /dashboard/api/track2/*. Reads: Jon's session or a bot token.
 // Writes: a bot token, or Jon's session with the X-CC header. Tables: migrations/0040_track_v2.sql, 0041_track_v2_api.sql.
 import { readSession } from './auth.js';
+import { explainSales, METHODS, CONFIDENCE } from './trackv2_match.js';
 import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
 import { linkStats, lastClicks, statsResetAt } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
 import { clickFilter, clickAudit } from './trackfilter.js';
-import { explainSales, METHODS, CONFIDENCE } from './trackv2_match.js';
 
 const DEFAULT_TARGET = 'https://jonmac.ai/skool';
 const MAX_BODY = 16384;
