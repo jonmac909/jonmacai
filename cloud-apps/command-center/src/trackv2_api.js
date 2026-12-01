@@ -275,7 +275,7 @@ async function home(db, rg, nowMs) {
   const pick = ({ views, views_partial, views_since, clicks, leads, joins, upsells, upsell_revenue, revenue }) => ({ views, ...(views_partial ? { views_partial, views_since } : {}), clicks, leads, joins, upsells, upsell_revenue, revenue });
   const tiles = [...byPlat.values()].filter((t) => t.pieces > 0 || t.m.clicks || t.m.leads || t.m.joins || t.m.revenue).map((t) => ({ code: t.code, name: t.name, pieces: t.pieces, ...pick(finish(t.m)), trend: fill(trend[t.code], week) }));
   // Skool cash (t_4e68c68a24c444f7): payments minus Skool fees in the range, as on Skool's Cashflow page (src/skoolcash.js).
-  // Whole calendar months use Skool's own Cashflow rows (with affiliates, migration 0049); other ranges keep the estimate.
+  // Whole calendar months use Skool's own Cashflow rows (with affiliates, migration 0053); other ranges keep the estimate.
   const flow = await db.prepare('SELECT * FROM tr_skool_cashflow').all().then((r) => r.results || [], () => []);
   const skoolCashOut = skoolCashflowFor(flow, rg, today)
     || await skoolMembers(db).then((m) => skoolCash(m, rg.fromUtc ? Date.parse(rg.fromUtc) : null, Date.parse(rg.toUtc), nowMs), (e) => ({ ok: false, error: e.message }));

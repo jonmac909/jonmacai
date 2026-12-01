@@ -48,7 +48,7 @@ export function skoolCash(members, fromMs, toMs, nowMs) {
 
 // ---- Skool's own Cashflow numbers ------------------------------------------------------------------------------
 // Skool's admin Cashflow chart (Analytics > MRR > Cashflow) is read by the skool_cashflow collector from Skool's API,
-// with the same sign-in token as the members list, and kept one row a month in tr_skool_cashflow (migration 0049).
+// with the same sign-in token as the members list, and kept one row a month in tr_skool_cashflow (migration 0053).
 // It has what the members list lacks: affiliate payouts, real fees, refunds and disputes. Cents in D1, dollars out.
 export const SKOOL_GROUP_ID = '7bc04a645e4a48668e07795eba88f089'; // AI Income Lab (skool.com/jonmac)
 export const CASHFLOW_FIELDS = ['one_time', 'year', 'month', 'affiliates', 'fees', 'refunds', 'disputes', 'net'];
