@@ -152,12 +152,26 @@ test('Planted: every Track endpoint accepts range=today and range=yesterday (old
   assert.equal((await call(env, '/home?range=today', { auth: 'bot' })).body.totals.views, 0);
 });
 
+test('renewals: tiles and piece rows return renewals and renewal_revenue, so revenue with 0 sales makes sense', async () => {
+  const { env, db, b } = await seeded();
+  await db.prepare('INSERT INTO tr_sales (id, source, kind, amount, currency, matched_piece, at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind('skool:m9:renewal:3600', 'skool', 'renewal', 9, 'USD', b.piece.id, isoAt(addDays(today, -1)), 'x').run();
+  const h = (await call(env, '/home')).body;
+  const yt = h.platforms.find((p) => p.code === 'yt');
+  assert.equal(yt.renewals, 1);
+  assert.equal(yt.renewal_revenue, 9);
+  assert.equal(h.totals.renewals, 1);
+  const pl = (await call(env, '/platforms/yt')).body;
+  const row = pl.pieces.find((p) => p.id === b.piece.id);
+  assert.deepEqual([row.joins, row.renewals, row.renewal_revenue, row.revenue], [0, 1, 9, 9]);
+});
+
 test('GET /home: totals, per-platform tiles and a 7-day trend', async () => {
   const { env } = await seeded();
   const r = await call(env, '/home', { auth: 'bot' });
   assert.equal(r.status, 200);
   assert.equal(r.body.range, '7d');
-  assert.deepEqual(r.body.totals, { views: 2700, clicks: 3, leads: 0, joins: 2, upsells: 1, upsell_revenue: 200, revenue: 300, no_source: 1 }); // a sale no piece claims still counts (t_ba3f6a651f894329)
+  assert.deepEqual(r.body.totals, { views: 2700, clicks: 3, leads: 0, joins: 2, upsells: 1, upsell_revenue: 200, renewals: 0, renewal_revenue: 0, revenue: 300, no_source: 1 }); // a sale no piece claims still counts (t_ba3f6a651f894329)
   const yt = r.body.platforms.find((p) => p.code === 'yt');
   assert.equal(yt.pieces, 2);
   assert.equal(yt.views, 2500);

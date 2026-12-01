@@ -192,6 +192,8 @@ function dayChart(daily) {
 const stat = (label, value) => `<div class="tkstat"><span class="mut">${esc(label)}</span><b>${value}</b></div>`;
 // Sales = Skool joins. CR = sales / clicks ("n/a" when no clicks). Upsells (Commas Clone funnel) read "not connected" until the Commas collector is live; their $ is inside Revenue, not in CR.
 export const crPct = (sales, clicks) => (n0(clicks) > 0 ? `${((n0(sales) / n0(clicks)) * 100).toFixed(1)}%` : 'n/a');
+// Renewals are revenue with no sale; say so under the Revenue cell.
+export const renewalNote = (p) => (p.renewal_revenue > 0 ? `<br><small class="mut">incl. ${money(p.renewal_revenue)} renewals</small>` : '');
 export const upsellsOf = (v, wired) => (wired?.upsells ? int(v) : 'not connected');
 // Upsell count and its $ (Commas Clone funnel, already inside Revenue): "3 &middot; $1,291".
 export const upsellsMoney = (n, usd, wired) => (wired?.upsells ? `${int(n)} &middot; ${money(usd)}` : 'not connected');
@@ -254,7 +256,7 @@ function homeView(body, skool, audit, mrr) {
     const name = p.name || platformLabel(c);
     return `<button type="button" class="card tktile" data-tkgo="track/${esc(c)}" aria-label="Open ${esc(name)}">
 <span class="hd"><h2>${esc(name)}</h2><span class="sp mut">${p.pieces != null ? `${int(p.pieces)} pieces` : ''}</span></span>
-${seen.has(c) ? `<span class="tkmini"><span><b>${viewsCell(p)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.leads)}</b> leads</span><span><b>${int(p.joins)}</b> sales</span><span><b>${crPct(p.joins, p.clicks)}</b> CR</span><span><b>${upsellsMoney(p.upsells, p.upsell_revenue, body.wired)}</b> upsells</span><span><b>${money(p.revenue)}</b> revenue</span></span>
+${seen.has(c) ? `<span class="tkmini"><span><b>${viewsCell(p)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.leads)}</b> leads</span><span><b>${int(p.joins)}</b> sales</span><span><b>${crPct(p.joins, p.clicks)}</b> CR</span><span><b>${upsellsMoney(p.upsells, p.upsell_revenue, body.wired)}</b> upsells</span>${p.renewals > 0 ? `<span><b>${int(p.renewals)}</b> renewals &middot; ${money(p.renewal_revenue)}</span>` : ''}<span><b>${money(p.revenue)}</b> revenue</span></span>
 ${sparkline(p.trend)}` : '<span class="mut">No posts tracked. Why: see Insights.</span>'}</button>`;
   }).join('');
   return `${mrrRow(mrr)}${card('All platforms', `${totalsRow(body.totals, body.wired)}${auditLine(audit)}`)}<div class="tktiles">${tiles}</div>${homeLinks(body, skool)}`;
@@ -305,7 +307,7 @@ function platformView(code, body, tk, now) {
 <td class="tkpiece">${thumb ? `<img class="tkthumb" src="${esc(thumb)}" alt="" loading="lazy">` : '<span class="tkthumb none"></span>'}<span class="tkt">${esc(p.title || 'Untitled')}</span></td>
 <td class="nowrap">${esc(day(p.posted_at))}</td><td>${tagPills(p.tags)}</td><td class="r">${viewsCell(p)}</td>
 ${yt ? `<td class="r">${pct(p.ctr)}</td><td class="r">${dur(p.avd)}</td>` : ''}
-<td class="r">${int(p.clicks)}</td><td class="r">${int(p.joins)}</td><td class="r">${crPct(p.joins, p.clicks)}</td><td class="r">${upsellsOf(p.upsells, body.wired)}</td><td class="r">${money(p.revenue)}</td><td class="r">${rpm(p.revenue, p.views, p.views_partial)}</td></tr>`;
+<td class="r">${int(p.clicks)}</td><td class="r">${int(p.joins)}</td><td class="r">${crPct(p.joins, p.clicks)}</td><td class="r">${upsellsOf(p.upsells, body.wired)}</td><td class="r">${money(p.revenue)}${renewalNote(p)}</td><td class="r">${rpm(p.revenue, p.views, p.views_partial)}</td></tr>`;
   }).join('');
   // IG: clicks and sales no post owns (bio link, unmapped DM links), so piece rows plus this row equal the tile. Unfiltered only.
   const sh = body.shared && !tk.ftag && !tk.fposted && !tk.fformat ? body.shared : null;

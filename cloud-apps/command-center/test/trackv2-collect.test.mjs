@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
 import {
-  collectCommas, commasSale, CLONE_PRODUCTS, collectSkool, collectYouTube, collectYouTubePublic, collectZernio, ensurePiece, ingestPublic, parseYtFeed, zernioMissing, meter, OverBudget, parseTikTokEmbed, QUERY_BUDGET, recordSale, runCollectors, runDaily, skoolSales, upsertDaily,
+  collectCommas, commasSale, CLONE_PRODUCTS, collectSkool, collectYouTube, collectYouTubePublic, collectZernio, ensurePiece, ingestPublic, parseYtFeed, zernioMissing, meter, OverBudget, parseTikTokEmbed, QUERY_BUDGET, recordSale, renewalAt, runCollectors, runDaily, skoolSales, upsertDaily,
 } from '../src/trackv2_collect.js';
 
 const NOW = Date.parse('2026-11-29T16:00:00Z'); // 09:00 Kelowna
@@ -470,4 +470,25 @@ test('runDaily: a collector added after today finished runs at the next tick (th
   assert.equal(r.commas.status, 'live');
   assert.equal((await commasRows(db)).length, 1);
   if (r.complete) assert.equal(await runDaily(env, { fetchFn, nowMs: NOW + 600e3 }), null);
+});
+
+test('Skool renewal is dated at the billing day of approved_at, not when the LTV rise was seen', () => {
+  const at = (a, now) => new Date(renewalAt(a, Date.parse(now))).toISOString();
+  // Real case: approved Aug 30, LTV rise seen Dec 1: the payment was Nov 30.
+  assert.equal(at('2026-08-30T15:36:00.000Z', '2026-12-01T14:00:00.000Z'), '2026-11-30T15:36:00.000Z');
+  // 31st in a 30-day month clamps to the 30th.
+  assert.equal(at('2026-01-31T10:00:00.000Z', '2026-12-01T14:00:00.000Z'), '2026-11-30T10:00:00.000Z');
+  // Billing day later today is not yet: last month's, which is older than 7 days, so now.
+  assert.equal(at('2026-08-01T20:00:00.000Z', '2026-12-01T14:00:00.000Z'), '2026-12-01T14:00:00.000Z');
+  // Anniversary older than 7 days falls back to now.
+  assert.equal(at('2026-08-15T10:00:00.000Z', '2026-12-01T14:00:00.000Z'), '2026-12-01T14:00:00.000Z');
+  // Same day, earlier time: today. No approved_at: now.
+  assert.equal(at('2026-08-01T09:00:00.000Z', '2026-12-01T14:00:00.000Z'), '2026-12-01T09:00:00.000Z');
+  assert.equal(at(null, '2026-12-01T14:00:00.000Z'), '2026-12-01T14:00:00.000Z');
+  // January wraps to December of the year before.
+  assert.equal(at('2026-03-31T10:00:00.000Z', '2027-01-02T00:00:00.000Z'), '2026-12-31T10:00:00.000Z');
+  // skoolSales uses it; the row id stays the same.
+  const prev = { member_id: 'm1', status: 'active', approved_at: '2026-08-30T15:36:00.000Z', ltv_cents: 2700 };
+  const [r] = skoolSales(prev, { ...prev, ltv_cents: 3600 }, Date.parse('2026-12-01T14:00:00.000Z'));
+  assert.deepEqual([r.id, r.kind, r.amount, r.at], ['skool:m1:renewal:3600', 'renewal', 9, '2026-11-30T15:36:00.000Z']);
 });
