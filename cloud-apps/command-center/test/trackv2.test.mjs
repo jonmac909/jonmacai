@@ -117,3 +117,23 @@ test('attribution: an unmatched sale is "No source" and flagged', () => {
   assert.deepEqual(r, { piece_id: null, click_id: null, by: null, source: 'No source', flagged: true });
   assert.equal(attributeSale({ at: SALE_AT }, []).flagged, true);
 });
+
+test('/hq redirects 302 to the AgentHQ DFY checkout as stored, logs the click and sets the jm_vid cookie (migration 0046)', async () => {
+  const db = sqliteD1();
+  const piece = await db.prepare("SELECT * FROM tr_pieces WHERE platform = 'web' AND external_id = 'hq'").first();
+  assert.equal(piece?.title, 'AgentHQ DFY checkout');
+  assert.equal(piece.short_code, `web-${piece.id}`);
+  const r = await visit({ DB: db }, '/hq');
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('Location'), 'https://commas.com/checkout/Jo162cXE9TkXDM');
+  const vid = /jm_vid=([0-9a-f]{32})/.exec(r.headers.get('Set-Cookie') || '')?.[1];
+  assert.ok(vid);
+  const rows = (await db.prepare('SELECT * FROM tr_clicks').all()).results;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].piece_id, piece.id);
+  assert.equal(rows[0].platform, 'web');
+  assert.equal(rows[0].visitor_id, vid);
+  // /go/web-<id> still adds UTM tags as before.
+  const go = new URL((await visit({ DB: db }, `/go/web-${piece.id}`)).headers.get('Location'));
+  assert.equal(go.searchParams.get('utm_source'), 'web');
+});
