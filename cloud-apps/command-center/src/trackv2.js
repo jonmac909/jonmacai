@@ -121,6 +121,29 @@ export async function pieceForward(request, env, ctx, externalId, location) {
   return pieceRedirect(request, env, ctx, piece, false, location);
 }
 
+// jonmac.ai/r/<code>: one resources-page link per account (migration 0049, t_4aa9d1b07c5c4708). Each click is logged under
+// its own piece, so Track shows clicks per account. Always sends to this host's /resources?src=<code>, whatever is stored.
+export const RESOURCE_LINKS = {
+  ig: { platform: 'web', external_id: 'resources-ig', label: 'Main IG' },
+  tt: { platform: 'web', external_id: 'resources-tt', label: 'Main TikTok' },
+  yts: { platform: 'web', external_id: 'resources-yts', label: 'YouTube Shorts' },
+  yt: { platform: 'web', external_id: 'resources-yt', label: 'Jon Mac YouTube' },
+  ytai: { platform: 'web', external_id: 'resources-ytai', label: '@JonMacAI YouTube' },
+};
+// null = not one of our codes (the caller passes the path on).
+export async function resourcesRedirect(request, env, ctx) {
+  const url = new URL(request.url);
+  const code = url.pathname.slice('/r/'.length).replace(/\/$/, '').toLowerCase();
+  if (!Object.hasOwn(RESOURCE_LINKS, code)) return null;
+  if (!['GET', 'HEAD'].includes(request.method)) return notFound();
+  const to = new URL(`/resources?src=${code}`, url.origin).href;
+  const l = RESOURCE_LINKS[code];
+  let piece = null;
+  try { piece = env.DB ? await env.DB.prepare('SELECT * FROM tr_pieces WHERE platform = ? AND external_id = ?').bind(l.platform, l.external_id).first() : null; } catch (err) { console.error('resources link', err); }
+  if (!piece) return new Response(null, { status: 302, headers: { Location: to, ...NO_STORE } }); // never a dead link; no row = no count
+  return pieceRedirect(request, env, ctx, piece, false, to);
+}
+
 async function pieceRedirect(request, env, ctx, piece, utm, location = null) {
   const url = new URL(request.url);
   const target = location || (piece && safeTarget(piece.target_url));

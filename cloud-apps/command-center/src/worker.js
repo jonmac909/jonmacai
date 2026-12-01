@@ -7,7 +7,8 @@ import { handleCall } from './call.js';
 import { reviewProxy } from './videoreview.js';
 import { reviewHook } from './reviewhook.js';
 import { trackRedirect } from './track.js';
-import { goRedirect, hqRedirect, threadsRedirect } from './trackv2.js';
+import { goRedirect, hqRedirect, resourcesRedirect, threadsRedirect } from './trackv2.js';
+import { resourcesPage } from './resources.js';
 import { skoolRedirect, skoolHome, handleTracker, isBuiltIn } from './skool.js';
 import { syncOnNewVersion, SOCIAL_SLUGS, shortWords } from './skoolroutes.js';
 import { runSequence, SEQ_CRON } from './skoolseq.js';
@@ -90,6 +91,9 @@ export default {
     if (url.pathname.startsWith('/go/')) return goRedirect(request, env, ctx);
     if (url.pathname === '/hq') return hqRedirect(request, env, ctx); // AgentHQ DFY checkout, tracked; every other path under the hq* route is the main site's
     if (url.pathname === '/threads') return threadsRedirect(request, env, ctx); // Threads bio (@jonmacofficial), tracked; every other path under the threads* route is the main site's
+    // Free guides page and its one-link-per-account /r/<code> (t_4aa9d1b07c5c4708); other paths under them go to the main site below.
+    if (url.pathname === '/resources' || url.pathname === '/resources/') return resourcesPage(request);
+    if (url.pathname.startsWith('/r/')) { const r = await resourcesRedirect(request, env, ctx); if (r) return r; }
     // Skool short links and the /track page (src/skool.js).
     if (url.pathname.startsWith('/s/')) return skoolRedirect(request, env, ctx);
     if (url.pathname === '/skool' || url.pathname === '/skool/') return skoolHome(request, env, ctx); // jonmac.ai/skool -> AI Income Lab
@@ -159,7 +163,7 @@ export default {
         if (known || dbDown) return skoolRedirect(request, env, ctx);
       }
       // The built-in routes are wildcards (jonmac.ai/x* so /x?fbclid=1 reaches us); any other path under them is the main site's, unchanged.
-      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'hq', 'threads', ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
+      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'hq', 'threads', 'resources', 'r/', ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
         try { return await env.APEX.fetch(request); } catch (err) { console.error('apex pass-through', err.message); return new Response('Bad gateway', { status: 502 }); }
       }
       return new Response('Not found', { status: 404 });
