@@ -110,9 +110,20 @@ async function fixedRedirect(request, env, ctx, platform, externalId, hosts) {
   return pieceRedirect(request, env, ctx, piece, false);
 }
 
-async function pieceRedirect(request, env, ctx, piece, utm) {
+// jonmac.ai/skool (migration 0050): the web piece 'skool' logs the click like /go; `location` is the Skool URL skoolHome
+// built (its UTM tags), never anything else from the request. No piece (before 0050) = plain forward, never a dead link.
+export async function pieceForward(request, env, ctx, externalId, location) {
+  let piece = null;
+  if (env?.DB && ['GET', 'HEAD'].includes(request.method)) {
+    try { piece = await env.DB.prepare("SELECT * FROM tr_pieces WHERE platform = 'web' AND external_id = ?").bind(externalId).first(); } catch (err) { console.error('piece link', err); }
+  }
+  if (!piece) return new Response(null, { status: 302, headers: { Location: location, ...NO_STORE } });
+  return pieceRedirect(request, env, ctx, piece, false, location);
+}
+
+async function pieceRedirect(request, env, ctx, piece, utm, location = null) {
   const url = new URL(request.url);
-  const target = piece && safeTarget(piece.target_url);
+  const target = location || (piece && safeTarget(piece.target_url));
   if (!target) return notFound();
   const to = new URL(target);
   if (utm) {

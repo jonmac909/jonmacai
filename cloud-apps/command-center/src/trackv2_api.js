@@ -10,6 +10,7 @@ import { skoolMembers } from './mrr.js';
 import { skoolCash, skoolCashflowFor } from './skoolcash.js';
 import { clickFilter, clickAudit } from './trackfilter.js';
 import { mrrView } from './mrr.js';
+import { isPlaceholder } from './shortlinks.js';
 
 const DEFAULT_TARGET = 'https://jonmac.ai/skool';
 const MAX_BODY = 16384;
@@ -206,16 +207,34 @@ export function linksOfPiece(p, links) {
 }
 const addLinks = (m, ls) => { for (const l of ls) { m.clicks += l.clicks; m.leads += l.leads; } };
 // slug -> piece id over one platform's pieces (all of them, so filters never move a link): a tr_slug_pieces row
-// (migration 0045) wins, else the first piece linksOfPiece matches. links = that platform's linkStats rows.
+// (migration 0045) wins, else the first piece linksOfPiece matches, else a tie to a piece named after the link
+// (src/shortlinks.js, migration 0050), so a real post that names the link later still takes it. links = that platform's linkStats rows.
 async function linkOwners(db, pieces, links) {
   let rows = [];
   try { rows = (await db.prepare('SELECT slug, piece_id FROM tr_slug_pieces').all()).results; } catch { /* before migration 0045 */ }
-  const ids = new Set(pieces.map((p) => p.id));
+  const byId = new Map(pieces.map((p) => [p.id, p]));
   const own = new Map();
-  for (const r of rows) if (ids.has(r.piece_id) && links.some((l) => l.slug === r.slug)) own.set(r.slug, r.piece_id);
-  for (const p of pieces) for (const l of linksOfPiece(p, links)) if (!own.has(l.slug)) own.set(l.slug, p.id);
+  const tie = (named) => { for (const r of rows) if (byId.has(r.piece_id) && isPlaceholder(byId.get(r.piece_id)) === named && !own.has(r.slug) && links.some((l) => l.slug === r.slug)) own.set(r.slug, r.piece_id); };
+  tie(false);
+  for (const p of pieces) if (!isPlaceholder(p)) for (const l of linksOfPiece(p, links)) if (!own.has(l.slug)) own.set(l.slug, p.id); // its title names the link
+  tie(true);
   return own;
 }
+// Track health (Jon 2026-12-01: "all short links are tracking links, always"): every short link no piece owns, so the same
+// day's insights flag it. Root links by their platform (linkOwners, as the Track page counts them); /hq and /skool are pieces.
+export async function untrackedLinks(db) {
+  const links = await linkStats(db);
+  const pieces = (await db.prepare('SELECT * FROM tr_pieces').all()).results;
+  const out = [];
+  for (const code of [...new Set(links.map((l) => l.code))]) {
+    const mine = links.filter((l) => l.code === code);
+    const own = code ? await linkOwners(db, pieces.filter((p) => p.platform === code), mine) : new Map();
+    for (const l of mine) if (!own.has(l.slug)) out.push(l.slug);
+  }
+  for (const ext of PIECE_LINKS) if (!pieces.some((p) => p.platform === 'web' && p.external_id === ext && safeTarget(p.target_url))) out.push(ext);
+  return out.sort();
+}
+const PIECE_LINKS = ['hq', 'skool']; // jonmac.ai/hq (migration 0048) and jonmac.ai/skool (0050): web pieces, clicks in tr_clicks
 // The piece a loose sale counts on: the owner of its estimate's link, same platform only.
 const saleOwner = (x, own, code) => (x.slug && x.code === code ? own.get(x.slug) ?? null : null);
 
@@ -407,7 +426,8 @@ async function insights(db, rg, date) {
   const rows = (await db.prepare(`SELECT id, date, kind, text, piece_id, platform FROM tr_insights WHERE date >= ? AND date <= ? ORDER BY date DESC, id DESC LIMIT 300`)
     .bind(rg.from || '0000-00-00', rg.to).all()).results;
   const noLink = (await db.prepare('SELECT COUNT(*) n FROM tr_pieces WHERE short_code IS NULL').first()).n;
-  return { ok: true, ...rangeOut(rg), insights: rows, doc: await insightDoc(db, date), health: { pieces_without_link: noLink, sales_no_source: await noSource(db, rg), lead_capture: LEAD_NOTE } };
+  const untracked = await untrackedLinks(db);
+  return { ok: true, ...rangeOut(rg), insights: rows, doc: await insightDoc(db, date), health: { pieces_without_link: noLink, untracked_links: untracked.length, untracked_slugs: untracked, sales_no_source: await noSource(db, rg), lead_capture: LEAD_NOTE } };
 }
 
 // ---- writes ----

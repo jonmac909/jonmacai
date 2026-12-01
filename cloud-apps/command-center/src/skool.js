@@ -14,6 +14,8 @@ import { SORT_CSS, SORT_JS } from './tablesort.js';
 import { isTeamOrBot, isTestEmail, hiddenLead, clickFilter, isTestLink, hasTeamCookie } from './trackfilter.js';
 import { joinedFrom, GROUP_CODE } from './skoolsource.js';
 import { ymdOf, addDays, dayStartUtc } from './trackv2_api.js';
+import { pieceForward } from './trackv2.js';
+import { ensureTracked } from './shortlinks.js';
 
 // Every Skool landing page sends people to the about page, not the email opt-in (Jon 2026-11-25): a GET counts the click and forwards.
 export const SKOOL = 'https://www.skool.com/jonmac/about';
@@ -55,13 +57,14 @@ export function platformOf(row, variants = SHORT_VARIANTS) {
 
 // GET jonmac.ai/skool (Jon 2026-11-27, AI Income Lab): the plain "join my Skool" link. Same UTM pattern as the other forwards;
 // UTM tags already on the link ride along, so a caller can tag it. Never ?ref= (Skool's affiliate tag).
-export function skoolHome(request) {
+// Tracked (t_ed1892c74ff14862): each click is a Track click on the web piece 'skool' (migration 0050), like /hq.
+export function skoolHome(request, env, ctx) {
   const url = new URL(request.url);
   const to = new URL(SKOOL);
   to.searchParams.set('utm_source', url.searchParams.get('utm_source') || 'jonmacai');
   to.searchParams.set('utm_medium', url.searchParams.get('utm_medium') || 'website');
   to.searchParams.set('utm_campaign', url.searchParams.get('utm_campaign') || 'skool');
-  return forward(to);
+  return pieceForward(request, env, ctx, 'skool', to.href);
 }
 
 export async function skoolRedirect(request, env, ctx) {
@@ -359,6 +362,11 @@ async function addLink(request, env, nowMs) {
   const routes = await listRoutes(env);
   const why = await slugRefusal(env, slug, routes);
   if (why) return json({ error: why }, 409);
+  // Every short link is a tracked link (t_ed1892c74ff14862): tie it to its Track piece first, or refuse the link.
+  try { await ensureTracked(env.DB, { slug, code: 'yt', title, youtube_url: yt || null }, nowMs); } catch (err) {
+    console.error('skool link not tracked', slug, err.message);
+    return json({ error: `Not made: jonmac.ai/${slug} could not be tied to a Track piece (${err.message})` }, 500);
+  }
   // Email step on by default (Jon approved the pop-over, 2026-11-16); switch it off per link on /track.
   const r = await env.DB.prepare('INSERT OR IGNORE INTO skool_links (slug, title, youtube_url, created_at, capture) VALUES (?, ?, ?, ?, 1)')
     .bind(slug, title, yt || null, iso(nowMs)).run();
