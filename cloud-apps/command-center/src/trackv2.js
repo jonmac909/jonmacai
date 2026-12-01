@@ -85,12 +85,28 @@ export async function goRedirect(request, env, ctx) {
   if (!['GET', 'HEAD'].includes(request.method) || !SHORT_RE.test(code) || !env.DB) return notFound();
   let piece;
   try { piece = await pieceByCode(env.DB, code); } catch (err) { console.error('go link', err); return notFound(); }
+  return pieceRedirect(request, env, ctx, piece, true);
+}
+
+// jonmac.ai/hq: the AgentHQ DFY checkout piece (platform 'web', external id 'hq', migration 0046). Same click log and
+// cookie as /go; the checkout URL is sent as stored, no UTM tags.
+export async function hqRedirect(request, env, ctx) {
+  if (!['GET', 'HEAD'].includes(request.method) || !env.DB) return notFound();
+  let piece;
+  try { piece = await env.DB.prepare("SELECT * FROM tr_pieces WHERE platform = 'web' AND external_id = 'hq'").first(); } catch (err) { console.error('hq link', err); return notFound(); }
+  return pieceRedirect(request, env, ctx, piece, false);
+}
+
+async function pieceRedirect(request, env, ctx, piece, utm) {
+  const url = new URL(request.url);
   const target = piece && safeTarget(piece.target_url);
   if (!target) return notFound();
   const to = new URL(target);
-  to.searchParams.set('utm_source', piece.platform);
-  to.searchParams.set('utm_medium', 'social');
-  to.searchParams.set('utm_campaign', String(piece.id));
+  if (utm) {
+    to.searchParams.set('utm_source', piece.platform);
+    to.searchParams.set('utm_medium', 'social');
+    to.searchParams.set('utm_campaign', String(piece.id));
+  }
   const headers = new Headers({ Location: to.href, ...NO_STORE });
   let vid = readVid(request);
   if (!vid) {

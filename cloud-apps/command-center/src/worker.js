@@ -6,7 +6,7 @@ import { handleCall } from './call.js';
 import { reviewProxy } from './videoreview.js';
 import { reviewHook } from './reviewhook.js';
 import { trackRedirect } from './track.js';
-import { goRedirect } from './trackv2.js';
+import { goRedirect, hqRedirect } from './trackv2.js';
 import { skoolRedirect, skoolHome, handleTracker, isBuiltIn } from './skool.js';
 import { syncOnNewVersion, SOCIAL_SLUGS, shortWords } from './skoolroutes.js';
 import { runSequence, SEQ_CRON } from './skoolseq.js';
@@ -82,6 +82,7 @@ export default {
     if (url.pathname.startsWith('/v/')) return trackRedirect(request, env, ctx);
     // Track v2 short links jonmac.ai/go/<platform>-<id> (src/trackv2.js).
     if (url.pathname.startsWith('/go/')) return goRedirect(request, env, ctx);
+    if (url.pathname === '/hq' || url.pathname === '/hq/') return hqRedirect(request, env, ctx); // AgentHQ DFY checkout, tracked
     // Skool short links and the /track page (src/skool.js).
     if (url.pathname.startsWith('/s/')) return skoolRedirect(request, env, ctx);
     if (url.pathname === '/skool' || url.pathname === '/skool/') return skoolHome(request); // jonmac.ai/skool -> AI Income Lab
