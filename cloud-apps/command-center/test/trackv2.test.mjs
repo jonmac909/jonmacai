@@ -118,7 +118,7 @@ test('attribution: an unmatched sale is "No source" and flagged', () => {
   assert.equal(attributeSale({ at: SALE_AT }, []).flagged, true);
 });
 
-test('/hq redirects 302 to the AgentHQ DFY checkout as stored, logs the click and sets the jm_vid cookie (migration 0046)', async () => {
+test('/hq redirects 302 to the AgentHQ DFY checkout as stored, logs the click and sets the jm_vid cookie (migration 0048)', async () => {
   const db = sqliteD1();
   const piece = await db.prepare("SELECT * FROM tr_pieces WHERE platform = 'web' AND external_id = 'hq'").first();
   assert.equal(piece?.title, 'AgentHQ DFY checkout');
