@@ -14,7 +14,7 @@ const iso = (ms = Date.now()) => new Date(ms).toISOString();
 
 // Names the posting flow may send, to our short codes. Any other name becomes its own code the first time.
 const PLATFORM_NAMES = { youtube: 'yt', instagram: 'ig', tiktok: 'tt', linkedin: 'li', facebook: 'fb', x: 'x', twitter: 'x', threads: 'th' };
-export const PLATFORM_LABEL = { yt: 'YouTube', ig: 'Instagram', tt: 'TikTok', li: 'LinkedIn', fb: 'Facebook', x: 'X', th: 'Threads' };
+export const PLATFORM_LABEL = { yt: 'YouTube', ig: 'Instagram', tt: 'TikTok', li: 'LinkedIn', fb: 'Facebook', x: 'X', th: 'Threads', web: 'Web' };
 
 export function platformCode(p) {
   const s = String(p || '').trim().toLowerCase();
@@ -94,6 +94,9 @@ export async function hqRedirect(request, env, ctx) {
   if (!['GET', 'HEAD'].includes(request.method) || !env.DB) return notFound();
   let piece;
   try { piece = await env.DB.prepare("SELECT * FROM tr_pieces WHERE platform = 'web' AND external_id = 'hq'").first(); } catch (err) { console.error('hq link', err); return notFound(); }
+  // Hardening: /hq only ever sends people to a Commas checkout; any other stored target is a 404.
+  const target = piece && safeTarget(piece.target_url);
+  if (!target || new URL(target).hostname !== 'commas.com') return notFound();
   return pieceRedirect(request, env, ctx, piece, false);
 }
 
