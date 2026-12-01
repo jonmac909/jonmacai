@@ -129,5 +129,5 @@ test('review: /ig/ is the lander, a failing main site gives 502, footer names a 
   const foot = (slug) => renderEmail(0, { slug, title: 'T', unsubUrl: 'u', business: 'B', address: 'A' }).text;
   assert.match(foot('yt'), /on jonmac\.ai\/youtube to get/); // old /s/yt leads: /yt is the AIOS app
   assert.match(foot('yt'), /came over from my profile/);
-  assert.match(foot('mythos52'), /on jonmac\.ai\/s\/mythos52 to get/); // /s/<slug> works even when the root route was refused
+  assert.match(foot('mythos52'), /on jonmac\.ai to get/); // custom slugs: no /s/ path shown to the audience
 });
