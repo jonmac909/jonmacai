@@ -88,7 +88,7 @@ export async function goRedirect(request, env, ctx) {
   return pieceRedirect(request, env, ctx, piece, true);
 }
 
-// jonmac.ai/hq: the AgentHQ DFY checkout piece (platform 'web', external id 'hq', migration 0046). Same click log and
+// jonmac.ai/hq: the AgentHQ DFY checkout piece (platform 'web', external id 'hq', migration 0048). Same click log and
 // cookie as /go; the checkout URL is sent as stored, no UTM tags.
 export async function hqRedirect(request, env, ctx) {
   if (!['GET', 'HEAD'].includes(request.method) || !env.DB) return notFound();
