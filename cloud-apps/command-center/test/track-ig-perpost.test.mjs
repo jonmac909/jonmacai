@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { sha256Hex } from '../src/bots.js';
 import { sqliteD1 } from './sqlited1.mjs';
+import { linksOfPiece } from '../src/trackv2_api.js';
 
 const BOT = `ccb_${'research'.padEnd(43, 'x')}`;
 const iso = (ms) => new Date(ms).toISOString();
@@ -59,4 +60,17 @@ test('IG pieces: caption-named and DM-mapped links count on the post; the rest i
   assert.equal((await call(env, 'GET', '/platforms/ig?range=7d&format=short')).body.shared, null);
   // Never invented: a caption that only looks similar claims nothing.
   assert.equal(plat.pieces.filter((x) => x.clicks).length, 3);
+});
+
+// Review minors 1, 2, 4: caption matching never claims a bio slug, runs on IG only, and an empty slug claims nothing.
+const ig = (title) => ({ platform: 'ig', title, url: '' });
+test('minor 1: a caption naming the bio link jonmac.ai/ig claims nothing', () => {
+  assert.deepEqual(linksOfPiece(ig('link in bio jonmac.ai/ig'), [{ code: 'ig', slug: 'ig' }]), [], 'bio slug stays shared');
+  assert.equal(linksOfPiece(ig('jonmac.ai/reanimateig'), [{ code: 'ig', slug: 'reanimateig' }]).length, 1, 'real caption link still counts');
+});
+test('minor 2: caption matching is IG only', () => {
+  assert.deepEqual(linksOfPiece({ platform: 'yt', title: 'Get it at jonmac.ai/neon', url: '' }, [{ code: 'yt', slug: 'neon' }]), []);
+});
+test('minor 4: an empty slug claims nothing', () => {
+  assert.deepEqual(linksOfPiece(ig('go to jonmac.ai/ now'), [{ code: 'ig', slug: '' }, { code: 'ig', slug: '!!' }]), []);
 });
