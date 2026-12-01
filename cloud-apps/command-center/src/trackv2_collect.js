@@ -214,6 +214,18 @@ export function parseMembers(html, tab) {
   return { rows, total: Number(pp.total || 0) || 0 };
 }
 
+// A renewal is seen when LTV rises, often a day after Skool charged. Date it at the latest monthly billing day of
+// approved_at (same day and time, clamped to month length) at or before now, if that is within the last 7 days.
+export function renewalAt(approvedAt, nowMs) {
+  const j = new Date(Date.parse(approvedAt || ''));
+  if (Number.isNaN(j.getTime())) return nowMs;
+  const n = new Date(nowMs);
+  const at = (y, mo) => { const last = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate(); return Date.UTC(y, mo, Math.min(j.getUTCDate(), last), j.getUTCHours(), j.getUTCMinutes(), j.getUTCSeconds(), j.getUTCMilliseconds()); };
+  let a = at(n.getUTCFullYear(), n.getUTCMonth());
+  if (a > nowMs) a = at(n.getUTCFullYear(), n.getUTCMonth() - 1);
+  return a > j.getTime() && nowMs - a <= 7 * 864e5 ? a : nowMs;
+}
+
 // apps/openreply/lib/skool/events.ts deriveEvents, as tr_sales rows: join (first payment as its amount), renewal
 // (any later LTV rise; Skool upsells are not counted, Commas owns upsells), cancel (cancelling or churned, once per membership).
 // A member first seen with a join older than the backfill window is only stored, not counted.
@@ -234,7 +246,7 @@ export function skoolSales(prev, cur, nowMs, windowDays = BACKFILL_DAYS) {
   const delta = cur.ltv_cents - (prev.ltv_cents || 0);
   if (delta > 0) {
     if (!prev.ltv_cents) out.push({ ...base, id: joinId, kind: 'join', amount: delta / 100, at: iso(joinMs), firstPay: true });
-    else out.push({ ...base, id: `skool:${cur.member_id}:renewal:${cur.ltv_cents}`, kind: 'renewal', amount: delta / 100, at: iso(nowMs) });
+    else out.push({ ...base, id: `skool:${cur.member_id}:renewal:${cur.ltv_cents}`, kind: 'renewal', amount: delta / 100, at: iso(renewalAt(cur.approved_at, nowMs)) });
   }
   if (cur.status !== 'active' && (prev.status === 'active' || rejoined)) out.push(cancel());
   return out;

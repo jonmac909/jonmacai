@@ -66,19 +66,20 @@ export function parseRange(sp, nowMs = Date.now()) {
 
 // ---- metrics ----
 const r2 = (n) => (n == null ? null : Math.round(n * 100) / 100);
-const blank = () => ({ views: null, views_partial: false, views_since: null, impressions: 0, ctr: null, avd: null, platform_clicks: 0, clicks: 0, leads: 0, joins: 0, upsells: 0, upsell_revenue: 0, renewals: 0, cancels: 0, revenue: 0, rpm: null, _ctrw: 0, _ctrn: 0, _avdw: 0, _avdn: 0 });
+const blank = () => ({ views: null, views_partial: false, views_since: null, impressions: 0, ctr: null, avd: null, platform_clicks: 0, clicks: 0, leads: 0, joins: 0, upsells: 0, upsell_revenue: 0, renewals: 0, renewal_revenue: 0, cancels: 0, revenue: 0, rpm: null, _ctrw: 0, _ctrn: 0, _avdw: 0, _avdn: 0 });
 function finish(m) {
   m.ctr = m._ctrn ? r2(m._ctrw / m._ctrn) : null;
   m.avd = m._avdn ? r2(m._avdw / m._avdn) : null;
   m.revenue = r2(m.revenue);
   m.upsell_revenue = r2(m.upsell_revenue || 0); // Commas Clone funnel $, already inside revenue
+  m.renewal_revenue = r2(m.renewal_revenue || 0); // Skool renewal $, already inside revenue
   m.rpm = rpmOf(m.revenue, m.views, m.views_partial);
   for (const k of ['_ctrw', '_ctrn', '_avdw', '_avdn']) delete m[k];
   return m;
 }
 function add(into, m) {
   if (m.views_partial) { into.views_partial = true; if (!(into.views_since >= m.views_since)) into.views_since = m.views_since; } // one piece with untracked days makes the sum partial too
-  for (const k of ['views', 'impressions', 'platform_clicks', 'clicks', 'leads', 'joins', 'upsells', 'upsell_revenue', 'renewals', 'cancels', 'revenue', '_ctrw', '_ctrn', '_avdw', '_avdn']) into[k] += m[k] || 0;
+  for (const k of ['views', 'impressions', 'platform_clicks', 'clicks', 'leads', 'joins', 'upsells', 'upsell_revenue', 'renewals', 'renewal_revenue', 'cancels', 'revenue', '_ctrw', '_ctrn', '_avdw', '_avdn']) into[k] += m[k] || 0;
 }
 // Rev / 1K views only from complete view counts of at least MIN_RPM_VIEWS (5 views and $39 is not $7,800 per 1K).
 const sum0 = () => ({ ...blank(), views: 0 }); // totals/kpis/tiles stay numbers; only piece rows can be null (n/a)
@@ -117,7 +118,7 @@ async function pieceMetrics(db, rg, pieceId = null) {
     if (rg.from && c.k && c.f < rg.from && c.k > (after > rg.from ? after : rg.from)) Object.assign(m, { views_partial: true, views_since: c.k });
   }
   for (const c of clicks.results) get(c.piece_id).clicks = c.n;
-  for (const s of sales.results) { const m = get(s.piece_id); m[KIND_FIELD[s.kind]] += s.n; m.revenue += s.amt; if (s.kind === 'upsell') m.upsell_revenue += s.amt; }
+  for (const s of sales.results) { const m = get(s.piece_id); m[KIND_FIELD[s.kind]] += s.n; m.revenue += s.amt; if (s.kind === 'upsell') m.upsell_revenue += s.amt; if (s.kind === 'renewal') m.renewal_revenue += s.amt; }
   return out;
 }
 
@@ -185,7 +186,7 @@ async function looseSales(db, rg) {
   });
   return out;
 }
-const addSale = (m, x) => { m[KIND_FIELD[x.kind]] += 1; m.revenue += x.amt; if (x.kind === 'upsell') m.upsell_revenue += x.amt; };
+const addSale = (m, x) => { m[KIND_FIELD[x.kind]] += 1; m.revenue += x.amt; if (x.kind === 'upsell') m.upsell_revenue += x.amt; if (x.kind === 'renewal') m.renewal_revenue += x.amt; };
 // No source = joins with no platform code: exactly the sales on the Other / no source tile.
 const noSourceOf = (loose) => loose.filter((x) => !x.code && x.kind === 'join').length;
 async function noSource(db, rg) { return noSourceOf(await looseSales(db, rg)); }
@@ -291,7 +292,7 @@ async function home(db, rg, nowMs) {
   const today = ymdOf(nowMs);
   const week = days(addDays(today, -6), today);
   const trend = await series(db, week[0], today, 'platform');
-  const pick = ({ views, views_partial, views_since, clicks, leads, joins, upsells, upsell_revenue, revenue }) => ({ views, ...(views_partial ? { views_partial, views_since } : {}), clicks, leads, joins, upsells, upsell_revenue, revenue });
+  const pick = ({ views, views_partial, views_since, clicks, leads, joins, upsells, upsell_revenue, renewals, renewal_revenue, revenue }) => ({ views, ...(views_partial ? { views_partial, views_since } : {}), clicks, leads, joins, upsells, upsell_revenue, renewals, renewal_revenue, revenue });
   const tiles = [...byPlat.values()].filter((t) => t.pieces > 0 || t.m.clicks || t.m.leads || t.m.joins || t.m.revenue).map((t) => ({ code: t.code, name: t.name, pieces: t.pieces, ...pick(finish(t.m)), trend: fill(trend[t.code], week) }));
   // Skool cash (t_4e68c68a24c444f7): payments minus Skool fees in the range, as on Skool's Cashflow page (src/skoolcash.js).
   // Whole calendar months use Skool's own Cashflow rows (with affiliates, migration 0053); other ranges keep the estimate.
