@@ -106,6 +106,7 @@ test('planted: a link written with no tie is flagged by the health check the sam
   let h = await health(env);
   assert.equal(h.untracked_links, 1);
   assert.deepEqual(h.untracked_slugs, ['sneaky']);
+  assert.equal(h.untracked_check, null);
   await ensureTracked(db, { slug: 'sneaky', code: 'yt', title: 'Untracked video' });
   h = await health(env);
   assert.equal(h.untracked_links, 0);
@@ -133,6 +134,11 @@ test('planted: registration refuses a word or link it cannot track; with trackin
   const l2 = await go(env, '/track/api/links', { method: 'POST', jon: true, body: { slug: 'new-video', title: 'New video', youtube_url: 'https://youtu.be/BBBBBBBBBBB' } });
   assert.equal(l2.status, 201);
   assert.equal((await tiedPiece(db, 'new-video', 'yt')).external_id, 'BBBBBBBBBBB');
+  // A slug already tied on another platform is a clear 409, not a 500.
+  await db.prepare("INSERT INTO tr_slug_pieces (slug, piece_id, created_at) SELECT 'tied-elsewhere', id, 'x' FROM tr_pieces WHERE external_id = 'link:astrax'").run();
+  const l3 = await go(env, '/track/api/links', { method: 'POST', jon: true, body: { slug: 'tied-elsewhere', title: 'Other' } });
+  assert.equal(l3.status, 409);
+  assert.match((await l3.json()).error, /another platform/);
   const untracked = await untrackedLinks(db);
   for (const s of ['astra', 'astrax', 'astrali', 'astrafb', 'astraig', 'astratt', 'new-video']) assert.ok(!untracked.includes(s), s);
 });

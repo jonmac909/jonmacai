@@ -21,6 +21,8 @@ export async function tiedPiece(db, slug, code) {
 // Tie jonmac.ai/<slug> to a piece before the link is made. link: { slug, code (tr_platforms code), title, youtube_url }.
 // A YouTube link with a video URL gets that video's piece (made now if the collector has not seen it yet); anything else
 // gets a piece named after the link. Throws when the link ends up with no piece, so the caller refuses the link.
+// Runs before the link row is written: if that write then loses a race, the tie is left in place on purpose (harmless,
+// the health check only reads links that exist, and a retry reuses it).
 export async function ensureTracked(db, link, nowMs = Date.now()) {
   const slug = String(link?.slug || '').toLowerCase(), code = String(link?.code || '');
   if (!db) throw new Error('no database, so the link cannot be tracked');
@@ -35,6 +37,6 @@ export async function ensureTracked(db, link, nowMs = Date.now()) {
   if (!piece.short_code) await createLink(db, piece.id, LINK_TARGET, nowMs);
   await db.prepare('INSERT OR IGNORE INTO tr_slug_pieces (slug, piece_id, created_at) VALUES (?, ?, ?)').bind(slug, piece.id, new Date(nowMs).toISOString()).run();
   const tied = await tiedPiece(db, slug, code);
-  if (!tied) throw new Error(`jonmac.ai/${slug} is tied to a piece on another platform`);
+  if (!tied) throw Object.assign(new Error(`jonmac.ai/${slug} is already tied to a piece on another platform`), { status: 409 });
   return tied;
 }

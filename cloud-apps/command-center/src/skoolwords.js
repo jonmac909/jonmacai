@@ -88,7 +88,7 @@ export async function wordsApi(request, env, nowMs = Date.now()) {
     }
   } catch (err) {
     console.error('word not tracked', word, err.message);
-    return no(`Not made: jonmac.ai/${word} could not be tied to a Track piece (${err.message})`, 500);
+    return no(`Not made: jonmac.ai/${word} could not be tied to a Track piece (${err.message})`, err.status || 500);
   }
   await env.DB.prepare(CREATE).run();
   const r = await env.DB.prepare('INSERT OR IGNORE INTO skool_words (word, title, youtube_url, created_at) VALUES (?, ?, ?, ?)')

@@ -426,8 +426,9 @@ async function insights(db, rg, date) {
   const rows = (await db.prepare(`SELECT id, date, kind, text, piece_id, platform FROM tr_insights WHERE date >= ? AND date <= ? ORDER BY date DESC, id DESC LIMIT 300`)
     .bind(rg.from || '0000-00-00', rg.to).all()).results;
   const noLink = (await db.prepare('SELECT COUNT(*) n FROM tr_pieces WHERE short_code IS NULL').first()).n;
-  const untracked = await untrackedLinks(db);
-  return { ok: true, ...rangeOut(rg), insights: rows, doc: await insightDoc(db, date), health: { pieces_without_link: noLink, untracked_links: untracked.length, untracked_slugs: untracked, sales_no_source: await noSource(db, rg), lead_capture: LEAD_NOTE } };
+  let untracked = null, untrackedCheck = null; // a failed check is its own health line, never a failed insights read
+  try { untracked = await untrackedLinks(db); } catch (err) { untrackedCheck = `Short link tracking check failed: ${String(err?.message || err).slice(0, 120)}`; }
+  return { ok: true, ...rangeOut(rg), insights: rows, doc: await insightDoc(db, date), health: { pieces_without_link: noLink, untracked_links: untracked ? untracked.length : null, untracked_slugs: untracked || [], untracked_check: untrackedCheck, sales_no_source: await noSource(db, rg), lead_capture: LEAD_NOTE } };
 }
 
 // ---- writes ----

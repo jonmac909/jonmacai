@@ -365,7 +365,7 @@ async function addLink(request, env, nowMs) {
   // Every short link is a tracked link (t_ed1892c74ff14862): tie it to its Track piece first, or refuse the link.
   try { await ensureTracked(env.DB, { slug, code: 'yt', title, youtube_url: yt || null }, nowMs); } catch (err) {
     console.error('skool link not tracked', slug, err.message);
-    return json({ error: `Not made: jonmac.ai/${slug} could not be tied to a Track piece (${err.message})` }, 500);
+    return json({ error: `Not made: jonmac.ai/${slug} could not be tied to a Track piece (${err.message})` }, err.status || 500);
   }
   // Email step on by default (Jon approved the pop-over, 2026-11-16); switch it off per link on /track.
   const r = await env.DB.prepare('INSERT OR IGNORE INTO skool_links (slug, title, youtube_url, created_at, capture) VALUES (?, ?, ?, ?, 1)')
