@@ -9,6 +9,7 @@ import { clickFilter } from './trackfilter.js';
 import { attributeSale, createLink, PLATFORM_LABEL, platformCode, safeTarget, upsertPiece, WINDOW_DAYS } from './trackv2.js';
 import { pacific } from './channels.js';
 import { accessToken, getJson } from './youtube.js';
+import { discoverSocial } from './trackv2_social.js';
 
 export const BACKFILL_DAYS = 90;
 export const DAILY_DAYS = 3; // YouTube Analytics lags 1 to 3 days: the last 3 days are rewritten each run
@@ -24,8 +25,8 @@ const SKOOL_PAGES_PER_RUN = 40; // a day's Skool page reads: Skool's WAF blocks 
 const SKOOL_TABS = ['active', 'cancelling', 'churned'];
 export const YT_CHANNELS = { 'jon-mac': 'Jon Mac', jonmacai: '@JonMacAI' };
 const YT_MAX_VIDEOS = 100;
-const TT_USER = 'jonmacofficial';
-const ZERNIO = 'https://zernio.com/api/v1';
+export const TT_USER = 'jonmacofficial';
+export const ZERNIO = 'https://zernio.com/api/v1';
 const ZERNIO_PAGES = 20;
 const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const YT = 'https://www.googleapis.com/youtube/v3';
@@ -448,18 +449,49 @@ export async function collectYouTube(env, { fetchFn = globalThis.fetch, nowMs = 
 }
 
 // ---- Zernio: Instagram (jonmacbiz) and TikTok (jonmacofficial), lifetime numbers per post -----------------------
-const ZERNIO_PLATFORMS = { instagram: 'ig', tiktok: 'tt', linkedin: 'li', twitter: 'x', x: 'x', threads: 'th', facebook: 'fb', youtube: 'yt' };
-const FORMAT = { REELS: 'short', STORY: 'story', CAROUSEL_ALBUM: 'carousel', FEED: 'post', IMAGE: 'post' };
-export function zernioPiece(p) {
-  const pl = (p.platforms || [])[0] || {};
-  const platform = ZERNIO_PLATFORMS[String(p.platform || pl.platform || '').toLowerCase()] || p.platform;
-  const a = p.analytics || pl.analytics || {};
+export const ZERNIO_PLATFORMS = { instagram: 'ig', tiktok: 'tt', linkedin: 'li', twitter: 'x', x: 'x', threads: 'th', facebook: 'fb', youtube: 'yt' };
+const FORMAT = { REELS: 'short', REEL: 'short', STORY: 'story', CAROUSEL_ALBUM: 'carousel', FEED: 'post', IMAGE: 'post' };
+export const postFormat = (code, kind, media) => (code === 'tt' ? 'short' : FORMAT[String(kind || '').toUpperCase()] || (media === 'video' ? 'short' : media === 'carousel' ? 'carousel' : 'post'));
+// TikTok's id is the video id in its link (Zernio can give a publish id instead).
+export const nativeId = (code, id, url) => (code === 'tt' && /\/video\/(\d{10,25})/.exec(url || '')?.[1]) || String(id || '').trim();
+
+// The pieces these posts already are, by id or by link: Map "<platform> <external_id>" -> { id, external_id, format, bare }.
+export async function samePosts(db, pieces) {
+  const out = new Map();
+  const bare = (u) => String(u || '').replace(/\/$/, '');
+  for (const code of new Set(pieces.map((p) => p.platform))) {
+    for (const part of chunks(pieces.filter((p) => p.platform === code), 30)) {
+      const urls = part.filter((p) => p.url).flatMap((p) => [bare(p.url), `${bare(p.url)}/`]);
+      const found = (await db.prepare(`SELECT id, external_id, url, format, tags FROM tr_pieces WHERE platform = ? AND (external_id IN (${marks(part.length)})${urls.length ? ` OR url IN (${marks(urls.length)})` : ''}) ORDER BY id`)
+        .bind(code, ...part.map((p) => p.external_id), ...urls).all()).results || [];
+      for (const p of part) {
+        const r = found.find((x) => x.external_id === p.external_id) || (p.url && found.find((x) => x.url && bare(x.url) === bare(p.url)));
+        if (r) out.set(`${code} ${p.external_id}`, { id: r.id, external_id: r.external_id, format: r.format, bare: !r.tags || r.tags === '{}' });
+      }
+    }
+  }
+  return out;
+}
+// A post Track already has under another id (same link) keeps that piece: never a second one.
+async function ontoKnown(db, list) {
+  const have = await samePosts(db, list.map((x) => x.piece));
+  for (const x of list) x.piece.external_id = have.get(`${x.piece.platform} ${x.piece.external_id}`)?.external_id || x.piece.external_id;
+  return list;
+}
+
+// One Zernio analytics post on one of its platforms. Posted to several: each platform has its own id, link and numbers.
+export function zernioPiece(p, pl = (p.platforms || [])[0] || {}) {
+  const many = (p.platforms || []).length > 1;
+  const name = many ? pl.platform : p.platform || pl.platform;
+  const platform = ZERNIO_PLATFORMS[String(name || '').toLowerCase()] || platformCode(name);
+  const a = (many ? pl.analytics : p.analytics || pl.analytics) || {};
+  const url = many ? pl.platformPostUrl : p.platformPostUrl || pl.platformPostUrl;
   const avgMs = num(a.igReelsAvgWatchTime);
   return {
     piece: {
-      platform, external_id: String(pl.platformPostId || p._id || ''), account: pl.accountUsername || null,
-      title: String(p.content || '').split('\n')[0].slice(0, 200) || null, url: p.platformPostUrl || pl.platformPostUrl, thumbnail: p.thumbnailUrl,
-      posted_at: p.publishedAt || null, format: platform === 'tt' ? 'short' : FORMAT[p.mediaProductType] || (p.mediaType === 'video' ? 'short' : 'post'),
+      platform, external_id: nativeId(platform, pl.platformPostId || (many ? '' : p._id), url), account: pl.accountUsername || null,
+      title: String(p.content || '').split('\n')[0].slice(0, 200) || null, url, thumbnail: p.thumbnailUrl,
+      posted_at: p.publishedAt || null, format: postFormat(platform, p.mediaProductType, p.mediaType),
     },
     total: num(a.views), metrics: { impressions: num(a.impressions), clicks: num(a.websiteClicks ?? a.clicks), avd: avgMs ? avgMs / 1000 : null },
   };
@@ -510,7 +542,10 @@ export async function collectZernio(env, { fetchFn = globalThis.fetch, nowMs = D
   let off = !fresh && cursor ? Math.max(0, cursor.off | 0) : 0;
   for (; page <= ZERNIO_PAGES; page++, off = 0) {
     const j = await get(`/analytics?${new URLSearchParams({ source: 'all', fromDate: from, toDate: today, limit: '100', page: String(page) })}`);
-    const posts = (j.posts || []).map(zernioPiece).filter((x) => x.piece.platform && x.piece.external_id && x.piece.platform !== 'yt'); // YouTube comes from Google itself
+    const posts = (j.posts || []).flatMap((p) => ((p.platforms || []).length > 1 ? p.platforms.filter((pl) => pl.status !== 'failed').map((pl) => zernioPiece(p, pl)) : [zernioPiece(p)]))
+      .filter((x) => x.piece.platform && x.piece.external_id && x.piece.platform !== 'yt'); // YouTube comes from Google itself
+    if (Math.ceil(posts.length / 30) + 8 > left(env.DB)) return { counts, note, cursor: { page, off }, done: false };
+    await ontoKnown(env.DB, posts);
     while (off < posts.length) {
       const n = fitting(env.DB, posts.length - off);
       if (!n) return { counts, note, cursor: { page, off }, done: false };
@@ -545,7 +580,8 @@ export async function collectTikTokPublic(env, { fetchFn = globalThis.fetch, now
   const today = dayOf(nowMs);
   const counts = { pieces: 0, links: 0, rows: 0 };
   const list = vids.slice(0, 50).map((v) => ({ piece: { platform: 'tt', external_id: v.id, account: TT_USER, title: v.desc, url: `https://www.tiktok.com/@${TT_USER}/video/${v.id}`, posted_at: v.posted_at, format: 'short' }, total: v.plays, metrics: {} }));
-  if (lifetimeCost(list.length) + 1 > left(db)) return { counts, done: false };
+  if (lifetimeCost(list.length) + 3 > left(db)) return { counts, done: false };
+  await ontoKnown(db, list);
   const made = await ensurePieces(db, list.map((x) => x.piece), nowMs);
   const ids = [...made.values()].map((p) => p.id);
   const have = new Set(ids.length ? ((await db.prepare(`SELECT piece_id FROM tr_daily WHERE date = ? AND views_total IS NOT NULL AND piece_id IN (${marks(ids.length)})`).bind(today, ...ids).all()).results || []).map((r) => r.piece_id) : []);
@@ -624,6 +660,13 @@ export function ytAutoTags(title, format = 'long') {
   return { topic: pick(TOPICS, 'AI tools'), hook: pick(HOOKS, 'Statement / demo'), format, length: format === 'short' ? 'Short-form' : 'Long-form', cta: 'Skool link in description' };
 }
 
+// The same for a post on any other platform; its call to action is the one its words give.
+export function autoTags(text, format = 'post') {
+  const t = String(text || '');
+  const cta = /skool\.com/i.test(t) ? 'Skool link in post' : /link in (my )?bio/i.test(t) ? 'Link in bio' : /\b[Cc]omment( the word)? (["\u201c\u2018]|[A-Z]{3,}\b)/.test(t) ? 'Comment a word' : 'None';
+  return { ...ytAutoTags(t.split('\n')[0], format), length: format === 'short' ? 'Short-form' : format === 'story' ? 'Story' : 'Post', cta };
+}
+
 // Feed video ids with no piece in Track yet.
 export async function ytFeedMissing(db, ids) {
   const want = [...new Set(ids)];
@@ -692,12 +735,14 @@ async function feedRun(db, fetchFn, nowMs) {
   return { counts, checked: ids.length, added, missing, error: errors.join('; ') || null };
 }
 
-// One tick of the existing cron: the hourly feed discovery, then the daily collectors. A feed failure never stops them.
+// One tick of the existing cron: new posts on every platform, then the daily collectors. A feed failure never stops them.
 export async function runTick(env, opts = {}) {
   let feed = null;
   try { feed = await discoverYouTube(env, opts); } catch (err) { console.error('youtube feed', err?.message || err); }
+  let social = null;
+  try { social = await discoverSocial(env, opts); } catch (err) { console.error('social feed', err?.message || err); }
   const daily = await runDaily(env, opts);
-  return daily || feed ? { ...(daily || {}), complete: daily ? daily.complete : null, feed } : null;
+  return daily || feed || social ? { ...(daily || {}), complete: daily ? daily.complete : null, feed, social } : null;
 }
 
 // ---- import: public lifetime counts pushed from GPU1 (tools/yt_public_pull.py, yt-dlp), YouTube only ----------

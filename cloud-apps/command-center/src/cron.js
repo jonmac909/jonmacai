@@ -82,10 +82,10 @@ export async function trackCollectRoute(request, env, run = runTrackCollectors) 
   const key = request.headers.get('x-collect-key') || '';
   if (request.method !== 'POST' || !env.SESSION_SECRET || !sameKey(key, env.SESSION_SECRET)) return new Response('Not found', { status: 404 });
   try {
-    // ?feed=now: the YouTube feed check runs now, not waiting out its hour (QC and manual checks; same key).
+    // ?feed=now: the YouTube and social feed checks run now, not waiting out their turn (QC and manual checks; same key).
     const force = new URL(request.url).searchParams.get('feed') === 'now';
     const out = await run(env, force ? { force: true } : undefined);
-    return Response.json({ ok: true, ran: !!out, complete: out?.complete ?? null, feed: out?.feed ? { checked: out.feed.checked, added: out.feed.added, missing: out.feed.missing } : null });
+    return Response.json({ ok: true, ran: !!out, complete: out?.complete ?? null, feed: out?.feed ? { checked: out.feed.checked, added: out.feed.added, missing: out.feed.missing } : null, social: out?.social ? { added: out.social.added, feeds: out.social.feeds } : null });
   } catch (err) {
     console.error('track collectors', err?.message || err);
     return Response.json({ ok: false }, { status: 500 });
@@ -124,7 +124,7 @@ export async function handleCron(env, ctx, { trackRun } = {}) {
   jobs.push(settleApproved(env).catch((err) => console.error('settle approved', err)));
   jobs.push(syncReach(env).catch((err) => console.error('youtube reach', err.message))); // impressions and CTR, 6-hourly a channel
   jobs.push(syncStats(env).catch((err) => console.error('youtube stats', err.message))); // views, status, subs, hourly a channel
-  startTrackCollectors(env, ctx, trackRun); // Track v2: YouTube feed discovery hourly, then after 07:00 Kelowna each tick until the day is complete; not awaited here
+  startTrackCollectors(env, ctx, trackRun); // Track v2: new posts on every platform each tick (YouTube and TikTok pages hourly), then after 07:00 Kelowna each tick until the day is complete; not awaited here
   jobs.push(syncSlugRoutes(env).catch((err) => console.error('slug routes', err.message))); // a deploy drops API-made Skool slug routes
   await Promise.allSettled(jobs);
   const snap = mergeSnapshot(snapshot, await listSnapshots(env.DB), Date.now());

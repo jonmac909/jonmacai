@@ -222,6 +222,7 @@ test('planted: a collector throwing mid-run leaves the day not complete, is retr
   assert.equal((await db.prepare('SELECT finished_at FROM tr_collect_runs').first()).finished_at, null);
   const r2 = await runDaily(env, { fetchFn, nowMs: NOW + 600e3 }); // next tick: the retry finishes it
   assert.equal(r2.zernio.status, 'live');
+  await runDaily(env, { fetchFn, nowMs: NOW + 1200e3 }); // the last posts past the tick's query budget
   assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM tr_pieces WHERE platform = 'ig'").first()).n, 150);
   // In the cron: a throwing collector run never stops the other jobs.
   const { handleCron } = await import('../src/cron.js');
@@ -279,7 +280,7 @@ test('the cron starts the collectors in their own invocation through SELF; the i
   assert.equal((await trackCollectRoute(req('s3cret'), {}, async () => { inline++; })).status, 404); // no SESSION_SECRET set
   assert.equal(inline, 0);
   const ok = await trackCollectRoute(req('s3cret'), env, async () => ({ complete: false }));
-  assert.deepEqual(await ok.json(), { ok: true, ran: true, complete: false, feed: null });
+  assert.deepEqual(await ok.json(), { ok: true, ran: true, complete: false, feed: null, social: null });
   let opts;
   const now = await trackCollectRoute(new Request('https://jonmac.ai/__internal/track-collect?feed=now', { method: 'POST', headers: { 'x-collect-key': 's3cret' } }), env,
     async (_e, o) => { opts = o; return { complete: null, feed: { checked: 2, added: ['U-QdgZM8RaA'], missing: [], counts: {} } }; });
