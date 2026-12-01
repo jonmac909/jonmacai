@@ -88,7 +88,7 @@ export default {
     if (url.pathname.startsWith('/v/')) return trackRedirect(request, env, ctx);
     // Track v2 short links jonmac.ai/go/<platform>-<id> (src/trackv2.js).
     if (url.pathname.startsWith('/go/')) return goRedirect(request, env, ctx);
-    if (url.pathname === '/hq' || url.pathname === '/hq/') return hqRedirect(request, env, ctx); // AgentHQ DFY checkout, tracked
+    if (url.pathname === '/hq') return hqRedirect(request, env, ctx); // AgentHQ DFY checkout, tracked; every other path under the hq* route is the main site's
     // Skool short links and the /track page (src/skool.js).
     if (url.pathname.startsWith('/s/')) return skoolRedirect(request, env, ctx);
     if (url.pathname === '/skool' || url.pathname === '/skool/') return skoolHome(request); // jonmac.ai/skool -> AI Income Lab
@@ -157,7 +157,7 @@ export default {
         if (known) return skoolRedirect(request, env, ctx);
       }
       // The built-in routes are wildcards (jonmac.ai/x* so /x?fbclid=1 reaches us); any other path under them is the main site's, unchanged.
-      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
+      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'hq', ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
         try { return await env.APEX.fetch(request); } catch (err) { console.error('apex pass-through', err.message); return new Response('Bad gateway', { status: 502 }); }
       }
       return new Response('Not found', { status: 404 });

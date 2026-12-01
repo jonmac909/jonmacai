@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { attributeSale, createLink, pieceByCode, upsertPiece } from '../src/trackv2.js';
+import { readFileSync } from 'node:fs';
+import { RESERVED } from '../src/skoolroutes.js';
 import { sqliteD1 } from './sqlited1.mjs';
 
 const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148';
@@ -136,6 +138,24 @@ test('/hq redirects 302 to the AgentHQ DFY checkout as stored, logs the click an
   // /go/web-<id> still adds UTM tags as before.
   const go = new URL((await visit({ DB: db }, `/go/web-${piece.id}`)).headers.get('Location'));
   assert.equal(go.searchParams.get('utm_source'), 'web');
+});
+
+test('planted: the hq* route keeps /hq?query, passes every other path under /hq to the main site untouched, and reserves hq', async () => {
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.equal(cfg.split('"pattern": "jonmac.ai/hq').length - 1, 1);
+  assert.ok(cfg.includes('"pattern": "jonmac.ai/hq*"')); // an exact route misses /hq?fbclid=1
+  assert.ok(RESERVED.has('hq'));
+  const db = sqliteD1(), seen = [];
+  const APEX = { fetch: async (req) => { seen.push(new URL(req.url).pathname + new URL(req.url).search); return new Response('site', { status: 418 }); } };
+  for (const p of ['/hq?fbclid=1', '/hq?utm_source=x&utm_medium=y']) {
+    const r = await visit({ DB: db, APEX }, p);
+    assert.equal(r.status, 302, p);
+    assert.equal(r.headers.get('Location'), 'https://commas.com/checkout/Jo162cXE9TkXDM');
+  }
+  const others = ['/hqfoo', '/hqfoo?a=1', '/hq/', '/hq/x', '/HQ', '/hq.txt'];
+  for (const p of others) assert.equal((await visit({ DB: db, APEX }, p)).status, 418, p);
+  assert.deepEqual(seen, others);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tr_clicks').first()).n, 2);
 });
 
 test('planted: /hq answers 404 when the stored target is not commas.com', async () => {

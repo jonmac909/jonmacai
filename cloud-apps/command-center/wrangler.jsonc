@@ -85,7 +85,7 @@
     { "pattern": "jonmac.ai/v/*", "zone_name": "jonmac.ai" },
     // Track v2 short links, one per piece (src/trackv2.js).
     { "pattern": "jonmac.ai/go/*", "zone_name": "jonmac.ai" },
-    { "pattern": "jonmac.ai/hq", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/hq*", "zone_name": "jonmac.ai" },
     // Skool short links and tracker (src/skool.js). Secret SKOOL_ZAP_TOKEN = D:\AgentTeam\secrets\skool-zap.token.
     // Skool email sequence (src/skoolseq.js, off until Jon switches it on): secrets RESEND_API_KEY and RESEND_WEBHOOK_SECRET (Resend webhook to https://jonmac.ai/track/api/resend);
     // optional vars SKOOL_FROM, SKOOL_REPLY_TO, SKOOL_BUSINESS and SKOOL_ADDRESS (the real mailing address: real sends stay paused while it is unset).
