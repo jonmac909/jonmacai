@@ -637,7 +637,7 @@ export async function collectYouTubePublic(env, { fetchFn = globalThis.fetch, no
 // not at tomorrow's daily run. The health check: every feed video missing from Track (tr_collectors youtube_feed).
 export const YT_FEED = 'youtube_feed';
 export const FEED_EVERY_MS = 55 * 60e3; // the 10-minute tick runs it at most once an hour
-const FEED_BUDGET = 200; // its own query cap, apart from the daily collectors' 400
+const FEED_BUDGET = 100; // its own query cap; feed 100 + social 100 + daily 400 keeps a tick far under D1 1000
 const FEED_TIMEOUT_MS = 8000;
 const HOOKS = [
   [/^how (to|i)\b/i, 'How-to'],
