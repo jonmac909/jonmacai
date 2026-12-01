@@ -240,14 +240,15 @@ export function howMatchedTable(list) {
   const tr = rows.map((s) => `<tr><td class="nowrap">${esc(day(s.at))}</td><td class="r">${money(s.amount)}</td><td>${esc(s.product || '')}</td><td>${esc(s.how || '')}</td><td>${esc(CONF_LABEL[s.confidence] || s.confidence || '')}</td></tr>`).join('');
   return `<p class="mut">${esc(CONF_NOTE)}</p><div class="tkwrap"><table class="tktable"><thead><tr><th>Date</th><th class="r">Amount</th><th>Product</th><th>How matched</th><th>Confidence</th></tr></thead><tbody>${tr}</tbody></table></div>`;
 }
-export function unmatchedCard(code, body) {
-  if (!Array.isArray(body?.unmatched)) return '';
+export function unmatchedCard(code, body, filtered) {
+  if (!Array.isArray(body?.unmatched) || filtered || body.filtered) return ''; // the list is platform-wide: hidden while tag/format/posted filters narrow the header
+  const joins = body.unmatched.filter((s) => s.kind === 'join').length, other = body.unmatched.length - joins;
   const what = code === 'yt' ? 'video' : 'piece';
   const c = body.sales_check;
-  const sum = c ? `<p class="mut">${esc(platformLabel(code))} sales: ${int(c.tile.sales)} = ${int(c.pieces.sales)} on ${what}s + ${int(c.unmatched.sales)} not matched.</p>` : '';
+  const sum = c ? `<p class="mut">${esc(platformLabel(code))} joins: ${int(c.tile.sales)} = ${int(c.pieces.sales)} on ${what}s + ${int(c.unmatched.sales)} not matched.</p>` : '';
   const rows = body.unmatched.map((s) => `<tr><td class="nowrap">${esc(day(s.at))}</td><td class="r">${money(s.amount)}</td><td>${esc(s.product || '')}</td><td>${esc(s.reason || '')}</td></tr>`).join('');
   const table = rows ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>Date</th><th class="r">Amount</th><th>Product</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table></div>` : empty('Every sale is matched');
-  return card(`Not matched to a ${what}`, `${sum}${table}`, `<span class="mut">${int(body.unmatched.length)}</span>`);
+  return card(`Not matched to a ${what}`, `${sum}${table}`, `<span class="mut">${int(joins)} joins${other ? ` + ${int(other)} renewals/upsells` : ''}</span>`);
 }
 
 function platformView(code, body, tk, now) {
@@ -280,7 +281,7 @@ ${yt ? `<td class="r">${pct(p.ctr)}</td><td class="r">${dur(p.avd)}</td>` : ''}
     ? `<div class="tkwrap"><table class="tktable"><thead><tr>${th}</tr></thead><tbody>${rows}</tbody></table></div>`
     : empty(all.length ? 'No pieces match these filters' : 'No data yet');
   const name = body.platform?.name || body.name || platformLabel(code);
-  return `<p class="tkcrumb"><a href="#track">All platforms</a> / ${esc(name)}</p>${card(name, totalsRow(body.kpis || body.totals, body.wired))}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}${unmatchedCard(code, body)}`;
+  return `<p class="tkcrumb"><a href="#track">All platforms</a> / ${esc(name)}</p>${card(name, totalsRow(body.kpis || body.totals, body.wired))}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}${unmatchedCard(code, body, !!(tk.ftag || tk.fformat || tk.fposted))}`;
 }
 
 function pieceView(body, tk, skool) {
