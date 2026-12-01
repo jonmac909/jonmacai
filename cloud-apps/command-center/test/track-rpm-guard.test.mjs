@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { sha256Hex } from '../src/bots.js';
 import { addDays, dayStartUtc, rpmOf, ymdOf } from '../src/trackv2_api.js';
-import { rpm, rankPieces, viewsCell } from '../public/d3/js/track.js';
+import { rpm, rankPieces, totalsRow, viewsCell } from '../public/d3/js/track.js';
 import { sqliteD1 } from './sqlited1.mjs';
 
 const BOT = `ccb_${'developer'.padEnd(43, 'x')}`;
@@ -76,4 +76,38 @@ test('planted: Copy a Viral Video case (lifetime 45 on posted day, first read 2 
   const m30 = (await api(env, '/platforms/yt?range=30d')).pieces.find((p) => p.id === viral.id);
   assert.equal(m30.views_partial, false);
   assert.equal(m30.views, 50);
+});
+
+test('planted: YouTube Analytics backfill (daily rows from the posted day, lifetime read only lately) is NOT partial and gets Rev / 1K', async () => {
+  const db = sqliteD1();
+  await db.prepare('INSERT INTO bot_tokens (token_hash, bot, created_at) VALUES (?, ?, ?)').bind(await sha256Hex(BOT), 'developer', 'x').run();
+  const env = { DB: db, SESSION_SECRET: 'test-session-secret-32-bytes-ok!' };
+  const posted = addDays(today, -40);
+  const yt = (await api(env, '/pieces', 'POST', { platform: 'youtube', external_id: 'backfill001', title: 'Backfilled', format: 'long', posted_at: isoAt(posted) })).piece;
+  const gap = (await api(env, '/pieces', 'POST', { platform: 'youtube', external_id: 'WOJU7SPvk3Y', title: 'Copy a Viral Video', format: 'long', posted_at: isoAt(addDays(today, -14)) })).piece;
+  const row = (pid, date, views, total) => db.prepare('INSERT INTO tr_daily (piece_id, date, views, views_total, updated_at) VALUES (?, ?, ?, ?, ?)').bind(pid, date, views, total, 'x').run();
+  for (let i = -40; i <= 0; i++) await row(yt.id, addDays(today, i), 50, i >= -2 ? 2000 + i : null); // real daily views, first lifetime read 2 days ago (the old wrong "start")
+  await row(gap.id, addDays(today, -14), 45, null);
+  await row(gap.id, addDays(today, -2), 0, 45);
+  await row(gap.id, addDays(today, -1), 1, 46);
+  await row(gap.id, today, 4, 50);
+  const sale = (id, piece) => db.prepare('INSERT INTO tr_sales (id, source, kind, amount, currency, matched_piece, at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, 'skool', 'join', 39, 'USD', piece, isoAt(addDays(today, -1)), 'x').run();
+  await sale('skool:y', yt.id);
+  await sale('skool:g', gap.id);
+  const by = Object.fromEntries((await api(env, '/platforms/yt?range=7d')).pieces.map((p) => [p.id, p]));
+  assert.equal(by[yt.id].views, 350);
+  assert.equal(by[yt.id].views_partial, false, 'backfilled days are tracked days');
+  assert.equal(by[yt.id].rpm, rpmOf(39, 350));
+  assert.ok(by[yt.id].rpm > 0);
+  assert.equal(by[gap.id].views, 5);
+  assert.equal(by[gap.id].views_partial, true);
+  assert.equal(by[gap.id].rpm, null, 'still n/a, not 7800');
+  // Totals: partial marker on the totals row and tiles; views stay a number.
+  const home = await api(env, '/home?range=7d');
+  assert.equal(home.totals.views, 355);
+  assert.equal(home.totals.views_partial, true);
+  assert.match(totalsRow(home.totals), /355\*/);
+  assert.doesNotMatch(totalsRow({ views: 355 }), /\*/);
+  assert.match(totalsRow({ views: 0 }), /Views<\/span><b>0<\/b>/);
 });

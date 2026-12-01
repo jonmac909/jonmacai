@@ -195,7 +195,7 @@ export const crPct = (sales, clicks) => (n0(clicks) > 0 ? `${((n0(sales) / n0(cl
 export const upsellsOf = (v, wired) => (wired?.upsells ? int(v) : 'not connected');
 // Upsell count and its $ (Commas Clone funnel, already inside Revenue): "3 &middot; $1,291".
 export const upsellsMoney = (n, usd, wired) => (wired?.upsells ? `${int(n)} &middot; ${money(usd)}` : 'not connected');
-const totalsRow = (t = {}, w) => `<div class="tkstats">${stat('Views', int(t.views))}${stat('Clicks', int(t.clicks))}${stat('Leads', int(t.leads))}${stat('Sales', int(t.joins))}${stat('CR', crPct(t.joins, t.clicks))}${stat('Upsells', upsellsMoney(t.upsells, t.upsell_revenue, w))}${stat('Revenue', money(t.revenue))}</div>`;
+export const totalsRow = (t = {}, w) => `<div class="tkstats">${stat('Views', viewsCell(t))}${stat('Clicks', int(t.clicks))}${stat('Leads', int(t.leads))}${stat('Sales', int(t.joins))}${stat('CR', crPct(t.joins, t.clicks))}${stat('Upsells', upsellsMoney(t.upsells, t.upsell_revenue, w))}${stat('Revenue', money(t.revenue))}</div>`;
 const card = (title, body, extra = '') => `<section class="card tkcard">${title ? `<div class="hd"><h2>${esc(title)}</h2>${extra ? `<span class="sp">${extra}</span>` : ''}</div>` : ''}${body}</section>`;
 const empty = (text = 'No data yet') => `<p class="mut tkempty">${esc(text)}</p>`;
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -241,7 +241,7 @@ function homeView(body, skool, audit, mrr) {
     const name = p.name || platformLabel(c);
     return `<button type="button" class="card tktile" data-tkgo="track/${esc(c)}" aria-label="Open ${esc(name)}">
 <span class="hd"><h2>${esc(name)}</h2><span class="sp mut">${p.pieces != null ? `${int(p.pieces)} pieces` : ''}</span></span>
-${seen.has(c) ? `<span class="tkmini"><span><b>${int(p.views)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.leads)}</b> leads</span><span><b>${int(p.joins)}</b> sales</span><span><b>${crPct(p.joins, p.clicks)}</b> CR</span><span><b>${upsellsMoney(p.upsells, p.upsell_revenue, body.wired)}</b> upsells</span><span><b>${money(p.revenue)}</b> revenue</span></span>
+${seen.has(c) ? `<span class="tkmini"><span><b>${viewsCell(p)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.leads)}</b> leads</span><span><b>${int(p.joins)}</b> sales</span><span><b>${crPct(p.joins, p.clicks)}</b> CR</span><span><b>${upsellsMoney(p.upsells, p.upsell_revenue, body.wired)}</b> upsells</span><span><b>${money(p.revenue)}</b> revenue</span></span>
 ${sparkline(p.trend)}` : '<span class="mut">No posts tracked. Why: see Insights.</span>'}</button>`;
   }).join('');
   return `${mrrRow(mrr)}${card('All platforms', `${totalsRow(body.totals, body.wired)}${auditLine(audit)}`)}<div class="tktiles">${tiles}</div>${homeLinks(body, skool)}`;

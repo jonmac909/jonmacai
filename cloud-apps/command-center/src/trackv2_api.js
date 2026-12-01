@@ -72,10 +72,11 @@ function finish(m) {
   return m;
 }
 function add(into, m) {
-  if (m.views_partial) into.views_partial = true; // one piece with untracked days makes the sum partial too
+  if (m.views_partial) { into.views_partial = true; if (!(into.views_since >= m.views_since)) into.views_since = m.views_since; } // one piece with untracked days makes the sum partial too
   for (const k of ['views', 'impressions', 'platform_clicks', 'clicks', 'leads', 'joins', 'upsells', 'upsell_revenue', 'renewals', 'cancels', 'revenue', '_ctrw', '_ctrn', '_avdw', '_avdn']) into[k] += m[k] || 0;
 }
 // Rev / 1K views only from complete view counts of at least MIN_RPM_VIEWS (5 views and $39 is not $7,800 per 1K).
+const sum0 = () => ({ ...blank(), views: 0 }); // totals/kpis/tiles stay numbers; only piece rows can be null (n/a)
 export const MIN_RPM_VIEWS = 100;
 export const rpmOf = (revenue, views, partial = false) => (!partial && views >= MIN_RPM_VIEWS ? r2((revenue / views) * 1000) : null);
 const KIND_FIELD = { join: 'joins', upsell: 'upsells', renewal: 'renewals', cancel: 'cancels' };
@@ -97,16 +98,18 @@ async function pieceMetrics(db, rg, pieceId = null) {
   // View coverage. Lifetime sources (YouTube/TikTok public counts) put everything before the first read on the posted day,
   // so a range that starts after the posted day but not after the first read misses the days in between: partial.
   // A piece with no view row at all has views null (n/a), never 0.
-  const cov = await db.prepare(`SELECT piece_id, MIN(CASE WHEN views IS NOT NULL THEN date END) f, MIN(CASE WHEN views_total IS NOT NULL THEN date END) r
-    FROM tr_daily WHERE 1 = 1${one} GROUP BY piece_id`).bind(...args([])).all();
+  // f = first view row (posted-day lump or first backfilled day), k = next view row. A gap between them = untracked days.
+  const cov = await db.prepare(`WITH c AS (SELECT piece_id, MIN(date) f FROM tr_daily WHERE views IS NOT NULL${one} GROUP BY piece_id)
+    SELECT c.piece_id, c.f, (SELECT MIN(u.date) FROM tr_daily u WHERE u.piece_id = c.piece_id AND u.views IS NOT NULL AND u.date > c.f) k, (SELECT posted_at FROM tr_pieces p WHERE p.id = c.piece_id) pa FROM c`).bind(...args([])).all();
   const covOf = new Map(cov.results.map((c) => [c.piece_id, c]));
   for (const d of daily.results) Object.assign(get(d.piece_id), { views: d.v, impressions: d.imp, platform_clicks: d.pc, _ctrw: d.ctrw || 0, _ctrn: d.ctrn || 0, _avdw: d.avdw || 0, _avdn: d.avdn || 0 });
   for (const [id, m] of out) {
     const c = covOf.get(id);
     if (!c?.f) { m.views = null; continue; }
     m.views ??= 0;
-    const known = c.r || c.f;
-    if (rg.from && c.f < rg.from && known >= rg.from) Object.assign(m, { views_partial: true, views_since: known });
+    // Partial only when the range starts inside the gap after the first row (YouTube Analytics backfill has no gap).
+    const after = c.pa ? addDays(ymdOf(Date.parse(c.pa)), 1) : ''; // days before posting are not a gap
+    if (rg.from && c.k && c.f < rg.from && c.k > (after > rg.from ? after : rg.from)) Object.assign(m, { views_partial: true, views_since: c.k });
   }
   for (const c of clicks.results) get(c.piece_id).clicks = c.n;
   for (const s of sales.results) { const m = get(s.piece_id); m[KIND_FIELD[s.kind]] += s.n; m.revenue += s.amt; if (s.kind === 'upsell') m.upsell_revenue += s.amt; }
@@ -239,16 +242,16 @@ async function home(db, rg, nowMs) {
   const pieces = (await db.prepare('SELECT id, platform FROM tr_pieces').all()).results;
   const platforms = (await db.prepare('SELECT code, name FROM tr_platforms ORDER BY created_at, code').all()).results;
   const per = await pieceMetrics(db, rg);
-  const totals = blank();
-  const byPlat = new Map(platforms.map((p) => [p.code, { code: p.code, name: p.name, pieces: 0, m: blank() }]));
+  const totals = sum0();
+  const byPlat = new Map(platforms.map((p) => [p.code, { code: p.code, name: p.name, pieces: 0, m: sum0() }]));
   for (const p of pieces) {
-    const t = byPlat.get(p.platform) || byPlat.set(p.platform, { code: p.platform, name: p.platform, pieces: 0, m: blank() }).get(p.platform);
+    const t = byPlat.get(p.platform) || byPlat.set(p.platform, { code: p.platform, name: p.platform, pieces: 0, m: sum0() }).get(p.platform);
     t.pieces += 1;
     const m = per.get(p.id);
     if (m) { add(t.m, m); add(totals, m); }
   }
   // Short-link clicks and leads (jonmac.ai/track) by their /track group, and sales no piece claims by Skool's "Joined from".
-  const tile = (code) => byPlat.get(code) || byPlat.set(code, { code, name: PLATFORM_LABEL[code] || code, pieces: 0, m: blank() }).get(code);
+  const tile = (code) => byPlat.get(code) || byPlat.set(code, { code, name: PLATFORM_LABEL[code] || code, pieces: 0, m: sum0() }).get(code);
   const [loose, links] = await Promise.all([looseSales(db, rg), linkStats(db, rg.fromUtc, rg.toUtc)]);
   // Sales and clicks with no platform code go on one "Other / no source" tile, so the tiles always add up to the totals.
   const tileOf = (code) => { if (code) return tile(code); const t = tile('other'); t.name = 'Other / no source'; return t; };
@@ -261,7 +264,7 @@ async function home(db, rg, nowMs) {
   const today = ymdOf(nowMs);
   const week = days(addDays(today, -6), today);
   const trend = await series(db, week[0], today, 'platform');
-  const pick = ({ views, clicks, leads, joins, upsells, upsell_revenue, revenue }) => ({ views, clicks, leads, joins, upsells, upsell_revenue, revenue });
+  const pick = ({ views, views_partial, views_since, clicks, leads, joins, upsells, upsell_revenue, revenue }) => ({ views, ...(views_partial ? { views_partial, views_since } : {}), clicks, leads, joins, upsells, upsell_revenue, revenue });
   const tiles = [...byPlat.values()].filter((t) => t.pieces > 0 || t.m.clicks || t.m.leads || t.m.joins || t.m.revenue).map((t) => ({ code: t.code, name: t.name, pieces: t.pieces, ...pick(finish(t.m)), trend: fill(trend[t.code], week) }));
   return { ok: true, ...rangeOut(rg), totals: { ...pick(finish(totals)), no_source: noSourceOf(loose) }, platforms: tiles, wired, links: linkTotals };
 }
@@ -294,7 +297,7 @@ async function platformView(db, code, sp, rg, origin) {
   const per = await pieceMetrics(db, rg);
   const [links, loose] = await Promise.all([linkStats(db, rg.fromUtc, rg.toUtc).then((ls) => ls.filter((l) => l.code === code)), looseSales(db, rg)]);
   const own = await linkOwners(db, all, links); // a short link (and its sales) counts on one piece only, so totals never double
-  const kpis = blank();
+  const kpis = sum0();
   const list = rows.map((p) => {
     const m = { ...(per.get(p.id) || blank()) };
     addLinks(m, links.filter((l) => own.get(l.slug) === p.id));
