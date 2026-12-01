@@ -379,7 +379,7 @@ test('planted: the import refuses other platforms, bad ids, negative or missing 
   }
   await assert.rejects(ingestPublic({ DB: db }, { pieces: Array(101).fill(ok) }, { nowMs: NOW }), RangeError);
   await assert.rejects(ingestPublic({ DB: db }, {}, { nowMs: NOW }), RangeError);
-  assert.equal((await db.prepare("SELECT COUNT(*) n FROM tr_pieces WHERE NOT (platform = 'web' AND external_id = 'hq')").first()).n, 0);
+  assert.equal((await db.prepare("SELECT COUNT(*) n FROM tr_pieces WHERE NOT (platform = 'web' AND external_id = 'hq') AND NOT (platform = 'th' AND external_id = 'bio')").first()).n, 0);
 });
 
 test('the import route needs TRACK_INGEST_KEY; a bad body is 400', async () => {

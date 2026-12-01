@@ -166,3 +166,37 @@ test('planted: /hq answers 404 when the stored target is not commas.com', async 
   }
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tr_clicks').first()).n, 0);
 });
+
+test('planted: /threads redirects 302 to Skool as stored, logs one click, sets jm_vid, exact path only, Skool host only (migration 0049)', async () => {
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.ok(cfg.includes('"pattern": "jonmac.ai/threads*"')); // an exact route misses /threads?fbclid=1
+  assert.ok(RESERVED.has('threads'));
+  const db = sqliteD1();
+  const piece = await db.prepare("SELECT * FROM tr_pieces WHERE platform = 'th' AND external_id = 'bio'").first();
+  assert.equal(piece?.title, 'Threads bio');
+  assert.equal((await db.prepare("SELECT name FROM tr_platforms WHERE code = 'th'").first())?.name, 'Threads');
+  const r = await visit({ DB: db }, '/threads');
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('Location'), 'https://www.skool.com/jonmac');
+  const vid = /jm_vid=([0-9a-f]{32})/.exec(r.headers.get('Set-Cookie') || '')?.[1];
+  assert.ok(vid);
+  const rows = (await db.prepare('SELECT * FROM tr_clicks').all()).results;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].piece_id, piece.id);
+  assert.equal(rows[0].platform, 'th');
+  assert.equal(rows[0].visitor_id, vid);
+  const fb = await visit({ DB: db }, '/threads?fbclid=abc');
+  assert.equal(fb.status, 302);
+  assert.equal(fb.headers.get('Location'), 'https://www.skool.com/jonmac');
+  // Same as /hq: no APEX, so every other path under the route is a 404; with APEX it goes to the main site untouched.
+  for (const p of ['/threadsx', '/threads/', '/threads/x', '/THREADS']) assert.equal((await visit({ DB: db }, p)).status, 404, p);
+  const seen = [];
+  const APEX = { fetch: async (req) => { seen.push(new URL(req.url).pathname); return new Response('site', { status: 418 }); } };
+  for (const p of ['/threadsx', '/threads/']) assert.equal((await visit({ DB: db, APEX }, p)).status, 418, p);
+  assert.deepEqual(seen, ['/threadsx', '/threads/']);
+  for (const bad of ['https://evil.example/jonmac', 'https://www.skool.com.evil.example/jonmac', 'http://www.skool.com/jonmac', 'https://app.skool.com/jonmac']) {
+    db.sqlite.prepare("UPDATE tr_pieces SET target_url = ? WHERE platform = 'th' AND external_id = 'bio'").run(bad);
+    assert.equal((await visit({ DB: db }, '/threads')).status, 404, bad);
+  }
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tr_clicks').first()).n, 2);
+});

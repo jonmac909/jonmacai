@@ -91,12 +91,22 @@ export async function goRedirect(request, env, ctx) {
 // jonmac.ai/hq: the AgentHQ DFY checkout piece (platform 'web', external id 'hq', migration 0048). Same click log and
 // cookie as /go; the checkout URL is sent as stored, no UTM tags.
 export async function hqRedirect(request, env, ctx) {
+  // Hardening: /hq only ever sends people to a Commas checkout; any other stored target is a 404.
+  return fixedRedirect(request, env, ctx, 'web', 'hq', ['commas.com']);
+}
+
+// jonmac.ai/threads: the Threads bio link for @jonmacofficial (platform 'th', external id 'bio', migration 0049).
+// Same as /hq: click logged, jm_vid cookie, stored target sent as is (no UTM). Only Skool targets redirect.
+export async function threadsRedirect(request, env, ctx) {
+  return fixedRedirect(request, env, ctx, 'th', 'bio', ['www.skool.com', 'skool.com']);
+}
+
+async function fixedRedirect(request, env, ctx, platform, externalId, hosts) {
   if (!['GET', 'HEAD'].includes(request.method) || !env.DB) return notFound();
   let piece;
-  try { piece = await env.DB.prepare("SELECT * FROM tr_pieces WHERE platform = 'web' AND external_id = 'hq'").first(); } catch (err) { console.error('hq link', err); return notFound(); }
-  // Hardening: /hq only ever sends people to a Commas checkout; any other stored target is a 404.
+  try { piece = await env.DB.prepare('SELECT * FROM tr_pieces WHERE platform = ? AND external_id = ?').bind(platform, externalId).first(); } catch (err) { console.error(`${externalId} link`, err); return notFound(); }
   const target = piece && safeTarget(piece.target_url);
-  if (!target || new URL(target).hostname !== 'commas.com') return notFound();
+  if (!target || !hosts.includes(new URL(target).hostname)) return notFound();
   return pieceRedirect(request, env, ctx, piece, false);
 }
 
