@@ -229,7 +229,7 @@ export function auditLine(a) {
 export function skoolCashCard(c) {
   if (!c) return '';
   if (c.ok === false) return card('Skool cash', empty(`Not available: ${c.error || 'no data'}`));
-  return card('Skool cash', `<div class="tkstats">${stat('Subscriptions', money(c.subs))}${stat('Skool fees', money(-n0(c.fees)))}${stat('Net cash', money(c.net))}${stat('Payments', int(c.payments))}</div><p class="mut">${int(c.joins)} new, ${int(c.renewals)} renewals. Affiliate payouts are not taken off: Skool's members list doesn't show them.</p>`);
+  return card('Skool cash', `<div class="tkstats">${stat('Subscriptions', money(c.subs))}${stat('Skool fees (est.)', money(-n0(c.fees)))}${stat('Net before affiliates', money(c.net))}${stat('Payments', int(c.payments))}</div><p class="mut">${int(c.joins)} new, ${int(c.renewals)} renewals. Fees are 2.9% + 30c a payment. Affiliate payouts are not taken off: Skool's members list doesn't show them. Revenue above counts only sales Track ties to content.</p>`);
 }
 // MRR cards at the top of Overview: the amount, and the change against 30 days ago.
 function mrrCard(title, c) {
