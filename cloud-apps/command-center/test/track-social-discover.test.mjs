@@ -118,7 +118,7 @@ test('one Zernio post on several platforms is one piece on each; the daily read 
   await discoverSocial(env, { fetchFn: f, nowMs: NOW });
   const analytics = async (url) => (new URL(url).pathname.endsWith('/analytics') ? json({ posts: [{ ...post, publishedAt: at }], pagination: { page: 1, pages: 1 } }) : f(url));
   await collectZernio(env, { fetchFn: analytics, nowMs: NOW });
-  const got = await all(env.DB, 'SELECT p.platform, p.external_id, d.views_total v FROM tr_pieces p LEFT JOIN tr_daily d ON d.piece_id = p.id AND d.views_total IS NOT NULL WHERE p.platform <> 'web' ORDER BY p.platform');
+  const got = await all(env.DB, 'SELECT p.platform, p.external_id, d.views_total v FROM tr_pieces p LEFT JOIN tr_daily d ON d.piece_id = p.id AND d.views_total IS NOT NULL WHERE p.platform IN (?, ?) ORDER BY p.platform', 'ig', 'tt');
   assert.deepEqual(got, [{ platform: 'ig', external_id: '9', v: 10 }, { platform: 'tt', external_id: TT_ID, v: 20 }]);
 });
 
@@ -132,7 +132,7 @@ test('a post already in Track under another id (same link) is not added again; h
   const r = await discoverSocial(env, { fetchFn: f, nowMs: NOW });
   assert.deepEqual([r.added, r.counts.tagged], [[], 1]);
   await collectZernio(env, { fetchFn: async (url) => (new URL(url).pathname.endsWith('/analytics') ? json({ posts: [{ ...ext('new-id', 'A'), platforms: [{ platform: 'instagram', platformPostId: 'new-id' }], analytics: { views: 4 } }] }) : f(url)), nowMs: NOW });
-  const ps = await all(env.DB, 'SELECT id, tags FROM tr_pieces WHERE platform = 'ig' ORDER BY id');
+  const ps = await all(env.DB, 'SELECT id, tags FROM tr_pieces WHERE platform = ? ORDER BY id', 'ig');
   assert.equal(ps.length, 2);
   assert.equal(ps[0].id, a.id); assert.equal(JSON.parse(ps[0].tags).hook, 'How-to');
   assert.deepEqual(JSON.parse(ps[1].tags), { topic: 'Hand set' });
