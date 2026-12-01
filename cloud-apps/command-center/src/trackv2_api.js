@@ -5,6 +5,7 @@ import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
 import { linkStats, lastClicks, statsResetAt } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
+import { mrrView } from './mrr.js';
 
 const DEFAULT_TARGET = 'https://jonmac.ai/skool';
 const MAX_BODY = 16384;
@@ -476,6 +477,7 @@ export async function handleTrackApi(request, env, rest) {
       if (seg.length === 2 && m === 'DELETE') return json(await removeCompetitor(db, idOf(seg[1])));
     }
     if (seg[0] === 'collectors' && seg.length === 1 && m === 'GET') return json(await collectors(db));
+    if (seg[0] === 'mrr' && seg.length === 1 && m === 'GET') return json(await mrrView(env, now)); // Overview MRR cards (src/mrr.js)
     if (seg[0] === 'outliers' && seg.length === 1 && m === 'GET') return json(await outliers(db, parseRange(sp, now)));
     if (seg[0] === 'insights' && seg.length === 1 && m === 'GET') return json(await insights(db, parseRange(sp, now), sp.get('date')));
     if (seg[0] === 'insights' && seg.length === 1 && m === 'POST') return json(await postInsightDoc(db, await readBody(request, MAX_DOC), who, now));

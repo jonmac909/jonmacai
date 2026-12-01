@@ -65,7 +65,7 @@ test('Track routes: home, platform, piece, insights, competitors', () => {
 test('Track reads: one constants block, the range on every metrics read, filters on the platform read', async () => {
   const tk = tkState({});
   assert.equal(tk.range, '7d', '7 days is the default');
-  assert.deepEqual(trackPaths({ view: 'home' }, tk), { main: '/track2/home?range=7d', skool: '/track/api/data' });
+  assert.deepEqual(trackPaths({ view: 'home' }, tk), { main: '/track2/home?range=7d', skool: '/track/api/data', mrr: '/track2/mrr' });
   assert.deepEqual(trackPaths({ view: 'platform', id: 'yt' }, { ...tk, range: '30d', ftag: 'topic:ai', fformat: 'long', sort: 'views' }), { main: '/track2/platforms/yt?range=30d&tag=topic%3Aai&format=long' });
   assert.deepEqual(trackPaths({ view: 'piece', id: '9' }, { ...tk, range: 'custom', from: '2026-11-01', to: '2026-11-20' }), { main: '/track2/pieces/9?range=custom&from=2026-11-01&to=2026-11-20', skool: '/track/api/data' });
   assert.deepEqual(trackPaths({ view: 'piece', id: '9' }, { ...tk, range: 'custom', from: '', to: '' }), { main: '/track2/pieces/9?range=7d', skool: '/track/api/data' }, 'custom without both dates reads 7 days');

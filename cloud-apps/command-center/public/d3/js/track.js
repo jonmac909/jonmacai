@@ -17,6 +17,7 @@ export const API = {
   outliers: '/track2/outliers', // GET
   insights: '/track2/insights', // GET
   collectors: '/track2/collectors', // GET
+  mrr: '/track2/mrr', // GET Skool and Viral View MRR (src/mrr.js)
 };
 // The Skool link tracker (jonmac.ai/track, src/skool.js): the same reads /track draws from, so every count matches it.
 // Absolute paths (no API_BASE). Only the email-step toggle writes here; add a link, reset and the sequence stay on /track.
@@ -77,7 +78,7 @@ export function trackPaths(route, tk) {
   if (route.view === 'leads') return { main: SKOOL.leads };
   if (route.view === 'insights') return { main: API.insights, outliers: API.outliers, collectors: API.collectors };
   if (route.view === 'competitors') return { main: API.competitors, outliers: API.outliers };
-  return { main: `${API.home}?${q}`, skool: SKOOL.data };
+  return { main: `${API.home}?${q}`, skool: SKOOL.data, mrr: API.mrr };
 }
 export const trackKey = (route, tk) => JSON.stringify(trackPaths(route, tk));
 
@@ -207,7 +208,17 @@ function header(route, tk) {
 }
 
 // ---- views ----
-function homeView(body, skool) {
+// MRR cards at the top of Overview: the amount, and the change against 30 days ago.
+function mrrCard(title, c) {
+  if (!c || c.failed || c.ok === false) return card(title, empty(c?.error ? `Not available: ${c.error}` : 'Not available'));
+  const ch = n0(c.change);
+  const delta = ch === 0 ? 'No change in 30 days' : `${ch > 0 ? 'Up' : 'Down'} ${money(Math.abs(ch))} vs 30 days ago (${money(c.prev)})`;
+  const who = `${int(c.active)} paying${c.cancelling ? `, ${int(c.cancelling)} cancelling` : ''}`;
+  return card(title, `<div class="tkstat"><b>${money(c.mrr)}</b><span class="mut">${esc(delta)}</span><span class="mut">${esc(who)}. ${esc(c.note || '')}</span></div>`);
+}
+const mrrRow = (m) => (m ? `<div class="tktiles">${mrrCard('Skool MRR', m.failed ? m : m.skool)}${mrrCard('Viral View MRR', m.failed ? m : m.viral)}</div>` : '');
+
+function homeView(body, skool, mrr) {
   const rows = arr(body.platforms);
   const seen = new Map(rows.map((p) => [codeOf(p.platform || p.code), p]));
   const codes = [...PLATFORMS.map(([c]) => c), ...[...seen.keys()].filter((c) => c && !LABEL[c])];
@@ -219,7 +230,7 @@ function homeView(body, skool) {
 ${seen.has(c) ? `<span class="tkmini"><span><b>${int(p.views)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.leads)}</b> leads</span><span><b>${int(p.joins)}</b> sales</span><span><b>${crPct(p.joins, p.clicks)}</b> CR</span><span><b>${upsellsMoney(p.upsells, p.upsell_revenue, body.wired)}</b> upsells</span><span><b>${money(p.revenue)}</b> revenue</span></span>
 ${sparkline(p.trend)}` : '<span class="mut">No posts tracked. Why: see Insights.</span>'}</button>`;
   }).join('');
-  return `${card('All platforms', totalsRow(body.totals, body.wired))}<div class="tktiles">${tiles}</div>${homeLinks(body, skool)}`;
+  return `${mrrRow(mrr)}${card('All platforms', totalsRow(body.totals, body.wired))}<div class="tktiles">${tiles}</div>${homeLinks(body, skool)}`;
 }
 
 function platformView(code, body, tk, now) {
@@ -471,7 +482,7 @@ export function renderTrack(data, route, ui = {}, now = Date.now()) {
   else if (r.view === 'leads') body = leadsView(data.main || {});
   else if (r.view === 'insights') body = insightsView(data);
   else if (r.view === 'competitors') body = competitorsView(data, tk);
-  else body = homeView(data.main || {}, data.skool);
+  else body = homeView(data.main || {}, data.skool, data.mrr);
   return `<div class="tkv2">${header(r, tk)}${body}</div>`;
 }
 
