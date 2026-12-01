@@ -152,7 +152,7 @@ test('Piece: funnel, day by day chart, tracking link with Copy, editable tags', 
   const html = renderTrack({ main: PIECE }, trackRoute('#track/piece/1'), {}, NOW);
   const funnel = html.slice(html.indexOf('class="tkfunnel"'));
   let at = -1;
-  for (const [l, v] of [['Views', '100'], ['CTR', '4.7%'], ['AVD', '2:05'], ['Clicks', '5'], ['Sales', '2'], ['CR', '40.0%'], ['Upsells', 'not connected'], ['Revenue', '$500']]) {
+  for (const [l, v] of [['Views', '100'], ['CTR', '4.7%'], ['AVD', '2:05'], ['Clicks', '5'], ['Sales', '2'], ['Sales CR', '40.0%'], ['Upsells', 'not connected'], ['Revenue', '$500']]) {
     const i = funnel.indexOf(`<span class="mut">${l}</span><b>${v}</b>`);
     assert.ok(i > at, `${l} in order`); at = i;
   }
@@ -200,7 +200,7 @@ test('Competitors: watch list with Remove, add form, the starting 8 not yet adde
 
 test('Today and Yesterday buttons render first and send range=today / range=yesterday (t_track-today-yesterday)', () => {
   const html = renderTrack({ main: HOME }, trackRoute('#track'), {});
-  assert.match(html, /role="group" aria-label="Date range"><button type="button" data-tkrange="today" aria-pressed="false">Today<\/button><button type="button" data-tkrange="yesterday" aria-pressed="false">Yesterday<\/button><button type="button" data-tkrange="7d" aria-pressed="true">/);
+  assert.match(html, /role="group" aria-label="Date range"><button type="button" data-tkrange="today" aria-pressed="false">Today<\/button><button type="button" data-tkrange="yesterday" aria-pressed="false">Yesterday<\/button><button type="button" data-tkrange="this_month" aria-pressed="false">This month<\/button><button type="button" data-tkrange="last_month" aria-pressed="false">Last month<\/button><button type="button" data-tkrange="7d" aria-pressed="true">/);
   for (const r of ['today', 'yesterday']) {
     const ui = {}; const x = io();
     assert.ok(trackClick({ target: el({ tkrange: r }) }, ui, x));
@@ -300,18 +300,18 @@ test('Track numbers: Sales + CR on totals, tiles and panel; upsells not connecte
   const html = renderTrack({ main: home }, trackRoute('#track'), {}, NOW);
   assert.doesNotMatch(html, /Joins|> joins/);
   assert.match(html, /<span class="mut">Sales<\/span><b>5<\/b>/);
-  assert.match(html, /<span class="mut">CR<\/span><b>2\.5%<\/b>/); // 5 / 200
-  assert.match(html, /<b>3\.0%<\/b> CR/); // YouTube tile 3 / 100
-  assert.match(html, /<b>n\/a<\/b> CR/); // Other tile: no clicks
+  assert.match(html, /<span class="mut">Sales CR<\/span><b>2\.5%<\/b>/); // 5 / 200
+  assert.match(html, /<b>3\.0%<\/b> sales CR/); // YouTube tile 3 / 100
+  assert.match(html, /<b>n\/a<\/b> sales CR/); // Other tile: no clicks
   assert.match(html, /Other \/ no source/);
   assert.match(html, /<span class="mut">Upsells<\/span><b>not connected<\/b>/);
   const panel = html.slice(html.lastIndexOf('Skool short links'));
-  for (const [l, v] of [['Short links', '9'], ['Clicks', '180'], ['Sales', '5'], ['CR', '2.8%'], ['No source', '2']]) assert.match(panel, new RegExp(`<span class="mut">${l}</span><b>${v.replace('.', '\.')}</b>`), l);
+  for (const [l, v] of [['Short links', '9'], ['Clicks', '180'], ['Sales', '5'], ['Sales CR', '2.8%'], ['No source', '2']]) assert.match(panel, new RegExp(`<span class="mut">${l}</span><b>${v.replace('.', '\.')}</b>`), l);
   const on = renderTrack({ main: { ...home, wired: { upsells: true } } }, trackRoute('#track'), {}, NOW);
   assert.match(on, /<span class="mut">Upsells<\/span><b>0 &middot; \$0<\/b>/);
   const paid = renderTrack({ main: { ...home, totals: { ...home.totals, upsells: 3, upsell_revenue: 1291 }, wired: { upsells: true } } }, trackRoute('#track'), {}, NOW);
   assert.match(paid, /<span class="mut">Upsells<\/span><b>3 &middot; \$1,291<\/b>/); // count and $ (the $ is inside Revenue)
-  assert.match(paid, /<span class="mut">CR<\/span><b>2\.5%<\/b>/); // CR still sales / clicks
+  assert.match(paid, /<span class="mut">Sales CR<\/span><b>2\.5%<\/b>/); // Sales CR still sales / clicks
   const ins = renderTrack({ main: { ok: true, insights: [], health: { lead_capture: 'Lead capture is off since 11-25' } } }, trackRoute('#track/insights'), {});
   assert.match(ins, /Lead capture is off since 11-25/);
 });

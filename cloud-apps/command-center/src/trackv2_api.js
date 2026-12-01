@@ -6,6 +6,8 @@ import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
 import { linkStats, lastClicks, statsResetAt, OLD_SOCIAL, SOCIAL } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
+import { skoolMembers } from './mrr.js';
+import { skoolCash } from './skoolcash.js';
 import { clickFilter, clickAudit } from './trackfilter.js';
 import { mrrView } from './mrr.js';
 
@@ -40,7 +42,7 @@ export function dayStartUtc(ymd) {
 }
 const validYmd = (s) => YMD_RE.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`)) && addDays(s, 0) === s;
 
-// today, yesterday (one Vancouver calendar day, midnight to midnight), 7d (default), 30d, 90d, all, or custom from/to (YYYY-MM-DD, Vancouver days, both included).
+// today, yesterday (one Vancouver calendar day, midnight to midnight), this_month (1st to today), last_month (whole month), 7d (default), 30d, 90d, all, or custom from/to (YYYY-MM-DD, Vancouver days, both included).
 export function parseRange(sp, nowMs = Date.now()) {
   const today = ymdOf(nowMs);
   let range = sp.get('range') || (sp.has('from') || sp.has('to') ? 'custom' : '7d');
@@ -49,13 +51,15 @@ export function parseRange(sp, nowMs = Date.now()) {
   if (Object.hasOwn(RANGES, range)) from = addDays(today, 1 - RANGES[range]);
   else if (range === 'today') from = today;
   else if (range === 'yesterday') from = to = addDays(today, -1);
+  else if (range === 'this_month') from = `${today.slice(0, 7)}-01`; // calendar month in Vancouver, to today
+  else if (range === 'last_month') { to = addDays(`${today.slice(0, 7)}-01`, -1); from = `${to.slice(0, 7)}-01`; }
   else if (range === 'all') from = null;
   else if (range === 'custom') {
     from = sp.get('from') || '';
     to = sp.get('to') || today;
     if (!validYmd(from) || !validYmd(to) || from > to) throw new Bad(400, 'Bad range: from and to must be YYYY-MM-DD, from before to');
     if (Date.parse(to) - Date.parse(from) > 3660 * 864e5) throw new Bad(400, 'Bad range: 10 years at most');
-  } else throw new Bad(400, 'Bad range: use today, yesterday, 7d, 30d, 90d, all or custom');
+  } else throw new Bad(400, 'Bad range: use today, yesterday, this_month, last_month, 7d, 30d, 90d, all or custom');
   return { range, from, to, fromUtc: from ? iso(dayStartUtc(from)) : '', toUtc: iso(dayStartUtc(addDays(to, 1))) };
 }
 
@@ -270,7 +274,9 @@ async function home(db, rg, nowMs) {
   const trend = await series(db, week[0], today, 'platform');
   const pick = ({ views, views_partial, views_since, clicks, leads, joins, upsells, upsell_revenue, revenue }) => ({ views, ...(views_partial ? { views_partial, views_since } : {}), clicks, leads, joins, upsells, upsell_revenue, revenue });
   const tiles = [...byPlat.values()].filter((t) => t.pieces > 0 || t.m.clicks || t.m.leads || t.m.joins || t.m.revenue).map((t) => ({ code: t.code, name: t.name, pieces: t.pieces, ...pick(finish(t.m)), trend: fill(trend[t.code], week) }));
-  return { ok: true, ...rangeOut(rg), totals: { ...pick(finish(totals)), no_source: noSourceOf(loose) }, platforms: tiles, wired, links: linkTotals };
+  // Skool cash (t_4e68c68a24c444f7): payments minus Skool fees in the range, as on Skool's Cashflow page (src/skoolcash.js).
+  const skoolCashOut = await skoolMembers(db).then((m) => skoolCash(m, rg.fromUtc ? Date.parse(rg.fromUtc) : null, Date.parse(rg.toUtc), nowMs), (e) => ({ ok: false, error: e.message }));
+  return { ok: true, ...rangeOut(rg), totals: { ...pick(finish(totals)), no_source: noSourceOf(loose) }, platforms: tiles, wired, links: linkTotals, skool_cash: skoolCashOut };
 }
 
 function tagMatch(tags, wants) {

@@ -79,7 +79,7 @@ export function skoolMrr(members, nowMs) {
     cancelling: list.filter((m) => m.status === 'cancelling' && Number(m.ltv_cents) > 0).length,
   };
 }
-async function skoolMembers(db) {
+export async function skoolMembers(db) {
   // Paying members (lifetime value above 0) plus each one's latest recorded first payment, from the roster collector.
   const r = await db.prepare(`SELECT m.member_id, m.status, m.approved_at, m.cancelled_at, m.removed_at, m.ltv_cents,
       (SELECT CAST(ROUND(s.amount * 100) AS INTEGER) FROM tr_sales s WHERE s.source = 'skool' AND s.kind = 'join' AND s.amount > 0
