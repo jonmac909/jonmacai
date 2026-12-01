@@ -3,7 +3,7 @@
 import { readSession } from './auth.js';
 import { explainSales, METHODS, CONFIDENCE } from './trackv2_match.js';
 import { botOf } from './bots.js';
-import { TZ, WINDOW_DAYS, PLATFORM_LABEL, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
+import { TZ, WINDOW_DAYS, PLATFORM_LABEL, RESOURCE_LINKS, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
 import { linkStats, lastClicks, statsResetAt, OLD_SOCIAL } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
 import { clickFilter, clickAudit } from './trackfilter.js';
@@ -238,6 +238,30 @@ async function wiredOf(db) {
   const commas = await db.prepare("SELECT status FROM tr_collectors WHERE name = 'commas'").first().catch(() => null);
   return { upsells: commas?.status === 'live', leads: true };
 }
+// Weekly scorecard (25M plan, t_4aa9d1b07c5c4708): median lifetime views of main IG reels (format short; IG pieces come from
+// Zernio, account jonmacbiz) posted in the last 30 Vancouver days, today included. Each reel's newest stored lifetime total
+// (views_total), else the sum of its daily views; reels with no view row are left out. median null = no data.
+export const MEDIAN_DAYS = 30;
+export async function igReelMedian(db, nowMs = Date.now()) {
+  const to = ymdOf(nowMs), from = addDays(to, -(MEDIAN_DAYS - 1));
+  const rows = (await db.prepare(`SELECT p.id, COALESCE((SELECT d.views_total FROM tr_daily d WHERE d.piece_id = p.id AND d.views_total IS NOT NULL ORDER BY d.date DESC LIMIT 1),
+      (SELECT SUM(d.views) FROM tr_daily d WHERE d.piece_id = p.id AND d.views IS NOT NULL)) v
+    FROM tr_pieces p WHERE p.platform = 'ig' AND p.format = 'short' AND p.posted_at >= ? AND p.posted_at < ?`)
+    .bind(iso(dayStartUtc(from)), iso(dayStartUtc(addDays(to, 1)))).all()).results;
+  const v = rows.map((r) => r.v).filter((x) => x != null).map(Number).sort((a, b) => a - b);
+  const n = v.length;
+  const median = n ? (n % 2 ? v[(n - 1) / 2] : Math.round((v[n / 2 - 1] + v[n / 2]) / 2)) : null;
+  return { days: MEDIAN_DAYS, from, to, reels: n, median };
+}
+// Clicks on each account's resources link (/r/<code>) in the range, from its piece (migration 0049).
+async function resourceClicks(db, per) {
+  const out = [];
+  for (const [code, l] of Object.entries(RESOURCE_LINKS)) {
+    const p = await db.prepare('SELECT id FROM tr_pieces WHERE platform = ? AND external_id = ?').bind(l.platform, l.external_id).first().catch(() => null);
+    out.push({ code, label: l.label, path: `/r/${code}`, clicks: p ? per.get(p.id)?.clicks || 0 : null });
+  }
+  return out;
+}
 async function home(db, rg, nowMs) {
   const pieces = (await db.prepare('SELECT id, platform FROM tr_pieces').all()).results;
   const platforms = (await db.prepare('SELECT code, name FROM tr_platforms ORDER BY created_at, code').all()).results;
@@ -266,7 +290,8 @@ async function home(db, rg, nowMs) {
   const trend = await series(db, week[0], today, 'platform');
   const pick = ({ views, views_partial, views_since, clicks, leads, joins, upsells, upsell_revenue, revenue }) => ({ views, ...(views_partial ? { views_partial, views_since } : {}), clicks, leads, joins, upsells, upsell_revenue, revenue });
   const tiles = [...byPlat.values()].filter((t) => t.pieces > 0 || t.m.clicks || t.m.leads || t.m.joins || t.m.revenue).map((t) => ({ code: t.code, name: t.name, pieces: t.pieces, ...pick(finish(t.m)), trend: fill(trend[t.code], week) }));
-  return { ok: true, ...rangeOut(rg), totals: { ...pick(finish(totals)), no_source: noSourceOf(loose) }, platforms: tiles, wired, links: linkTotals };
+  const [ig_reel_median, resources] = await Promise.all([igReelMedian(db, nowMs), resourceClicks(db, per)]);
+  return { ok: true, ...rangeOut(rg), totals: { ...pick(finish(totals)), no_source: noSourceOf(loose) }, platforms: tiles, wired, links: linkTotals, ig_reel_median, resources };
 }
 
 function tagMatch(tags, wants) {

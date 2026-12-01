@@ -232,6 +232,18 @@ function mrrCard(title, c) {
 }
 const mrrRow = (m) => (m ? `<div class="tktiles">${mrrCard('Skool MRR', m.failed ? m : m.skool)}${mrrCard('Viral View MRR', m.failed ? m : m.viral)}</div>` : '');
 
+// Weekly scorecard (t_4aa9d1b07c5c4708): main IG reel median (last 30 days, fixed window) and clicks per account on the
+// resources links jonmac.ai/r/<code> (same range as the top row). Honest "no data" when nothing is stored.
+export function scorecardCard(body) {
+  const m = body?.ig_reel_median, rs = arr(body?.resources);
+  if (!m && !rs.length) return '';
+  const has = m && m.median != null;
+  const med = `${stat('Main IG reel median', has ? int(m.median) : 'no data')}`;
+  const note = m ? (has ? `Median views of ${int(m.reels)} main IG reels posted ${esc(String(m.from).slice(5))} to ${esc(String(m.to).slice(5))} (last ${int(m.days)} days).`
+    : `No main IG reel views stored for the last ${int(m.days)} days. Comes from the Instagram collector; see Insights.`) : '';
+  const links = rs.map((r) => stat(`${r.label} ${r.path}`, r.clicks == null ? 'not set up' : int(r.clicks))).join('');
+  return card('Weekly scorecard', `<div class="tkstats">${med}</div><p class="mut">${note}</p>${rs.length ? `<div class="tkstats">${links}</div><p class="mut">Resources page clicks per account, same date range as the top row.</p>` : ''}`);
+}
 function homeView(body, skool, audit, mrr) {
   const rows = arr(body.platforms);
   const seen = new Map(rows.map((p) => [codeOf(p.platform || p.code), p]));
@@ -244,7 +256,7 @@ function homeView(body, skool, audit, mrr) {
 ${seen.has(c) ? `<span class="tkmini"><span><b>${viewsCell(p)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.leads)}</b> leads</span><span><b>${int(p.joins)}</b> sales</span><span><b>${crPct(p.joins, p.clicks)}</b> CR</span><span><b>${upsellsMoney(p.upsells, p.upsell_revenue, body.wired)}</b> upsells</span><span><b>${money(p.revenue)}</b> revenue</span></span>
 ${sparkline(p.trend)}` : '<span class="mut">No posts tracked. Why: see Insights.</span>'}</button>`;
   }).join('');
-  return `${mrrRow(mrr)}${card('All platforms', `${totalsRow(body.totals, body.wired)}${auditLine(audit)}`)}<div class="tktiles">${tiles}</div>${homeLinks(body, skool)}`;
+  return `${mrrRow(mrr)}${scorecardCard(body)}${card('All platforms', `${totalsRow(body.totals, body.wired)}${auditLine(audit)}`)}<div class="tktiles">${tiles}</div>${homeLinks(body, skool)}`;
 }
 
 // How each sale was matched (GET track2/pieces/<id> sales, track2/platforms/<code> unmatched; src/trackv2_match.js).

@@ -86,6 +86,9 @@
     // Track v2 short links, one per piece (src/trackv2.js).
     { "pattern": "jonmac.ai/go/*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/hq*", "zone_name": "jonmac.ai" },
+    // Free guides page and its per-account links (src/resources.js, src/trackv2.js resourcesRedirect); wildcard so ?fbclid= still matches.
+    { "pattern": "jonmac.ai/resources*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/r/*", "zone_name": "jonmac.ai" },
     // Skool short links and tracker (src/skool.js). Secret SKOOL_ZAP_TOKEN = D:\AgentTeam\secrets\skool-zap.token.
     // Skool email sequence (src/skoolseq.js, off until Jon switches it on): secrets RESEND_API_KEY and RESEND_WEBHOOK_SECRET (Resend webhook to https://jonmac.ai/track/api/resend);
     // optional vars SKOOL_FROM, SKOOL_REPLY_TO, SKOOL_BUSINESS and SKOOL_ADDRESS (the real mailing address: real sends stay paused while it is unset).
@@ -196,6 +199,32 @@
     // Per-card preview for the EOS page (card t_75395eabd6774bdc): same bindings as env.preview.
     "preview-eos": {
       "name": "jonmac-cc-preview-eos",
+      "workers_dev": true,
+      "preview_urls": false,
+      "routes": [],
+      "triggers": { "crons": [] },
+      "vars": { "PREVIEW": "1" },
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
+      "durable_objects": {
+        "bindings": [
+          { "name": "CALL_RELAY", "class_name": "CallRelay" },
+          { "name": "GPU_MONITOR", "class_name": "GpuMonitor" }
+        ]
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "command_center_preview",
+          "database_id": "cf929245-7de2-4fc6-85bf-e3f02c187e6a"
+        }
+      ],
+      "r2_buckets": [
+        { "binding": "UPLOADS", "bucket_name": "command-center-uploads-preview" }
+      ]
+    },
+    // Per-card preview for the resources page and its /r links (card t_4aa9d1b07c5c4708): same bindings as env.preview.
+    "preview-resources-page": {
+      "name": "jonmac-cc-preview-resources-page",
       "workers_dev": true,
       "preview_urls": false,
       "routes": [],
