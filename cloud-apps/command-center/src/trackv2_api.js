@@ -7,6 +7,7 @@ import { TZ, WINDOW_DAYS, PLATFORM_LABEL, attributeSale, createLink, platformCod
 import { linkStats, lastClicks, statsResetAt, OLD_SOCIAL } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
 import { clickFilter, clickAudit } from './trackfilter.js';
+import { mrrView } from './mrr.js';
 
 const DEFAULT_TARGET = 'https://jonmac.ai/skool';
 const MAX_BODY = 16384;
@@ -534,6 +535,7 @@ export async function handleTrackApi(request, env, rest) {
     if (seg[0] === 'sales' && seg.length === 1 && m === 'GET') return json(await salesView(db, sp, parseRange(sp, now)));
     if (seg[0] === 'collectors' && seg.length === 1 && m === 'GET') return json(await collectors(db));
     if (seg[0] === 'audit' && seg.length === 1 && m === 'GET') return json(await audit(db, parseRange(sp, now)));
+    if (seg[0] === 'mrr' && seg.length === 1 && m === 'GET') return json(await mrrView(env, now)); // Overview MRR cards (src/mrr.js)
     if (seg[0] === 'outliers' && seg.length === 1 && m === 'GET') return json(await outliers(db, parseRange(sp, now)));
     if (seg[0] === 'insights' && seg.length === 1 && m === 'GET') return json(await insights(db, parseRange(sp, now), sp.get('date')));
     if (seg[0] === 'insights' && seg.length === 1 && m === 'POST') return json(await postInsightDoc(db, await readBody(request, MAX_DOC), who, now));
