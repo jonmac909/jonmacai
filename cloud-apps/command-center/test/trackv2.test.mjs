@@ -137,3 +137,12 @@ test('/hq redirects 302 to the AgentHQ DFY checkout as stored, logs the click an
   const go = new URL((await visit({ DB: db }, `/go/web-${piece.id}`)).headers.get('Location'));
   assert.equal(go.searchParams.get('utm_source'), 'web');
 });
+
+test('planted: /hq answers 404 when the stored target is not commas.com', async () => {
+  const db = sqliteD1();
+  for (const bad of ['https://evil.example/checkout/Jo162cXE9TkXDM', 'https://commas.com.evil.example/x', 'https://www.commas.com/checkout/x']) {
+    db.sqlite.prepare("UPDATE tr_pieces SET target_url = ? WHERE platform = 'web' AND external_id = 'hq'").run(bad);
+    assert.equal((await visit({ DB: db }, '/hq')).status, 404, bad);
+  }
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tr_clicks').first()).n, 0);
+});
