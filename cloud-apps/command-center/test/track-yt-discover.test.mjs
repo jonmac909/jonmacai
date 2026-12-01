@@ -92,7 +92,7 @@ test('the collectors API gives the youtube_feed health field', async () => {
 test('hourly: the tick runs discovery once an hour, before 07:00 too, and a dead feed is a blocked health row', async () => {
   const db = sqliteD1();
   let calls = 0;
-  const f = async (url) => { calls++; return fetchOf({ [AI]: [NEW] })(url); };
+  const f = async (url) => { if (!String(url).includes('youtube.com/feeds')) return new Response('', { status: 404 }); calls++; return fetchOf({ [AI]: [NEW] })(url); };
   const early = Date.parse('2026-11-30T12:00:00Z'); // 04:00 Kelowna: no daily run yet
   const out = await runTick({ DB: db }, { fetchFn: f, nowMs: early });
   assert.ok(out?.feed); assert.equal(out.complete, null);
