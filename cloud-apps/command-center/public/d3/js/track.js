@@ -222,6 +222,26 @@ ${sparkline(p.trend)}` : '<span class="mut">No posts tracked. Why: see Insights.
   return `${card('All platforms', totalsRow(body.totals, body.wired))}<div class="tktiles">${tiles}</div>${homeLinks(body, skool)}`;
 }
 
+// How each sale was matched (GET track2/pieces/<id> sales, track2/platforms/<code> unmatched; src/trackv2_match.js).
+// No buyer names or emails: the API never sends them.
+export const CONF_LABEL = { high: 'High', medium: 'Medium', low: 'Low' };
+const CONF_NOTE = "High: the buyer's own click. Medium: Skool's source and a click agree, but the click may be someone else's. Low: one weak signal only.";
+export function howMatchedTable(list) {
+  const rows = arr(list);
+  if (!rows.length) return empty('No sales in this range');
+  const tr = rows.map((s) => `<tr><td class="nowrap">${esc(day(s.at))}</td><td class="r">${money(s.amount)}</td><td>${esc(s.product || '')}</td><td>${esc(s.how || '')}</td><td>${esc(CONF_LABEL[s.confidence] || s.confidence || '')}</td></tr>`).join('');
+  return `<p class="mut">${esc(CONF_NOTE)}</p><div class="tkwrap"><table class="tktable"><thead><tr><th>Date</th><th class="r">Amount</th><th>Product</th><th>How matched</th><th>Confidence</th></tr></thead><tbody>${tr}</tbody></table></div>`;
+}
+export function unmatchedCard(code, body) {
+  if (!Array.isArray(body?.unmatched)) return '';
+  const what = code === 'yt' ? 'video' : 'piece';
+  const c = body.sales_check;
+  const sum = c ? `<p class="mut">${esc(platformLabel(code))} sales: ${int(c.tile.sales)} = ${int(c.pieces.sales)} on ${what}s + ${int(c.unmatched.sales)} not matched.</p>` : '';
+  const rows = body.unmatched.map((s) => `<tr><td class="nowrap">${esc(day(s.at))}</td><td class="r">${money(s.amount)}</td><td>${esc(s.product || '')}</td><td>${esc(s.reason || '')}</td></tr>`).join('');
+  const table = rows ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>Date</th><th class="r">Amount</th><th>Product</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table></div>` : empty('Every sale is matched');
+  return card(`Not matched to a ${what}`, `${sum}${table}`, `<span class="mut">${int(body.unmatched.length)}</span>`);
+}
+
 function platformView(code, body, tk, now) {
   const all = arr(body.pieces);
   const yt = code === 'yt';
@@ -252,7 +272,7 @@ ${yt ? `<td class="r">${pct(p.ctr)}</td><td class="r">${dur(p.avd)}</td>` : ''}
     ? `<div class="tkwrap"><table class="tktable"><thead><tr>${th}</tr></thead><tbody>${rows}</tbody></table></div>`
     : empty(all.length ? 'No pieces match these filters' : 'No data yet');
   const name = body.platform?.name || body.name || platformLabel(code);
-  return `<p class="tkcrumb"><a href="#track">All platforms</a> / ${esc(name)}</p>${card(name, totalsRow(body.kpis || body.totals, body.wired))}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}`;
+  return `<p class="tkcrumb"><a href="#track">All platforms</a> / ${esc(name)}</p>${card(name, totalsRow(body.kpis || body.totals, body.wired))}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}${unmatchedCard(code, body)}`;
 }
 
 function pieceView(body, tk, skool) {
@@ -275,6 +295,7 @@ function pieceView(body, tk, skool) {
   return `<p class="tkcrumb"><a href="#track">All platforms</a>${plat ? ` / <a href="#track/${esc(plat)}">${esc(platformLabel(plat))}</a>` : ''} / ${esc(p.title || 'Piece')}</p>
 ${card(p.title || 'Piece', `<p class="mut">${esc(meta)}${url ? ` <a href="${esc(url)}" target="_blank" rel="noopener">Open post</a>` : ''}</p>${life}<div class="tkfunnel">${steps}</div>`)}
 ${card('Day by day', dayChart(body.daily))}
+${Array.isArray(body.sales) ? card('How matched', howMatchedTable(body.sales)) : ''}
 ${card('Tracking link', linkBox)}
 ${pieceLinks(p, skool)}
 ${card('Tags', tagForm)}`;
