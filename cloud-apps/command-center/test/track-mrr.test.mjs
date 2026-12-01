@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { commasMonthlyCents, commasMrr, skoolPlanCents, skoolMrr, mrrView, clearMrrMemo } from '../src/mrr.js';
-import { renderTrack, emDashes } from '../public/d3/js/track.js';
+import { renderTrack, emDashes, mrrTotal } from '../public/d3/js/track.js';
 
 const NOW = Date.parse('2026-11-30T20:00:00Z');
 const ago = (d) => new Date(NOW - d * 864e5).toISOString();
@@ -86,4 +86,29 @@ test('Overview shows both MRR cards on top with the 30-day change, plain text', 
   assert.equal(emDashes(html), 0);
   const bad = renderTrack({ main: { platforms: [] }, mrr: { failed: true } }, { view: 'home' });
   assert.match(bad, /Viral View MRR[\s\S]*Not available/);
+});
+
+test('Total MRR adds both cards; a missing source is named, never counted as $0 (planted)', () => {
+  const skool = { ok: true, mrr: 316.83, prev: 300.5, change: 16.33, active: 21, cancelling: 1 };
+  const viral = { ok: true, mrr: 146, prev: 156.1, change: -10.1, active: 9 };
+  const t = mrrTotal(skool, viral);
+  assert.equal(t.mrr, 462.83);
+  assert.equal(t.prev, 456.6);
+  assert.equal(t.change, 6.23);
+  assert.equal(t.active, 30);
+  assert.deepEqual(t.missing, []);
+  // Planted fault: Viral View failed. A naive sum would show $316.83 as a full total.
+  const part = mrrTotal(skool, { ok: false, error: 'Commas unavailable' });
+  assert.equal(part.mrr, 316.83);
+  assert.deepEqual(part.missing, ['Viral View']);
+  assert.match(part.note, /Viral View missing/);
+  assert.equal(mrrTotal(undefined, viral).missing[0], 'Skool');
+  assert.equal(mrrTotal().ok, false);
+  const html = renderTrack({ main: { platforms: [] }, mrr: { ok: true, skool, viral } }, { view: 'home' });
+  assert.ok(html.indexOf('Viral View MRR') < html.indexOf('Total MRR'), 'Total MRR right of Viral View MRR');
+  assert.match(html, /Total MRR[\s\S]*\$462\.83[\s\S]*Up \$6\.23 vs 30 days ago \(\$456\.60\)[\s\S]*30 paying, 1 cancelling/);
+  const partHtml = renderTrack({ main: { platforms: [] }, mrr: { ok: true, skool, viral: { ok: false } } }, { view: 'home' });
+  assert.match(partHtml, /Total MRR[\s\S]*Partial: Viral View missing/);
+  assert.match(renderTrack({ main: { platforms: [] }, mrr: { failed: true } }, { view: 'home' }), /Total MRR[\s\S]*Not available/);
+  assert.equal(emDashes(html), 0);
 });

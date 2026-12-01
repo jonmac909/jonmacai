@@ -230,7 +230,20 @@ function mrrCard(title, c) {
   const who = `${int(c.active)} paying${c.cancelling ? `, ${int(c.cancelling)} cancelling` : ''}`;
   return card(title, `<div class="tkstat"><b>${money(c.mrr)}</b><span class="mut">${esc(delta)}</span><span class="mut">${esc(who)}. ${esc(c.note || '')}</span></div>`);
 }
-const mrrRow = (m) => (m ? `<div class="tktiles">${mrrCard('Skool MRR', m.failed ? m : m.skool)}${mrrCard('Viral View MRR', m.failed ? m : m.viral)}</div>` : '');
+// Total MRR card (t_35d45842f9864082): Skool + Viral View in cents. A missing source is named, never counted as $0.
+export function mrrTotal(skool, viral) {
+  const parts = [['Skool', skool], ['Viral View', viral]];
+  const has = parts.filter(([, c]) => c && !c.failed && c.ok !== false && isNum(c.mrr));
+  const missing = parts.filter((p) => !has.includes(p)).map(([n]) => n);
+  if (!has.length) return { ok: false, error: `${missing.join(' and ')} missing`, missing };
+  const cents = (k) => has.reduce((s, [, c]) => s + Math.round(n0(c[k]) * 100), 0);
+  const mrr = cents('mrr'), prev = cents('prev');
+  const cancelling = has.reduce((s, [, c]) => s + n0(c.cancelling), 0);
+  return { ok: true, mrr: mrr / 100, prev: prev / 100, change: (mrr - prev) / 100, active: has.reduce((s, [, c]) => s + n0(c.active), 0),
+    ...(cancelling ? { cancelling } : {}), missing,
+    note: missing.length ? `Partial: ${missing.join(' and ')} missing, total is ${has.map(([n]) => n).join(' and ')} only` : 'Skool + Viral View' };
+}
+const mrrRow = (m) => (m ? `<div class="tktiles">${mrrCard('Skool MRR', m.failed ? m : m.skool)}${mrrCard('Viral View MRR', m.failed ? m : m.viral)}${mrrCard('Total MRR', m.failed ? mrrTotal() : mrrTotal(m.skool, m.viral))}</div>` : '');
 
 function homeView(body, skool, audit, mrr) {
   const rows = arr(body.platforms);
