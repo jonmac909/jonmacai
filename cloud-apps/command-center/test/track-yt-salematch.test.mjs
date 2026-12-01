@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { signSession, COOKIE } from '../src/auth.js';
 import { sqliteD1 } from './sqlited1.mjs';
-import { renderTrack, emDashes } from '../public/d3/js/track.js';
+import { renderTrack, emDashes, unmatchedCard } from '../public/d3/js/track.js';
 
 const SECRET = 'test-session-secret-32-bytes-ok!';
 const H = 3600e3;
@@ -96,7 +96,18 @@ test('YouTube sales: method and confidence per sale, unmatched listed, tile = vi
   const ui = { tk: { range: '7d', from: '', to: '', sort: '', dir: 'desc', ftag: '', fformat: '', fposted: '', comp: {}, tags: null, msg: '' } };
   const html = renderTrack({ main: plat.body }, { view: 'platform', id: 'yt' }, ui);
   assert.match(html, /Not matched to a video/);
-  assert.match(html, /YouTube sales: 6 = 4 on videos \+ 2 not matched\./);
+  assert.match(html, /YouTube joins: 6 = 4 on videos \+ 2 not matched\./);
+  // Minor 2: the badge counts the same thing as the summary line (joins), other kinds named apart.
+  assert.match(html, /<span class="mut">2 joins<\/span>/);
+  const mixed = unmatchedCard('yt', { unmatched: [...plat.body.unmatched, { at: plat.body.unmatched[0].at, amount: 5, kind: 'upsell', product: 'Upsell', reason: 'x' }], sales_check: plat.body.sales_check });
+  assert.match(mixed, /2 joins \+ 1 renewals\/upsells/);
+  // Minor 1: tag/format/posted filters on (page or server) hide the platform-wide unmatched card.
+  const fui = { tk: { ...ui.tk, fformat: 'long' } };
+  assert.doesNotMatch(renderTrack({ main: plat.body }, { view: 'platform', id: 'yt' }, fui), /Not matched to a video/);
+  const fplat = await call(env, '/platforms/yt?range=7d&format=long');
+  assert.equal(fplat.body.filtered, true);
+  assert.equal(plat.body.filtered, false);
+  assert.doesNotMatch(renderTrack({ main: fplat.body }, { view: 'platform', id: 'yt' }, ui), /Not matched to a video/);
   const ph = renderTrack({ main: (await call(env, `/pieces/${C}?range=7d`)).body }, { view: 'piece', id: String(C) }, ui);
   assert.match(ph, /How matched/);
   assert.match(ph, /<td>High<\/td>/);

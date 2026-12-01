@@ -283,7 +283,7 @@ async function platformView(db, code, sp, rg, origin) {
     if (x !== y) return (x < y ? -1 : 1) * sign;
     return (b.revenue - a.revenue) || (b.clicks - a.clicks) || (b.views - a.views) || (a.id - b.id); // Jon's rank: revenue, clicks, views
   });
-  return { ok: true, ...rangeOut(rg), platform: plat, kpis: finish(kpis), sort, dir, pieces: list, unmatched: ex.unmatched, sales_check: ex.totals, wired: await wiredOf(db) };
+  return { ok: true, ...rangeOut(rg), platform: plat, kpis: finish(kpis), sort, dir, pieces: list, filtered: !!(format || wants.length || pf || pt), unmatched: ex.unmatched, sales_check: ex.totals, wired: await wiredOf(db) };
 }
 
 async function pieceView(db, id, rg, origin, nowMs) {
