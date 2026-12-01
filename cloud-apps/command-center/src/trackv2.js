@@ -121,7 +121,7 @@ export async function pieceForward(request, env, ctx, externalId, location) {
   return pieceRedirect(request, env, ctx, piece, false, location);
 }
 
-// jonmac.ai/r/<code>: one resources-page link per account (migration 0049, t_4aa9d1b07c5c4708). Each click is logged under
+// jonmac.ai/r/<code>: one resources-page link per account (migration 0052, t_4aa9d1b07c5c4708). Each click is logged under
 // its own piece, so Track shows clicks per account. Always sends to this host's /resources?src=<code>, whatever is stored.
 export const RESOURCE_LINKS = {
   ig: { platform: 'web', external_id: 'resources-ig', label: 'Main IG' },

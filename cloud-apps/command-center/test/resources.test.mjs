@@ -54,7 +54,7 @@ test('planted: every /r/<code> answers 302 to /resources?src=<code> on this host
     assert.equal(r.headers.get('Location'), `https://jonmac.ai/resources?src=${code}`);
     const l = RESOURCE_LINKS[code];
     const p = await db.prepare('SELECT id FROM tr_pieces WHERE platform = ? AND external_id = ?').bind(l.platform, l.external_id).first();
-    assert.ok(p, `migration 0049 piece for ${code}`);
+    assert.ok(p, `migration 0052 piece for ${code}`);
     assert.equal((await db.prepare('SELECT COUNT(*) n FROM tr_clicks WHERE piece_id = ?').bind(p.id).first()).n, 1, code);
   }
   // A stored target is never followed: the link always goes to /resources on the host it was asked on.

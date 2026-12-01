@@ -281,7 +281,7 @@ export async function igReelMedian(db, nowMs = Date.now()) {
   const median = n ? (n % 2 ? v[(n - 1) / 2] : Math.round((v[n / 2 - 1] + v[n / 2]) / 2)) : null;
   return { days: MEDIAN_DAYS, from, to, reels: n, median };
 }
-// Clicks on each account's resources link (/r/<code>) in the range, from its piece (migration 0049).
+// Clicks on each account's resources link (/r/<code>) in the range, from its piece (migration 0052).
 async function resourceClicks(db, per) {
   const out = [];
   for (const [code, l] of Object.entries(RESOURCE_LINKS)) {
