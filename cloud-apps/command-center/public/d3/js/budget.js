@@ -36,7 +36,7 @@ function card(g, k, p0, travel) {
   let pace = '';
   if (k === 'month' && p.onTrack != null) {
     pace = p.paceBudget != null
-      ? `<span class="bgp ${p.onTrack ? 'ok' : 'bad'}">${p.onTrack ? 'On track' : 'Over pace'}<i>${money(p.paceBudget)} budget for ${p.daysGone} of ${p.daysInMonth} days</i></span>`
+      ? `<span class="bgp ${p.onTrack ? 'ok' : 'bad'}">${p.onTrack ? 'On track' : 'Over pace'}<i>on pace: ${money(p.paceBudget)} of ${money(p.budget)} by today</i></span>`
       : `<span>On track for month: ${p.onTrack ? 'yes' : 'no'}</span>`;
   }
   return `<button type="button" class="bgc${tone}" data-bgopen="${g}/${k}">

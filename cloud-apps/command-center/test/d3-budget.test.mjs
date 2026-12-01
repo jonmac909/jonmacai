@@ -173,7 +173,8 @@ test('page: 2 rows x 3 cards, Travel switch both ways, categories then transacti
   assert.match(off, /class="bgc ok" data-bgopen="personal\/thisweek">\s*<small>This week/);
   assert.doesNotMatch(off, /Yesterday|yesterday/);
   assert.match(off, /this week, last 7 days, this month/);
-  assert.match(off, /On track<i>\$2,100 budget for 21 of 30 days/);
+  assert.match(off, /On track<i>on pace: \$2,100 of \$3,000 by today/);
+  assert.doesNotMatch(off, /budget for \d+ of \d+ days|a day|\/day/); // no daily figure (Jon 12-01)
   assert.match(off, /role="switch" aria-checked="false" data-bgtravel="1"[\s\S]*Travel not counted/);
   assert.match(off, /href="https:\/\/moneyclaw\.jonmac\.ai\/budget\/"[^>]*>Open in MoneyClaw/);
   assert.doesNotMatch(off, /<iframe|Signed out of MoneyClaw|Sign in to MoneyClaw|Hotel Lisbon/);
