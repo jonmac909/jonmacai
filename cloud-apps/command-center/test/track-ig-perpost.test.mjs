@@ -29,7 +29,7 @@ test('IG pieces: caption-named and DM-mapped links count on the post; the rest i
   const plain = await add('17885888997627113', 'MCP is officially cooked');
   // Every IG piece gets its own jonmac.ai/go link the moment it is added.
   for (const p of [rean, skills, plain]) assert.equal(p.link?.code, `ig-${p.id}`);
-  await run("INSERT INTO tr_slug_pieces (slug, piece_id, created_at) VALUES ('skillsig', ?, 'x')", skills.id); // migration 0046 row
+  await run("INSERT INTO tr_slug_pieces (slug, piece_id, created_at) VALUES ('skillsig', ?, 'x')", skills.id); // migration 0047 row
   const click = (slug, ago) => run('INSERT INTO skool_clicks (slug, at) VALUES (?, ?)', slug, iso(now - ago));
   await click('reanimateig', 5 * 3600e3); await click('reanimateig', 4 * 3600e3);
   await click('skillsig', 3 * 3600e3);
