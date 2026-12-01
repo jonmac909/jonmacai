@@ -61,19 +61,23 @@ export function parseRange(sp, nowMs = Date.now()) {
 
 // ---- metrics ----
 const r2 = (n) => (n == null ? null : Math.round(n * 100) / 100);
-const blank = () => ({ views: 0, impressions: 0, ctr: null, avd: null, platform_clicks: 0, clicks: 0, leads: 0, joins: 0, upsells: 0, upsell_revenue: 0, renewals: 0, cancels: 0, revenue: 0, rpm: null, _ctrw: 0, _ctrn: 0, _avdw: 0, _avdn: 0 });
+const blank = () => ({ views: null, views_partial: false, views_since: null, impressions: 0, ctr: null, avd: null, platform_clicks: 0, clicks: 0, leads: 0, joins: 0, upsells: 0, upsell_revenue: 0, renewals: 0, cancels: 0, revenue: 0, rpm: null, _ctrw: 0, _ctrn: 0, _avdw: 0, _avdn: 0 });
 function finish(m) {
   m.ctr = m._ctrn ? r2(m._ctrw / m._ctrn) : null;
   m.avd = m._avdn ? r2(m._avdw / m._avdn) : null;
   m.revenue = r2(m.revenue);
   m.upsell_revenue = r2(m.upsell_revenue || 0); // Commas Clone funnel $, already inside revenue
-  m.rpm = m.views ? r2((m.revenue / m.views) * 1000) : null;
+  m.rpm = rpmOf(m.revenue, m.views, m.views_partial);
   for (const k of ['_ctrw', '_ctrn', '_avdw', '_avdn']) delete m[k];
   return m;
 }
 function add(into, m) {
+  if (m.views_partial) into.views_partial = true; // one piece with untracked days makes the sum partial too
   for (const k of ['views', 'impressions', 'platform_clicks', 'clicks', 'leads', 'joins', 'upsells', 'upsell_revenue', 'renewals', 'cancels', 'revenue', '_ctrw', '_ctrn', '_avdw', '_avdn']) into[k] += m[k] || 0;
 }
+// Rev / 1K views only from complete view counts of at least MIN_RPM_VIEWS (5 views and $39 is not $7,800 per 1K).
+export const MIN_RPM_VIEWS = 100;
+export const rpmOf = (revenue, views, partial = false) => (!partial && views >= MIN_RPM_VIEWS ? r2((revenue / views) * 1000) : null);
 const KIND_FIELD = { join: 'joins', upsell: 'upsells', renewal: 'renewals', cancel: 'cancels' };
 
 // Raw (unfinished) metrics per piece id over the range; pieceId narrows it to one piece.
@@ -90,7 +94,20 @@ async function pieceMetrics(db, rg, pieceId = null) {
     FROM tr_sales WHERE at >= ? AND at < ? AND matched_piece IS NOT NULL${pieceId == null ? '' : ' AND matched_piece = ?'} GROUP BY matched_piece, kind`).bind(...args([rg.fromUtc, rg.toUtc])).all();
   const out = new Map();
   const get = (id) => { if (!out.has(id)) out.set(id, blank()); return out.get(id); };
+  // View coverage. Lifetime sources (YouTube/TikTok public counts) put everything before the first read on the posted day,
+  // so a range that starts after the posted day but not after the first read misses the days in between: partial.
+  // A piece with no view row at all has views null (n/a), never 0.
+  const cov = await db.prepare(`SELECT piece_id, MIN(CASE WHEN views IS NOT NULL THEN date END) f, MIN(CASE WHEN views_total IS NOT NULL THEN date END) r
+    FROM tr_daily WHERE 1 = 1${one} GROUP BY piece_id`).bind(...args([])).all();
+  const covOf = new Map(cov.results.map((c) => [c.piece_id, c]));
   for (const d of daily.results) Object.assign(get(d.piece_id), { views: d.v, impressions: d.imp, platform_clicks: d.pc, _ctrw: d.ctrw || 0, _ctrn: d.ctrn || 0, _avdw: d.avdw || 0, _avdn: d.avdn || 0 });
+  for (const [id, m] of out) {
+    const c = covOf.get(id);
+    if (!c?.f) { m.views = null; continue; }
+    m.views ??= 0;
+    const known = c.r || c.f;
+    if (rg.from && c.f < rg.from && known >= rg.from) Object.assign(m, { views_partial: true, views_since: known });
+  }
   for (const c of clicks.results) get(c.piece_id).clicks = c.n;
   for (const s of sales.results) { const m = get(s.piece_id); m[KIND_FIELD[s.kind]] += s.n; m.revenue += s.amt; if (s.kind === 'upsell') m.upsell_revenue += s.amt; }
   return out;
@@ -299,6 +316,7 @@ async function platformView(db, code, sp, rg, origin) {
   const sign = dir === 'asc' ? 1 : -1;
   list.sort((a, b) => {
     const x = val(a); const y = val(b);
+    if (sort === 'rpm' && (a.rpm == null) !== (b.rpm == null)) return a.rpm == null ? 1 : -1; // n/a last either way
     if (x !== y) return (x < y ? -1 : 1) * sign;
     return (b.revenue - a.revenue) || (b.clicks - a.clicks) || (b.views - a.views) || (a.id - b.id); // Jon's rank: revenue, clicks, views
   });

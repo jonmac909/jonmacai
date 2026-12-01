@@ -95,7 +95,7 @@ test('Rank: revenue, then clicks, then views; a column sort comes first; filters
   assert.deepEqual(filterPieces(PIECES, { fposted: '7' }, NOW).map((p) => p.id), [1, 3]);
   assert.deepEqual(tagsOf({ cta: 'join', topic: 'ai', x: '' }), [{ key: 'topic', value: 'ai' }, { key: 'cta', value: 'join' }]);
   assert.equal(rpm(500, 100), '$5,000');
-  assert.equal(rpm(1, 3), '$333.33');
+  assert.equal(rpm(1, 3), 'n/a'); // 3 views: too few for Rev / 1K
   assert.equal(rpm(5, 0), 'n/a');
   assert.equal(dur(125), '2:05');
   assert.equal(pct(4.67), '4.7%');

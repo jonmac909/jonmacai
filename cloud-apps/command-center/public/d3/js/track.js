@@ -108,7 +108,12 @@ export const int = (v) => new Intl.NumberFormat('en-US', { maximumFractionDigits
 export const money = (v) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: n0(v) % 1 ? 2 : 0, maximumFractionDigits: 2 }).format(n0(v));
 export const pct = (v) => (isNum(v) ? `${Math.round(v * 10) / 10}%` : 'n/a');
 export const dur = (s) => (isNum(s) && s >= 0 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : 'n/a');
-export const rpm = (rev, views) => (n0(views) > 0 ? money(Math.round((n0(rev) / n0(views)) * 100000) / 100) : 'n/a');
+// Rev / 1K views: n/a when views are missing, partial (tracking began inside the range) or under 100 (too few to mean anything).
+const MIN_RPM_VIEWS = 100;
+const rpmVal = (rev, views, partial) => (!partial && isNum(views) && views >= MIN_RPM_VIEWS ? n0(rev) / views : null);
+export const rpm = (rev, views, partial = false) => { const v = rpmVal(rev, views, partial); return v == null ? 'n/a' : money(Math.round(v * 100000) / 100); };
+// Views cell: n/a with no view data; a partial count gets a * and says when tracking began.
+export const viewsCell = (p) => (p.views == null ? 'n/a' : p.views_partial ? `<span title="Partial: views tracked from ${esc(day(`${p.views_since}T12:00:00Z`))}">${int(p.views)}*</span>` : int(p.views));
 const day = (iso) => {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return '';
@@ -132,7 +137,7 @@ export function rankPieces(rows, sort = '', dir = 'desc') {
     if (k === 'title') return String(p.title || '').toLowerCase();
     if (k === 'posted') return Date.parse(p.posted_at) || 0;
     if (k === 'cr') return n0(p.clicks) > 0 ? n0(p.joins) / n0(p.clicks) : -1;
-    if (k === 'rpm') return n0(p.views) > 0 ? n0(p.revenue) / n0(p.views) : -1;
+    if (k === 'rpm') return rpmVal(p.revenue, p.views, p.views_partial);
     if (k === 'ctr' || k === 'avd') return isNum(p[k]) ? p[k] : -1;
     return n0(p[k]);
   };
@@ -142,6 +147,7 @@ export function rankPieces(rows, sort = '', dir = 'desc') {
     for (const [i, k] of order.entries()) {
       const x = val(a, k); const y = val(b, k);
       if (x === y) continue;
+      if (x == null || y == null) return x == null ? 1 : -1; // Rev / 1K n/a last either way
       const up = x < y ? -1 : 1;
       return i === 0 && dir === 'asc' ? up : -up;
     }
@@ -284,9 +290,9 @@ function platformView(code, body, tk, now) {
     const thumb = safeUrl(p.thumbnail || p.thumb);
     return `<tr data-tkgo="track/piece/${esc(p.id)}">
 <td class="tkpiece">${thumb ? `<img class="tkthumb" src="${esc(thumb)}" alt="" loading="lazy">` : '<span class="tkthumb none"></span>'}<span class="tkt">${esc(p.title || 'Untitled')}</span></td>
-<td class="nowrap">${esc(day(p.posted_at))}</td><td>${tagPills(p.tags)}</td><td class="r">${int(p.views)}</td>
+<td class="nowrap">${esc(day(p.posted_at))}</td><td>${tagPills(p.tags)}</td><td class="r">${viewsCell(p)}</td>
 ${yt ? `<td class="r">${pct(p.ctr)}</td><td class="r">${dur(p.avd)}</td>` : ''}
-<td class="r">${int(p.clicks)}</td><td class="r">${int(p.joins)}</td><td class="r">${crPct(p.joins, p.clicks)}</td><td class="r">${upsellsOf(p.upsells, body.wired)}</td><td class="r">${money(p.revenue)}</td><td class="r">${rpm(p.revenue, p.views)}</td></tr>`;
+<td class="r">${int(p.clicks)}</td><td class="r">${int(p.joins)}</td><td class="r">${crPct(p.joins, p.clicks)}</td><td class="r">${upsellsOf(p.upsells, body.wired)}</td><td class="r">${money(p.revenue)}</td><td class="r">${rpm(p.revenue, p.views, p.views_partial)}</td></tr>`;
   }).join('');
   // IG: clicks and sales no post owns (bio link, unmapped DM links), so piece rows plus this row equal the tile. Unfiltered only.
   const sh = body.shared && !tk.ftag && !tk.fposted && !tk.fformat ? body.shared : null;
@@ -305,7 +311,7 @@ function pieceView(body, tk, skool) {
   const plat = codeOf(p.platform);
   const yt = plat === 'yt';
   const link = safeUrl(p.link?.url || body.link?.url || (typeof p.link === 'string' ? p.link : '') || p.short_url || (p.short_code ? `https://jonmac.ai/go/${p.short_code}` : ''));
-  const funnel = [['Views', int(f.views)], ...(yt || isNum(f.ctr) ? [['CTR', pct(f.ctr)]] : []), ...(yt || isNum(f.avd) ? [['AVD', dur(f.avd)]] : []), ['Clicks', int(f.clicks)], ['Leads', int(f.leads)], ['Sales', int(f.joins)], ['CR', crPct(f.joins, f.clicks)], ['Upsells', upsellsOf(f.upsells, body.wired)], ['Revenue', money(f.revenue)]];
+  const funnel = [['Views', viewsCell(f)], ...(yt || isNum(f.ctr) ? [['CTR', pct(f.ctr)]] : []), ...(yt || isNum(f.avd) ? [['AVD', dur(f.avd)]] : []), ['Clicks', int(f.clicks)], ['Leads', int(f.leads)], ['Sales', int(f.joins)], ['CR', crPct(f.joins, f.clicks)], ['Upsells', upsellsOf(f.upsells, body.wired)], ['Revenue', money(f.revenue)]];
   const steps = funnel.map(([l, v]) => `<div class="tkstep"><span class="mut">${l}</span><b>${v}</b></div>`).join('<span class="tkarrow" aria-hidden="true">&#8250;</span>');
   const tags = tk.tags || Object.fromEntries(TAG_KEYS.map((k) => [k, tagsOf(p.tags).find((t) => t.key === k)?.value || '']));
   const tagForm = `<form class="tktagform" data-tktagform="${esc(p.id)}">${TAG_KEYS.map((k) => `<label>${TAG_LABEL[k]} <input name="${k}" data-tktag="${k}" value="${esc(tags[k] || '')}" maxlength="60"></label>`).join('')}<button type="submit" class="btn sm pri">Save tags</button>${tk.msg ? `<span class="mut tkmsg">${esc(tk.msg)}</span>` : ''}</form>`;
