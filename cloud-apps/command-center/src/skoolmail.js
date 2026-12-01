@@ -148,8 +148,8 @@ export function renderEmail(day, { title = '', slug = '', unsubUrl, business, ad
   const social = SOCIAL_SLUGS.includes(slug) || slug === 'yt'; // bio links: no video to name
   const paras = e.paras.map((p) => fill(social ? p.replace('from my video "{{video}}"', 'from my profile') : p, v));
   const ps = e.ps.map((p) => fill(p, v));
-  const root = social || SHORT_SLUGS.includes(slug); // built-in links live at the root; any other slug always works under /s/
-  const why = `You're getting this because you entered your email${slug ? ` on jonmac.ai/${root ? (slug === 'yt' ? 'youtube' : slug) : `s/${slug}`}` : ''} to get to the AI Income Lab on Skool.`;
+  const root = social || SHORT_SLUGS.includes(slug); // built-in links live at the root; other slugs name no path (no /s/ text for the audience)
+  const why = `You're getting this because you entered your email${slug ? ` on jonmac.ai${root ? `/${slug === 'yt' ? 'youtube' : slug}` : ''}` : ''} to get to the AI Income Lab on Skool.`;
   const text = [...paras, `${e.cta}: ${link}`, 'Jon', ...ps, '--', `${business}\n${address}`, why, `Unsubscribe in one click: ${unsubUrl}`].join('\n\n');
   const para = (p) => {
     const lines = p.split('\n');
