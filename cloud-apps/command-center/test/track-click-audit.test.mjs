@@ -130,6 +130,7 @@ test('the Track overview shows the click audit line; nothing when it failed to l
   const line = auditLine(a);
   assert.ok(line.includes('Click audit: 10 clicks stored, 7 not counted (3 team IP, 2 team browser, 1 bots and our tools, 0 Studio and dashboard, 1 link checks), <b>3</b> counted'), line);
   assert.equal(auditLine({ failed: true }), '');
-  assert.match(renderTrack({ main: { ok: true, totals: {}, platforms: [] }, audit: a }, { view: 'home' }), /Click audit: 10 clicks stored/);
+  assert.doesNotMatch(renderTrack({ main: { ok: true, totals: {}, platforms: [] }, audit: a }, { view: 'home' }), /Click audit/); // hidden on Overview (t_4e68c68a24c444f7), audit kept
+  assert.doesNotMatch(renderTrack({ main: { ok: true, totals: { views: 5, views_partial: true, views_since: '2026-11-01' }, platforms: [] } }, { view: 'home' }), /5\*/); // no * on Views total
   assert.doesNotMatch(renderTrack({ main: { ok: true, platforms: [] }, audit: a }, { view: 'insights' }), /Click audit/);
 });

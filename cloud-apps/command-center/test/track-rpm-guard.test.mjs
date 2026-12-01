@@ -107,7 +107,7 @@ test('planted: YouTube Analytics backfill (daily rows from the posted day, lifet
   const home = await api(env, '/home?range=7d');
   assert.equal(home.totals.views, 355);
   assert.equal(home.totals.views_partial, true);
-  assert.match(totalsRow(home.totals), /355\*/);
+  assert.match(totalsRow(home.totals), /title="Partial[^"]*">355<\/span>/); // no * on the total (t_4e68c68a24c444f7), hover note kept
   assert.doesNotMatch(totalsRow({ views: 355 }), /\*/);
   assert.match(totalsRow({ views: 0 }), /Views<\/span><b>0<\/b>/);
 });
