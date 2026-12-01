@@ -500,13 +500,19 @@ async function addCompetitor(db, b) {
     ON CONFLICT (platform, channel_url) DO UPDATE SET name = excluded.name, active = 1`).bind(name, url, platform, iso()).run();
   return { ok: true, competitor: await db.prepare('SELECT id, name, channel_url, platform, created_at FROM tr_competitors WHERE platform = ? AND channel_url = ?').bind(platform, url).first() };
 }
+// A feed check not run lately cannot say "live": the cron stopped or the run died before its row was written.
+const feedStale = (c) => {
+  const max = c.name === 'youtube_feed' ? 2 * 3600e3 : c.name === 'social_feed' || c.name.startsWith('feed_') ? 75 * 60e3 : 0;
+  return !!max && !(Date.now() - Date.parse(c.last_run_at) < max);
+};
 // Each collector's state (migration 0042 tr_collectors): live or blocked, why, and its last good run.
 async function collectors(db) {
   const rows = (await db.prepare('SELECT name, status, reason, last_ok_at, last_run_at, last_error, cursor FROM tr_collectors ORDER BY name').all()).results;
+  for (const c of rows) if (feedStale(c)) { c.reason = `not checked since ${c.last_run_at || 'ever'}; before that: ${c.reason || c.status}`; c.status = 'blocked'; }
   // youtube_feed health: every video in the channel feeds that has no Track piece (empty = all in Track).
   const feed = rows.find((c) => c.name === 'youtube_feed');
   let yt = null;
-  try { const c = JSON.parse(feed?.cursor || 'null'); if (c) yt = { checked: c.checked ?? 0, missing: Array.isArray(c.missing) ? c.missing : [], checked_at: c.checked_at || null }; } catch { /* bad cursor: unknown */ }
+  try { const c = JSON.parse(feed?.cursor || 'null'); if (c) yt = { status: feed.status, reason: feed.reason || null, checked: c.checked ?? 0, missing: Array.isArray(c.missing) ? c.missing : [], checked_at: c.checked_at || null }; } catch { /* bad cursor: unknown */ }
   // The same per platform (feed_ig, feed_tt...), written by trackv2_social.js: what is missing, or the click Jon must make.
   const feeds = rows.filter((c) => c.name.startsWith('feed_')).map((c) => {
     let m = null;

@@ -14,12 +14,13 @@ const json = (b, status = 200) => new Response(JSON.stringify(b), { status });
 const embed = (vids) => new Response(`<script id="__FRONTITY_CONNECT_STATE__" type="application/json">${JSON.stringify({ source: { data: { [`/embed/@${TT_USER}`]: { userInfo: {}, videoList: vids } } } })}</script>`);
 const idAt = (ms, n = 1) => String((BigInt(Math.floor(ms / 1000)) << 32n) + BigInt(n));
 const TT_ID = idAt(NOW - 3600e3);
-const net = ({ accounts = [], zernio = [], external = [], tiktok = null, down = false } = {}) => async (url) => {
+const net = ({ accounts = [], zernio = [], external = [], tiktok = null, down = false, health = [] } = {}) => async (url) => {
   const u = new URL(url);
   if (u.hostname === 'www.tiktok.com') return tiktok ? embed(tiktok) : new Response('', { status: 403 });
   if (u.hostname !== 'zernio.com') return new Response('', { status: 404 });
   if (down) return json({}, 503);
   if (u.pathname.endsWith('/accounts')) return json({ accounts: accounts.map((a) => (typeof a === 'string' ? { platform: a, isActive: true } : a)) });
+  if (u.pathname.endsWith('/accounts/health')) return health ? json({ accounts: health }) : json({}, 404);
   return json({ posts: u.searchParams.get('source') === 'external' ? external : zernio, pagination: { page: 1, pages: 1 } });
 };
 const at = '2026-12-01T11:50:00Z';
@@ -168,4 +169,52 @@ test('the collectors API gives every platform its missing list', async () => {
   const b = await (await worker.fetch(new Request('https://jonmac.ai/dashboard/api/track2/collectors', { headers: h }), { DB: env.DB, SESSION_SECRET: SECRET }, { waitUntil() {} })).json();
   assert.deepEqual(b.feeds.find((x) => x.platform === 'ig').missing, ['5']);
   assert.deepEqual(b.feeds.map((x) => x.platform).sort(), ['fb', 'ig', 'li', 'th', 'tt', 'x']);
+});
+
+test('planted: a dead token or a stuck Zernio sync is an alarm on its platform, not "every new post is in Track"', async () => {
+  const env = mk();
+  const accounts = [{ _id: 'a1', platform: 'instagram', isActive: true, needsReconnection: true }, { _id: 'a2', platform: 'facebook' }, { _id: 'a3', platform: 'threads' }, { _id: 'a4', platform: 'linkedin' }, { _id: 'a5', platform: 'twitter' }];
+  const h = [{ accountId: 'a2', platform: 'facebook', analyticsSync: { status: 'stalled' } }, { accountId: 'a3', platform: 'threads', needsReconnect: true },
+    { accountId: 'a4', platform: 'linkedin', analyticsSync: { status: 'ok' } }, { accountId: 'a5', platform: 'twitter', analyticsOff: { code: 'X_ANALYTICS_NOT_ENABLED' } }];
+  await discoverSocial(env, { fetchFn: net({ accounts, health: h }), nowMs: NOW });
+  assert.match((await health(env.DB, 'ig')).reason, /Reconnect Instagram/);
+  assert.match((await health(env.DB, 'th')).reason, /Reconnect Threads/);
+  for (const [c, re] of [['fb', /sync is stalled/], ['x', /X_ANALYTICS_NOT_ENABLED/]]) { const r = await health(env.DB, c); assert.equal(r.status, 'blocked'); assert.match(r.reason, re); }
+  const li = await health(env.DB, 'li');
+  assert.equal(li.status, 'live'); assert.match(li.reason, /personal profile/);
+  await discoverSocial(env, { fetchFn: net({ accounts: ['facebook'], health: null }), nowMs: NOW + TEN });
+  assert.match((await health(env.DB, 'fb')).reason, /account health not read/);
+});
+
+test('planted: a TikTok post waiting for its link does not flap between ticks while the public page is read', async () => {
+  const env = mk();
+  const zernio = [{ _id: 'z5', status: 'published', platforms: [{ platform: 'tiktok', status: 'published', platformPostId: 'v_pub~5', publishedAt: iso2(NOW - 2 * 3600e3) }] }];
+  const f = net({ accounts: ['tiktok'], zernio, tiktok: [{ id: TT_ID, desc: 'x', playCount: 1 }] });
+  for (const at2 of [NOW, NOW + TEN, NOW + 2 * TEN]) { await discoverSocial(env, { fetchFn: f, nowMs: at2 }); assert.equal((await health(env.DB, 'tt')).status, 'live'); }
+  const down = mk();
+  await discoverSocial(down, { fetchFn: net({ accounts: ['tiktok'], zernio }), nowMs: NOW });
+  assert.match((await health(down.DB, 'tt')).reason, /v_pub~5/); // page down: flagged
+});
+const iso2 = (ms) => new Date(ms).toISOString();
+
+test('planted: feeds that stopped being checked read blocked in the API', async () => {
+  const env = mk();
+  const SECRET = 'test-session-secret-32-bytes-ok!';
+  const h = new Headers({ Cookie: `${COOKIE}=${await signSession(SECRET, Math.floor(Date.now() / 1000) + 3600)}`, 'User-Agent': 'node-test' });
+  const get = async () => (await worker.fetch(new Request('https://jonmac.ai/dashboard/api/track2/collectors', { headers: h }), { DB: env.DB, SESSION_SECRET: SECRET }, { waitUntil() {} })).json();
+  const run = (nowMs) => discoverSocial(env, { fetchFn: net({ accounts: ['instagram'] }), nowMs, force: true });
+  await run(Date.now());
+  assert.equal((await get()).feeds.find((x) => x.platform === 'ig').status, 'live');
+  await env.DB.prepare('UPDATE tr_collectors SET last_run_at = ?').bind(iso2(Date.now() - 2 * 3600e3)).run();
+  const b = await get();
+  const ig = b.feeds.find((x) => x.platform === 'ig');
+  assert.equal(ig.status, 'blocked'); assert.match(ig.reason, /not checked since/);
+  assert.equal(b.collectors.find((c) => c.name === 'feed_ig').status, 'blocked');
+});
+
+test('planted: an ad is not a post; a TikTok photo link keeps its id; a draft time is never the post time', () => {
+  const base = { platform: 'instagram', status: 'published', platformPostId: '1', platformPostUrl: 'https://a.co/1' };
+  assert.equal(zernioPosts({ ...base, mediaProductType: 'AD' }).length, 0);
+  assert.equal(zernioPosts({ ...base, createdAt: at })[0].piece.posted_at, null);
+  assert.equal(zernioPosts({ platform: 'tiktok', status: 'published', platformPostId: 'v~1', platformPostUrl: `https://www.tiktok.com/@a/photo/${TT_ID}` })[0].piece.external_id, TT_ID);
 });
