@@ -718,14 +718,21 @@ async function feedRun(db, fetchFn, nowMs) {
     } catch (err) { errors.push(`${YT_CHANNELS[slug]}: ${String(err?.message || err).slice(0, 120)}`); }
   }
   const ids = videos.map((v) => v.id);
-  const added = await ytFeedMissing(db, ids);
+  // Missing videos first, then the known ones updated longest ago: each run does what fits and the next hour goes on from
+  // there. At most 30 ids (a feed has 15).
+  const known = ((await db.prepare(`SELECT external_id FROM tr_pieces WHERE platform = 'yt' AND external_id IN (${marks(ids.length)}) ORDER BY updated_at, id`).bind(...ids).all()).results || []).map((r) => r.external_id);
+  const fresh = ids.filter((id) => !known.includes(id));
+  videos.sort((a, b) => known.indexOf(a.id) - known.indexOf(b.id));
   const counts = { pieces: 0, links: 0, rows: 0, tagged: 0 };
   const now = iso(nowMs);
-  for (const part of chunks(videos, 50)) {
-    if (lifetimeCost(part.length) + part.length + 3 > left(db)) break; // the rest waits for the next hour
+  for (let i = 0, n; i < videos.length; i += n) {
+    n = Math.min(videos.length - i, 50);
+    while (n > 0 && lifetimeCost(n) + n + 3 > left(db)) n--;
+    if (!n) break; // the rest waits for the next hour
+    const part = videos.slice(i, i + n);
     // Format: short when the feed links /shorts/; a new piece is otherwise long; a known piece keeps the format it has.
     const piece = (v) => ({ platform: 'yt', external_id: v.id, account: v.account, title: v.title, url: `https://www.youtube.com/watch?v=${v.id}`, thumbnail: v.thumbnail, posted_at: v.posted_at,
-      format: v.short ? 'short' : added.includes(v.id) ? 'long' : null });
+      format: v.short ? 'short' : fresh.includes(v.id) ? 'long' : null });
     // A channel with Jon's Google login gets its views from the youtube collector: here only its piece, link and tags.
     const counted = part.filter((v) => !oauth.has(v.account));
     if (counted.length) await storeLifetime(db, counted.map((v) => ({ piece: piece(v), total: v.views, metrics: { likes: v.likes } })), dayOf(nowMs), nowMs, counts);
@@ -741,6 +748,7 @@ async function feedRun(db, fetchFn, nowMs) {
     counts.tagged += (tagged || []).reduce((n, r) => n + (r?.meta?.changes || 0), 0);
   }
   const missing = await ytFeedMissing(db, ids);
+  const added = fresh.filter((id) => !missing.includes(id));
   const reason = missing.length ? `${missing.length} feed video(s) missing from Track: ${missing.slice(0, 10).join(', ')}`
     : errors.length ? `feed not read: ${errors.join('; ')}` : `every feed video is in Track (${ids.length} checked)`;
   await setCollector(db, YT_FEED, { status: missing.length || errors.length ? 'blocked' : 'live', reason, error: errors.join('; ') || null, ok: !missing.length && !errors.length,

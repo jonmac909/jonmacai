@@ -274,7 +274,7 @@ export async function igReelMedian(db, nowMs = Date.now()) {
   const to = ymdOf(nowMs), from = addDays(to, -(MEDIAN_DAYS - 1));
   const rows = (await db.prepare(`SELECT p.id, COALESCE((SELECT d.views_total FROM tr_daily d WHERE d.piece_id = p.id AND d.views_total IS NOT NULL ORDER BY d.date DESC LIMIT 1),
       (SELECT SUM(d.views) FROM tr_daily d WHERE d.piece_id = p.id AND d.views IS NOT NULL)) v
-    FROM tr_pieces p WHERE p.platform = 'ig' AND p.format = 'short' AND p.posted_at >= ? AND p.posted_at < ?`)
+    FROM tr_pieces p WHERE p.platform = 'ig' AND p.account = 'jonmacbiz' AND p.format = 'short' AND p.posted_at >= ? AND p.posted_at < ?`)
     .bind(iso(dayStartUtc(from)), iso(dayStartUtc(addDays(to, 1)))).all()).results;
   const v = rows.map((r) => r.v).filter((x) => x != null).map(Number).sort((a, b) => a - b);
   const n = v.length;

@@ -78,9 +78,9 @@ test('planted: routes cover /resources?x and /r/*, and both names are reserved f
   assert.ok(RESERVED.has('resources') && RESERVED.has('r'));
 });
 
-async function reel(db, id, postedAt, rows, format = 'short', platform = 'ig') {
-  db.sqlite.prepare("INSERT INTO tr_pieces (id, platform, external_id, format, posted_at, tags, created_at, updated_at) VALUES (?, ?, ?, ?, ?, '{}', 'x', 'x')")
-    .run(id, platform, `p${id}`, format, postedAt);
+async function reel(db, id, postedAt, rows, format = 'short', platform = 'ig', account = 'jonmacbiz') {
+  db.sqlite.prepare("INSERT INTO tr_pieces (id, platform, external_id, format, posted_at, account, tags, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, '{}', 'x', 'x')")
+    .run(id, platform, `p${id}`, format, postedAt, account);
   for (const [date, views, total] of rows) {
     db.sqlite.prepare("INSERT INTO tr_daily (piece_id, date, views, views_total, updated_at) VALUES (?, ?, ?, ?, 'x')").run(id, date, views, total);
   }
@@ -98,6 +98,7 @@ test('planted: main IG reel median = median of each reel\'s newest lifetime view
   await reel(db, 9004, at(addDays(today, -31)), [[today, null, 99999]]); // too old
   await reel(db, 9005, at(today), [[today, null, 99999]], 'post'); // not a reel
   await reel(db, 9006, at(today), [[today, null, 99999]], 'short', 'tt'); // not IG
+  await reel(db, 9009, at(today), [[today, null, 99999]], 'short', 'ig', 'jonmacofficial'); // Jon's 2nd Instagram
   await reel(db, 9007, at(today), []); // no views yet: left out
   let m = await igReelMedian(db, now);
   assert.equal(m.reels, 3);

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
 import worker from '../src/worker.js';
 import { signSession, COOKIE } from '../src/auth.js';
-import { autoTags, collectZernio, ensurePiece, runTick, TT_USER, zernioPiece } from '../src/trackv2_collect.js';
+import { autoTags, collectZernio, ensurePiece, meter, runTick, TT_USER, zernioPiece } from '../src/trackv2_collect.js';
 import { discoverSocial, SOCIAL_EVERY_MS, zernioPosts } from '../src/trackv2_social.js';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z'); // 05:00 Kelowna: before the daily run
@@ -217,4 +217,35 @@ test('planted: an ad is not a post; a TikTok photo link keeps its id; a draft ti
   assert.equal(zernioPosts({ ...base, mediaProductType: 'AD' }).length, 0);
   assert.equal(zernioPosts({ ...base, createdAt: at })[0].piece.posted_at, null);
   assert.equal(zernioPosts({ platform: 'tiktok', status: 'published', platformPostId: 'v~1', platformPostUrl: `https://www.tiktok.com/@a/photo/${TT_ID}` })[0].piece.external_id, TT_ID);
+});
+
+test('planted: 40 new posts are all in, with links and tags, after a few ticks, each within its budget', async () => {
+  const env = mk(), names = ['instagram', 'linkedin', 'facebook', 'threads'];
+  const external = Array.from({ length: 40 }, (_, i) => ({ platform: names[i % 4], platformPostId: `b${i}`, platformPostUrl: `https://example.com/p/b${i}`, content: `Claude post ${i}`, publishedAt: at }));
+  const count = async (sql) => (await all(env.DB, `SELECT COUNT(*) n FROM tr_pieces WHERE external_id GLOB 'b[0-9]*' ${sql}`))[0].n;
+  let before = 0, t = 0;
+  for (; before < 80; t++) {
+    const m = meter(env.DB, 1e6);
+    await discoverSocial({ ...env, DB: m }, { fetchFn: net({ accounts: names, external }), nowMs: NOW + t * TEN });
+    assert.ok(m.used <= 101, `tick ${t + 1}: ${m.used} queries`); // 100, and the read that says it is due
+    const now = await count('AND short_code IS NOT NULL') + await count("AND tags <> '{}'");
+    assert.ok(now > before, `tick ${t + 1} added nothing (${now} of 80 pieces and tag sets in)`);
+    before = now;
+  }
+  assert.ok(t <= 12, `${t} ticks`);
+});
+
+test('planted: 40 known posts with no tags all get them after a few ticks', async () => {
+  const env = mk();
+  const external = Array.from({ length: 40 }, (_, i) => ({ platform: 'instagram', platformPostId: `b${i}`, platformPostUrl: `https://example.com/p/b${i}`, content: `Claude post ${i}`, publishedAt: at }));
+  for (const p of external) await ensurePiece(env.DB, { platform: 'ig', external_id: p.platformPostId, url: p.platformPostUrl }, NOW);
+  const bare = async () => (await all(env.DB, "SELECT COUNT(*) n FROM tr_pieces WHERE external_id GLOB 'b[0-9]*' AND tags = '{}'"))[0].n;
+  for (let t = 0, b = 40; b; t++) {
+    const m = meter(env.DB, 1e6);
+    await discoverSocial({ ...env, DB: m }, { fetchFn: net({ accounts: ['instagram'], external }), nowMs: NOW + t * TEN, socialBudget: 88 }); // under 20 free: the old slice of 20 never fit
+    assert.ok(m.used <= 89, `tick ${t + 1}: ${m.used} queries`);
+    const now = await bare();
+    assert.ok(now < b, `tick ${t + 1} tagged nothing (${now} left)`);
+    b = now;
+  }
 });

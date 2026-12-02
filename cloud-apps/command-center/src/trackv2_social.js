@@ -140,10 +140,12 @@ async function socialRun(env, db, fetchFn, nowMs, st, { key, doZernio, doTt }) {
   const counts = { pieces: 0, links: 0, tagged: 0 };
   const room = () => db.left() - 70; // kept back for the recheck and the status rows
   const added = [];
-  // New posts get a piece and link; a known post only fills in an empty tag set. 20 at a time, newest first.
-  for (let i = 0; i < fresh.length; i += 20) {
-    const part = fresh.slice(i, i + 20);
-    if (piecesCost(part.length) + 10 > room()) break; // the rest: next tick
+  // New posts get a piece and link; a known post only fills in an empty tag set. As many as fit, newest first.
+  for (let i = 0, n; i < fresh.length; i += n) {
+    n = Math.min(fresh.length - i, 20);
+    while (n > 0 && piecesCost(n) + 10 > room()) n--;
+    if (!n) break; // the rest: next tick
+    const part = fresh.slice(i, i + n);
     const made = await ensurePieces(db, part.map((x) => x.piece), nowMs);
     counts.pieces += made.size;
     counts.links += [...made.values()].filter((m) => m.made).length;
@@ -151,9 +153,10 @@ async function socialRun(env, db, fetchFn, nowMs, st, { key, doZernio, doTt }) {
   }
   const after = await samePosts(db, ready.map((x) => x.piece));
   const bare = ready.filter((x) => after.get(keyOf(x))?.bare);
-  for (let i = 0; i < bare.length; i += 20) {
-    const part = bare.slice(i, i + 20);
-    if (part.length > room()) break;
+  for (let i = 0, n; i < bare.length; i += n) {
+    n = Math.min(bare.length - i, 20, room());
+    if (n < 1) break; // the rest: next tick
+    const part = bare.slice(i, i + n);
     const done = await db.batch(part.map((x) => db.prepare("UPDATE tr_pieces SET tags = ?, updated_at = ? WHERE id = ? AND (tags IS NULL OR tags = '{}')")
       .bind(JSON.stringify(autoTags(x.text || x.piece.title, after.get(keyOf(x)).format || x.piece.format)), iso(nowMs), after.get(keyOf(x)).id)));
     counts.tagged += done.reduce((n, r) => n + (r?.meta?.changes || 0), 0);

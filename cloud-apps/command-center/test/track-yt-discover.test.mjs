@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
 import worker from '../src/worker.js';
 import { signSession, COOKIE } from '../src/auth.js';
-import { discoverYouTube, runTick, ytAutoTags, ytFeedMissing, YT_FEED, FEED_EVERY_MS } from '../src/trackv2_collect.js';
+import { discoverYouTube, meter, runTick, ytAutoTags, ytFeedMissing, YT_FEED, FEED_EVERY_MS } from '../src/trackv2_collect.js';
 
 const NOW = Date.parse('2026-11-30T21:00:00Z'); // 13:00 Kelowna
 const AI = 'UCVLKdNuEVq3dxNCU2EMxqOg', MAIN = 'UC21BTzNwbWbQF4d22iq950w';
@@ -141,4 +141,27 @@ test('after 07:00 one tick runs the feed and the daily collectors; a feed that t
   const broken = { DB: new Proxy(db, { get: (t, k) => (k === 'prepare' ? (sql) => { if (/last_run_at FROM tr_collectors/.test(sql)) throw new Error('feed table gone'); return t.prepare(sql); } : t[k]) }) };
   const out2 = await runTick(broken, { fetchFn: fetchOf({ [AI]: [NEW] }), nowMs: NOW + 864e5 });
   assert.equal(out2.feed, null); assert.ok('skool' in out2);
+});
+
+test('planted: 30 new feed videos are all in, with views, link and tags, after a few hourly runs, each within its budget', async () => {
+  const db = sqliteD1();
+  const many = (p) => Array.from({ length: 15 }, (_, i) => [`${p}VIDEO${String(i).padStart(4, '0')}`, `Claude video ${i}`, '2026-11-20T15:00:00+00:00', 100 + i]);
+  const fetchFn = fetchOf({ [AI]: many('AI'), [MAIN]: many('MN') });
+  const count = async (sql) => (await rows(db, `SELECT COUNT(*) n FROM tr_pieces p WHERE p.external_id LIKE '__VIDEO%' ${sql}`))[0].n;
+  let before = 0, t = 0;
+  for (; before < 30; t++) {
+    const m = meter(db, 1e6);
+    const r = await discoverYouTube({ DB: m }, { fetchFn, nowMs: NOW + t * FEED_EVERY_MS });
+    assert.ok(m.used <= 101, `run ${t + 1}: ${m.used} queries`); // 100, and the read that says it is due
+    const now = await count('');
+    assert.ok(now > before, `run ${t + 1} added nothing (${now} in)`);
+    assert.equal(r.added.length, now - before);
+    before = now;
+  }
+  assert.ok(t <= 4, `${t} runs`);
+  assert.equal(await count("AND short_code IS NOT NULL AND tags <> '{}' AND EXISTS (SELECT 1 FROM tr_daily d WHERE d.piece_id = p.id AND d.views_total >= 100)"), 30);
+  // All known: every one is read again within a few runs, not only the first in the feed.
+  const start = new Date(NOW + t * FEED_EVERY_MS).toISOString();
+  for (let k = 0; k < 3; k++, t++) await discoverYouTube({ DB: db }, { fetchFn, nowMs: NOW + t * FEED_EVERY_MS });
+  assert.equal(await count(`AND updated_at >= '${start}'`), 30);
 });
