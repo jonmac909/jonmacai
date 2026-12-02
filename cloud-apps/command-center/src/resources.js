@@ -1,5 +1,5 @@
 // jonmac.ai/resources (t_4aa9d1b07c5c4708): one link-in-bio page of free guides, one per live reel comment word, then the
-// free Skool. Every account links here through its own /r/<code> (src/trackv2.js RESOURCE_LINKS). ?src=<code> picks the
+// Skool community. Every account links here through its own /r/<code> (src/trackv2.js RESOURCE_LINKS). ?src=<code> picks the
 // guide links for that platform (jonmac.ai/<word><suffix>, src/skoolroutes.js SHORT_PLATFORMS), so a guide click keeps its source.
 // Only guides that exist go here: MOTION is live (STYLE is off, 12-01). Add a word only when its reel and link are live.
 export const GUIDES = [
@@ -18,7 +18,7 @@ export function resourcesHtml(src) {
   const items = GUIDES.map((g) => `<a class="item" href="https://jonmac.ai/${g.word}${SUFFIX[s] || ''}">
 <span class="word">${g.word.toUpperCase()}</span><span class="t">${g.title}</span><span class="l">${g.line}</span><span class="go">Grab the free guide</span></a>`).join('\n');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Free AI guides - Jon Mac</title><meta name="description" content="All the free AI guides from Jon Mac's reels, plus AI Income Lab, his free Skool community.">
+<title>Free AI guides - Jon Mac</title><meta name="description" content="All the free AI guides from Jon Mac's reels, plus AI Income Lab, his Skool community.">
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0d0d10;color:#f2f2f4;line-height:1.45}
 main{max-width:520px;margin:0 auto;padding:40px 18px 56px}h1{font-size:28px;margin:0 0 6px}.sub{color:#b4b4bd;margin:0 0 28px}
@@ -33,8 +33,8 @@ h2{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#8d8d98;ma
 <p class="sub">So if you commented a word on one of my reels, your free guide is right here. Every guide, all in one spot.</p>
 <h2>Free guides</h2>
 ${items}
-<section class="skool"><p>And if you want more, come hang out in AI Income Lab. It's my free Skool community, and I share everything I'm building with AI in there.</p>
-<a class="btn" href="${skool.href.replace(/&/g, '&amp;')}">Join AI Income Lab, it's free</a></section>
+<section class="skool"><p>And if you want more, come hang out in AI Income Lab. It's my Skool community, and I share everything I'm building with AI in there.</p>
+<a class="btn" href="${skool.href.replace(/&/g, '&amp;')}">Join AI Income Lab</a></section>
 </main></body></html>`;
 }
 

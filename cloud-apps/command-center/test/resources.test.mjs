@@ -21,7 +21,7 @@ async function visit(env, path, init = {}) {
 }
 const CODES = ['ig', 'tt', 'yts', 'yt', 'ytai'];
 
-test('/resources answers 200 with the live guide (MOTION), no STYLE, the free Skool CTA and no em dash', async () => {
+test('/resources answers 200 with the live guide (MOTION), no STYLE, the Skool CTA and no em dash', async () => {
   const r = await visit({}, '/resources');
   assert.equal(r.status, 200);
   const h = await r.text();
@@ -32,6 +32,14 @@ test('/resources answers 200 with the live guide (MOTION), no STYLE, the free Sk
   assert.ok(!h.includes('—'));
   assert.deepEqual(GUIDES.map((g) => g.word), ['motion']);
   assert.equal((await visit({}, '/resources/')).status, 200);
+});
+
+test('planted: /resources never calls the Skool community free (it is paid), the guides stay free', async () => {
+  const paid = /free\s+(skool|community)|AI Income Lab[^<"]*free/i;
+  for (const old of ['AI Income Lab, his free Skool community.', "AI Income Lab. It's my free Skool community", "Join AI Income Lab, it's free"]) assert.match(old, paid);
+  const h = await (await visit({}, '/resources')).text();
+  assert.doesNotMatch(h, paid);
+  assert.ok(h.includes('>Join AI Income Lab</a>') && h.includes('Grab the free guide'));
 });
 
 test('/resources?src= keeps the source on guide and Skool links (IG -> motionig, TikTok -> motiontt, YouTube -> motion)', async () => {
