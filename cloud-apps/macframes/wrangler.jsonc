@@ -12,7 +12,7 @@
   // Ticket checks go to the dashboard Worker (GET /dashboard/api/macframes/check).
   "services": [{ "binding": "DASH", "service": "jonmac-command-center" }],
   // The app itself: the Workers VPC service "macframes-v3", 127.0.0.1:5200 on GPU1 through the tunnel "hyper-studio".
-  // Made at ship time (README.md); its id replaces the placeholder.
-  "vpc_services": [{ "binding": "MACFRAMES", "service_id": "SET_AT_SHIP" }]
+  // An id, not a secret.
+  "vpc_services": [{ "binding": "MACFRAMES", "service_id": "01a238de-9955-7b71-86c1-d40e235c87b5" }]
   // Secrets: GATE_SECRET signs this host's own cookie; MACFRAMES_GATE_KEY is the key the app checks (README.md).
 }
