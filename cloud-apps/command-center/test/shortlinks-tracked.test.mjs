@@ -16,6 +16,7 @@ const SECRET = 'test-session-secret-32-bytes-ok!';
 const TOKEN = 'test-link-register-token';
 const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148';
 const M0050 = readFileSync(new URL('../migrations/0050_track_all_short_links.sql', import.meta.url), 'utf8');
+const M0051 = readFileSync(new URL('../migrations/0051_track_ig2_link.sql', import.meta.url), 'utf8'); // /ig2, landed on main first
 const GEMINI_TO = 'https://www.skool.com/jonmac/about?utm_source=youtube&utm_medium=video&utm_campaign=gemini'; // as live 12-01
 const apex = { async fetch() { return new Response('apex', { status: 404 }); } };
 
@@ -74,10 +75,10 @@ test('/gemini logs a Track click for yt-200 and 302s to https://www.skool.com/jo
 
 test('migration 0050 ties every built-in and registered link, /skool logs a Track click, and running it twice changes nothing', async () => {
   const { db, env } = await live();
-  db.sqlite.exec(M0050);
+  db.sqlite.exec(M0050); db.sqlite.exec(M0051);
   const count = async () => (await db.prepare('SELECT (SELECT COUNT(*) FROM tr_pieces) p, (SELECT COUNT(*) FROM tr_slug_pieces) s').first());
   const once = await count();
-  db.sqlite.exec(M0050);
+  db.sqlite.exec(M0050); db.sqlite.exec(M0051);
   assert.deepEqual(await count(), once);
   assert.deepEqual(await untrackedLinks(db), []);
   assert.equal((await health(env)).untracked_links, 0);
@@ -147,4 +148,68 @@ test('a real post that names a link wins over the link-named piece (IG caption),
   const ig = await api(env, '/platforms/ig?range=all');
   assert.equal(ig.pieces.find((p) => p.id === reel.id).clicks, 1);
   assert.equal(ig.pieces.find((p) => p.title === 'jonmac.ai/motionig').clicks, 0);
+});
+
+// A DB that fails the queries matching `bad`: 'read' = the query rejects, 'sync' = prepare itself throws.
+const failing = (db, bad, how = 'read') => Object.assign(Object.create(db), { prepare(sql) {
+  if (!bad.test(sql)) return db.prepare(sql);
+  if (how === 'sync') throw new Error('D1 down (planted)');
+  const fail = async () => { throw new Error('D1 down (planted)'); };
+  const st = { bind: () => st, first: fail, all: fail, run: fail, raw: fail };
+  return st;
+} });
+
+test('planted: a real GET /gemini still 302s to Skool when the skool_words read fails (was a 404)', async () => {
+  const { db } = await live();
+  db.sqlite.exec(M0050);
+  const env = { DB: failing(db, /FROM skool_words|FROM skool_links/), APEX: apex };
+  const r = await go(env, '/gemini');
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('Location'), GEMINI_TO);
+  assert.equal((await go(env, '/gemini', { method: 'HEAD' })).status, 302);
+});
+
+test('planted: a real GET /gemini still 302s when click logging throws (sync and async)', async () => {
+  for (const how of ['sync', 'read']) {
+    const { db } = await live();
+    db.sqlite.exec(M0050);
+    const env = { DB: failing(db, /INSERT INTO (skool_clicks|tr_clicks)/, how), APEX: apex };
+    const r = await go(env, '/gemini');
+    assert.equal(r.status, 302, how);
+    assert.equal(r.headers.get('Location'), GEMINI_TO, how);
+  }
+});
+
+// 0051 (/ig2) landed on main before 0050: either order, with or without a real reel, ends with /ig and /ig2 both tracked,
+// one Instagram link piece per account, nothing flagged, and a re-run changes nothing.
+test('0050 and 0051 in either order: /ig and /ig2 both tracked, one IG row per account, nothing untracked', async () => {
+  for (const order of [[M0050, M0051], [M0051, M0050]]) for (const reel of [false, true]) {
+    const how = `${order[0] === M0050 ? '0050 then 0051' : '0051 then 0050'}${reel ? ', with a real reel' : ''}`;
+    const { db, env } = await live();
+    if (reel) await db.prepare("INSERT INTO tr_pieces (platform, external_id, title, url, tags, created_at, updated_at) VALUES ('ig', '18120333755327632', 'A reel', 'https://www.instagram.com/reel/x/', '{}', 'x', 'x')").run();
+    for (const m of order) db.sqlite.exec(m);
+    const snap = async () => (await db.prepare("SELECT s.slug, p.external_id FROM tr_slug_pieces s JOIN tr_pieces p ON p.id = s.piece_id WHERE s.slug IN ('ig', 'ig2') ORDER BY s.slug").all()).results.map((t) => [t.slug, t.external_id]);
+    assert.deepEqual(await snap(), [['ig', 'link:ig'], ['ig2', 'link:ig2']], how);
+    const n = (await db.prepare("SELECT COUNT(*) n FROM tr_pieces WHERE platform = 'ig' AND external_id IN ('link:ig', 'link:ig2')").first()).n;
+    assert.equal(n, 2, `${how}: one piece per account`);
+    const count = async () => (await db.prepare('SELECT (SELECT COUNT(*) FROM tr_pieces) p, (SELECT COUNT(*) FROM tr_slug_pieces) s').first());
+    const once = await count();
+    for (const m of order) db.sqlite.exec(m);
+    assert.deepEqual(await count(), once, `${how}: re-run changes nothing`);
+    assert.deepEqual(await untrackedLinks(db), [], how);
+    assert.equal((await health(env)).untracked_links, 0, how);
+    const plat = await api(env, '/platforms/ig?range=7d');
+    const titles = plat.pieces.map((p) => p.title);
+    assert.equal(titles.filter((t) => t.startsWith('@jonmacbiz')).length, 1, `${how}: one @jonmacbiz row`);
+    assert.equal(titles.filter((t) => t.startsWith('@jonmacofficial')).length, 1, `${how}: one @jonmacofficial row`);
+  }
+});
+
+test('planted: without 0050 or 0051 the health check flags /ig2; the guard never refuses or re-ties /ig2 once tied', async () => {
+  const { db, env } = await live();
+  assert.ok((await health(env)).untracked_slugs.includes('ig2'));
+  db.sqlite.exec(M0050); db.sqlite.exec(M0051);
+  const before = await tiedPiece(db, 'ig2', 'ig');
+  const again = await ensureTracked(db, { slug: 'ig2', code: 'ig', title: 'ig2' });
+  assert.equal(again.id, before.id);
 });

@@ -122,8 +122,10 @@ export async function skoolRedirect(request, env, ctx) {
     let ref = null;
     try { const r = new URL(request.headers.get('Referer') || ''); ref = (r.host + r.pathname).slice(0, 200); } catch { /* none */ }
     const country = typeof request.cf?.country === 'string' ? request.cf.country.slice(0, 2) : null;
-    ctx.waitUntil(env.DB.prepare('INSERT INTO skool_clicks (slug, at, referrer, country, ip, ua, team) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(slug, iso(Date.now()), ref, country, ip, ua, hasTeamCookie(request) ? 1 : null).run().catch((err) => console.error('skool click', err)));
+    try { // logging never blocks the redirect, even if D1 throws at once
+      ctx.waitUntil(env.DB.prepare('INSERT INTO skool_clicks (slug, at, referrer, country, ip, ua, team) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(slug, iso(Date.now()), ref, country, ip, ua, hasTeamCookie(request) ? 1 : null).run().catch((err) => console.error('skool click', err)));
+    } catch (err) { console.error('skool click', err); }
   }
   return forward(to); // no email step on GET any more (Jon 2026-11-25); a POST from an already-open form still stores the email
 }

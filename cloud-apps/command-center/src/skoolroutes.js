@@ -35,22 +35,26 @@ export const videoLinks = (word, words = SHORT_LINKS) => Object.hasOwn(words, wo
 // Words registered through POST /track/api/words (src/skoolwords.js) live in D1 table skool_words; the code seed above is
 // merged in and wins, so neon works with an empty or missing table. { word: { title, youtube_url } }.
 export const WORD_RE = /^[a-z][a-z0-9]{1,30}$/;
-export async function loadWords(db) {
+// failed = the read threw (table missing, or D1 down for a moment): the root-link router then forwards an unknown slug to
+// Skool instead of a 404, so a registered word like /gemini never 404s on a failed read.
+async function readWords(db) {
   const out = {};
+  let failed = false;
   if (db) {
     try {
       const { results } = await db.prepare('SELECT word, title, youtube_url FROM skool_words').all();
       for (const r of results || []) if (WORD_RE.test(r.word)) out[r.word] = { title: r.title, youtube_url: r.youtube_url || null };
-    } catch { /* table not made yet: the seed only */ }
+    } catch { failed = true; /* table not made yet, or D1 down: the seed only */ }
   }
-  return { ...out, ...SHORT_LINKS };
+  return { words: { ...out, ...SHORT_LINKS }, failed };
 }
+export async function loadWords(db) { return (await readWords(db)).words; }
 // Per request: the words and their variants, read from D1 once.
 const perRequest = new WeakMap();
 export async function shortWords(request, env) {
   if (!env?.DB) return { words: SHORT_LINKS, variants: SHORT_VARIANTS };
   if (request && perRequest.has(request)) return perRequest.get(request);
-  const p = loadWords(env.DB).then((words) => ({ words, variants: variantsOf(words) }));
+  const p = readWords(env.DB).then(({ words, failed }) => ({ words, variants: variantsOf(words), failed }));
   if (request) perRequest.set(request, p);
   return p;
 }

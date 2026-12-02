@@ -150,12 +150,13 @@ export default {
     if (url.pathname !== PREFIX && !url.pathname.startsWith(`${PREFIX}/`)) {
       // Skool short links at the root, jonmac.ai/<slug> (Jon 2026-11-21): only after every route above, only known slugs.
       const m = /^\/([a-z0-9][a-z0-9-]{0,38}[a-z0-9])$/i.exec(url.pathname);
-      const { words, variants } = await shortWords(request, env); // one-word video links: code seed + D1 skool_words
+      const { words, variants, failed } = await shortWords(request, env); // one-word video links: code seed + D1 skool_words
       if (isBuiltIn(url.pathname.slice(1).replace(/\/$/, '').toLowerCase(), variants)) return skoolRedirect(request, env, ctx); // social bio links and one-word video links, no DB row needed
       if (m && env.DB) {
         let known = null;
-        try { known = await env.DB.prepare('SELECT slug FROM skool_links WHERE slug = ?').bind(m[1].toLowerCase()).first(); } catch { /* table missing: 404 */ }
-        if (known) return skoolRedirect(request, env, ctx);
+        let dbDown = failed; // a failed read must never turn a real link into a 404: forward to Skool instead (t_ed1892c74ff14862)
+        try { known = await env.DB.prepare('SELECT slug FROM skool_links WHERE slug = ?').bind(m[1].toLowerCase()).first(); } catch { dbDown = true; }
+        if (known || dbDown) return skoolRedirect(request, env, ctx);
       }
       // The built-in routes are wildcards (jonmac.ai/x* so /x?fbclid=1 reaches us); any other path under them is the main site's, unchanged.
       if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'hq', 'threads', ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {

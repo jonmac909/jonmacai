@@ -165,6 +165,11 @@ INSERT OR IGNORE INTO tr_pieces (id, platform, external_id, title, url, format, 
   SELECT n, 'ig', 'link:ig', 'jonmac.ai/ig', 'https://jonmac.ai/ig', NULL, '{}', 'ig-' || n, 'https://www.skool.com/jonmac/about', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z'
   FROM (SELECT COALESCE(MAX(id), 0) + 1 AS n FROM tr_pieces) WHERE NOT EXISTS (SELECT 1 FROM tr_slug_pieces WHERE slug = 'ig') AND EXISTS (SELECT 1 FROM tr_pieces WHERE platform = 'yt' AND external_id = 'U-QdgZM8RaA');
 INSERT OR IGNORE INTO tr_slug_pieces (slug, piece_id, created_at) SELECT 'ig', id, '2026-12-01T00:00:00Z' FROM tr_pieces WHERE platform = 'ig' AND external_id = 'link:ig';
+-- jonmac.ai/ig2 (@jonmacofficial, migration 0051): same piece and tie as 0051 makes, so either order ends tied, one row per account.
+INSERT OR IGNORE INTO tr_pieces (id, platform, external_id, title, url, format, tags, short_code, target_url, created_at, updated_at)
+  SELECT n, 'ig', 'link:ig2', '@jonmacofficial bio link (jonmac.ai/ig2)', 'https://jonmac.ai/ig2', NULL, '{}', 'ig-' || n, 'https://www.skool.com/jonmac/about', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z'
+  FROM (SELECT COALESCE(MAX(id), 0) + 1 AS n FROM tr_pieces) WHERE NOT EXISTS (SELECT 1 FROM tr_slug_pieces WHERE slug = 'ig2') AND EXISTS (SELECT 1 FROM tr_pieces WHERE platform = 'yt' AND external_id = 'U-QdgZM8RaA');
+INSERT OR IGNORE INTO tr_slug_pieces (slug, piece_id, created_at) SELECT 'ig2', id, '2026-12-01T00:00:00Z' FROM tr_pieces WHERE platform = 'ig' AND external_id = 'link:ig2';
 INSERT OR IGNORE INTO tr_pieces (id, platform, external_id, title, url, format, tags, short_code, target_url, created_at, updated_at)
   SELECT n, 'yt', 'link:ig-affiliate-page', 'jonmac.ai/ig-affiliate-page', 'https://jonmac.ai/ig-affiliate-page', NULL, '{}', 'yt-' || n, 'https://www.skool.com/jonmac/about', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z'
   FROM (SELECT COALESCE(MAX(id), 0) + 1 AS n FROM tr_pieces) WHERE NOT EXISTS (SELECT 1 FROM tr_slug_pieces WHERE slug = 'ig-affiliate-page') AND EXISTS (SELECT 1 FROM tr_pieces WHERE platform = 'yt' AND external_id = 'U-QdgZM8RaA') AND EXISTS (SELECT 1 FROM skool_links WHERE slug = 'ig-affiliate-page');
