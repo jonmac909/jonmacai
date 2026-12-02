@@ -47,7 +47,7 @@ for (const [code, [platform, id, url, extra, format]] of Object.entries(PLANTED)
         : { platform, platformPostId: id, platformPostUrl: url, content: 'Is Claude better?\nComment "CLAUDE"', publishedAt: at, ...extra };
       const r = await runTick(env, { fetchFn: net({ accounts: [platform], [source]: [made] }), nowMs: NOW });
       assert.deepEqual(r.social.added, [`${code}:${id}`]);
-      const ps = await all(env.DB, 'SELECT * FROM tr_pieces WHERE platform = ?', code);
+      const ps = await all(env.DB, "SELECT * FROM tr_pieces WHERE platform = ? AND external_id <> 'bio'", code);
       assert.equal(ps.length, 1);
       const p = ps[0];
       assert.deepEqual([p.external_id, p.short_code, p.format], [id, `${code}-${p.id}`, format]);
