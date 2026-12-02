@@ -9,7 +9,7 @@ Hard limits: `/dashboard` and `/dashboard-2` do not change. View only, apart fro
 - Routes `jonmac.ai/dash` (308 to `/dash/`) and `jonmac.ai/dash/*`, same Worker (`src/worker.js`).
 - `/dash/` and `/dash/index.html` serve `public/d3/index.html` with Jon's session, else `public/d3/login.html` (posts `/dashboard/api/login`, reloads `/dash/`). Otherwise only `/dash/login.html`, `/dash/css/*.css` and `/dash/js/**/*.js` (from `public/d3`); anything else is a 404, and so is `/dashboard/d3/...`.
 - Theme: `localStorage['d3-theme']` (`light` default, `dark`), applied on `<html data-theme>` by an inline script before paint.
-- Routes are hashes: `#goals` (default), `#team`, `#factory`, `#track` (and `#track/<channel>`), `#blockers`, `#review`, `#scripts`, `#hyper`, `#money`.
+- Routes are hashes: `#goals` (default), `#team`, `#factory`, `#track` (and `#track/<channel>`), `#blockers`, `#review`, `#scripts`, `#hyper`, `#macframes`, `#money`.
 - Data loads on open and every 60 s while the tab is visible (the Factory page also reads its own board, `/dashboard/api/d3/factory`, every 3 s while it is open). Signed out (401), the page opens `/dash/` once (sessionStorage `d3-signin`), then shows a sign-in link; no reload loop.
 - Files: `public/d3/js/app.js` (shell), `goals.js` (pure `renderGoals(d2, d3, ui)`), `team.js` (`renderTeam`), `blockers.js` (`blockerRows`, `renderBlockers`), `rail.js`, `util.js`; `css/d3.css` is the design's style block plus the Team/Blockers design rules plus "Build additions".
 - Team roster: `src/d3-team.json`, a copy of `D:\AgentTeam
@@ -161,6 +161,12 @@ Stuck leaves out cards in Review on purpose: those passed QC on their newest ver
 - When GPU1 is off, or the app or its tunnel is not running there, the frame shows the gate Worker's "Hyper is not reachable" page.
 - Styles: `.d3 .card.hy` and the full-width shell rule at the end of `css/d3.css`.
 - Tests: `test/d3-hyper.test.mjs` (ticket and check endpoints, page and menu), and `cloud-apps/hyper/worker.test.mjs` for the gate.
+
+## MacFrames page (2026-12-02)
+
+- Route `#macframes`, rail item after Hyper. It asks `GET /dashboard/api/macframes/ticket` (session cookie) once per visit and sends the whole tab to `https://macframes.jonmac.ai/__enter?t=<ticket>` (no frame; any other host is refused). The gate is `cloud-apps/macframes` (see its README) and checks the ticket at `GET /dashboard/api/macframes/check`.
+- `src/macframes.js` signs `macframes.<expiry>`, so a Hyper ticket never works here or the reverse. `jonmac.ai/macframes` is the Skool link and has nothing to do with this page.
+- Tests: `test/d3-macframes.test.mjs`, `cloud-apps/macframes/*.test.mjs`.
 
 ## Home page: saved schedule and goals (2026-11-12)
 Built to match the handover mockup (home-mockup.html). Before this, Home was read-only.

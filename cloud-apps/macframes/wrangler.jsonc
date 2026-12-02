@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // macframes.jonmac.ai: the gate in front of the MacFrames app on GPU1 (README.md, worker.js).
+  "name": "jonmac-macframes",
+  "main": "worker.js",
+  "compatibility_date": "2026-09-07",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } }, // console.error only: /__enter URLs carry tickets
+  // The Worker is the whole of this host: there is no other origin behind it. Deploying makes the DNS record (Jon's click first).
+  "routes": [{ "pattern": "macframes.jonmac.ai", "custom_domain": true }],
+  // Ticket checks go to the dashboard Worker (GET /dashboard/api/macframes/check).
+  "services": [{ "binding": "DASH", "service": "jonmac-command-center" }],
+  // The app itself: the Workers VPC service "macframes-v3", 127.0.0.1:5200 on GPU1 through the tunnel "hyper-studio".
+  // Made at ship time (README.md); its id replaces the placeholder.
+  "vpc_services": [{ "binding": "MACFRAMES", "service_id": "SET_AT_SHIP" }]
+  // Secrets: GATE_SECRET signs this host's own cookie; MACFRAMES_GATE_KEY is the key the app checks (README.md).
+}

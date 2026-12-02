@@ -30,6 +30,7 @@ import { buildIncome } from './income.js';
 import { withoutExcluded } from './cash.js';
 import { buildPending, pendingData } from './pending.js';
 import { hyperEntry, hyperTicketOk } from './hyper.js';
+import { macframesEntry, macframesTicketOk } from './macframes.js';
 import { handleTrackApi } from './trackv2_api.js';
 
 const PREFIX = '/dashboard/api';
@@ -435,6 +436,15 @@ export async function handleApi(request, env, ctx) {
   }
   if (rest === '/hyper/check' && method === 'GET') {
     const ok = await hyperTicketOk(env, url.searchParams.get('t'));
+    return json({ ok }, ok ? 200 : 401);
+  }
+  // Dashboard 3 MacFrames page (src/macframes.js): the same two steps for the app at macframes.jonmac.ai.
+  if (rest === '/macframes/ticket' && method === 'GET') {
+    const denied = await needSession(request, env);
+    return denied || json(await macframesEntry(env));
+  }
+  if (rest === '/macframes/check' && method === 'GET') {
+    const ok = await macframesTicketOk(env, url.searchParams.get('t'));
     return json({ ok }, ok ? 200 : 401);
   }
   // The deploy's version alone, so a page that doesn't refresh its data still notices a deploy (app.js).

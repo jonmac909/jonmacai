@@ -38,13 +38,13 @@ const HOME = async (more = () => {}) => {
 const rowsOf = (cats, key, per) => cats.find((c) => c.key === key)[per];
 const rowOf = (cats, key, per, k) => rowsOf(cats, key, per).find((r) => r.k === k);
 
-test('Home is the default page and is called Goals in the menu; Personal sits between Hyper and Money', () => {
+test('Home is the default page and is called Goals in the menu; Personal sits between MacFrames and Money', () => {
   const app = read('../public/d3/js/app.js');
   assert.match(app, /return PAGES\[k\] \? k : 'home';/);
-  assert.match(app, /const PAGES = \{ home: 'Goals', factory: 'Factory', track: 'Track', review: 'Review', hyper: 'Hyper', personal: 'Personal', money: 'Money', budget: 'Budget', expenses: 'Expenses', pnl: 'P&L', bluesky: 'Bluesky', gemini: 'Gemini', cards: 'Cards', eos: 'EOS' \};/);
+  assert.match(app, /const PAGES = \{ home: 'Goals', factory: 'Factory', track: 'Track', review: 'Review', hyper: 'Hyper', macframes: 'MacFrames', personal: 'Personal', money: 'Money', budget: 'Budget', expenses: 'Expenses', pnl: 'P&L', bluesky: 'Bluesky', gemini: 'Gemini', cards: 'Cards', eos: 'EOS' \};/);
   const index = read('../public/d3/index.html');
   const nav = [...index.matchAll(/<a href="#([a-z]+)" data-nav="([a-z]+)">/g)].map((m) => { assert.equal(m[1], m[2]); return m[1]; });
-  assert.deepEqual(nav, ['home', 'factory', 'track', 'review', 'hyper', 'personal', 'money', 'budget', 'expenses', 'pnl', 'bluesky', 'gemini', 'cards', 'eos']); // Budget, Expenses and P&L added (Jon, 2026-11-21); Gemini added (2026-11-28). Team, Blockers, Scripts and System are gone (Jon, 2026-11-16)
+  assert.deepEqual(nav, ['home', 'factory', 'track', 'review', 'hyper', 'macframes', 'personal', 'money', 'budget', 'expenses', 'pnl', 'bluesky', 'gemini', 'cards', 'eos']); // Budget, Expenses and P&L added (Jon, 2026-11-21); Gemini added (2026-11-28). Team, Blockers, Scripts and System are gone (Jon, 2026-11-16)
   assert.match(index, /data-nav="home">.*<\/svg>Goals<\/a>/);
 });
 

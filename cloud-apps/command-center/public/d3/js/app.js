@@ -1,6 +1,6 @@
 // Dashboard 3 shell (docs/dashboard-3.md): theme switch, hash routes, data load every 60 s (the Factory page reads its board every 3 s), and the Home (the default page, home.js), Goals,
 // Factory, Track, Review, Money and Bluesky pages (Bluesky is fixed text and needs only the date),
-// and the Hyper page, which frames the HyperFrames app (hyper.js).
+// and the Hyper page, which frames the HyperFrames app (hyper.js). The MacFrames page sends the tab to its app (macframes.js).
 // Data: GET /dashboard/api/d2 and /dashboard/api/d3 (session cookie). Writes: "+ Log" on Workouts and Date nights
 // (POST /dashboard/api/habits) and the Review page's buttons (existing writes only, see review.js).
 import { esc } from './util.js';
@@ -10,6 +10,7 @@ import { renderReview, reviewClick } from './review.js';
 import { renderMoney } from './money.js';
 import { threadClick } from './thread.js';
 import { renderHyper, openHyper } from './hyper.js';
+import { renderMacframes, openMacframes } from './macframes.js';
 import { MC_ORIGIN, isMcPage, renderMc, mcTheme } from './moneyclaw.js';
 import { renderBluesky } from './bluesky.js';
 import { renderBudget, budgetClick, budgetTravel } from './budget.js';
@@ -27,7 +28,7 @@ import { renderHome, homeClick, homeChange, homeInput, homeSubmit, homeKeep, hom
 // Home is the Goals page (Jacqueline's handover): #goals and any unknown hash draw it.
 // Team, Blockers, Scripts and System were removed from the menu and the routes (Jon, 2026-11-16): their hashes now draw Home. Their data and APIs are untouched.
 // Expenses and P&L frame MoneyClaw's own pages (moneyclaw.js); Budget is drawn here (budget.js).
-const PAGES = { home: 'Goals', factory: 'Factory', track: 'Track', review: 'Review', hyper: 'Hyper', personal: 'Personal', money: 'Money', budget: 'Budget', expenses: 'Expenses', pnl: 'P&L', bluesky: 'Bluesky', gemini: 'Gemini', cards: 'Cards', eos: 'EOS' };
+const PAGES = { home: 'Goals', factory: 'Factory', track: 'Track', review: 'Review', hyper: 'Hyper', macframes: 'MacFrames', personal: 'Personal', money: 'Money', budget: 'Budget', expenses: 'Expenses', pnl: 'P&L', bluesky: 'Bluesky', gemini: 'Gemini', cards: 'Cards', eos: 'EOS' };
 PAGES['track-old'] = 'Track (old)'; // the old Track page (track-legacy.js), linked from Track v2
 // The old Track page's own renderer and sort state, loaded from /dashboard the first time #track-old opens.
 const OLD_TRACK = '/dashboard/js/pages/track.js';
@@ -133,6 +134,11 @@ function render() {
   if (p === 'hyper') { // drawn once: a redraw would reload the app in its frame
     if (S.signedOut) { main.innerHTML = `${headerOnly(S.d2, 'Hyper')}${note}`; return; }
     if (!main.querySelector?.('#hyFrame')) { main.innerHTML = renderHyper(S.d2); openHyper(main, getJson); }
+    return;
+  }
+  if (p === 'macframes') { // drawn once: a redraw would ask for another ticket
+    if (S.signedOut) { main.innerHTML = `${headerOnly(S.d2, 'MacFrames')}${note}`; return; }
+    if (!main.querySelector?.('#mfNote')) { main.innerHTML = renderMacframes(S.d2); openMacframes(main, getJson); }
     return;
   }
   if (p === 'budget') { main.innerHTML = S.signedOut ? `${headerOnly(S.d2, 'Budget')}${note}` : `${note}${renderBudget(S.d2, S.budget, S.ui)}`; return; }
