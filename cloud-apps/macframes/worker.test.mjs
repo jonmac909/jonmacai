@@ -18,6 +18,8 @@ function setup(app) {
   const env = {
     GATE_SECRET: 'gate-secret-for-tests-32-bytes-ok',
     MACFRAMES_GATE_KEY: KEY,
+    MACFRAMES_ACCESS_PASSWORD: 'made-up',
+    TRIES: {},
     DASH: { fetch: async (u) => { seen.checks.push(String(u)); return handleApi(new Request(u), DASH_ENV, {}); } },
     MACFRAMES: { fetch: async (r) => { seen.app.push(r); return app ? app(r) : new Response('app', { headers: { 'Content-Type': 'text/html' } }); } },
   };
@@ -54,8 +56,8 @@ test('fail closed: any missing secret or binding is a 503 for everyone, and noth
   const Cookie = await signIn();
   assert.equal((await go('/', { headers: { Cookie } })).status, 200);
   seen.app.length = 0;
-  for (const k of ['GATE_SECRET', 'DASH', 'MACFRAMES_GATE_KEY', 'MACFRAMES']) {
-    for (const path of ['/', '/api/projects', `/__enter?t=${GOOD}`]) {
+  for (const k of ['GATE_SECRET', 'DASH', 'MACFRAMES_GATE_KEY', 'MACFRAMES', 'MACFRAMES_ACCESS_PASSWORD', 'TRIES']) {
+    for (const path of ['/', '/api/projects', '/__login', `/__enter?t=${GOOD}`]) {
       const res = await go(path, { headers: { Cookie } }, { ...env, [k]: undefined });
       assert.equal(res.status, 503, `${k} ${path}`);
       assert.equal(res.headers.get('Set-Cookie'), null);
@@ -167,4 +169,6 @@ test('wrangler.jsonc: own name and host, no other address, no request logs', () 
   assert.deepEqual([cfg.workers_dev, cfg.preview_urls, cfg.observability.logs.invocation_logs], [false, false, false]);
   assert.deepEqual(cfg.services, [{ binding: 'DASH', service: 'jonmac-command-center' }]);
   assert.equal(cfg.vpc_services[0].binding, 'MACFRAMES');
+  assert.deepEqual(cfg.durable_objects.bindings, [{ name: 'TRIES', class_name: 'Tries' }]);
+  assert.deepEqual(cfg.migrations, [{ tag: 'v1', new_sqlite_classes: ['Tries'] }]);
 });

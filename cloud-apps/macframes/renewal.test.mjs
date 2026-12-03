@@ -12,6 +12,8 @@ const cookie = (exp, prefix = "macframes-gate.", secret = SECRET) =>
 const env = (seen = [], headers = { "Content-Type": "text/plain" }, status = 200) => ({
   GATE_SECRET: SECRET,
   MACFRAMES_GATE_KEY: "k",
+  MACFRAMES_ACCESS_PASSWORD: "made-up",
+  TRIES: {},
   DASH: { fetch: async () => Response.json({ ok: true }) },
   MACFRAMES: {
     fetch: async (r) => {
@@ -33,7 +35,7 @@ test("renewal: under half life left gets a new 12 h cookie; a fresh cookie gets 
   assert.equal(fresh.headers.get("Set-Cookie"), null);
 });
 
-test("expired or forged cookie: API gets 401 JSON, page gets 302, the app is never reached", async () => {
+test("expired or forged cookie: API gets 401 JSON, page gets the password form, the app is never reached", async () => {
   const seen = [];
   const soon = now() + 3600;
   for (const c of [
@@ -54,8 +56,8 @@ test("expired or forged cookie: API gets 401 JSON, page gets 302, the app is nev
       signin: "https://jonmac.ai/dash/#macframes",
     });
     const nav = await call("/media/a?x=1", { Accept: "text/html", Cookie: c }, env(seen));
-    assert.equal(nav.status, 302);
-    assert.equal(nav.headers.get("Location"), "https://jonmac.ai/dash/#macframes");
+    assert.equal(nav.status, 200);
+    assert.match(await nav.text(), /action="\/__login"[^]*href="https:\/\/jonmac\.ai\/dash\/#macframes"/);
     assert.match(nav.headers.get("Set-Cookie"), /^__Host-macframes-back=%2Fmedia%2Fa%3Fx%3D1; /);
   }
   assert.equal(seen.length, 0);

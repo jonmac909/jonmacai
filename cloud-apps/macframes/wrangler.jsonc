@@ -13,6 +13,10 @@
   "services": [{ "binding": "DASH", "service": "jonmac-command-center" }],
   // The app itself: the Workers VPC service "macframes-v3", 127.0.0.1:5200 on GPU1 through the tunnel "hyper-studio".
   // An id, not a secret.
-  "vpc_services": [{ "binding": "MACFRAMES", "service_id": "01a238de-9955-7b71-86c1-d40e235c87b5" }]
-  // Secrets: GATE_SECRET signs this host's own cookie; MACFRAMES_GATE_KEY is the key the app checks (README.md).
+  "vpc_services": [{ "binding": "MACFRAMES", "service_id": "01a238de-9955-7b71-86c1-d40e235c87b5" }],
+  // Counts the password tries, one instance for the whole world (class Tries in worker.js).
+  "durable_objects": { "bindings": [{ "name": "TRIES", "class_name": "Tries" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Tries"] }]
+  // Secrets: GATE_SECRET signs this host's own cookie; MACFRAMES_GATE_KEY is the key the app checks;
+  // MACFRAMES_ACCESS_PASSWORD is what Jon types on the password page (README.md).
 }
