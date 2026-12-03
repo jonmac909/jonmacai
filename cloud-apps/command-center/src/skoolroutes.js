@@ -12,7 +12,7 @@ const API = 'https://api.cloudflare.com/client/v4';
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/;
 // This worker's own paths (wrangler.jsonc routes and src/worker.js) plus names that must never become a short link.
 // Social bio links (src/skool.js SOCIAL), built in: wildcard routes in wrangler.jsonc, no slug route.
-export const SOCIAL_SLUGS = ['ig', 'tt', 'x', 'fb', 'li', 'youtube', 'ig2', 'igai', 'igdaily', 'igmore', 'igdoes']; // ig* = one per Instagram account (src/skool.js SOCIAL_CAMPAIGN)
+export const SOCIAL_SLUGS = ['ig', 'tt', 'x', 'fb', 'li', 'youtube', 'ig2', 'igai', 'igdaily', 'igmore', 'igdoes', 'igreels']; // ig* = one per Instagram account (src/skool.js SOCIAL_CAMPAIGN)
 // One-word video links (Jon 2026-11-24: "remove /s and make the tracking links as short as possible with one word").
 // Built in like the social links: jonmac.ai/<word> shows the email lander, clicks and leads are stored under the word,
 // Skool gets utm_source=youtube&utm_medium=video&utm_campaign=<word> (same tags as a /track video link). No skool_links row

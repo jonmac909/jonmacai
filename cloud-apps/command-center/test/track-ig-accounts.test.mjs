@@ -1,4 +1,4 @@
-// jonmac.ai/igai, /igdaily, /igmore, /igdoes: one tracked bio link per extra Instagram account, like /ig2 (track-ig2.test.mjs).
+// jonmac.ai/igai, /igdaily, /igmore, /igdoes, /igreels (0057, @jonmacreels): one tracked bio link per extra Instagram account, like /ig2 (track-ig2.test.mjs).
 // Planted fault: before this change none was a link (404 or the main site), so no click reached its account's row.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +8,7 @@ import { sha256Hex } from '../src/bots.js';
 import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
 
-const ACCOUNTS = { igai: 'jonmac.ai', igdaily: 'jonmacdaily', igmore: 'morejonmac', igdoes: 'jonmacdoesai' };
+const ACCOUNTS = { igai: 'jonmac.ai', igdaily: 'jonmacdaily', igmore: 'morejonmac', igdoes: 'jonmacdoesai', igreels: 'jonmacreels' };
 const BOT = `ccb_${'research'.padEnd(43, 'x')}`;
 const sql = (f) => readFileSync(new URL(`../migrations/${f}`, import.meta.url), 'utf8');
 async function migrate(db, f) {
@@ -21,7 +21,7 @@ async function go(env, path) {
   return r;
 }
 const rows = async (db, q) => (await db.prepare(q).all()).results.map((r) => ({ ...r }));
-// A live-like Track database: one real reel, /ig and /ig2 tied (0051), then 0055.
+// A live-like Track database: one real reel, /ig and /ig2 tied (0051), then 0055 and 0057.
 async function setup() {
   const db = sqliteD1();
   await db.prepare('INSERT INTO bot_tokens (token_hash, bot, created_at) VALUES (?, ?, ?)').bind(await sha256Hex(BOT), 'research', 'x').run();
@@ -29,6 +29,7 @@ async function setup() {
   await migrate(db, '0051_track_ig2_link.sql');
   const before = await rows(db, 'SELECT * FROM tr_pieces ORDER BY id');
   await migrate(db, '0055_track_ig_account_links.sql');
+  await migrate(db, '0057_track_igreels_link.sql');
   return { db, before, env: { DB: db, SESSION_SECRET: 'test-session-secret-32-bytes-ok!' } };
 }
 
@@ -49,7 +50,7 @@ for (const [slug, handle] of Object.entries(ACCOUNTS)) {
   });
 }
 
-test('0055 adds one piece and one tie per account, changes no old row, and a re-run changes nothing', async () => {
+test('0055 and 0057 add one piece and one tie per account, changes no old row, and a re-run changes nothing', async () => {
   const { db, before } = await setup();
   const all = async () => [await rows(db, 'SELECT * FROM tr_pieces ORDER BY id'), await rows(db, 'SELECT * FROM tr_slug_pieces ORDER BY slug')];
   const once = await all();
@@ -61,9 +62,10 @@ test('0055 adds one piece and one tie per account, changes no old row, and a re-
     assert.equal(once[1].find((t) => `link:${t.slug}` === p.external_id)?.piece_id, p.id);
   }
   await migrate(db, '0055_track_ig_account_links.sql');
+  await migrate(db, '0057_track_igreels_link.sql');
   assert.deepEqual(await all(), once);
 });
 
-test('an empty database stays empty: 0055 writes nothing without real Instagram posts', async () => {
+test('an empty database stays empty: 0055 and 0057 write nothing without real Instagram posts', async () => {
   assert.deepEqual(await rows(sqliteD1(), "SELECT id FROM tr_pieces WHERE external_id LIKE 'link:ig%'"), []);
 });

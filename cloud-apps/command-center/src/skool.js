@@ -33,11 +33,11 @@ const forward = (to) => new Response(null, { status: 302, headers: { Location: t
 // A link with the email step on (skool_links.capture = 1) shows a one-field page first; its POST stores the email and forwards.
 // Social bio links (Jon 2026-11-24): jonmac.ai/<short> always shows the email lander; the slug is the platform's record
 // (clicks and leads are stored under it) and Skool gets utm_source=<platform>&utm_medium=social&utm_campaign=bio.
-export const SOCIAL = { ig: 'instagram', tt: 'tiktok', x: 'x', fb: 'facebook', li: 'linkedin', youtube: 'youtube', ig2: 'instagram', igai: 'instagram', igdaily: 'instagram', igmore: 'instagram', igdoes: 'instagram' };
+export const SOCIAL = { ig: 'instagram', tt: 'tiktok', x: 'x', fb: 'facebook', li: 'linkedin', youtube: 'youtube', ig2: 'instagram', igai: 'instagram', igdaily: 'instagram', igmore: 'instagram', igdoes: 'instagram', igreels: 'instagram' };
 // jonmac.ai/ig2 (t_30e54b302e0047d1): Jon's 2nd Instagram @jonmacofficial, same lander as /ig (@jonmacbiz) with its own
 // utm_campaign, so Skool and Track tell the two accounts apart. Every other bio link keeps utm_campaign=bio.
-export const SOCIAL_CAMPAIGN = { ig2: 'jonmacofficial', igai: 'jonmac.ai', igdaily: 'jonmacdaily', igmore: 'morejonmac', igdoes: 'jonmacdoesai' };
-const SOCIAL_TITLE = { ig2: 'instagram bio link @jonmacofficial', igai: 'instagram bio link @jonmac.ai', igdaily: 'instagram bio link @jonmacdaily', igmore: 'instagram bio link @morejonmac', igdoes: 'instagram bio link @jonmacdoesai' };
+export const SOCIAL_CAMPAIGN = { ig2: 'jonmacofficial', igai: 'jonmac.ai', igdaily: 'jonmacdaily', igmore: 'morejonmac', igdoes: 'jonmacdoesai', igreels: 'jonmacreels' };
+const SOCIAL_TITLE = { ig2: 'instagram bio link @jonmacofficial', igai: 'instagram bio link @jonmac.ai', igdaily: 'instagram bio link @jonmacdaily', igmore: 'instagram bio link @morejonmac', igdoes: 'instagram bio link @jonmacdoesai', igreels: 'instagram bio link @jonmacreels' };
 // Old /s/ social links: 301 to the short link, query string kept. /yt is another app, so /s/yt goes to /youtube.
 export const OLD_SOCIAL = { ig: 'ig', tt: 'tt', x: 'x', fb: 'fb', li: 'li', yt: 'youtube' };
 export const isSocial = (slug) => Object.hasOwn(SOCIAL, slug);
