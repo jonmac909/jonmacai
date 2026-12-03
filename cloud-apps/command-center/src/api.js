@@ -585,6 +585,7 @@ export async function handleApi(request, env, ctx) {
       || source === 'sponsor_deals' // hand-added deals: written only by the Worker's sponsor.add_deal / set_amount
       || source === 'periods' // written only through PUT /v1/periods (writer check + validation)
       || (source === 'sponsor_threads' && who !== 'gpu1') // partners@ threads, read on GPU1 only
+      || (source === 'sponsors_cash' && who !== 'gpu1') // the sponsor ledger lives on GPU1 since 2026-12-03
       || (source.startsWith('machine_') && source !== `machine_${who}`)) {
       return json({ error: 'Unauthorized' }, 401);
     }

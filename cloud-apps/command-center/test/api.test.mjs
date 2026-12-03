@@ -178,17 +178,19 @@ test('gpu2 token cannot ingest another machine\'s heartbeat', async () => {
 test('ingest accepts a retired source and stores nothing; a kept source is still stored', async () => {
   const writes = [];
   const DB = { prepare: (sql) => ({ bind: (...args) => ({ run: async () => { writes.push([sql.split(' (')[0], args[0]]); return { meta: { changes: 1 } }; } }) }) };
-  const send = (source) => handleApi(req('/dashboard/api/ingest', {
+  const send = (source, token = 'gpu2-token-value') => handleApi(req('/dashboard/api/ingest', {
     method: 'POST',
-    headers: { Authorization: 'Bearer gpu2-token-value', 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ source, collectedAt: '2026-10-29T18:00:00Z', data: { team: [{ name: 'Old bot' }], deliverables: [{ id: 'd1' }], questions: [{ id: 'q1' }] } }),
-  }), { ...env, ...TOKENS, DB });
+  }), { ...env, ...TOKENS, MACHINE_TOKEN_GPU1: 'gpu1-token-value', DB });
   for (const source of ['jon_tasks', 'team', 'agents_gpu2', 'partners_report', 'webinar']) {
     const res = await send(source);
     assert.deepEqual([res.status, await res.json()], [200, { ok: true, ignored: true }], source);
   }
   assert.deepEqual(writes, [], 'nothing is written for a retired source, not even its team, deliverables or questions');
-  const kept = await send('sponsors_cash');
+  assert.equal((await send('sponsors_cash')).status, 401, 'the ledger lives on GPU1: a GPU2 copy must not overwrite it');
+  assert.deepEqual(writes, []);
+  const kept = await send('sponsors_cash', 'gpu1-token-value');
   assert.deepEqual([kept.status, await kept.json()], [200, { ok: true }]);
   assert.deepEqual(writes, [['INSERT OR REPLACE INTO snapshots', 'sponsors_cash']]);
 });
