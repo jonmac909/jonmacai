@@ -86,3 +86,30 @@ export function viralGuidePage(request) {
   if (!['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
   return new Response(request.method === 'HEAD' ? null : VIRAL_HTML, { headers: HEAD });
 }
+
+// jonmac.ai/resources/addons (ADDONS DM, reel remake-2): the five add-ons from the ADDONS reel, one line each, taken only from that
+// reel's script and claims. Same tracked /skool button as the VIRAL guide, with its own utm_campaign. Not in GUIDES (no short link).
+export const ADDONS = [
+  { name: 'Claude Mem', url: 'https://github.com/thedotmack/claude-mem', line: "It saves notes on what Claude does, so next time you open the project Claude gets that context back and you're not starting from zero." },
+  { name: 'Find Skills', url: 'https://github.com/vercel-labs/skills', line: 'Describe the job you need done, and it looks through an open skills directory, shows you what fits and can install your pick.' },
+  { name: 'MarkItDown, from Microsoft', url: 'https://github.com/microsoft/markitdown', line: "It converts PowerPoint, Excel and Word files to Markdown, which is plain text Claude can read, and it's light on tokens." },
+  { name: 'Claude Code Setup, built by Anthropic', url: 'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/claude-code-setup', line: 'It looks over your codebase and suggests hooks, skills and subagents that suit it.' },
+  { name: 'Agent Skills, by Addy Osmani', url: 'https://github.com/addyosmani/agent-skills', line: "It gives Claude a working engineer's process, so you plan, build, test, review and ship." },
+];
+const ADDONS_SUB = 'So if you commented ADDONS on my reel, here are the five add-ons that make Claude Code more useful. Tap any one to open it on GitHub.';
+const ADDONS_HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>5 Claude Code add-ons</title><meta name="description" content="${ADDONS_SUB}">
+<style>
+${CSS}
+</style></head><body><main>
+<h1>5 Claude Code add-ons</h1>
+<p class="sub">${ADDONS_SUB}</p>
+${ADDONS.map((a, i) => `<a class="item" href="${a.url}"><span class="word">${i + 1}</span><span class="t">${a.name}</span><span class="l">${a.line}</span><span class="go">Open on GitHub</span></a>`).join('\n')}
+<section class="skool"><p>Join my community to get my skills, prompts, templates and more</p>
+<a class="btn" href="/skool?utm_source=instagram&amp;utm_medium=resources&amp;utm_campaign=addons">Join AI Income Lab</a></section>
+</main></body></html>`;
+
+export function addonsPage(request) {
+  if (!['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
+  return new Response(request.method === 'HEAD' ? null : ADDONS_HTML, { headers: HEAD });
+}

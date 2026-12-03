@@ -8,7 +8,7 @@ import { reviewProxy } from './videoreview.js';
 import { reviewHook } from './reviewhook.js';
 import { trackRedirect } from './track.js';
 import { agenthqRedirect, chatRedirect, goRedirect, hqRedirect, resourcesRedirect, threadsRedirect } from './trackv2.js';
-import { resourcesPage, viralGuidePage } from './resources.js';
+import { addonsPage, resourcesPage, viralGuidePage } from './resources.js';
 import { skoolRedirect, skoolHome, handleTracker, isBuiltIn } from './skool.js';
 import { syncOnNewVersion, SOCIAL_SLUGS, shortWords } from './skoolroutes.js';
 import { runSequence, SEQ_CRON } from './skoolseq.js';
@@ -96,6 +96,7 @@ export default {
     // Free guides page and its one-link-per-account /r/<code> (t_4aa9d1b07c5c4708); other paths under them go to the main site below.
     if (url.pathname === '/resources' || url.pathname === '/resources/') return resourcesPage(request);
     if (url.pathname === '/resources/viral' || url.pathname === '/resources/viral/') return viralGuidePage(request);
+    if (url.pathname === '/resources/addons' || url.pathname === '/resources/addons/') return addonsPage(request); // ADDONS reel (remake-2)
     if (url.pathname.startsWith('/r/')) { const r = await resourcesRedirect(request, env, ctx); if (r) return r; }
     // Skool short links and the /track page (src/skool.js).
     if (url.pathname.startsWith('/s/')) return skoolRedirect(request, env, ctx);

@@ -213,3 +213,19 @@ test('Track home returns the IG reel median and per-account resources clicks, an
   assert.match(withData, /27 main IG reels/);
   assert.equal(scorecardCard({}), '');
 });
+
+test('planted: /resources/addons answers 200 with the five ADDONS links in order, the tracked Skool link and no price', async () => {
+  const urls = ['https://github.com/thedotmack/claude-mem', 'https://github.com/vercel-labs/skills', 'https://github.com/microsoft/markitdown',
+    'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/claude-code-setup', 'https://github.com/addyosmani/agent-skills'];
+  const r = await visit({}, '/resources/addons');
+  assert.equal(r.status, 200);
+  const h = await r.text();
+  assert.match(h, /<h1>5 Claude Code add-ons<\/h1>/);
+  assert.deepEqual([...h.matchAll(/class="item" href="([^"]+)"/g)].map((m) => m[1]), urls);
+  assert.ok(h.includes('href="/skool?utm_source=instagram&amp;utm_medium=resources&amp;utm_campaign=addons"'));
+  assert.ok(!/—|\$\d|free|\/s\//i.test(h));
+  assert.equal((await visit({}, '/resources/addons/')).status, 200);
+  const head = await visit({}, '/resources/addons', { method: 'HEAD' });
+  assert.deepEqual([head.status, await head.text()], [200, '']);
+  assert.equal((await visit({}, '/resources/addons', { method: 'POST' })).status, 405);
+});
