@@ -14,10 +14,10 @@ The MacFrames app runs on GPU1 as a local server on `127.0.0.1:5200`. This Worke
 
 ## The password
 
-- `MACFRAMES_ACCESS_PASSWORD` is short, so the tries are limited: 5 per address in 15 minutes (IPv6: per /64) and 60 an hour for everyone together. The Durable Object `Tries` (binding `TRIES`, SQLite) holds one count for the whole world.
+- `MACFRAMES_ACCESS_PASSWORD` is short, so the tries are limited: 5 per address in 15 minutes (IPv6: per /64) and 60 in 24 hours for everyone together. The Durable Object `Tries` (binding `TRIES`, SQLite) holds one count for the whole world.
 - A try is taken before the password is compared. Over a limit: 429 with `Retry-After`; blocked tries are not counted. If the count cannot be reached: 503 and the password is not checked.
 - The right password gives its try back, clears that address and goes to `/`. Wrong tries still count towards the 60.
-- Someone with many addresses can use up the 60 and block the password page for up to an hour at a time. The dashboard way in has no such limit.
+- Someone with many addresses can use up the 60 and block the password page for up to 24 hours at a time. The dashboard way in has no such limit.
 - `/__login` never reaches the app. A POST needs `Origin: https://macframes.jonmac.ai` and a form body of 1 KB at most. The password is never logged or sent back.
 - Changing the password does not end open sessions. Changing `GATE_SECRET` does, for everyone.
 
@@ -28,8 +28,8 @@ Tests: `node --test cloud-apps/macframes/*.test.mjs`.
 Set `MACFRAMES_ACCESS_PASSWORD` before deploying the version that needs it: without it every request gets 503.
 
 1. `wrangler vpc service create macframes-v3 --type http --tunnel-id <hyper-studio id> --ipv4 127.0.0.1 --http-port 5200`. Put the id in `wrangler.jsonc` in place of `SET_AT_SHIP`.
-2. Deploy `cloud-apps/command-center`, then `wrangler deploy --config cloud-apps/macframes/wrangler.jsonc`.
-3. Pipe each secret into `wrangler secret put <name> --config cloud-apps/macframes/wrangler.jsonc`, never printed: `GATE_SECRET` (32 random bytes, kept nowhere else), `MACFRAMES_GATE_KEY` (the same value as the app's key file on GPU1) and `MACFRAMES_ACCESS_PASSWORD` (Jon's password).
+2. Pipe each secret into `wrangler secret put <name> --config cloud-apps/macframes/wrangler.jsonc`, never printed: `GATE_SECRET` (32 random bytes, kept nowhere else), `MACFRAMES_GATE_KEY` (the same value as the app's key file on GPU1) and `MACFRAMES_ACCESS_PASSWORD` (Jon's password).
+3. Deploy `cloud-apps/command-center`, then `wrangler deploy --config cloud-apps/macframes/wrangler.jsonc`.
 
 To prove live: the VPC service delivers Host `macframes.internal`, and an upload piece keeps its `Content-Length` (the app reads it).
 

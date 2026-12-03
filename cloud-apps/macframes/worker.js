@@ -108,7 +108,8 @@ const passwordPage = (status, message = "") =>
 // Signed out: a page gets the password form, and its dashboard link comes back here; an API call gets JSON the app can
 // act on.
 function signedOut(request, url) {
-  if (!wantsPage(request) || /^\/api(\/|$)/i.test(url.pathname)) {
+  const path = url.pathname.replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  if (!wantsPage(request) || /^[/\\]+api([/\\;]|$)/i.test(path)) {
     return Response.json(
       { code: "signin_expired", signin: DASH_PAGE },
       { status: 401, headers: { "Cache-Control": "no-store" } },
@@ -178,9 +179,9 @@ async function enter(request, env, url) {
 const IP_TRIES = 5;
 const IP_MS = 15 * 60_000;
 const ALL_TRIES = 60;
-const ALL_MS = 3600_000;
+const ALL_MS = 24 * 3600_000;
 
-// The password tries of the last hour, for everyone: one instance. Nothing awaits between the count and the insert, so
+// The password tries of the last 24 hours, for everyone: one instance. Nothing awaits between the count and the insert, so
 // parallel guesses cannot get past a limit. {ip} asks for a try: {id} or, when blocked, {wait} in ms. {ip, good: id}
 // gives that try back and clears the address (its wrong tries still count towards the overall limit).
 export class Tries {
@@ -252,7 +253,12 @@ async function login(request, env) {
   if (request.headers.get("Origin") !== ORIGIN) return plain(403, "Forbidden");
   const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
   if (type !== "application/x-www-form-urlencoded") return plain(415, "Send the form");
-  const body = await smallBody(request);
+  let body;
+  try {
+    body = await smallBody(request);
+  } catch {
+    return plain(400, "The form did not arrive");
+  }
   if (body === null) return plain(413, "Too long");
 
   const ip = ipKey(request.headers.get("CF-Connecting-IP") || "none");
@@ -274,9 +280,10 @@ async function login(request, env) {
   }
   if (!turn.id) {
     const min = Math.ceil(turn.wait / 60_000);
+    const time = min > 120 ? `${Math.ceil(min / 60)} hours` : `${min} minute${min === 1 ? "" : "s"}`;
     const res = passwordPage(
       429,
-      `Too many tries. Try again in ${min} minute${min === 1 ? "" : "s"}. The dashboard link below still works.`,
+      `Too many tries. Try again in ${time}. The dashboard link below still works.`,
     );
     res.headers.set("Retry-After", String(Math.ceil(turn.wait / 1000)));
     return res;

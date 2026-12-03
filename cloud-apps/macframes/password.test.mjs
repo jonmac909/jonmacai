@@ -50,7 +50,8 @@ test('signed-out page: the password form at its own address, locked down, no scr
 test('signed out: /api/* and anything that is not a page gets 401 JSON, never HTML', async () => {
   const { go } = setup();
   for (const [path, init] of [
-    ['/api/projects', { headers: { Accept: 'text/html' } }], ['/api', { headers: { Accept: 'text/html' } }],
+    ['/api/projects', { headers: { Accept: 'text/html' } }],
+    ...['/api', '/API', '/API/x', '//api/x', '/%61pi/x', '/api%2fx', '/api;x', '/\\api/x', '/%5Capi%5Cx'].map((p) => [p, { headers: { Accept: 'text/html' } }]),
     ['/api/projects', {}], ['/', {}], ['/', { method: 'POST', headers: { Accept: 'text/html' } }],
   ]) {
     const res = await go(path, init);
@@ -58,6 +59,7 @@ test('signed out: /api/* and anything that is not a page gets 401 JSON, never HT
     assert.deepEqual(await res.json(), { code: 'signin_expired', signin: 'https://jonmac.ai/dash/#macframes' });
     assert.equal(res.headers.get('Set-Cookie'), null);
   }
+  for (const path of ['/apiary', '/media/api/x', '/%E0%A4%A', '/%']) assert.equal((await go(path, { headers: { Accept: 'text/html' } })).status, 200, path);
 });
 
 test('/__login: the right password opens the app; the route itself never reaches the app', async () => {
@@ -78,6 +80,8 @@ test('/__login: the right password opens the app; the route itself never reaches
   assert.deepEqual([again.status, again.headers.get('Location')], [303, `${HOST}/`]);
   assert.equal(seen.app, 0);
   assert.equal(await (await go('/', { headers: { Cookie } })).text(), 'app');
+  assert.equal((await go('/__loginx')).status, 401); // not the gate's own route
+  assert.equal(await (await go('/__loginx', { headers: { Cookie } })).text(), 'app');
 });
 
 test('a wrong password: 401, the form again, no cookie, nothing echoed or logged', async (t) => {
@@ -94,7 +98,7 @@ test('a wrong password: 401, the form again, no cookie, nothing echoed or logged
   for (const l of logs) assert.equal(l.mock.callCount(), 0);
 });
 
-test('a bad request never takes a try: other Origin 403, other type 415, over 1 KB 413', async () => {
+test('a bad request never takes a try: other Origin 403, other type 415, over 1 KB 413, cut off 400', async () => {
   const { post, count } = setup();
   for (const Origin of ['', 'null', 'https://jonmac.ai', 'https://evil.example', 'http://macframes.jonmac.ai', `${HOST}.evil.example`])
     assert.equal((await post(PASSWORD, undefined, { Origin })).status, 403, Origin);
@@ -106,6 +110,8 @@ test('a bad request never takes a try: other Origin 403, other type 415, over 1 
   assert.equal((await post('', undefined, { 'Content-Length': '5' }, endless())).status, 413); // a false one
   assert.ok(sent < 5000, `read ${sent}`);
   assert.equal((await post('a'.repeat(1100))).status, 413);
+  const cut = new ReadableStream({ pull: (c) => c.error(new Error('gone')) });
+  assert.equal((await post('', undefined, {}, cut)).status, 400);
   assert.equal(count(), 0);
   assert.equal((await post(PASSWORD, undefined, { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' })).status, 303);
 });
@@ -146,7 +152,7 @@ test('IPv6 counts by /64, however it is written', async () => {
   assert.equal((await post('wrong', '::1')).status, 401);
 });
 
-test('limit overall: 60 an hour from any addresses; old tries are removed', async (t) => {
+test('limit overall: 60 in 24 hours from any addresses; old tries are removed', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   const { post, count } = setup();
   for (let i = 0; i < 20; i++) await post('wrong', '198.51.100.1'); // one address alone uses up 5 only
@@ -154,9 +160,16 @@ test('limit overall: 60 an hour from any addresses; old tries are removed', asyn
   for (let i = 0; i < 55; i++) assert.equal((await post('wrong', `203.0.113.${i}`)).status, 401);
   const no = await post(PASSWORD, '192.0.2.1');
   assert.equal(no.status, 429);
-  assert.equal(no.headers.get('Retry-After'), '3600');
+  assert.equal(no.headers.get('Retry-After'), '86400');
+  assert.match(await no.text(), /Try again in 24 hours\./);
   assert.equal(count(), 60);
-  t.mock.timers.tick(60 * MIN);
+  for (const [ms, want] of [[21 * 60 * MIN, '3 hours'], [60 * MIN, '120 minutes'], [119 * MIN, '1 minute']]) {
+    t.mock.timers.tick(ms);
+    const still = await post(PASSWORD, '192.0.2.1');
+    assert.equal(still.status, 429);
+    assert.ok((await still.text()).includes(`Try again in ${want}.`), want);
+  }
+  t.mock.timers.tick(MIN);
   assert.equal((await post('wrong', '192.0.2.1')).status, 401);
   assert.equal(count(), 1);
 });
