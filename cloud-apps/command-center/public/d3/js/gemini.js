@@ -49,18 +49,28 @@ function limitCell(win, withDate, now) {
 </div>`;
 }
 
+// At limit: a 5h or weekly window at 100% whose reset is still ahead (a past reset means the % is stale).
+function atLimit(win, now) {
+  if (!win || typeof win !== 'object' || !num(win.usedPct) || win.usedPct < 100) return false;
+  const resetAt = Date.parse(win.resetsAt);
+  return !(Number.isFinite(resetAt) && resetAt <= now);
+}
+
 function accountRow(a, updatedLabel, now) {
   const email = a.email || a.id || '—';
   const sub = a.email && a.id && !String(a.email).startsWith(String(a.id)) ? `<span class="mut">${esc(a.id)}</span>` : '';
   const err = a.error ? `<span class="gmerr">${esc(a.error)}</span>` : '';
-  const active = a.active === true ? '<span class="pill ok gmact">Active</span>' : '<span class="mut">—</span>';
+  // The active account at 100% on either limit (Jon, 2026-12-03: weekly 100% with 5h blank looked fine) goes red.
+  const down = a.active === true && (atLimit(a.fiveHour, now) || atLimit(a.weekly, now));
+  const active = down ? '<span class="pill bad gmact gmdown">Active · limit hit</span>'
+    : a.active === true ? '<span class="pill ok gmact">Active</span>' : '<span class="mut">—</span>';
   const src = String(a.source || '').trim().toLowerCase();
   const srcHtml = src === 'fallback'
     ? '<span class="pill gmfb">fallback</span>'
     : updatedLabel
       ? `<span class="mut">${esc(updatedLabel)}</span>`
       : src ? `<span class="mut">${esc(a.source)}</span>` : '<span class="mut">—</span>';
-  return `<tr${a.active === true ? ' class="is-active"' : ''}>
+  return `<tr${down ? ' class="is-active gmdown"' : a.active === true ? ' class="is-active"' : ''}>
 <td><div class="stack"><b class="ell" title="${esc(email)}">${esc(email)}</b>${sub}${err}</div></td>
 <td>${statusPill(a.status)}</td>
 <td>${active}</td>

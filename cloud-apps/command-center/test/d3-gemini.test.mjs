@@ -235,3 +235,22 @@ test('GPU1 claimer: gemini.refresh runs gemini_usage.py once for all claimed req
     "('a3', False, {'exit': 2})",
   ]);
 });
+
+test('renderGemini: active account at weekly 100% with 5h blank goes red (2026-12-03 Neon down), 5h 100% too, stale or inactive does not', async () => {
+  const { renderGemini } = await import('../public/d3/js/gemini.js');
+  const now = Date.parse('2026-12-03T22:00:00Z');
+  const acc = (over) => ({ id: 'a1', email: 'a1@gmail.com', status: 'ok', active: true, source: 'api', error: null,
+    fiveHour: { usedPct: null, remainingPct: null, resetsAt: null }, weekly: { usedPct: 30, remainingPct: 70, resetsAt: '2026-12-08T19:19:00-08:00' }, ...over });
+  const row = (a) => renderGemini(null, { ok: true, feed: { data: { accounts: [a] } } }, { now }).split('<tr').find((r) => r.includes('a1@gmail.com'));
+  const weeklyFull = row(acc({ weekly: { usedPct: 100, remainingPct: 0, resetsAt: '2026-12-08T19:19:00-08:00' } }));
+  assert.match(weeklyFull, /class="is-active gmdown"/);
+  assert.match(weeklyFull, /pill bad gmact gmdown/);
+  assert.match(weeklyFull, /limit hit/);
+  assert.match(weeklyFull, /100%/);
+  const fiveFull = row(acc({ fiveHour: { usedPct: 100, remainingPct: 0, resetsAt: '2026-12-03T23:00:00Z' } }));
+  assert.match(fiveFull, /gmdown/);
+  assert.doesNotMatch(row(acc({})), /gmdown/); // healthy active account stays green
+  assert.doesNotMatch(row(acc({ active: false, weekly: { usedPct: 100, remainingPct: 0, resetsAt: '2026-12-08T19:19:00-08:00' } })), /gmdown/);
+  assert.doesNotMatch(row(acc({ weekly: { usedPct: 100, remainingPct: 0, resetsAt: '2026-12-01T00:00:00Z' } })), /gmdown/); // reset passed: stale %
+  assert.match(read('../public/d3/css/d3.css'), /\.d3 \.gmtbl tbody tr\.gmdown\{/);
+});
