@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
-import { twilioSignature } from '../src/twilioanswer.js';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { handleTwilioAnswer, twilioSignature } from '../src/twilioanswer.js';
 import { sha256Hex } from '../src/bots.js';
 import { signSession, COOKIE } from '../src/auth.js';
 import { sqliteD1 } from './sqlited1.mjs';
@@ -31,6 +35,7 @@ test('signature follows Twilio\'s algorithm (value computed independently with P
   // url + name+value of each field sorted by name, HMAC-SHA1 with the auth token, base64.
   const params = new URLSearchParams({ CallSid: 'CA1234567890ABCDE', Caller: '+12349013030', Digits: '1234', From: '+12349013030', To: '+18005551212' });
   assert.equal(await twilioSignature('12345', 'https://mycompany.com/myapp.php?foo=1&bar=2', params), '0/KCTR6DLpKmkAf8muzZqo1nDgQ=');
+  assert.equal(await twilioSignature('12345', 'https://mycompany.com/myapp.php?foo=1&bar=2', params, 'SHA-256'), 'Rmm4Vzj+Ky7JGoWXMCsZDZuHDszLr9xvdbvitrDr4/M=');
 });
 
 test('a bad or missing signature is refused and stores nothing', async () => {
@@ -47,6 +52,50 @@ test('a bad or missing signature is refused and stores nothing', async () => {
   assert.equal((await call(env, path, { method: 'POST', headers: { 'X-Twilio-Signature': good }, body: new URLSearchParams({ Digits: '2' }) })).status, 403);
   assert.deepEqual(rows(env), []);
 });
+
+// Each kind: a right signature is accepted, a wrong one gets 403 and stores nothing.
+async function checkKind(handle, hash) {
+  const env = await makeEnv();
+  const url = `https://jonmac.ai/twilio/answer?q=${Q}&n=3`;
+  const form = new URLSearchParams({ Digits: '2', CallSid: 'CAx' });
+  const send = async (sig, body = form) => (await handle(new Request(url, { method: 'POST', headers: { 'X-Twilio-Signature': sig }, body }), env)).status;
+  const good = await twilioSignature(TOKEN, url, form, hash);
+  assert.equal(good.length, hash === 'SHA-1' ? 28 : 44);
+  assert.equal(await send(await twilioSignature('w'.repeat(32), url, form, hash)), 403, 'wrong token');
+  assert.equal(await send(await twilioSignature(TOKEN, url.replace(Q, 'f'.repeat(16)), form, hash)), 403, 'other url');
+  assert.equal(await send(good, new URLSearchParams({ Digits: '3', CallSid: 'CAx' })), 403, 'tampered field');
+  assert.equal(await send(good.slice(0, -4)), 403, 'cut short');
+  assert.deepEqual(rows(env), []);
+  assert.equal(await send(good), 200, 'right signature');
+  assert.deepEqual(rows(env).map((x) => x.digit), [2]);
+}
+
+// The real source with one fault planted, loaded from a temp folder.
+async function withFault(from, to, run) {
+  const src = readFileSync(new URL('../src/twilioanswer.js', import.meta.url), 'utf8');
+  assert.equal(src.split(from).length, 2, `the fault has exactly one place to go: ${from}`);
+  const dir = mkdtempSync(join(tmpdir(), 'twilio-fault-'));
+  try {
+    const file = join(dir, 'twilioanswer.mjs');
+    writeFileSync(file, src.replace(from, to).replace(/from '\.\/([a-z]+\.js)'/g, (_, f) => `from '${new URL(`../src/${f}`, import.meta.url)}'`));
+    await run((await import(pathToFileURL(file))).handleTwilioAnswer);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+for (const hash of ['SHA-1', 'SHA-256']) {
+  const other = hash === 'SHA-1' ? 'SHA-256' : 'SHA-1';
+  test(`${hash}: a right signature is accepted, a wrong one gets 403 and stores nothing`, () => checkKind(handleTwilioAnswer, hash));
+  test(`Fault: ${hash} no longer accepted is caught`, () => withFault("['SHA-256', 'SHA-1']", `['${other}']`, async (handle) => {
+    await checkKind(handle, other);
+    await assert.rejects(checkKind(handle, hash), /right signature/);
+  }));
+  test(`Fault: any ${hash} signature waved through is caught`, () => withFault('let ok = false;', `let ok = given.length === ${hash === 'SHA-1' ? 28 : 44};`, async (handle) => {
+    await checkKind(handle, other);
+    await assert.rejects(checkKind(handle, hash), /wrong token/);
+  }));
+}
 
 test('no auth token configured refuses everything', async () => {
   const env = await makeEnv();

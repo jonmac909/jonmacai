@@ -18,16 +18,24 @@ const twiml = (inner) => new Response(`<?xml version="1.0" encoding="UTF-8"?><Re
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 const VOICE = 'Polly.Matthew';
 
-// Twilio's signature: base64(HMAC-SHA1(authToken, full URL + each POST field as name+value, names sorted)).
-export async function twilioSignature(authToken, url, params) {
+// Twilio's signature: base64(HMAC(authToken, full URL + each POST field as name+value, names sorted)). HMAC-SHA1 unless a Twilio
+// webhook Setting says HMAC_SHA256. Both are accepted until Twilio is switched; then drop 'SHA-1'.
+const SIG_HASHES = ['SHA-256', 'SHA-1'];
+export async function twilioSignature(authToken, url, params, hash = 'SHA-1') {
   const names = [...new Set([...params.keys()])].sort();
   let data = url;
   for (const k of names) for (const v of params.getAll(k).sort()) data += k + v;
-  const key = await crypto.subtle.importKey('raw', enc.encode(authToken), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  const key = await crypto.subtle.importKey('raw', enc.encode(authToken), { name: 'HMAC', hash }, false, ['sign']);
   const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(data)));
   let bin = '';
   for (const b of mac) bin += String.fromCharCode(b);
   return btoa(bin);
+}
+
+async function signatureOk(authToken, url, params, given) {
+  let ok = false;
+  for (const hash of SIG_HASHES) if (timingSafeEqualString(given, await twilioSignature(authToken, url, params, hash))) ok = true;
+  return ok;
 }
 
 // The question, said again: used for the one repeat after a wrong key.
@@ -46,7 +54,7 @@ async function postAnswer(request, env) {
   const url = new URL(request.url);
   const given = request.headers.get('X-Twilio-Signature') || '';
   // The URL Twilio signed is the one it called: https, host, path and query exactly as sent.
-  if (!given || !timingSafeEqualString(given, await twilioSignature(token, url.toString(), params))) return plain('Forbidden', 403);
+  if (!given || !(await signatureOk(token, url.toString(), params, given))) return plain('Forbidden', 403);
 
   const q = url.searchParams.get('q') || '';
   if (!Q_RE.test(q)) return plain('Bad question id', 400);
