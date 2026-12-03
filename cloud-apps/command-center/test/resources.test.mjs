@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import worker from '../src/worker.js';
-import { RESOURCE_LINKS } from '../src/trackv2.js';
+import { RESOURCE_LINKS, upsertPiece } from '../src/trackv2.js';
 import { RESERVED } from '../src/skoolroutes.js';
 import { GUIDES } from '../src/resources.js';
 import { signSession, COOKIE } from '../src/auth.js';
@@ -32,6 +32,49 @@ test('/resources answers 200 with the live guide (MOTION), no STYLE, the Skool C
   assert.ok(!h.includes('—'));
   assert.deepEqual(GUIDES.map((g) => g.word), ['motion']);
   assert.equal((await visit({}, '/resources/')).status, 200);
+});
+
+// The guide page's HTML turned back into markdown; the two controls (Copy, the Skool button) are checked apart from the text.
+const VIRAL_LINK = '<a class="btn" href="/skool?utm_source=instagram&amp;utm_medium=resources&amp;utm_campaign=viral-guide">Join AI Income Lab</a>';
+function viralMd(h) {
+  assert.ok(h.includes(`<p>Join my community to get my skills, prompts, templates and more</p>\n${VIRAL_LINK}`), 'tracked Skool link after the last line');
+  let n = 0;
+  return h.replace(/^[^]*<main[^>]*>/, '').replace(VIRAL_LINK, '').replace(/<button[^]*?>Copy<\/button>/, '')
+    .replace(/<h1>/g, '# ').replace(/<h2>/g, '\n## ').replace(/<p>/g, '\n').replace(/<ol>\n/, '\n').replace(/<\/ol>\n/, '')
+    .replace(/<li>/g, () => `${++n}. `).replace('<pre>', '\n```\n').replace('</pre>\n', '\n```')
+    .replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&amp;/g, '&').trim();
+}
+
+test('planted: /resources/viral answers 200 with the VIRAL guide word for word and its tracked Skool link', async () => {
+  const guide = readFileSync(new URL('../fixtures/viral-guide.md', import.meta.url), 'utf8').replace(/\r/g, '').trim();
+  const r = await visit({}, '/resources/viral');
+  assert.equal(r.status, 200);
+  const h = await r.text();
+  assert.equal(viralMd(h), guide);
+  assert.ok(!/—|\$\d|free|\/s\//i.test(h));
+  for (const [a, b] of [[' Your numbers can differ a bit depending on how the cuts are detected.', ''], ['6 out of 10', '7 out of 10'], ['<li>Open Claude Code in an empty folder.</li>\n', ''], ['<p>120', '<p>Extra.</p>\n<p>120']]) {
+    assert.ok(h.includes(a), a);
+    assert.notEqual(viralMd(h.replace(a, b)), guide, a);
+  }
+  assert.throws(() => viralMd(h.replace(VIRAL_LINK, '')), /tracked Skool link/);
+  assert.throws(() => viralMd(h.replace('utm_campaign=viral-guide', '')), /tracked Skool link/);
+  assert.equal((await visit({}, '/resources/viral/')).status, 200);
+  const head = await visit({}, '/resources/viral', { method: 'HEAD' });
+  assert.deepEqual([head.status, await head.text()], [200, '']);
+  assert.equal((await visit({}, '/resources/viral', { method: 'POST' })).status, 405);
+  assert.equal((await visit({}, '/resources/viralx')).status, 404); // other paths: still the main site's (no APEX here)
+});
+
+test('planted: a click on the VIRAL guide button lands on Skool with its own UTM tags and is one click with the guide as referrer', async () => {
+  const db = sqliteD1();
+  await upsertPiece(db, { platform: 'web', external_id: 'skool', title: 'jonmac.ai/skool' }); // migration 0050 makes it on live data only
+  const h = await (await visit({}, '/resources/viral')).text();
+  const href = /class="btn" href="([^"]+)"/.exec(h)[1].replace(/&amp;/g, '&');
+  const r = await visit({ DB: db }, href, { headers: { Referer: 'https://jonmac.ai/resources/viral' } });
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('Location'), 'https://www.skool.com/jonmac/about?utm_source=instagram&utm_medium=resources&utm_campaign=viral-guide');
+  const rows = (await db.prepare("SELECT c.referrer, p.external_id FROM tr_clicks c JOIN tr_pieces p ON p.id = c.piece_id").all()).results;
+  assert.deepEqual(rows.map((x) => ({ ...x })), [{ referrer: 'jonmac.ai/resources/viral', external_id: 'skool' }]);
 });
 
 test('planted: /resources never calls the Skool community free (it is paid), the guides stay free', async () => {
