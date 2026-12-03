@@ -25,7 +25,7 @@ export const INTERVALS = {
   bank_scan: COLLECTOR_INTERVAL_MS,
   machine_gpu1: MACHINE_INTERVAL_MS,
   machine_gpu2: MACHINE_INTERVAL_MS,
-  sponsors_cash: COLLECTOR_INTERVAL_MS,
+  sponsors_cash: (26 / 3) * 60 * 60 * 1000, // pushed once a day by GPU1's brief_page.py: stale after 26 h
 };
 
 export function ageLabel(ageMs) {

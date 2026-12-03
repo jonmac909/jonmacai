@@ -1,7 +1,7 @@
 // Sponsor income is every deposit into the RBC USD account for the month (Jon, Oct 22). That includes
 // payouts that are not sponsor invoices, such as Commas / DIVISIBLE. Two feeds supply the deposits:
 //   - the MoneyClaw `income` block (bank transactions), authoritative for the dates it covers;
-//   - GPU2 `sponsors_cash` (cash_ledger.csv, kept by hand), used for every date the bank feed does not cover,
+//   - GPU1 `sponsors_cash` (cash_ledger.csv, kept by hand), used for every date the bank feed does not cover,
 //     and for deposits the RBC feed can't see (Reported or another bank) on any date.
 // Invoices owed come from the `sponsors` collections feed and never count as income.
 // See docs/sponsor-income.md.

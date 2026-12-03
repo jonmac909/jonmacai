@@ -291,3 +291,14 @@ test('days after the bank feed synced still need a ledger watching them', () => 
   assert.equal(fresh.source.stale, false);
   assert.equal(fresh.source.note, '');
 });
+
+test('the ledger feed is pushed once a day: stale only after 26 hours', async () => {
+  const { mergeSnapshot } = await import('../src/snapshot.js');
+  const snap = (await import('../fixtures/snapshot.json', { with: { type: 'json' } })).default;
+  const staleAfter = (source, hours) => mergeSnapshot(snap, [
+    { source, collected_at: new Date(oct22 - hours * 3600000).toISOString(), data: JSON.stringify({ ok: true, rows: [] }) },
+  ], oct22).sources[source].stale;
+  assert.equal(staleAfter('sponsors_cash', 25), false);
+  assert.equal(staleAfter('sponsors_cash', 27), true);
+  assert.equal(staleAfter('bank_scan', 1), true, 'other feeds keep their own limit');
+});
