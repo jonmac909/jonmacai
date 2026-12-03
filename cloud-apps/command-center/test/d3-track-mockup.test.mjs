@@ -88,3 +88,13 @@ test('the shell wires #track-mockup as a page off the menu, and the live Track f
   const mock = readFileSync(new URL('../public/d3/js/track-mockup.js', import.meta.url), 'utf8');
   assert.doesNotMatch(mock, /method:\s*'(POST|PATCH|PUT|DELETE)'|fetch\(/, 'reads only, through the shell\'s getJson');
 });
+
+test('funnel targets and the per-source Leak column say Example target; no-source sales found by name too', () => {
+  const html = renderMockup({ home: HOME, pieces: [] }, {});
+  const i = html.indexOf('<h2>Funnel and leaks</h2>');
+  const part = html.slice(i, html.indexOf('</section>', i));
+  assert.equal((part.match(/tmarrow[^]*?Example target/g) || []).length, 3);
+  assert.match(part, /<th>Leak <span[^>]*>Example target<\/span><\/th>/);
+  const named = { ...HOME, platforms: HOME.platforms.map((p) => (p.code === 'other' ? { platform: 'other', joins: 2 } : p)) };
+  assert.ok(nextCards(named, []).some((c) => /2 sales had no source/.test(c.text)));
+});
