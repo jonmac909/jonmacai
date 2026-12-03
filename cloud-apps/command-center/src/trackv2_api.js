@@ -154,9 +154,10 @@ const fill = (byDay, list) => list.map((date) => ({ date, ...(byDay?.[date] || {
 
 const parseTags = (t) => { try { const o = JSON.parse(t || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } };
 const linkOf = (origin, p) => (p.short_code ? { code: p.short_code, url: `${origin}/go/${p.short_code}`, target: p.target_url } : null);
-// One Track row per Instagram account (t_30e54b302e0047d1): the bio link pieces (migration 0051, or 0050's 'link:ig') are
+// One Track row per Instagram account (t_30e54b302e0047d1): the bio link pieces (migrations 0051 and 0055, or 0050's 'link:ig') are
 // named after their account, whichever migration made them.
-const IG_ACCOUNTS = { 'link:ig': '@jonmacbiz bio link (jonmac.ai/ig)', 'link:ig2': '@jonmacofficial bio link (jonmac.ai/ig2)' };
+const IG_ACCOUNTS = { 'link:ig': '@jonmacbiz bio link (jonmac.ai/ig)', 'link:ig2': '@jonmacofficial bio link (jonmac.ai/ig2)',
+  'link:igai': '@jonmac.ai bio link (jonmac.ai/igai)', 'link:igdaily': '@jonmacdaily bio link (jonmac.ai/igdaily)', 'link:igmore': '@morejonmac bio link (jonmac.ai/igmore)', 'link:igdoes': '@jonmacdoesai bio link (jonmac.ai/igdoes)' };
 const pieceTitle = (p) => (p.platform === 'ig' && Object.hasOwn(IG_ACCOUNTS, p.external_id) ? IG_ACCOUNTS[p.external_id] : p.title);
 const pieceOut = (origin, p) => ({ id: p.id, platform: p.platform, external_id: p.external_id, title: pieceTitle(p), url: p.url, thumbnail: p.thumbnail, posted_at: p.posted_at, format: p.format, tags: parseTags(p.tags), link: linkOf(origin, p) });
 const rangeOut = (rg) => ({ range: rg.range, from: rg.from, to: rg.to, tz: TZ });
