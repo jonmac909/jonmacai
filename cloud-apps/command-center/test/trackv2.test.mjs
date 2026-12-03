@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { attributeSale, createLink, pieceByCode, upsertPiece } from '../src/trackv2.js';
+import { untrackedLinks } from '../src/trackv2_api.js';
 import { readFileSync } from 'node:fs';
 import { RESERVED } from '../src/skoolroutes.js';
 import { sqliteD1 } from './sqlited1.mjs';
@@ -165,6 +166,48 @@ test('planted: /hq answers 404 when the stored target is not commas.com', async 
     assert.equal((await visit({ DB: db }, '/hq')).status, 404, bad);
   }
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tr_clicks').first()).n, 0);
+});
+
+test('planted: /agenthq redirects 302 to the AgentHQ checkout and counts on its own piece, never on /hq (migration 0054, re-runnable)', async () => {
+  const db = sqliteD1();
+  const read = async () => (await db.prepare("SELECT * FROM tr_pieces WHERE platform = 'web' ORDER BY id").all()).results;
+  const before = await read();
+  db.sqlite.exec(readFileSync(new URL('../migrations/0054_track_agenthq_link.sql', import.meta.url), 'utf8'));
+  assert.deepEqual(await read(), before);
+  const piece = before.find((p) => p.external_id === 'agenthq');
+  assert.deepEqual([piece?.title, piece?.url, piece?.short_code], ['AgentHQ DFY checkout (/agenthq)', 'https://jonmac.ai/agenthq', `web-${piece?.id}`]);
+  const r = await visit({ DB: db }, '/agenthq');
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('Location'), 'https://commas.com/checkout/Jo162cXE9TkXDM');
+  const vid = /jm_vid=([0-9a-f]{32})/.exec(r.headers.get('Set-Cookie') || '')?.[1];
+  assert.ok(vid);
+  const rows = (await db.prepare('SELECT * FROM tr_clicks').all()).results;
+  assert.deepEqual(rows.map((c) => [c.piece_id, c.platform, c.visitor_id]), [[piece.id, 'web', vid]]);
+  await visit({ DB: db }, '/agenthq?qc=1');
+  await visit({ DB: db }, '/agenthq', { 'User-Agent': 'curl/8.4.0' });
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tr_clicks').first()).n, 1);
+  assert.ok(!(await untrackedLinks(db)).includes('agenthq'));
+  db.sqlite.prepare("UPDATE tr_pieces SET target_url = NULL WHERE external_id = 'agenthq'").run();
+  assert.ok((await untrackedLinks(db)).includes('agenthq')); // the health check names it when it breaks
+});
+
+test('planted: the agenthq* route keeps /agenthq?query, passes every other path under it to the main site, reserves agenthq, commas.com only', async () => {
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.equal(cfg.split('"pattern": "jonmac.ai/agenthq').length - 1, 1);
+  assert.ok(cfg.includes('"pattern": "jonmac.ai/agenthq*"'));
+  assert.ok(RESERVED.has('agenthq'));
+  const db = sqliteD1(), seen = [];
+  const APEX = { fetch: async (req) => { seen.push(new URL(req.url).pathname + new URL(req.url).search); return new Response('site', { status: 418 }); } };
+  const r = await visit({ DB: db, APEX }, '/agenthq?fbclid=1');
+  assert.equal(r.headers.get('Location'), 'https://commas.com/checkout/Jo162cXE9TkXDM');
+  const others = ['/agenthqfoo', '/agenthqfoo?a=1', '/agenthq/', '/agenthq/x', '/AgentHQ', '/agenthq.txt'];
+  for (const p of others) assert.equal((await visit({ DB: db, APEX }, p)).status, 418, p);
+  assert.deepEqual(seen, others);
+  for (const bad of ['https://evil.example/checkout/Jo162cXE9TkXDM', 'https://commas.com.evil.example/x', 'https://www.commas.com/checkout/x']) {
+    db.sqlite.prepare("UPDATE tr_pieces SET target_url = ? WHERE platform = 'web' AND external_id = 'agenthq'").run(bad);
+    assert.equal((await visit({ DB: db }, '/agenthq')).status, 404, bad);
+  }
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tr_clicks').first()).n, 1);
 });
 
 test('planted: /threads redirects 302 to Skool as stored, logs one click, sets jm_vid, exact path only, Skool host only (migration 0049)', async () => {

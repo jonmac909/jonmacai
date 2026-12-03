@@ -74,16 +74,17 @@ test('test emails: "test" sign-ups, example and team domains; real addresses pas
     assert.ok(!isTestEmail(m), String(m));
 });
 
-test('planted: a click from a team IP is not stored or counted; a normal visitor still counts', async () => {
+test('planted: a click from a team IP is stored but not counted; a normal visitor still counts', async () => {
   const e = env(); await seed(e);
   for (const ip of ['216.232.165.114', '2001:569:f05c:7900:a014:6817:14a0:7c5b']) {
     const r = await visit(e, '/vid', { ip });
     assert.equal(r.status, 302); // the team is still forwarded to Skool
   }
-  assert.equal(await n(e, 'skool_clicks'), 0);
+  assert.equal(await n(e, 'skool_clicks'), 2);
+  assert.equal((await row(e)).clicks.all, 0);
   await visit(e, '/vid'); // a real visitor
-  assert.equal(await n(e, 'skool_clicks'), 1);
-  const stored = await e.DB.prepare('SELECT ip, ua FROM skool_clicks').first();
+  assert.equal(await n(e, 'skool_clicks'), 3);
+  const stored = await e.DB.prepare('SELECT ip, ua FROM skool_clicks ORDER BY rowid DESC').first();
   assert.deepEqual([stored.ip, stored.ua], ['203.0.113.9', CHROME]);
   assert.equal((await row(e)).clicks.all, 1);
 });

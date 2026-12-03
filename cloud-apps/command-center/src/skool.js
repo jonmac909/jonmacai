@@ -11,7 +11,7 @@ import { leadsData, leadsCsv, leadsPage, emailsPage, nav, BASE_CSS, FILTERS } fr
 import { SLUG_RE, SHORT_VARIANTS, listRoutes, slugRefusal, ensureSlugRoute, loadWords, variantsOf, shortWords } from './skoolroutes.js';
 import { wordsApi } from './skoolwords.js';
 import { SORT_CSS, SORT_JS } from './tablesort.js';
-import { isTeamOrBot, isTestEmail, hiddenLead, clickFilter, isTestLink, hasTeamCookie } from './trackfilter.js';
+import { isBotUA, isTestEmail, hiddenLead, clickFilter, isTestLink, hasTeamCookie } from './trackfilter.js';
 import { joinedFrom, GROUP_CODE } from './skoolsource.js';
 import { ymdOf, addDays, dayStartUtc } from './trackv2_api.js';
 import { pieceForward } from './trackv2.js';
@@ -118,7 +118,7 @@ export async function skoolRedirect(request, env, ctx) {
     } catch { console.error('skool lead save failed', slug); }
     return forward(to);
   }
-  if (request.method === 'GET' && !url.searchParams.has('qc') && !isTeamOrBot(ip, ua)) { // team IPs and bots are not counted (Jon 2026-11-26)
+  if (request.method === 'GET' && !url.searchParams.has('qc') && !isBotUA(ua)) { // as /go: team-IP clicks are stored, never counted (clickFilter, Jon 2026-11-26)
     let ref = null;
     try { const r = new URL(request.headers.get('Referer') || ''); ref = (r.host + r.pathname).slice(0, 200); } catch { /* none */ }
     const country = typeof request.cf?.country === 'string' ? request.cf.country.slice(0, 2) : null;

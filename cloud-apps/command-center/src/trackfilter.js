@@ -1,6 +1,6 @@
 // /track shows real visitors only (Jon, 2026-11-26): team traffic, bots and test sign-ups are not counted.
-// New clicks from a team IP or a bot user agent are not stored at all; anything already stored (or stored before a
-// team IP was added here) is hidden when /track reads it. Nothing is ever deleted.
+// Bot clicks and ?qc=1 checks are not stored. Team-IP clicks are stored on every short link (so a test click shows in the
+// click audit) and hidden when /track reads them (clickFilter): never counted. Nothing is ever deleted.
 
 // THE SETTING: team IPs. Exact addresses or CIDR ranges, IPv4 or IPv6. Edit this list and deploy.
 export const TEAM_IPS = [
@@ -76,8 +76,6 @@ export function ipInList(ip, list = TEAM_IPS) {
 }
 export const isTeamIp = (ip) => ipInList(ip);
 
-// One test for a visit: a team IP or a bot user agent.
-export const isTeamOrBot = (ip, ua) => isTeamIp(ip) || isBotUA(ua);
 // A stored lead row is hidden on /track when its email is a test, or (new rows) its IP or user agent is team or bot.
 export const hiddenLead = (x) => isTestEmail(x.email) || (x.ip != null && isTeamIp(x.ip)) || (x.ua != null && isBotUA(x.ua));
 

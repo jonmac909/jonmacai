@@ -1,7 +1,7 @@
 // Every jonmac.ai short link is a tracked link (Jon 2026-12-01, t_ed1892c74ff14862: "all short links are tracking links,
 // always"). A root short link (skool_links slug, one-word link and its platform variants, social bio link) is tracked when
 // a tr_slug_pieces row ties it to a piece on its own Track platform: its clicks then count on that piece (src/trackv2_api.js
-// linkOwners). /go/<code>, /hq and /skool are pieces themselves and log tr_clicks (src/trackv2.js).
+// linkOwners). /go/<code>, /agenthq, /hq and /skool are pieces themselves and log tr_clicks (src/trackv2.js).
 // Registration (POST /track/api/words, the /track add-link form) calls ensureTracked first and refuses the link if it fails;
 // the Track health check (GET /dashboard/api/track2/insights) lists any link no piece owns (untracked_links).
 import { createLink, upsertPiece } from './trackv2.js';
