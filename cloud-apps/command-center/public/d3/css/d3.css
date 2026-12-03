@@ -1492,6 +1492,7 @@ html[data-theme="dark"] body{background:#0b0b0c}
 .d3 .gmtbl td{padding:12px 16px;border-top:1px solid var(--line);vertical-align:middle}
 .d3 .gmtbl tbody tr:first-child td{border-top:0}
 .d3 .gmtbl tbody tr.is-active{background:color-mix(in srgb,var(--ok) 6%,transparent)}
+.d3 .gmtbl tbody tr.gmdown{background:color-mix(in srgb,var(--bad) 14%,transparent);box-shadow:inset 3px 0 0 var(--bad)}
 .d3 .gmcell{display:flex;flex-direction:column;gap:5px;min-width:130px}
 .d3 .gmtop{display:flex;align-items:baseline;justify-content:space-between;gap:8px;white-space:nowrap}
 .d3 .gmbar{height:6px}
