@@ -39,7 +39,7 @@ const VIRAL_LINK = '<a class="btn" href="/skool?utm_source=instagram&amp;utm_med
 function viralMd(h) {
   assert.ok(h.includes(`<p>Join my community to get my skills, prompts, templates and more</p>\n${VIRAL_LINK}`), 'tracked Skool link after the last line');
   let n = 0;
-  return h.replace(/^[^]*<main[^>]*>/, '').replace(VIRAL_LINK, '').replace(/<button[^]*?>Copy<\/button>/, '')
+  return h.replace(/^[^]*<main[^>]*>/, '').replace(VIRAL_LINK, '').replace(/<button[^>]*>Copy<\/button><span role="status"><\/span>/, '')
     .replace(/<h1>/g, '# ').replace(/<h2>/g, '\n## ').replace(/<p>/g, '\n').replace(/<ol>\n/, '\n').replace(/<\/ol>\n/, '')
     .replace(/<li>/g, () => `${++n}. `).replace('<pre>', '\n```\n').replace('</pre>\n', '\n```')
     .replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&amp;/g, '&').trim();
@@ -63,6 +63,38 @@ test('planted: /resources/viral answers 200 with the VIRAL guide word for word a
   assert.deepEqual([head.status, await head.text()], [200, '']);
   assert.equal((await visit({}, '/resources/viral', { method: 'POST' })).status, 405);
   assert.equal((await visit({}, '/resources/viralx')).status, 404); // other paths: still the main site's (no APEX here)
+});
+
+// The page's own onclick, run against stubs. clipboard: 'ok', 'refuse' (the promise rejects) or 'missing' (no navigator.clipboard).
+async function clickCopy(onclick, clipboard) {
+  const pre = { textContent: 'PROMPT' };
+  const out = { wrote: null, selected: null, unhandled: null };
+  const button = { textContent: 'Copy', nextElementSibling: { textContent: '' } };
+  // A promise stand-in, because node fails a test on any real unhandled rejection: no reject callback = nobody handled the refusal.
+  const refused = { then(ok, no) { if (no) no(new Error('NotAllowedError')); else out.unhandled = 'NotAllowedError'; } };
+  const navigator = clipboard === 'missing' ? {} : { clipboard: { writeText: (s) => { if (clipboard === 'refuse') return refused; out.wrote = s; return Promise.resolve(); } } };
+  try {
+    new Function('navigator', 'document', 'getSelection', onclick).call(button, navigator, { querySelector: (q) => (q === 'pre' ? pre : null) }, () => ({ selectAllChildren: (el) => { out.selected = el === pre; } }));
+  } catch (e) { out.unhandled = e.message; }
+  await new Promise((r) => setTimeout(r, 20));
+  return { ...out, label: button.textContent, hint: button.nextElementSibling.textContent };
+}
+
+test('planted: the VIRAL guide Copy button says Copied, or selects the prompt and says how to copy when the browser refuses', async () => {
+  const h = await (await visit({}, '/resources/viral')).text();
+  const onclick = /<button type="button" onclick="([^"]+)">Copy<\/button><span role="status"><\/span>/.exec(h)[1];
+  const hint = 'Press Ctrl+C or Cmd+C, or hold the text and tap Copy';
+  assert.deepEqual(await clickCopy(onclick, 'ok'), { wrote: 'PROMPT', selected: null, unhandled: null, label: 'Copied', hint: '' });
+  const fallback = { wrote: null, selected: true, unhandled: null, label: 'Copy', hint };
+  for (const c of ['refuse', 'missing']) assert.deepEqual(await clickCopy(onclick, c), fallback, c);
+  // The old handler: silent on both, so the same check fails on it.
+  const old = "navigator.clipboard.writeText(document.querySelector('pre').textContent).then(()=>{this.textContent='Copied'})";
+  assert.equal((await clickCopy(old, 'ok')).label, 'Copied');
+  for (const c of ['refuse', 'missing']) {
+    const r = await clickCopy(old, c);
+    assert.notDeepEqual(r, fallback, c);
+    assert.ok(r.unhandled && r.hint === '' && r.selected === null, c);
+  }
 });
 
 test('planted: a click on the VIRAL guide button lands on Skool with its own UTM tags and is one click with the guide as referrer', async () => {

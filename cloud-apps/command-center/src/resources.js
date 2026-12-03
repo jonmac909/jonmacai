@@ -54,7 +54,7 @@ const VIRAL_HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><
 ${CSS}
 main.g{max-width:680px}.g h1{line-height:1.2;margin:0 0 14px}.g h2{margin:32px 0 12px}.g p,.g li{font-size:17px}.g ol{padding-left:24px}.g li{margin:0 0 8px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#18181d;border:1px solid #2a2a31;border-radius:14px;padding:16px 18px;margin:0 0 12px;font:15px/1.5 ui-monospace,Consolas,monospace}
-button{background:#2b2b6b;color:#c9c9ff;border:0;border-radius:10px;padding:10px 18px;font:inherit;font-weight:700;cursor:pointer}
+button{background:#2b2b6b;color:#c9c9ff;border:0;border-radius:10px;padding:10px 18px;font:inherit;font-weight:700;cursor:pointer}[role=status]{margin-left:12px}
 </style></head><body><main class="g">
 <h1>Find out why a video went viral with Claude Code</h1>
 <p>Give Claude Code a video link. It pulls the video, measures the cuts, grabs a frame from every shot, scores the hook, maps the pacing and writes why it worked.</p>
@@ -75,7 +75,7 @@ button{background:#2b2b6b;color:#c9c9ff;border:0;border-radius:10px;padding:10px
 6. Write three reasons it worked and three things I can use in my own video.
 
 Only say what you can see or measure. If you did not check something, say so.</pre>
-<button type="button" onclick="navigator.clipboard.writeText(document.querySelector('pre').textContent).then(()=>{this.textContent='Copied'})">Copy</button>
+<button type="button" onclick="const b=this,p=document.querySelector('pre'),s=b.nextElementSibling;(async function(){try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied';s.textContent=''}catch{getSelection().selectAllChildren(p);b.textContent='Copy';s.textContent='Press Ctrl+C or Cmd+C, or hold the text and tap Copy'}})()">Copy</button><span role="status"></span>
 <h2>What I got on Gangnam Style</h2>
 <p>120 hard cuts, a typical shot of 1.5 seconds and a 6 out of 10 for the hook. Your numbers can differ a bit depending on how the cuts are detected.</p>
 <section class="skool"><p>Join my community to get my skills, prompts, templates and more</p>
