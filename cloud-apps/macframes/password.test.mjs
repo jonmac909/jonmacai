@@ -135,6 +135,23 @@ test('limit per address: 5 in 15 minutes, also in parallel, also after eviction;
   assert.equal((await post('wrong')).status, 401);
 });
 
+test('limit per address: 15 in 24 hours, so one address cannot lock everyone out', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const { post, count } = setup();
+  for (let round = 0; round < 12; round++) {
+    for (let i = 0; i < 5; i++) assert.equal((await post('wrong')).status, round < 3 ? 401 : 429);
+    t.mock.timers.tick(15 * MIN);
+  }
+  assert.equal(count(), 15);
+  const no = await post(PASSWORD);
+  assert.equal(no.status, 429);
+  assert.equal(no.headers.get('Retry-After'), String(21 * 3600));
+  assert.equal((await post(PASSWORD, '203.0.113.2')).status, 303);
+  t.mock.timers.tick(21 * 60 * MIN);
+  assert.equal((await post(PASSWORD)).status, 303);
+  for (let i = 0; i < 5; i++) assert.equal((await post('wrong')).status, 401); // the right password cleared the address
+});
+
 test('a correct password clears its address, but its wrong tries still count overall', async () => {
   const { post, count } = setup();
   for (let round = 0; round < 3; round++) {

@@ -14,10 +14,10 @@ The MacFrames app runs on GPU1 as a local server on `127.0.0.1:5200`. This Worke
 
 ## The password
 
-- `MACFRAMES_ACCESS_PASSWORD` is short, so the tries are limited: 5 per address in 15 minutes (IPv6: per /64) and 60 in 24 hours for everyone together. The Durable Object `Tries` (binding `TRIES`, SQLite) holds one count for the whole world.
+- `MACFRAMES_ACCESS_PASSWORD` is short, so the tries are limited: 5 per address in 15 minutes, 15 per address in 24 hours (IPv6: per /64) and 60 in 24 hours for everyone together. The Durable Object `Tries` (binding `TRIES`, SQLite) holds one count for the whole world.
 - A try is taken before the password is compared. Over a limit: 429 with `Retry-After`; blocked tries are not counted. If the count cannot be reached: 503 and the password is not checked.
 - The right password gives its try back, clears that address and goes to `/`. Wrong tries still count towards the 60.
-- Someone with many addresses can use up the 60 and block the password page for up to 24 hours at a time. The dashboard way in has no such limit.
+- Someone with four or more addresses can use up the 60 and block the password page for up to 24 hours at a time. The dashboard way in has no such limit.
 - `/__login` never reaches the app. A POST needs `Origin: https://macframes.jonmac.ai` and a form body of 1 KB at most. The password is never logged or sent back.
 - Changing the password does not end open sessions. Changing `GATE_SECRET` does, for everyone.
 

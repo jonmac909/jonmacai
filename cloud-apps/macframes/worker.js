@@ -178,6 +178,7 @@ async function enter(request, env, url) {
 
 const IP_TRIES = 5;
 const IP_MS = 15 * 60_000;
+const IP_DAY_TRIES = 15; // so one address cannot use up ALL_TRIES
 const ALL_TRIES = 60;
 const ALL_MS = 24 * 3600_000;
 
@@ -201,9 +202,11 @@ export class Tries {
     }
     this.sql.exec("DELETE FROM tries WHERE at <= ?", now - ALL_MS);
     const all = this.sql.exec("SELECT ip, at FROM tries ORDER BY at DESC").toArray();
-    const own = all.filter((t) => t.ip === ip && t.at > now - IP_MS);
+    const day = all.filter((t) => t.ip === ip);
+    const own = day.filter((t) => t.at > now - IP_MS);
     const wait = Math.max(
       own.length < IP_TRIES ? 0 : own[IP_TRIES - 1].at + IP_MS - now,
+      day.length < IP_DAY_TRIES ? 0 : day[IP_DAY_TRIES - 1].at + ALL_MS - now,
       all.length < ALL_TRIES ? 0 : all[ALL_TRIES - 1].at + ALL_MS - now,
     );
     if (wait > 0) return Response.json({ wait });
