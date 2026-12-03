@@ -223,7 +223,7 @@ async function linkOwners(db, pieces, links) {
   return own;
 }
 // Track health (Jon 2026-12-01: "all short links are tracking links, always"): every short link no piece owns, so the same
-// day's insights flag it. Root links by their platform (linkOwners, as the Track page counts them); /agenthq, /hq and /skool are pieces.
+// day's insights flag it. Root links by their platform (linkOwners, as the Track page counts them); /agenthq, /chat, /hq and /skool are pieces.
 export async function untrackedLinks(db) {
   const links = await linkStats(db);
   const pieces = (await db.prepare('SELECT * FROM tr_pieces').all()).results;
@@ -236,7 +236,7 @@ export async function untrackedLinks(db) {
   for (const ext of PIECE_LINKS) if (!pieces.some((p) => p.platform === 'web' && p.external_id === ext && safeTarget(p.target_url))) out.push(ext);
   return out.sort();
 }
-const PIECE_LINKS = ['agenthq', 'hq', 'skool']; // jonmac.ai/agenthq (migration 0054), jonmac.ai/hq (0048) and jonmac.ai/skool (0050): web pieces, clicks in tr_clicks
+const PIECE_LINKS = ['agenthq', 'chat', 'hq', 'skool']; // jonmac.ai/agenthq (migration 0054), jonmac.ai/chat (0056), jonmac.ai/hq (0048) and jonmac.ai/skool (0050): web pieces, clicks in tr_clicks
 // The piece a loose sale counts on: the owner of its estimate's link, same platform only.
 const saleOwner = (x, own, code) => (x.slug && x.code === code ? own.get(x.slug) ?? null : null);
 

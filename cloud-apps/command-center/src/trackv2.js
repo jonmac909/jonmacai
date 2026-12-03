@@ -100,6 +100,11 @@ export async function agenthqRedirect(request, env, ctx) {
   return fixedRedirect(request, env, ctx, 'web', 'agenthq', ['commas.com']);
 }
 
+// jonmac.ai/chat: the WhatsApp chat link for Skool DMs, same rules as /hq, web piece 'chat' (migration 0056). wa.me only.
+export async function chatRedirect(request, env, ctx) {
+  return fixedRedirect(request, env, ctx, 'web', 'chat', ['wa.me']);
+}
+
 // jonmac.ai/threads: the Threads bio link for @jonmacofficial (platform 'th', external id 'bio', migration 0049).
 // Same as /hq: click logged, jm_vid cookie, stored target sent as is (no UTM). Only Skool targets redirect.
 export async function threadsRedirect(request, env, ctx) {

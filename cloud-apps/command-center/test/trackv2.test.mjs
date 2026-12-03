@@ -210,6 +210,49 @@ test('planted: the agenthq* route keeps /agenthq?query, passes every other path 
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tr_clicks').first()).n, 1);
 });
 
+test('planted: /chat redirects 302 to the WhatsApp chat exactly as stored and counts on its own piece, never on /hq (migration 0056, re-runnable)', async () => {
+  const db = sqliteD1();
+  const read = async () => (await db.prepare("SELECT * FROM tr_pieces WHERE platform = 'web' ORDER BY id").all()).results;
+  const before = await read();
+  db.sqlite.exec(readFileSync(new URL('../migrations/0056_track_chat_link.sql', import.meta.url), 'utf8'));
+  assert.deepEqual(await read(), before);
+  const piece = before.find((p) => p.external_id === 'chat');
+  assert.deepEqual([piece?.title, piece?.url, piece?.short_code], ['WhatsApp chat, Skool DM link (/chat)', 'https://jonmac.ai/chat', `web-${piece?.id}`]);
+  const r = await visit({ DB: db }, '/chat');
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('Location'), 'https://wa.me/message/WGO3T6NOHCTHM1');
+  const vid = /jm_vid=([0-9a-f]{32})/.exec(r.headers.get('Set-Cookie') || '')?.[1];
+  assert.ok(vid);
+  const rows = (await db.prepare('SELECT * FROM tr_clicks').all()).results;
+  assert.deepEqual(rows.map((c) => [c.piece_id, c.platform, c.visitor_id]), [[piece.id, 'web', vid]]);
+  await visit({ DB: db }, '/chat?qc=1');
+  await visit({ DB: db }, '/chat', { 'User-Agent': 'WhatsApp/2.24.20.89 A' }); // link preview
+  await visit({ DB: db }, '/chat', { 'User-Agent': 'curl/8.4.0' });
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tr_clicks').first()).n, 1);
+  assert.ok(!(await untrackedLinks(db)).includes('chat'));
+  db.sqlite.prepare("UPDATE tr_pieces SET target_url = NULL WHERE external_id = 'chat'").run();
+  assert.ok((await untrackedLinks(db)).includes('chat')); // the health check names it when it breaks
+});
+
+test('planted: the chat* route keeps /chat?query, passes every other path under it to the main site, reserves chat, wa.me only', async () => {
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.equal(cfg.split('"pattern": "jonmac.ai/chat').length - 1, 1);
+  assert.ok(cfg.includes('"pattern": "jonmac.ai/chat*"'));
+  assert.ok(RESERVED.has('chat'));
+  const db = sqliteD1(), seen = [];
+  const APEX = { fetch: async (req) => { seen.push(new URL(req.url).pathname + new URL(req.url).search); return new Response('site', { status: 418 }); } };
+  const r = await visit({ DB: db, APEX }, '/chat?utm_source=skool');
+  assert.equal(r.headers.get('Location'), 'https://wa.me/message/WGO3T6NOHCTHM1');
+  const others = ['/chatgpt', '/chatgpt?a=1', '/chat-foo', '/chat/', '/chat/x', '/Chat', '/chat.txt'];
+  for (const p of others) assert.equal((await visit({ DB: db, APEX }, p)).status, 418, p);
+  assert.deepEqual(seen, others);
+  for (const bad of ['https://evil.example/message/WGO3T6NOHCTHM1', 'https://wa.me.evil.example/x', 'https://api.whatsapp.com/message/x']) {
+    db.sqlite.prepare("UPDATE tr_pieces SET target_url = ? WHERE platform = 'web' AND external_id = 'chat'").run(bad);
+    assert.equal((await visit({ DB: db }, '/chat')).status, 404, bad);
+  }
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tr_clicks').first()).n, 1);
+});
+
 test('planted: /threads redirects 302 to Skool as stored, logs one click, sets jm_vid, exact path only, Skool host only (migration 0049)', async () => {
   const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
   assert.ok(cfg.includes('"pattern": "jonmac.ai/threads*"')); // an exact route misses /threads?fbclid=1

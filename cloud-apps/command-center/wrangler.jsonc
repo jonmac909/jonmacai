@@ -87,6 +87,7 @@
     { "pattern": "jonmac.ai/go/*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/hq*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/agenthq*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/chat*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/threads*", "zone_name": "jonmac.ai" },
     // Free guides page and its per-account links (src/resources.js, src/trackv2.js resourcesRedirect); wildcard so ?fbclid= still matches.
     { "pattern": "jonmac.ai/resources*", "zone_name": "jonmac.ai" },
