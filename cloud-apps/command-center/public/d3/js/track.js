@@ -395,12 +395,12 @@ function healthList(h) {
   if (Array.isArray(h)) return h;
   if (!h || typeof h !== 'object') return [];
   const out = [];
-  const rec = h.sales_reconcile; // { ok, day, text, at } (or an older string: a gap)
-  if (rec && typeof rec === 'object') { if (rec.text) out.push({ text: String(rec.text), severity: rec.ok ? 'ok' : 'high' }); } else if (rec) out.push({ text: String(rec), severity: 'high' });
+  const rec = h.sales_reconcile; // { ok, stale, day, text, at } (or an older string: a gap)
+  if (rec && typeof rec === 'object') { if (rec.text) out.push({ text: String(rec.text), severity: rec.ok ? 'ok' : rec.stale ? 'warn' : 'high' }); } else if (rec) out.push({ text: String(rec), severity: 'high' });
   if (n0(h.pieces_without_link) > 0) out.push({ text: `${int(h.pieces_without_link)} pieces have no tracking link`, severity: 'high' });
   if (h.untracked_check) out.push({ text: String(h.untracked_check), severity: 'high' });
   if (n0(h.untracked_links) > 0) out.push({ text: `${int(h.untracked_links)} short links are not tracked: ${(h.untracked_slugs || []).slice(0, 8).map((s) => `jonmac.ai/${s}`).join(', ')}`, severity: 'high' });
-  if (n0(h.sales_no_source) > 0) out.push({ text: `${int(h.sales_no_source)} sales have no source`, severity: 'warn' });
+  if (n0(h.sales_no_source) > 0) out.push({ text: `${int(h.sales_no_source)} sales unmatched (no piece, same as Home)`, severity: 'warn' });
   if (h.lead_capture) out.push({ text: String(h.lead_capture), severity: 'warn' });
   return out;
 }

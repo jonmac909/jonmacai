@@ -130,6 +130,7 @@ test('planted: the daily reconcile raises a health alert on a gap and stays quie
   await db.prepare("INSERT INTO tr_sales (id, source, kind, amount, currency, at, created_at) VALUES ('skool:m2:join:x', 'skool', 'join', 9, 'USD', '2026-12-02T20:00:00Z', 'x')").run();
   const ok = await reconcileSkool(env, { fetchFn: f, nowMs: NOW, force: true });
   assert.equal(ok.gap, false);
+  await db.prepare("UPDATE tr_collectors SET last_run_at = ? WHERE name = 'skool_reconcile'").bind(new Date().toISOString()).run(); // fresh by the real clock /insights reads
   h = (await api(env, '/insights')).body.health;
   assert.equal(h.sales_reconcile.ok, true, 'no gap: shown as OK, not a Fix line');
   assert.match(h.sales_reconcile.text, /agree on 2026-12-02/);

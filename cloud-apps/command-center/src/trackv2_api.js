@@ -561,7 +561,9 @@ async function insights(db, rg, date) {
   const rec = await db.prepare("SELECT status, reason, last_run_at, cursor FROM tr_collectors WHERE name = 'skool_reconcile'").first().catch(() => null);
   let cur = null;
   try { cur = JSON.parse(rec?.cursor || 'null'); } catch { /* bad cursor */ }
-  const salesReconcile = rec ? { ok: rec.status !== 'blocked', day: cur?.day || null, text: rec.reason || null, at: rec.last_run_at || null } : null;
+  // It runs once a day; an OK older than 36 h is stale (the check stopped), never a lasting OK. A gap stays a gap.
+  const stale = !!rec && rec.status !== 'blocked' && !(Date.parse(rec.last_run_at || '') > Date.now() - 36 * 3600e3);
+  const salesReconcile = rec ? { ok: rec.status !== 'blocked' && !stale, stale, day: cur?.day || null, text: stale ? `Daily Skool reconcile has not run since ${cur?.day || 'unknown'}: ${rec.reason || ''}`.trim() : rec.reason || null, at: rec.last_run_at || null } : null;
   // Sales with no source: the same rows as Home's Unmatched (looseSales, then claimLoose), so the two never disagree.
   const loose = await looseSales(db, rg);
   await claimLoose(db, loose);

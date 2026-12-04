@@ -63,7 +63,9 @@ test('planted: the daily trend per platform adds up to the kept clicks (short-li
   const click = (slug, ago, ip) => db.prepare('INSERT INTO skool_clicks (slug, at, ip) VALUES (?, ?, ?)').bind(slug, iso(now - ago), ip).run();
   await click('ig', 2 * 3600e3, '198.51.100.1');
   await click('ig', 26 * 3600e3, '198.51.100.2');
-  await click('tt', 50 * 3600e3, '198.51.100.3');
+  await click('tt', 50 * 3600e3, '198.51.100.3'); // before the /track reset below: in neither
+  await click('tt', 30 * 3600e3, '198.51.100.5');
+  await db.prepare("INSERT INTO skool_settings (key, value, updated_at) VALUES ('skool_stats_reset_at', ?, ?)").bind(iso(now - 40 * 3600e3), iso(now)).run();
   await click('ig', 3 * 3600e3, '216.232.165.114'); // team IP: removed from totals and trend alike
   await click('not-a-link', 3 * 3600e3, '198.51.100.4'); // not a /track link: in neither
   const b = (await call(env, '/home?range=7d')).body;
@@ -89,6 +91,12 @@ test('planted: health shows the daily reconcile result and no-source = Home Unma
   assert.equal(h.sales_reconcile?.ok, true, 'reconcile shows when it agrees too');
   assert.equal(h.sales_reconcile.day, '2026-12-03');
   assert.match(h.sales_reconcile.text, /agree/);
+  // A result older than 36 h is stale: not OK, says so.
+  await db.prepare("UPDATE tr_collectors SET last_run_at = ? WHERE name = 'skool_reconcile'").bind(iso(now - 40 * 3600e3)).run();
+  const s = (await call(env, '/insights?range=30d')).body.health.sales_reconcile;
+  assert.equal(s.ok, false);
+  assert.equal(s.stale, true);
+  assert.match(s.text, /has not run since 2026-12-03/);
 });
 
 test('planted: PATCH /pieces/:id/topic sets only the topic, bot key or Jon with X-CC; unknown labels and no sign-in refused', async () => {
@@ -112,5 +120,6 @@ test('planted: Insights shows the reconcile as OK when Skool and Track agree and
   const view = (rec) => renderTrack({ main: { health: { sales_reconcile: rec } }, outliers: {}, collectors: {} }, trackRoute('#track/insights'), {});
   assert.match(view({ ok: true, day: '2026-12-03', text: 'Skool and Track agree on 2026-12-03: 1 joins ($9)' }), /<span class="pill ok">OK<\/span> Skool and Track agree on 2026-12-03/);
   assert.match(view({ ok: false, day: '2026-12-03', text: 'Sales gap on 2026-12-03' }), /<span class="pill bad">Fix<\/span> Sales gap on 2026-12-03/);
+  assert.match(view({ ok: false, stale: true, text: 'Daily Skool reconcile has not run since 2026-12-01' }), /<span class="pill warn">Check<\/span> Daily Skool reconcile/);
   assert.match(view('Sales gap (old string)'), /<span class="pill bad">Fix<\/span> Sales gap \(old string\)/);
 });
