@@ -746,6 +746,7 @@ const TOPICS = [
   [/agent|openbot|ai employee/i, 'AI agents'],
   [/\bgpt|claude|opus|mythos|grok|llm|model/i, 'AI model test'],
 ];
+export const TOPIC_LABELS = [...TOPICS.map(([, t]) => t), 'AI tools']; // every topic ytAutoTags can give
 // Starting tags from the title, in the same words as the hand-set ones; only for a piece with no tags yet.
 export function ytAutoTags(title, format = 'long') {
   const t = String(title || '');

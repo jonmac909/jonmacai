@@ -395,7 +395,8 @@ function healthList(h) {
   if (Array.isArray(h)) return h;
   if (!h || typeof h !== 'object') return [];
   const out = [];
-  if (h.sales_reconcile) out.push({ text: String(h.sales_reconcile), severity: 'high' });
+  const rec = h.sales_reconcile; // { ok, day, text, at } (or an older string: a gap)
+  if (rec && typeof rec === 'object') { if (rec.text) out.push({ text: String(rec.text), severity: rec.ok ? 'ok' : 'high' }); } else if (rec) out.push({ text: String(rec), severity: 'high' });
   if (n0(h.pieces_without_link) > 0) out.push({ text: `${int(h.pieces_without_link)} pieces have no tracking link`, severity: 'high' });
   if (h.untracked_check) out.push({ text: String(h.untracked_check), severity: 'high' });
   if (n0(h.untracked_links) > 0) out.push({ text: `${int(h.untracked_links)} short links are not tracked: ${(h.untracked_slugs || []).slice(0, 8).map((s) => `jonmac.ai/${s}`).join(', ')}`, severity: 'high' });
@@ -443,7 +444,8 @@ function insightsView(d) {
   const insHtml = ins.length ? `<ul class="tklist">${ins.map((x) => `<li>${x.kind ? `<span class="pill ${isBad(x.kind) ? 'bad' : 'ok'}">${isBad(x.kind) ? 'Not working' : 'Works'}</span> ` : ''}${esc(x.text)}</li>`).join('')}</ul>` : empty('No insights yet');
   const health = [...healthList(body.health), ...arr(body.insights).filter((x) => x?.kind === 'health')].map((x) => ({ text: textOf(x), sev: x?.severity || '' })).filter((x) => x.text);
   const hard = (s) => s === 'high' || s === 'bad';
-  const healthHtml = health.length ? `<ul class="tklist">${health.map((x) => `<li><span class="pill ${hard(x.sev) ? 'bad' : 'warn'}">${hard(x.sev) ? 'Fix' : 'Check'}</span> ${esc(x.text)}</li>`).join('')}</ul>` : empty('No tracking issues');
+  const pill = (s) => (s === 'ok' ? ['ok', 'OK'] : hard(s) ? ['bad', 'Fix'] : ['warn', 'Check']);
+  const healthHtml = health.length ? `<ul class="tklist">${health.map((x) => `<li><span class="pill ${pill(x.sev)[0]}">${pill(x.sev)[1]}</span> ${esc(x.text)}</li>`).join('')}</ul>` : empty('No tracking issues');
   const col = d.collectors || {};
   const cols = arr(col.collectors);
   const colHtml = col.failed ? empty('Could not read the collectors') : cols.length

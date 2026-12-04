@@ -4,13 +4,14 @@ import { readSession } from './auth.js';
 import { explainSales, matchedBy, loosePiece, looseMethod, howText, METHODS, CONFIDENCE } from './trackv2_match.js';
 import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, RESOURCE_LINKS, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
-import { linkStats, lastClicks, statsResetAt, OLD_SOCIAL, SOCIAL } from './skool.js';
+import { linkStats, linkClicksByHour, lastClicks, statsResetAt, OLD_SOCIAL, SOCIAL } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
 import { skoolMembers } from './mrr.js';
 import { skoolCash, skoolCashflowFor } from './skoolcash.js';
 import { clickFilter, clickAudit } from './trackfilter.js';
 import { mrrView } from './mrr.js';
 import { isPlaceholder } from './shortlinks.js';
+import { TOPIC_LABELS } from './trackv2_collect.js';
 
 const DEFAULT_TARGET = 'https://jonmac.ai/skool';
 const MAX_BODY = 16384;
@@ -212,7 +213,11 @@ async function claimLoose(db, loose, pre = {}) {
 const addSale = (m, x) => { m[KIND_FIELD[x.kind]] += 1; m.revenue += x.amt; if (x.kind === 'upsell') m.upsell_revenue += x.amt; if (x.kind === 'renewal') m.renewal_revenue += x.amt; };
 // No source = joins with no platform code: exactly the sales on the Other / no source tile.
 const noSourceOf = (loose) => loose.filter((x) => !x.code && x.kind === 'join').length;
-async function noSource(db, rg) { return noSourceOf(await looseSales(db, rg)); }
+// Home's Unmatched rows and their total: loose sales no piece claims (claimLoose already run), cancels left out.
+function unmatchedOf(loose) {
+  const unmatched = unmatchedBuckets(loose.filter((x) => x.piece == null));
+  return { unmatched, off: { sales: unmatched.reduce((n, b) => n + b.sales, 0), revenue: r2(unmatched.reduce((n, b) => n + b.revenue, 0)) } };
+}
 
 // Unmatched bucket (owner: "all sales must be tracked 100%"): every sale no piece claims, one row per Skool "Joined from",
 // so matched + these rows = the totals. sales = paid sales (joins, renewals, upsells); cancels are not sales.
@@ -401,6 +406,13 @@ async function home(db, rg, nowMs) {
   const today = ymdOf(nowMs);
   const week = days(addDays(today, -6), today);
   const trend = await series(db, week[0], today, 'platform');
+  // Short-link clicks (skool_clicks) count in the totals, so they count in the trend lines too, on the same tile (no code: Other).
+  for (const r of await linkClicksByHour(db, iso(dayStartUtc(week[0])), iso(dayStartUtc(addDays(today, 1))))) {
+    const k = r.code || 'other';
+    const day = ymdOf(Date.parse(`${r.h}:00:00Z`));
+    trend[k] ??= {};
+    (trend[k][day] ??= { views: 0, clicks: 0, joins: 0, upsells: 0, revenue: 0 }).clicks += r.n;
+  }
   const pick = ({ views, views_partial, views_since, clicks, leads, joins, upsells, upsell_revenue, renewals, renewal_revenue, revenue }) => ({ views, ...(views_partial ? { views_partial, views_since } : {}), clicks, leads, joins, upsells, upsell_revenue, renewals, renewal_revenue, revenue });
   const tiles = [...byPlat.values()].filter((t) => t.pieces > 0 || t.m.clicks || t.m.leads || t.m.joins || t.m.revenue).map((t) => ({ code: t.code, name: t.name, pieces: t.pieces, ...pick(finish(t.m)), trend: fill(trend[t.code], week) }));
   // Skool cash (t_4e68c68a24c444f7): payments minus Skool fees in the range, as on Skool's Cashflow page (src/skoolcash.js).
@@ -411,8 +423,7 @@ async function home(db, rg, nowMs) {
   const [ig_reel_median, resources] = await Promise.all([igReelMedian(db, nowMs), resourceClicks(db, per)]);
   await claimLoose(db, loose, { pieces, links }); // a loose sale the platform view puts on a piece is matched, not Unmatched
   for (const x of loose) if (x.piece != null && x.kind !== 'cancel') { matched.sales += 1; matched.revenue = r2(matched.revenue + x.amt); }
-  const unmatched = unmatchedBuckets(loose.filter((x) => x.piece == null));
-  const off = { sales: unmatched.reduce((n, b) => n + b.sales, 0), revenue: r2(unmatched.reduce((n, b) => n + b.revenue, 0)) };
+  const { unmatched, off } = unmatchedOf(loose);
   const fin = finish(totals);
   const all = { sales: fin.joins + fin.renewals + fin.upsells, revenue: fin.revenue };
   const sales_check = { matched, unmatched: off, total: all, equal: matched.sales + off.sales === all.sales && Math.abs(r2(matched.revenue + off.revenue) - all.revenue) < 0.01 };
@@ -546,8 +557,16 @@ async function insights(db, rg, date) {
   const noLink = (await db.prepare('SELECT COUNT(*) n FROM tr_pieces WHERE short_code IS NULL').first()).n;
   let untracked = null, untrackedCheck = null; // a failed check is its own health line, never a failed insights read
   try { untracked = await untrackedLinks(db); } catch (err) { untrackedCheck = `Short link tracking check failed: ${String(err?.message || err).slice(0, 120)}`; }
-  const rec = await db.prepare("SELECT status, reason FROM tr_collectors WHERE name = 'skool_reconcile'").first().catch(() => null);
-  return { ok: true, ...rangeOut(rg), insights: rows, doc: await insightDoc(db, date), health: { sales_reconcile: rec?.status === 'blocked' ? rec.reason : null, pieces_without_link: noLink, untracked_links: untracked ? untracked.length : null, untracked_slugs: untracked || [], untracked_check: untrackedCheck, sales_no_source: await noSource(db, rg), lead_capture: LEAD_NOTE } };
+  // The daily Skool vs Track reconcile (trackv2_collect.js reconcileSkool), its latest result whether or not it found a gap.
+  const rec = await db.prepare("SELECT status, reason, last_run_at, cursor FROM tr_collectors WHERE name = 'skool_reconcile'").first().catch(() => null);
+  let cur = null;
+  try { cur = JSON.parse(rec?.cursor || 'null'); } catch { /* bad cursor */ }
+  const salesReconcile = rec ? { ok: rec.status !== 'blocked', day: cur?.day || null, text: rec.reason || null, at: rec.last_run_at || null } : null;
+  // Sales with no source: the same rows as Home's Unmatched (looseSales, then claimLoose), so the two never disagree.
+  const loose = await looseSales(db, rg);
+  await claimLoose(db, loose);
+  const { off } = unmatchedOf(loose);
+  return { ok: true, ...rangeOut(rg), insights: rows, doc: await insightDoc(db, date), health: { sales_reconcile: salesReconcile, pieces_without_link: noLink, untracked_links: untracked ? untracked.length : null, untracked_slugs: untracked || [], untracked_check: untrackedCheck, sales_no_source: off.sales, sales_no_source_revenue: off.revenue, lead_capture: LEAD_NOTE } };
 }
 
 // ---- writes ----
@@ -693,6 +712,18 @@ async function whoIs(request, env, write) {
   return 'jon';
 }
 
+// One field: the piece's topic tag, set to a topic label Track already uses (auto-tag rules or another piece). Other tags stay.
+async function patchTopic(db, id, b, origin) {
+  const topic = typeof b.topic === 'string' ? b.topic.trim() : '';
+  if (!topic) throw new Bad(400, 'topic is required');
+  const p = await db.prepare('SELECT id FROM tr_pieces WHERE id = ?').bind(id).first();
+  if (!p) throw new Bad(404, 'No such piece');
+  const used = (await db.prepare("SELECT DISTINCT json_extract(tags, '$.topic') t FROM tr_pieces WHERE json_valid(tags) AND json_extract(tags, '$.topic') IS NOT NULL").all()).results.map((r) => r.t);
+  if (!new Set([...TOPIC_LABELS, ...used]).has(topic)) throw new Bad(400, 'topic must be a label Track already uses');
+  await db.prepare("UPDATE tr_pieces SET tags = json_set(CASE WHEN json_valid(tags) AND json_type(tags) = 'object' THEN tags ELSE '{}' END, '$.topic', ?), updated_at = ? WHERE id = ?").bind(topic, iso(), id).run();
+  return { ok: true, piece: pieceOut(origin, await db.prepare('SELECT * FROM tr_pieces WHERE id = ?').bind(id).first()) };
+}
+
 const idOf = (s) => { if (!/^[1-9][0-9]{0,11}$/.test(s)) throw new Bad(404, 'Not found'); return Number(s); };
 
 // rest: the path after /dashboard/api/track2, e.g. '/home'.
@@ -718,6 +749,7 @@ export async function handleTrackApi(request, env, rest) {
       if (seg.length === 1 && m === 'POST') return json(await createPiece(db, await readBody(request), origin, env));
       if (seg.length === 2 && m === 'GET') return json(await pieceView(db, idOf(seg[1]), parseRange(sp, now), origin, now));
       if (seg.length === 3 && seg[2] === 'tags' && m === 'PATCH') return json(await patchTags(db, idOf(seg[1]), await readBody(request), origin));
+      if (seg.length === 3 && seg[2] === 'topic' && m === 'PATCH') return json(await patchTopic(db, idOf(seg[1]), await readBody(request), origin));
     }
     if (seg[0] === 'competitors') {
       if (seg.length === 1 && m === 'GET') return json(await competitors(db));

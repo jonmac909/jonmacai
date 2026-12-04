@@ -112,7 +112,8 @@ test('planted: the daily reconcile raises a health alert on a gap and stays quie
   assert.deepEqual(gap.skool, { joins: 2, amount: 18 });
   assert.deepEqual(gap.track, { joins: 1, amount: 9 });
   let h = (await api(env, '/insights')).body.health;
-  assert.equal(h.sales_reconcile, 'Sales gap on 2026-12-02: Skool has 2 joins ($18), Track has 1 joins ($9)');
+  assert.equal(h.sales_reconcile.ok, false);
+  assert.equal(h.sales_reconcile.text, 'Sales gap on 2026-12-02: Skool has 2 joins ($18), Track has 1 joins ($9)');
   // The gap is in Dashboard 3's Needs you too (display only: nothing is fetched, so no Telegram, email or chat).
   const sent = [];
   const gf = globalThis.fetch;
@@ -130,7 +131,8 @@ test('planted: the daily reconcile raises a health alert on a gap and stays quie
   const ok = await reconcileSkool(env, { fetchFn: f, nowMs: NOW, force: true });
   assert.equal(ok.gap, false);
   h = (await api(env, '/insights')).body.health;
-  assert.equal(h.sales_reconcile, null);
+  assert.equal(h.sales_reconcile.ok, true, 'no gap: shown as OK, not a Fix line');
+  assert.match(h.sales_reconcile.text, /agree on 2026-12-02/);
   assert.ok(!buildD3(await d3Data(env, NOW)).blockers.some((b) => b.id === 'g:skool_reconcile'), 'no gap: not in Needs you');
   assert.equal((await db.prepare("SELECT status FROM tr_collectors WHERE name = 'skool_reconcile'").first()).status, 'live');
 });
