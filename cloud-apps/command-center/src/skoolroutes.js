@@ -28,7 +28,7 @@ export const SHORT_PLATFORMS = { '': ['youtube', 'YouTube'], x: ['x', 'X'], li: 
 // Plus a word's Instagram link for one account's comment DM (t_79df0d2d752b40cc), e.g. jonmac.ai/vaultigdaily = @jonmacdaily:
 // same Skool tags as <word>ig, its own Track row (POST /track/api/words ties it, also for a word already registered).
 export const IG_ACCOUNT_SUFFIXES = { igreels: 'Instagram @jonmacreels', igdaily: 'Instagram @jonmacdaily', igai: 'Instagram @jonmac.ai' };
-export const WORD_IG_ACCOUNTS = { designrepos: ['igreels'], vault: ['igdaily'], videorepos: ['igai'] };
+export const WORD_IG_ACCOUNTS = { designrepos: ['igreels'], vault: ['igdaily'], videorepos: ['igai'], uncensored: ['igdaily'] };
 export const suffixesOf = (word) => ({ ...SHORT_PLATFORMS, ...Object.fromEntries((WORD_IG_ACCOUNTS[word] || []).map((s) => [s, ['instagram', IG_ACCOUNT_SUFFIXES[s]]])) });
 // slug -> { word, platform, title (for /track), video (the video's own title, for the emails) }
 export const variantsOf = (words) => Object.fromEntries(Object.entries(words).flatMap(([word, s]) =>
