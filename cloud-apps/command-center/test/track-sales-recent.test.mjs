@@ -5,6 +5,7 @@ import worker from '../src/worker.js';
 import { sha256Hex } from '../src/bots.js';
 import { signSession, COOKIE } from '../src/auth.js';
 import { sqliteD1 } from './sqlited1.mjs';
+import { buildD3, d3Data } from '../src/d3.js';
 import { collectSkool, ensurePiece, quickSkool, reconcileSkool, runTick, QUICK_EVERY_MS } from '../src/trackv2_collect.js';
 
 const NOW = Date.parse('2026-12-03T17:00:00Z'); // 10:00 Kelowna (UTC-7)
@@ -27,14 +28,17 @@ async function setup() {
   return { db, env: { DB: db, SESSION_SECRET: SECRET, SKOOL_AUTH_TOKEN: 'tok' } };
 }
 
-test('planted: the 15-minute Skool gate reads page 1 once per window', async () => {
+test('planted: the 9-minute Skool gate reads page 1 on every 10-minute tick, never twice inside 9 minutes', async () => {
   const { db, env } = await setup();
   const f = roster([member(1)]);
+  assert.equal(QUICK_EVERY_MS, 9 * 60e3);
   assert.ok(await quickSkool(env, { fetchFn: f, nowMs: NOW }));
-  assert.equal(await quickSkool(env, { fetchFn: f, nowMs: NOW + 10 * 60e3 }), null, 'inside the window: no read');
+  assert.equal(await quickSkool(env, { fetchFn: f, nowMs: NOW + 5 * 60e3 }), null, 'inside the window: no read');
   assert.equal(f.calls.n, 1);
-  assert.ok(await quickSkool(env, { fetchFn: f, nowMs: NOW + QUICK_EVERY_MS }));
+  assert.ok(await quickSkool(env, { fetchFn: f, nowMs: NOW + 10 * 60e3 }), 'next 10-minute tick reads');
   assert.equal(f.calls.n, 2);
+  assert.ok(await quickSkool(env, { fetchFn: f, nowMs: NOW + 20 * 60e3 }), 'and the one after');
+  assert.equal(f.calls.n, 3);
   assert.equal((await db.prepare("SELECT status FROM tr_collectors WHERE name = 'skool_quick'").first()).status, 'live');
 });
 
@@ -46,7 +50,7 @@ test('planted: a new roster member becomes one tr_sales row, never a duplicate o
   assert.equal((await quickSkool(env, { fetchFn: f, nowMs: NOW + QUICK_EVERY_MS })).joins, 0);
   await collectSkool(env, { fetchFn: f, nowMs: NOW + 2 * QUICK_EVERY_MS });
   assert.equal(await count(db, "SELECT COUNT(*) n FROM tr_sales WHERE source = 'skool' AND kind = 'join'"), 1);
-  // The 10-minute tick runs it too (and a second tick inside the window reads nothing).
+  // The 10-minute tick runs it every tick; the second read adds no duplicate.
   const t = await setup();
   const g = roster([member(2)]);
   await runTick(t.env, { fetchFn: g, nowMs: Date.parse('2026-12-03T13:00:00Z') }); // 06:00 Kelowna: no daily run, no reconcile
@@ -109,6 +113,17 @@ test('planted: the daily reconcile raises a health alert on a gap and stays quie
   assert.deepEqual(gap.track, { joins: 1, amount: 9 });
   let h = (await api(env, '/insights')).body.health;
   assert.equal(h.sales_reconcile, 'Sales gap on 2026-12-02: Skool has 2 joins ($18), Track has 1 joins ($9)');
+  // The gap is in Dashboard 3's Needs you too (display only: nothing is fetched, so no Telegram, email or chat).
+  const sent = [];
+  const gf = globalThis.fetch;
+  globalThis.fetch = async (u) => { sent.push(String(u)); throw new Error('no network'); };
+  let d3;
+  try { d3 = buildD3(await d3Data(env, NOW)); } finally { globalThis.fetch = gf; }
+  const row = d3.blockers.find((b) => b.id === 'g:skool_reconcile');
+  assert.equal(row?.title, 'Sales gap on 2026-12-02: Skool has 2 joins ($18), Track has 1 joins ($9)');
+  assert.equal(row.you, true);
+  assert.ok(d3.today.needs.some((n) => n.id === 'g:skool_reconcile'), 'in Today needs');
+  assert.deepEqual(sent, []);
   assert.equal(await reconcileSkool(env, { fetchFn: f, nowMs: NOW + 2 * 3600e3 }), null, 'once a day');
   // No gap (the missing join is in): quiet.
   await db.prepare("INSERT INTO tr_sales (id, source, kind, amount, currency, at, created_at) VALUES ('skool:m2:join:x', 'skool', 'join', 9, 'USD', '2026-12-02T20:00:00Z', 'x')").run();
@@ -116,5 +131,6 @@ test('planted: the daily reconcile raises a health alert on a gap and stays quie
   assert.equal(ok.gap, false);
   h = (await api(env, '/insights')).body.health;
   assert.equal(h.sales_reconcile, null);
+  assert.ok(!buildD3(await d3Data(env, NOW)).blockers.some((b) => b.id === 'g:skool_reconcile'), 'no gap: not in Needs you');
   assert.equal((await db.prepare("SELECT status FROM tr_collectors WHERE name = 'skool_reconcile'").first()).status, 'live');
 });

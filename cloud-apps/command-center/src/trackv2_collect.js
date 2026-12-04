@@ -358,11 +358,11 @@ export async function collectSkool(env, { fetchFn = globalThis.fetch, nowMs = Da
 }
 
 // ---- same-day Skool (owner: "all sales must be tracked 100%") --------------------------------------------------
-// The existing 10-minute tick reads page 1 of the active roster at most every 15 minutes, with the daily collector's own
+// The existing 10-minute tick reads page 1 of the active roster every tick (9-minute gate, so always within 15 minutes), with the daily collector's own
 // writes (skoolPageWrites), so a join, renewal or cancel lands in tr_sales the same day. Same ids: never a duplicate.
 // The window is stamped in tr_collectors (skool_quick), like the YouTube feed's hour.
 export const SKOOL_QUICK = 'skool_quick';
-export const QUICK_EVERY_MS = 15 * 60e3;
+export const QUICK_EVERY_MS = 9 * 60e3; // under the 10-minute tick: runs every tick
 const QUICK_BUDGET = 100; // feed 100 + social 100 + quick 100 + daily 400 + reconcile (a few) stays far under D1 1000
 export async function quickSkool(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), force = false } = {}) {
   const token = String(env?.SKOOL_AUTH_TOKEN || '').trim();
@@ -382,7 +382,7 @@ export async function quickSkool(env, { fetchFn = globalThis.fetch, nowMs = Date
       if (flagged) counts.no_source++;
     }
     counts.members = res.rows.length;
-    await setCollector(env.DB, SKOOL_QUICK, { status: 'live', ok: true, items: counts.members, reason: `page 1 every 15 min: ${counts.joins} new joins, ${counts.renewals} renewals, ${counts.cancels} cancels`, cursor: counts }, nowMs);
+    await setCollector(env.DB, SKOOL_QUICK, { status: 'live', ok: true, items: counts.members, reason: `page 1 every 10 min: ${counts.joins} new joins, ${counts.renewals} renewals, ${counts.cancels} cancels`, cursor: counts }, nowMs);
     return counts;
   } catch (err) {
     // Still stamp the window, so a failing read is shown and is not retried every tick.
@@ -394,7 +394,7 @@ export async function quickSkool(env, { fetchFn = globalThis.fetch, nowMs = Date
 // ---- daily reconcile: Skool's joins for yesterday (Kelowna) vs tr_sales --------------------------------------
 // Once a day after 08:00 Kelowna: the active roster (newest first, up to 3 pages) gives yesterday's joins and their first
 // payments; tr_sales must have the same count and dollars. A gap is a blocked skool_reconcile row, which the Track
-// Insights health list shows as a Fix line (src/trackv2_api.js insights). A failed check retries hourly.
+// Insights health list shows as a Fix line (src/trackv2_api.js insights) and Dashboard 3's Needs you shows (src/d3.js, display only). A failed check retries hourly.
 export const SKOOL_RECONCILE = 'skool_reconcile';
 const RECONCILE_PAGES = 3;
 export async function reconcileSkool(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), force = false } = {}) {

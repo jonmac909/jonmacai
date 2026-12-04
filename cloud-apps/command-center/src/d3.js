@@ -48,7 +48,7 @@ export async function d3Data(env, nowMs) {
   const apSince = new Date(nowMs - 14 * DAY).toISOString();
   const AP_CARDS = `SELECT id FROM bot_tasks WHERE project IN ('home-guide-press', 'jon-mac', 'jonmacai') AND (status IN ${OPEN} OR (status = 'done' AND updated_at >= ?))`;
   const [youtube, review, approvals, questions, usage, lastUsage, open, proofs, habits, calendar, charges,
-    tasks, finished, stuck, failsToday, runs, runBots, later, scripts, scoreProofs, staged, apCards, apEvents, ytLive, live, feedRows, snapRows, video, factoryRows] = await Promise.all([
+    tasks, finished, stuck, failsToday, runs, runBots, later, scripts, scoreProofs, staged, apCards, apEvents, ytLive, live, feedRows, snapRows, video, factoryRows, reconcile] = await Promise.all([
     q('SELECT channel, sync_error FROM yt_api'),
     // Review cards with their deliverable: the newest web proof link (a video proof first, then a passed one), and up to 6
     // web proof links in all. Local paths (D:\...) are skipped here: they once hid a card's real links and made it an empty "video".
@@ -118,6 +118,8 @@ export async function d3Data(env, nowMs) {
     // Factory page: the video program's newest board.
     q("SELECT data, created_at FROM bot_feed_entries WHERE name = 'video_line' ORDER BY created_at DESC LIMIT 1"),
     q('SELECT id, label, note, sort, visible FROM factory_channels ORDER BY sort, id'),
+    // Track's daily Skool reconcile (src/trackv2_collect.js reconcileSkool): a gap shows in Needs you. Shown only, never sent.
+    q("SELECT reason, cursor, last_run_at FROM tr_collectors WHERE name = 'skool_reconcile'"),
   ]);
   // Review items Jon discarded that no card, question or approval status hides on its own (sponsor drafts); null when the table isn't there yet.
   const discards = await q("SELECT item FROM review_discards WHERE status = 'discarded' AND kind = 'd' LIMIT 2000");
@@ -129,6 +131,7 @@ export async function d3Data(env, nowMs) {
     feedRows, snapRows,
     video: video && (video[0] ? { d: parse(video[0].data), at: video[0].created_at } : undefined),
     factoryRows,
+    salesGap: reconcile?.[0] && parse(reconcile[0].cursor)?.gap ? { reason: reconcile[0].reason, at: reconcile[0].last_run_at } : null,
   };
 }
 
@@ -664,6 +667,8 @@ function blockersOf(D, putOff = []) {
     if (t.status !== 'doing' || t.owner === 'jon' || seen.has(t.id) || !(nowMs - Date.parse(t.updated_at) >= 2 * 3600000)) continue;
     add({ id: `t:${t.id}`, kind: 's', you: false, title: t.title, at: t.updated_at, owner: ownerName(t.owner), blocks: `Late: no card update for ${since(t.updated_at, nowMs)}` });
   }
+  // Track's daily Skool reconcile found a gap (also a Fix line in Track health). Display only: no Telegram, email or chat.
+  if (D.salesGap) out.push({ id: 'g:skool_reconcile', kind: 'f', you: true, title: D.salesGap.reason, at: D.salesGap.at, age: since(D.salesGap.at, nowMs), card: null, owner: 'Track', blocks: 'Open Track: a Skool sale is missing from tr_sales' });
   // Every row names its card; rows sharing a title get the owner, and the card id too when the owners match.
   const n = (k) => out.filter(k).length;
   const titles = out.map((b) => {
