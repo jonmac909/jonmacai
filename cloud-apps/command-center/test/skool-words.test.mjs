@@ -153,6 +153,17 @@ test("a word's own Instagram account link (vault -> vaultigdaily) forwards like 
   // A new word with an account link gets it tied at register.
   assert.equal((await reg(e, { word: 'designrepos', title: 'Design repos' })).status, 201);
   assert.equal(await tied('designreposigreels'), 1);
+  // videorepos gets the @jonmac.ai account link (igai); other words still 404 on <word>igai, and /igai stays the social link.
+  assert.equal((await reg(e, { word: 'videorepos', title: 'Video repos' })).status, 201);
+  assert.equal(await tied('videoreposigai'), 1);
+  const ai = await go(e, '/videoreposigai', { auth: null });
+  assert.equal(ai.status, 302);
+  assert.deepEqual(Object.fromEntries(new URL(ai.headers.get('Location')).searchParams), { utm_source: 'instagram', utm_medium: 'video', utm_campaign: 'videorepos' });
+  assert.equal(await clicks(e, 'videoreposigai'), 1);
+  for (const slug of ['vaultigai', 'astraigai', 'designreposigai']) {
+    const r = await go(e, `/${slug}`, { auth: null });
+    assert.equal(r.status, 404, slug);
+  }
 });
 
 test('live: register makes the jonmac.ai/<word>* route, and a sync after a deploy puts it back', async () => {
