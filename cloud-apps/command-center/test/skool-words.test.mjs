@@ -164,6 +164,13 @@ test("a word's own Instagram account link (vault -> vaultigdaily) forwards like 
     const r = await go(e, `/${slug}`, { auth: null });
     assert.equal(r.status, 404, slug);
   }
+  // uncensored gets the @jonmacdaily account link (igdaily), like vault; its other account links stay 404.
+  assert.equal((await reg(e, { word: 'uncensored', title: 'Uncensored AI' })).status, 201);
+  assert.equal(await tied('uncensoredigdaily'), 1);
+  const un = await go(e, '/uncensoredigdaily', { auth: null });
+  assert.equal(un.status, 302);
+  assert.deepEqual(Object.fromEntries(new URL(un.headers.get('Location')).searchParams), { utm_source: 'instagram', utm_medium: 'video', utm_campaign: 'uncensored' });
+  for (const slug of ['uncensoredigreels', 'uncensoredigai']) assert.equal((await go(e, `/${slug}`, { auth: null })).status, 404, slug);
 });
 
 test('live: register makes the jonmac.ai/<word>* route, and a sync after a deploy puts it back', async () => {
