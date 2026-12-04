@@ -22,6 +22,7 @@ import { renderFactory, syncFactory } from './factory.js';
 import { renderTrack as renderOldTrack, trackSub as oldTrackSub } from './track-legacy.js';
 import { renderTrack, trackRoute, trackKey, trackLoad, trackClick, trackChange, trackInput, trackSubmit, tkState } from './track.js';
 import { renderEos, eosKeep, eosAfter } from './eos.js';
+import { renderMockup, mockLoad, mockState, mockClick, mockSubmit } from './track-mockup.js';
 import { renderGemini, feedStamp } from './gemini.js';
 import { renderHome, homeClick, homeChange, homeInput, homeSubmit, homeKeep, homeAfter, homeHints, setColour, savedColours, nowOf } from './home.js';
 
@@ -30,6 +31,7 @@ import { renderHome, homeClick, homeChange, homeInput, homeSubmit, homeKeep, hom
 // Expenses and P&L frame MoneyClaw's own pages (moneyclaw.js); Budget is drawn here (budget.js).
 const PAGES = { home: 'Goals', factory: 'Factory', track: 'Track', review: 'Review', hyper: 'Hyper', macframes: 'MacFrames', personal: 'Personal', money: 'Money', budget: 'Budget', expenses: 'Expenses', pnl: 'P&L', bluesky: 'Bluesky', gemini: 'Gemini', cards: 'Cards', eos: 'EOS' };
 PAGES['track-old'] = 'Track (old)'; // the old Track page (track-legacy.js), linked from Track v2
+PAGES['track-mockup'] = 'Track mock-up'; // preview only, not in the menu (track-mockup.js, card t_b35664e7bb4f4dd5)
 // The old Track page's own renderer and sort state, loaded from /dashboard the first time #track-old opens.
 const OLD_TRACK = '/dashboard/js/pages/track.js';
 let oldTrack = null;
@@ -96,6 +98,7 @@ function render() {
     : S.error ? `<section class="card"><p class="mut">${esc(S.error)}</p></section>` : '';
   // Track v2 (track.js): each open, and each new view, range or filter, reads its /dashboard/api/track2/* paths afresh.
   if (p === 'track' && !S.signedOut && (S.ui.lastPage !== 'track' || S.trackKey !== trackKey(trackRoute(location.hash), tkState(S.ui)))) loadTrack();
+  if (p === 'track-mockup' && S.ui.lastPage !== 'track-mockup' && !S.signedOut) loadMockup();
   if (p === 'track-old' && S.ui.lastPage !== 'track-old') { S.oldTrack = null; loadOldTrack().then(() => { if (page() === 'track-old') render(); }); }
   if (p === 'cards' && S.ui.lastPage !== 'cards' && !S.signedOut) { // each open starts with a fresh read
     S.cards = undefined;
@@ -131,6 +134,7 @@ function render() {
   if (p === 'eos') { const keep = eosKeep(main); main.innerHTML = `${note}${renderEos(S.d2, S.eos, route()[1], Date.now())}`; eosAfter(main, keep); return; }
   if (p === 'track-old') { main.innerHTML = `${note}${renderOldTrack(S.oldTrack, oldTrackSub(location.hash), oldTrack?.track)}`; return; }
   if (p === 'track') { main.innerHTML = `${note}${renderTrack(S.track, trackRoute(location.hash), S.ui)}`; return; }
+  if (p === 'track-mockup') { main.innerHTML = `${note}${renderMockup(S.mockup, S.ui)}`; return; }
   if (p === 'hyper') { // drawn once: a redraw would reload the app in its frame
     if (S.signedOut) { main.innerHTML = `${headerOnly(S.d2, 'Hyper')}${note}`; return; }
     if (!main.querySelector?.('#hyFrame')) { main.innerHTML = renderHyper(S.d2); openHyper(main, getJson); }
@@ -219,6 +223,17 @@ async function loadOldTrack() {
     S.oldTrack = { failed: true };
   }
 }
+// Track mock-up: Track's own GET reads for the picked range; a slower, older read never overwrites a newer one.
+async function loadMockup() {
+  const range = mockState(S.ui).range;
+  S.mockup = null;
+  const t = await mockLoad(mockState(S.ui), getJson);
+  if (mockState(S.ui).range !== range) return;
+  if (t.signedOut) S.signedOut = true;
+  S.mockup = t;
+  if (page() === 'track-mockup') render();
+}
+const mockIo = () => ({ render: () => render(), reload: () => { loadMockup(); render(); } });
 // Track v2: the view's reads (track.js trackLoad); a slower, older read never overwrites a newer one.
 async function loadTrack() {
   const route = trackRoute(location.hash);
@@ -436,6 +451,7 @@ main.addEventListener('click', async (e) => {
     if (go && /^track(\/|$)/.test(go.dataset.page)) { location.hash = go.dataset.page.replace(/^track/, 'track-old'); return; }
     return;
   }
+  if (page() === 'track-mockup') { mockClick(e, S.ui, S.mockup, mockIo()); return; } // Track mock-up: range, suggested questions
   if (page() === 'track') { trackClick(e, S.ui, trackIo()); return; } // Track v2 (track.js): range, sort, copy, open, watch list
   if (page() === 'gemini' && e.target.closest('[data-gmrefresh]')) { refreshGemini(); return; } // Gemini: ask GPU1 for fresh numbers
   if (page() === 'budget' && budgetClick(e, S.ui)) { render(); return; } // Budget: Travel switch, a card's categories and transactions (budget.js)
@@ -520,6 +536,7 @@ main.addEventListener('change', (e) => {
 });
 main.addEventListener('submit', (e) => {
   if (page() === 'track') trackSubmit(e, S.ui, trackIo());
+  else if (page() === 'track-mockup') mockSubmit(e, S.ui, S.mockup, mockIo());
   else if (page() === 'home') homeSubmit(e, S, render, send, reloadHome);
   else if (page() === 'personal') personalSubmit(e, S, render, send, reloadPersonal);
 });

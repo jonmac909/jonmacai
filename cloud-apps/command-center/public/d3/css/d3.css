@@ -1501,3 +1501,36 @@ html[data-theme="dark"] body{background:#0b0b0c}
 .d3 .gmact{font-weight:600}
 .d3 .gmfb{font-size:11px;color:var(--muted)}
 .d3 .gmerr{font-size:12px;color:var(--bad-ink);margin-top:2px}
+/* Track mock-up (#track-mockup, public/d3/js/track-mockup.js, card t_b35664e7bb4f4dd5): preview only, scoped to .tkmock. */
+.d3 .tkmock .tkcard .hd .sp{display:flex;gap:6px;flex-wrap:wrap}
+.d3 .tkmock .tmtiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-top:12px}
+.d3 .tkmock .tmtile{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;font-size:13px}
+.d3 .tkmock .tmbar{display:inline-block;width:90px;height:8px;border-radius:4px;background:var(--card2);vertical-align:middle;overflow:hidden}
+.d3 .tkmock .tmbar i{display:block;height:100%;background:var(--fill)}
+.d3 .tkmock .tmfunnel{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px;margin:4px 0 12px}
+.d3 .tkmock .tmstep{flex:1 1 90px;display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
+.d3 .tkmock .tmstep b{font-family:var(--disp);font-size:22px;font-weight:500;color:var(--ink)}
+.d3 .tkmock .tmarrow{flex:0 1 110px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:6px;font-size:13px;text-align:center}
+.d3 .tkmock .tmarrow.leak{border:1px dashed var(--bad-ink);border-radius:12px}
+.d3 .tkmock .tmleads{display:flex;flex-direction:column;gap:10px}
+.d3 .tkmock .tmlead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.d3 .tkmock .tmwho{min-width:180px;display:flex;align-items:center;gap:8px;font-size:13px}
+.d3 .tkmock .tmdays{display:grid;grid-template-columns:repeat(14,18px);gap:3px}
+.d3 .tkmock .tmd{display:inline-flex;width:18px;height:18px;border-radius:5px;background:var(--card2);align-items:center;justify-content:center;font-size:10px;font-style:normal;font-weight:600;color:var(--ink2)}
+.d3 .tkmock .tmd.on{background:var(--fill);color:var(--card)}
+.d3 .tkmock .tmd.j,.d3 .tkmock .tmd.u{background:var(--ok-ink)}
+.d3 .tkmock .tmkey{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:12px}
+.d3 .tkmock .tmkey span{display:inline-flex;align-items:center;gap:5px}
+.d3 .tkmock .tmnexts{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.d3 .tkmock .tmnext,.d3 .tkmock .tmanswer{padding:12px 14px;border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;gap:6px}
+.d3 .tkmock .tmnext .hd,.d3 .tkmock .tmanswer .hd{display:flex;align-items:flex-start;gap:8px}
+.d3 .tkmock .tmnext p,.d3 .tkmock .tmanswer p{margin:0;font-size:14px;color:var(--ink2)}
+.d3 .tkmock .tmask{display:flex;gap:8px}
+.d3 .tkmock .tmask input{flex:1;min-width:0;min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit}
+.d3 .tkmock .tmchips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.d3 .tkmock .tkrange{margin-left:0}
+@media (max-width:560px){
+  .d3 .tkmock .tmwho{min-width:0;width:100%}
+  .d3 .tkmock .tmarrow{flex:1 1 100%;flex-direction:row;justify-content:flex-start}
+  .d3 .tkmock .tmstep{flex:1 1 100%}
+}
