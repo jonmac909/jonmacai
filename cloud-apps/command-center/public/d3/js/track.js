@@ -19,6 +19,7 @@ export const API = {
   collectors: '/track2/collectors', // GET
   audit: '/track2/audit', // GET ?range= : stored clicks, removed by reason, kept
   mrr: '/track2/mrr', // GET Skool and Viral View MRR (src/mrr.js)
+  recentSales: '/track2/sales/recent', // GET ?range=&limit= : newest sales, matched or not
 };
 // The Skool link tracker (jonmac.ai/track, src/skool.js): the same reads /track draws from, so every count matches it.
 // Absolute paths (no API_BASE). Only the email-step toggle writes here; add a link, reset and the sequence stay on /track.
@@ -79,7 +80,7 @@ export function trackPaths(route, tk) {
   if (route.view === 'leads') return { main: SKOOL.leads };
   if (route.view === 'insights') return { main: API.insights, outliers: API.outliers, collectors: API.collectors };
   if (route.view === 'competitors') return { main: API.competitors, outliers: API.outliers };
-  return { main: `${API.home}?${q}`, skool: SKOOL.data, audit: `${API.audit}?${q}`, mrr: API.mrr };
+  return { main: `${API.home}?${q}`, skool: SKOOL.data, audit: `${API.audit}?${q}`, mrr: API.mrr, recent: `${API.recentSales}?${q}` };
 }
 export const trackKey = (route, tk) => JSON.stringify(trackPaths(route, tk));
 
@@ -272,7 +273,23 @@ export function scorecardCard(body) {
   const links = rs.map((r) => stat(`${r.label} ${r.path}`, r.clicks == null ? 'not set up' : int(r.clicks))).join('');
   return card('Weekly scorecard', `<div class="tkstats">${med}</div><p class="mut">${note}</p>${rs.length ? `<div class="tkstats">${links}</div><p class="mut">Resources page clicks per account, same date range as the top row.</p>` : ''}`);
 }
-function homeView(body, skool, audit, mrr) {
+// Matched + Unmatched (Skool says <Joined from>) rows = the totals (GET track2/home sales_check, unmatched).
+export function salesCheckCard(body) {
+  const c = body?.sales_check;
+  if (!c) return '';
+  const row = (label, x) => `<tr><td>${esc(label)}</td><td class="r">${int(x.sales)}</td><td class="r">${money(x.revenue)}</td></tr>`;
+  const rows = [row('Matched to a piece', c.matched), ...arr(body.unmatched).map((b) => row(b.label, b)), `<tr><td><b>Total</b></td><td class="r"><b>${int(c.total.sales)}</b></td><td class="r"><b>${money(c.total.revenue)}</b></td></tr>`].join('');
+  return card('Sales by source', `<div class="tkwrap"><table class="tktable"><thead><tr><th>Where</th><th class="r">Sales</th><th class="r">Revenue</th></tr></thead><tbody>${rows}</tbody></table></div>`,
+    c.equal ? '<span class="mut">Adds up</span>' : '<span class="pill bad">Does not add up</span>');
+}
+// Newest sales, matched or not (GET track2/sales/recent). Times are Kelowna (America/Vancouver).
+const KIND_LABEL = { join: 'Join', renewal: 'Renewal', upsell: 'Upsell', cancel: 'Cancel' };
+export function recentSalesCard(d) {
+  if (!d || d.failed) return '';
+  const rows = arr(d.sales).map((s) => `<tr><td class="nowrap">${esc(s.time || '')}</td><td>${esc(KIND_LABEL[s.kind] || s.kind || '')}</td><td class="r">${s.amount == null ? '' : money(s.amount)}</td><td>${esc([s.source, s.joined_from].filter(Boolean).join(': '))}</td><td>${esc(s.piece?.title || s.unmatched || '')}</td><td>${esc(CONF_LABEL[s.confidence] || s.confidence || '')}</td></tr>`).join('');
+  return card('Recent sales', rows ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>Time (Kelowna)</th><th>Kind</th><th class="r">Amount</th><th>Source</th><th>Piece</th><th>Match</th></tr></thead><tbody>${rows}</tbody></table></div>` : empty('No sales in this range'));
+}
+function homeView(body, skool, audit, mrr, recent) {
   const rows = arr(body.platforms);
   const seen = new Map(rows.map((p) => [codeOf(p.platform || p.code), p]));
   const codes = [...PLATFORMS.map(([c]) => c), ...[...seen.keys()].filter((c) => c && !LABEL[c])];
@@ -284,7 +301,7 @@ function homeView(body, skool, audit, mrr) {
 ${seen.has(c) ? `<span class="tkmini"><span><b>${viewsCell(p)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.leads)}</b> leads</span><span><b>${int(p.joins)}</b> sales</span><span><b>${crPct(p.joins, p.clicks)}</b> sales CR</span><span><b>${upsellsMoney(p.upsells, p.upsell_revenue, body.wired)}</b> upsells</span>${p.renewals > 0 ? `<span><b>${int(p.renewals)}</b> renewals &middot; ${money(p.renewal_revenue)}</span>` : ''}<span><b>${money(p.revenue)}</b> revenue</span></span>
 ${sparkline(p.trend)}` : '<span class="mut">No posts tracked. Why: see Insights.</span>'}</button>`;
   }).join('');
-  return `${mrrRow(mrr)}${scorecardCard(body)}${card('All platforms', `${totalsRow(body.totals, body.wired, false)}`)}${skoolCashCard(body.skool_cash)}<div class="tktiles">${tiles}</div>${homeLinks(body, skool)}`;
+  return `${mrrRow(mrr)}${scorecardCard(body)}${card('All platforms', `${totalsRow(body.totals, body.wired, false)}`)}${salesCheckCard(body)}${recentSalesCard(recent)}${skoolCashCard(body.skool_cash)}<div class="tktiles">${tiles}</div>${homeLinks(body, skool)}`;
 }
 
 // How each sale was matched (GET track2/pieces/<id> sales, track2/platforms/<code> unmatched; src/trackv2_match.js).
@@ -378,6 +395,7 @@ function healthList(h) {
   if (Array.isArray(h)) return h;
   if (!h || typeof h !== 'object') return [];
   const out = [];
+  if (h.sales_reconcile) out.push({ text: String(h.sales_reconcile), severity: 'high' });
   if (n0(h.pieces_without_link) > 0) out.push({ text: `${int(h.pieces_without_link)} pieces have no tracking link`, severity: 'high' });
   if (h.untracked_check) out.push({ text: String(h.untracked_check), severity: 'high' });
   if (n0(h.untracked_links) > 0) out.push({ text: `${int(h.untracked_links)} short links are not tracked: ${(h.untracked_slugs || []).slice(0, 8).map((s) => `jonmac.ai/${s}`).join(', ')}`, severity: 'high' });
@@ -564,7 +582,7 @@ export function renderTrack(data, route, ui = {}, now = Date.now()) {
   else if (r.view === 'leads') body = leadsView(data.main || {});
   else if (r.view === 'insights') body = insightsView(data);
   else if (r.view === 'competitors') body = competitorsView(data, tk);
-  else body = homeView(data.main || {}, data.skool, data.audit, data.mrr);
+  else body = homeView(data.main || {}, data.skool, data.audit, data.mrr, data.recent);
   return `<div class="tkv2">${header(r, tk)}${body}</div>`;
 }
 

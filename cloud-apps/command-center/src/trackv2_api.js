@@ -1,7 +1,7 @@
 // Track v2 JSON API (spec t_b186ff189c6741d1) at /dashboard/api/track2/*. Reads: Jon's session or a bot token.
 // Writes: a bot token, or Jon's session with the X-CC header. Tables: migrations/0040_track_v2.sql, 0041_track_v2_api.sql.
 import { readSession } from './auth.js';
-import { explainSales, METHODS, CONFIDENCE } from './trackv2_match.js';
+import { explainSales, matchedBy, METHODS, CONFIDENCE } from './trackv2_match.js';
 import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, RESOURCE_LINKS, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
 import { linkStats, lastClicks, statsResetAt, OLD_SOCIAL, SOCIAL } from './skool.js';
@@ -170,12 +170,12 @@ const rangeOut = (rg) => ({ range: rg.range, from: rg.from, to: rg.to, tz: TZ })
 // platform always wins when it names one. slug = that estimate's link, kept only when its platform is the sale's, so a
 // piece that owns the link (linkOwners) can show the sale on its row (t_b186ff189c6741d1, 11-30; sales rows never change).
 async function looseSales(db, rg) {
-  const rows = (await db.prepare(`SELECT s.kind, s.amount, s.at, m.joined_from FROM tr_sales s
+  const rows = (await db.prepare(`SELECT s.source, s.kind, s.amount, s.at, m.joined_from FROM tr_sales s
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
     WHERE s.matched_piece IS NULL AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(rg.fromUtc, rg.toUtc).all()).results;
   const out = rows.map((r) => {
     const src = joinedFrom(r.joined_from);
-    return { code: src?.code || null, known: !!src, at: r.at, kind: r.kind, amt: r.kind === 'cancel' ? 0 : Number(r.amount) || 0 };
+    return { code: src?.code || null, known: !!src, said: src?.label || null, source: r.source, at: r.at, kind: r.kind, amt: r.kind === 'cancel' ? 0 : Number(r.amount) || 0 };
   });
   const timed = out.filter((x) => x.at);
   const hits = await lastClicks(db, timed.map((x) => x.at));
@@ -192,6 +192,62 @@ const addSale = (m, x) => { m[KIND_FIELD[x.kind]] += 1; m.revenue += x.amt; if (
 // No source = joins with no platform code: exactly the sales on the Other / no source tile.
 const noSourceOf = (loose) => loose.filter((x) => !x.code && x.kind === 'join').length;
 async function noSource(db, rg) { return noSourceOf(await looseSales(db, rg)); }
+
+// Unmatched bucket (owner: "all sales must be tracked 100%"): every sale no piece claims, one row per Skool "Joined from",
+// so matched + these rows = the totals. sales = paid sales (joins, renewals, upsells); cancels are not sales.
+const SOURCE_NAME = { skool: 'Skool', commas: 'Commas' };
+export const unmatchedLabel = (x) => (x.source === 'skool' || !x.source ? `Unmatched (Skool says ${x.said || 'nothing'})` : `Unmatched (${SOURCE_NAME[x.source] || x.source})`);
+export function unmatchedBuckets(loose) {
+  const by = new Map();
+  for (const x of loose) {
+    if (x.kind === 'cancel') continue;
+    const label = unmatchedLabel(x);
+    const b = by.get(label) || by.set(label, { label, sales: 0, joins: 0, revenue: 0 }).get(label);
+    b.sales += 1; if (x.kind === 'join') b.joins += 1; b.revenue += x.amt;
+  }
+  return [...by.values()].map((b) => ({ ...b, revenue: r2(b.revenue) })).sort((a, b) => b.sales - a.sales || a.label.localeCompare(b.label));
+}
+
+// Recent sales, newest first, matched or not: Vancouver time, kind, amount, source (Skool's Joined from, Commas), the piece
+// and how sure the match is. high/medium = a stored click (src/trackv2_match.js); low = /track's 24 h last-click estimate;
+// "no source" = nothing. No buyer names or emails.
+const whenFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+export const localTime = (at) => {
+  const t = Date.parse(at || '');
+  if (!Number.isFinite(t)) return null;
+  const p = Object.fromEntries(whenFmt.formatToParts(t).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+};
+export const RECENT_MAX = 200;
+export async function recentSales(db, rg, limit = 50) {
+  const n = Math.min(RECENT_MAX, Math.max(1, Number(limit) | 0 || 50));
+  const rows = (await db.prepare(`SELECT s.source, s.kind, s.amount, s.currency, s.at, s.visitor_id, s.email, s.ig_handle, s.matched_piece, p.platform, p.external_id, p.title,
+      c.visitor_id click_vid, v.email click_email, v.ig_handle click_ig, m.joined_from
+    FROM tr_sales s LEFT JOIN tr_pieces p ON p.id = s.matched_piece LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
+    LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
+    WHERE s.at >= ? AND s.at < ? ORDER BY s.at DESC, s.id LIMIT ?`).bind(rg.fromUtc, rg.toUtc, n).all()).results || [];
+  const loose = rows.filter((r) => r.matched_piece == null);
+  const hits = await lastClicks(db, loose.map((r) => r.at));
+  const est = new Map(loose.map((r, i) => [r, hits[i]]));
+  const sales = rows.map((r) => {
+    const said = r.source === 'skool' ? joinedFrom(r.joined_from)?.label || null : null;
+    const out = { at: r.at, time: localTime(r.at), tz: TZ, kind: r.kind, amount: r.amount == null ? null : r2(Number(r.amount)), currency: r.currency || 'USD',
+      source: SOURCE_NAME[r.source] || r.source, joined_from: said, piece: null, confidence: 'no source', match: 'no source' };
+    if (r.matched_piece != null) {
+      const method = matchedBy(r);
+      out.piece = { id: r.matched_piece, platform: r.platform, title: r.title == null ? null : pieceTitle(r) };
+      out.confidence = METHODS[method].confidence;
+      out.match = method === 'stored' ? 'tracked click (details gone)' : `tracked click (${method === 'visitor' ? 'same browser' : method === 'email' ? 'same email' : 'same IG handle'})`;
+      return out;
+    }
+    const c = est.get(r);
+    if (c?.slug) { out.confidence = 'low'; out.match = `last click in 24 h: ${SHORT_HOST}/${c.slug}`; }
+    out.unmatched = unmatchedLabel({ source: r.source, said });
+    return out;
+  });
+  return { ok: true, ...rangeOut(rg), tz: TZ, sales, limit: n };
+}
+const SHORT_HOST = 'jonmac.ai';
 
 // The jonmac.ai/track short links of a piece (src/skool.js linkStats rows): same platform, and the same YouTube video id or title.
 const ytId = (u) => (String(u || '').match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i) || [])[1] || '';
@@ -309,6 +365,7 @@ async function home(db, rg, nowMs) {
   const [loose, links] = await Promise.all([looseSales(db, rg), linkStats(db, rg.fromUtc, rg.toUtc)]);
   // Sales and clicks with no platform code go on one "Other / no source" tile, so the tiles always add up to the totals.
   const tileOf = (code) => { if (code) return tile(code); const t = tile('other'); t.name = 'Other / no source'; return t; };
+  const matched = { sales: totals.joins + totals.renewals + totals.upsells, revenue: r2(totals.revenue) };
   for (const x of loose) { addSale(totals, x); addSale(tileOf(x.code).m, x); }
   for (const l of links) { addLinks(totals, [l]); addLinks(tileOf(l.code).m, [l]); }
   const wired = await wiredOf(db);
@@ -326,7 +383,12 @@ async function home(db, rg, nowMs) {
   const skoolCashOut = skoolCashflowFor(flow, rg, today)
     || await skoolMembers(db).then((m) => skoolCash(m, rg.fromUtc ? Date.parse(rg.fromUtc) : null, Date.parse(rg.toUtc), nowMs), (e) => ({ ok: false, error: e.message }));
   const [ig_reel_median, resources] = await Promise.all([igReelMedian(db, nowMs), resourceClicks(db, per)]);
-  return { ok: true, ...rangeOut(rg), totals: { ...pick(finish(totals)), no_source: noSourceOf(loose) }, platforms: tiles, wired, links: linkTotals, skool_cash: skoolCashOut, ig_reel_median, resources };
+  const unmatched = unmatchedBuckets(loose);
+  const off = { sales: unmatched.reduce((n, b) => n + b.sales, 0), revenue: r2(unmatched.reduce((n, b) => n + b.revenue, 0)) };
+  const fin = finish(totals);
+  const all = { sales: fin.joins + fin.renewals + fin.upsells, revenue: fin.revenue };
+  const sales_check = { matched, unmatched: off, total: all, equal: matched.sales + off.sales === all.sales && Math.abs(r2(matched.revenue + off.revenue) - all.revenue) < 0.01 };
+  return { ok: true, ...rangeOut(rg), totals: { ...pick(fin), no_source: noSourceOf(loose) }, unmatched, sales_check, platforms: tiles, wired, links: linkTotals, skool_cash: skoolCashOut, ig_reel_median, resources };
 }
 
 function tagMatch(tags, wants) {
@@ -456,7 +518,8 @@ async function insights(db, rg, date) {
   const noLink = (await db.prepare('SELECT COUNT(*) n FROM tr_pieces WHERE short_code IS NULL').first()).n;
   let untracked = null, untrackedCheck = null; // a failed check is its own health line, never a failed insights read
   try { untracked = await untrackedLinks(db); } catch (err) { untrackedCheck = `Short link tracking check failed: ${String(err?.message || err).slice(0, 120)}`; }
-  return { ok: true, ...rangeOut(rg), insights: rows, doc: await insightDoc(db, date), health: { pieces_without_link: noLink, untracked_links: untracked ? untracked.length : null, untracked_slugs: untracked || [], untracked_check: untrackedCheck, sales_no_source: await noSource(db, rg), lead_capture: LEAD_NOTE } };
+  const rec = await db.prepare("SELECT status, reason FROM tr_collectors WHERE name = 'skool_reconcile'").first().catch(() => null);
+  return { ok: true, ...rangeOut(rg), insights: rows, doc: await insightDoc(db, date), health: { sales_reconcile: rec?.status === 'blocked' ? rec.reason : null, pieces_without_link: noLink, untracked_links: untracked ? untracked.length : null, untracked_slugs: untracked || [], untracked_check: untrackedCheck, sales_no_source: await noSource(db, rg), lead_capture: LEAD_NOTE } };
 }
 
 // ---- writes ----
@@ -633,6 +696,7 @@ export async function handleTrackApi(request, env, rest) {
       if (seg.length === 1 && m === 'POST') return json(await addCompetitor(db, await readBody(request)));
       if (seg.length === 2 && m === 'DELETE') return json(await removeCompetitor(db, idOf(seg[1])));
     }
+    if (seg[0] === 'sales' && seg.length === 2 && seg[1] === 'recent' && m === 'GET') return json(await recentSales(db, parseRange(sp, now), sp.get('limit') || 50));
     if (seg[0] === 'sales' && seg.length === 1 && m === 'GET') return json(await salesView(db, sp, parseRange(sp, now)));
     if (seg[0] === 'collectors' && seg.length === 1 && m === 'GET') return json(await collectors(db));
     if (seg[0] === 'audit' && seg.length === 1 && m === 'GET') return json(await audit(db, parseRange(sp, now)));
