@@ -334,3 +334,13 @@ test('Track fix2: panel No source matches the Other / no source tile sales on ev
     assert.notEqual(noSourceSales({ totals: { no_source: 0 } }), n); // planted fault: the old totals.no_source (0) would not match the tile
   }
 });
+
+test('planted: recent sales show the match text under the confidence, muted; unmatched rows show none', async () => {
+  const { recentSalesCard } = await import('../public/d3/js/track.js');
+  const html = recentSalesCard({ sales: [
+    { time: '2026-12-03 14:37', kind: 'join', amount: 9, source: 'Skool', joined_from: 'YouTube', piece: { id: 85, title: 'I Tested Gemini 4 Neon' }, confidence: 'medium', match: "Skool says joined from YouTube, and this piece's short link was the last one clicked" },
+    { time: '2026-12-01 10:00', kind: 'renewal', amount: 9, source: 'Skool', piece: null, confidence: 'no source', match: 'no source', unmatched: 'Unmatched (Skool says nothing)' }] });
+  assert.match(html, /I Tested Gemini 4 Neon/);
+  assert.match(html, /<div class="mut" style="font-size: 12px">Skool says joined from YouTube/);
+  assert.equal((html.match(/class="mut" style="font-size: 12px"/g) || []).length, 1);
+});
