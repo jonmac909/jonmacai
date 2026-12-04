@@ -129,6 +129,32 @@ test("a registered word's six slugs serve the lander, count under their own slug
   assert.equal((await go(e, '/s/neon', { auth: null })).headers.get('Location'), '/neon');
 });
 
+test("a word's own Instagram account link (vault -> vaultigdaily) forwards like <word>ig, counts under its slug, is tied; others 404", async () => {
+  const e = env();
+  const tied = async (slug) => (await e.DB.prepare('SELECT COUNT(*) AS n FROM tr_slug_pieces WHERE slug = ?').bind(slug).first()).n;
+  // Registered before the account link existed: only the six are tied, as in D1 before this deploy.
+  await e.DB.prepare('CREATE TABLE IF NOT EXISTS skool_words (word TEXT PRIMARY KEY, title TEXT NOT NULL, youtube_url TEXT, created_at TEXT NOT NULL)').run();
+  await e.DB.prepare("INSERT INTO skool_words (word, title, youtube_url, created_at) VALUES ('vault', 'Vault video', NULL, '2026-12-04T00:00:00Z')").run();
+  assert.equal(await tied('vaultigdaily'), 0);
+  assert.equal((await reg(e, { word: 'vault', title: 'Vault video' })).status, 200); // same word again ties the new link
+  assert.equal(await tied('vaultigdaily'), 1);
+  const page = await go(e, '/vaultigdaily', { auth: null });
+  assert.equal(page.status, 302);
+  assert.deepEqual(Object.fromEntries(new URL(page.headers.get('Location')).searchParams), { utm_source: 'instagram', utm_medium: 'video', utm_campaign: 'vault' });
+  assert.equal(await clicks(e, 'vaultigdaily'), 1);
+  assert.equal(await clicks(e, 'vaultig'), 0);
+  // Planted: an account link the word does not have, and a word with none, stay the main site's 404.
+  await reg(e, { word: 'astra', title: 'Astra Seedance' });
+  for (const slug of ['vaultigreels', 'astraigdaily']) {
+    const r = await go(e, `/${slug}`, { auth: null });
+    assert.equal(r.status, 404, slug);
+    assert.equal(await clicks(e, slug), 0, slug);
+  }
+  // A new word with an account link gets it tied at register.
+  assert.equal((await reg(e, { word: 'designrepos', title: 'Design repos' })).status, 201);
+  assert.equal(await tied('designreposigreels'), 1);
+});
+
 test('live: register makes the jonmac.ai/<word>* route, and a sync after a deploy puts it back', async () => {
   zone.routes = []; zone.calls = [];
   const e = env({ ROUTES_LIVE: '1', CF_ZONE_ID: ZONE, CF_ROUTES_TOKEN: 'tok' });

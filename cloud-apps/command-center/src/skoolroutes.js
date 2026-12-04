@@ -25,9 +25,14 @@ export const SHORT_LINKS = {
 // Each platform gets its own link (Jon 2026-11-24: "each platform needs its own tracking link never use the same link"):
 // <word> = YouTube, <word>x = X, <word>li, <word>fb, <word>ig, <word>tt. Skool gets utm_source=<platform>, utm_campaign=<word>.
 export const SHORT_PLATFORMS = { '': ['youtube', 'YouTube'], x: ['x', 'X'], li: ['linkedin', 'LinkedIn'], fb: ['facebook', 'Facebook'], ig: ['instagram', 'Instagram'], tt: ['tiktok', 'TikTok'] };
+// Plus a word's Instagram link for one account's comment DM (t_79df0d2d752b40cc), e.g. jonmac.ai/vaultigdaily = @jonmacdaily:
+// same Skool tags as <word>ig, its own Track row (POST /track/api/words ties it, also for a word already registered).
+export const IG_ACCOUNT_SUFFIXES = { igreels: 'Instagram @jonmacreels', igdaily: 'Instagram @jonmacdaily' };
+export const WORD_IG_ACCOUNTS = { designrepos: ['igreels'], vault: ['igdaily'] };
+export const suffixesOf = (word) => ({ ...SHORT_PLATFORMS, ...Object.fromEntries((WORD_IG_ACCOUNTS[word] || []).map((s) => [s, ['instagram', IG_ACCOUNT_SUFFIXES[s]]])) });
 // slug -> { word, platform, title (for /track), video (the video's own title, for the emails) }
 export const variantsOf = (words) => Object.fromEntries(Object.entries(words).flatMap(([word, s]) =>
-  Object.entries(SHORT_PLATFORMS).map(([suffix, [platform, name]]) => [word + suffix, { word, platform, title: `${s.title} - ${name}`, video: s.title }])));
+  Object.entries(suffixesOf(word)).map(([suffix, [platform, name]]) => [word + suffix, { word, platform, title: `${s.title} - ${name}`, video: s.title }])));
 export const SHORT_VARIANTS = variantsOf(SHORT_LINKS);
 // A video's six links: { youtube: 'https://jonmac.ai/neon', x: 'https://jonmac.ai/neonx', ... }. words = the merged list (loadWords).
 export const videoLinks = (word, words = SHORT_LINKS) => Object.hasOwn(words, word)

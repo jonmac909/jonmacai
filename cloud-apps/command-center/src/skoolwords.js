@@ -8,13 +8,18 @@ import { YT_RE } from './skool.js';
 import { ensureTracked } from './shortlinks.js';
 import { GROUP_CODE } from './skoolsource.js';
 import {
-  WORD_RE, SHORT_LINKS, SHORT_PLATFORMS, SOCIAL_SLUGS, OTHER_ROUTES, HOST, SCRIPT,
+  WORD_RE, SHORT_LINKS, suffixesOf, SOCIAL_SLUGS, OTHER_ROUTES, HOST, SCRIPT,
   loadWords, videoLinks, listRoutes, slugRefusal, ensureSlugRoute, wordPattern,
 } from './skoolroutes.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' } });
 const no = (error, status) => json({ ok: false, error }, status);
-const SUFFIXES = Object.keys(SHORT_PLATFORMS);
+// Ties every link of a word to a Track piece (idempotent), or throws.
+async function trackWord(db, word, title, yt, nowMs) {
+  for (const [suffix, [platform]] of Object.entries(suffixesOf(word))) {
+    await ensureTracked(db, { slug: word + suffix, code: GROUP_CODE[platform], title, youtube_url: suffix ? null : yt || null }, nowMs);
+  }
+}
 const CREATE = 'CREATE TABLE IF NOT EXISTS skool_words (word TEXT PRIMARY KEY, title TEXT NOT NULL, youtube_url TEXT, created_at TEXT NOT NULL)';
 
 // Another worker's route whose path starts with /<word> would be swallowed by the word's wildcard.
@@ -37,7 +42,7 @@ export async function wordRefusal(env, word, words, routes) {
   }
   const under = routeUnder(routes, word);
   if (under) return `"${word}" would cover another app on jonmac.ai (${under})`;
-  for (const suffix of SUFFIXES) {
+  for (const suffix of Object.keys(suffixesOf(word))) {
     const slug = word + suffix;
     if (env.DB && await env.DB.prepare('SELECT 1 FROM skool_links WHERE slug = ?').bind(slug).first()) return `jonmac.ai/${slug} is already a /track link`;
     const why = await slugRefusal(env, slug, routes);
@@ -76,6 +81,8 @@ export async function wordsApi(request, env, nowMs = Date.now()) {
   const words = await loadWords(env.DB);
   if (Object.hasOwn(words, word)) {
     if (words[word].title !== title) return no(`"${word}" is already the word for "${words[word].title}"`, 409);
+    // Same word again: tie any link added since it was registered (e.g. <word>igreels) to its Track piece.
+    try { await trackWord(env.DB, word, title, words[word].youtube_url, nowMs); } catch (err) { return no(`jonmac.ai/${word} links could not all be tied to a Track piece (${err.message})`, err.status || 500); }
     return json({ ok: true, word, created: false, links: videoLinks(word, words) });
   }
   const routes = await listRoutes(env);
@@ -83,9 +90,7 @@ export async function wordsApi(request, env, nowMs = Date.now()) {
   if (why) return no(why, 409);
   // Every short link is a tracked link (t_ed1892c74ff14862): all six are tied to a Track piece first, or the word is refused.
   try {
-    for (const [suffix, [platform]] of Object.entries(SHORT_PLATFORMS)) {
-      await ensureTracked(env.DB, { slug: word + suffix, code: GROUP_CODE[platform], title, youtube_url: suffix ? null : yt || null }, nowMs);
-    }
+    await trackWord(env.DB, word, title, yt, nowMs);
   } catch (err) {
     console.error('word not tracked', word, err.message);
     return no(`Not made: jonmac.ai/${word} could not be tied to a Track piece (${err.message})`, err.status || 500);
