@@ -9,6 +9,7 @@ import { cashflowUrl, parseCashflow, CASHFLOW_FIELDS } from './skoolcash.js';
 import { clickFilter } from './trackfilter.js';
 import { attributeSale, createLink, PLATFORM_LABEL, platformCode, safeTarget, upsertPiece, WINDOW_DAYS } from './trackv2.js';
 import { pacific } from './channels.js';
+import { addDays, dayStartUtc } from './trackv2_api.js';
 import { accessToken, getJson } from './youtube.js';
 import { discoverSocial } from './trackv2_social.js';
 
@@ -354,6 +355,85 @@ export async function collectSkool(env, { fetchFn = globalThis.fetch, nowMs = Da
     zap = true;
   }
   return { counts, cursor: save(), done: true };
+}
+
+// ---- same-day Skool (owner: "all sales must be tracked 100%") --------------------------------------------------
+// The existing 10-minute tick reads page 1 of the active roster every tick (9-minute gate, so always within 15 minutes), with the daily collector's own
+// writes (skoolPageWrites), so a join, renewal or cancel lands in tr_sales the same day. Same ids: never a duplicate.
+// The window is stamped in tr_collectors (skool_quick), like the YouTube feed's hour.
+export const SKOOL_QUICK = 'skool_quick';
+export const QUICK_EVERY_MS = 9 * 60e3; // under the 10-minute tick: runs every tick
+const QUICK_BUDGET = 100; // feed 100 + social 100 + quick 100 + daily 400 + reconcile (a few) stays far under D1 1000
+export async function quickSkool(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), force = false } = {}) {
+  const token = String(env?.SKOOL_AUTH_TOKEN || '').trim();
+  if (!env?.DB || !token) return null;
+  const last = await env.DB.prepare('SELECT last_run_at FROM tr_collectors WHERE name = ?').bind(SKOOL_QUICK).first();
+  if (!force && last?.last_run_at && nowMs - Date.parse(last.last_run_at) < QUICK_EVERY_MS) return null;
+  const counts = { members: 0, joins: 0, renewals: 0, cancels: 0, no_source: 0 };
+  try {
+    const db = meter(env.DB, QUICK_BUDGET);
+    const res = await skoolPage(fetchFn, token, 'active', 1);
+    const w = await skoolPageWrites(db, res.rows, new Set(), nowMs, () => left(db));
+    if (!w) throw new Error('page 1 did not fit the query budget');
+    const done = await db.batch(w.stmts);
+    for (const [i, kind, flagged] of w.sales) {
+      if (done[i]?.meta?.changes !== 1) continue;
+      counts[{ join: 'joins', renewal: 'renewals', cancel: 'cancels' }[kind]]++;
+      if (flagged) counts.no_source++;
+    }
+    counts.members = res.rows.length;
+    await setCollector(env.DB, SKOOL_QUICK, { status: 'live', ok: true, items: counts.members, reason: `page 1 every 10 min: ${counts.joins} new joins, ${counts.renewals} renewals, ${counts.cancels} cancels`, cursor: counts }, nowMs);
+    return counts;
+  } catch (err) {
+    // Still stamp the window, so a failing read is shown and is not retried every tick.
+    await setCollector(env.DB, SKOOL_QUICK, { status: 'blocked', reason: err instanceof Blocked ? err.message : `failed: ${String(err?.message || err).slice(0, 200)}`, error: String(err?.message || err).slice(0, 300) }, nowMs);
+    throw err;
+  }
+}
+
+// ---- daily reconcile: Skool's joins for yesterday (Kelowna) vs tr_sales --------------------------------------
+// Once a day after 08:00 Kelowna: the active roster (newest first, up to 3 pages) gives yesterday's joins and their first
+// payments; tr_sales must have the same count and dollars. A gap is a blocked skool_reconcile row, which the Track
+// Insights health list shows as a Fix line (src/trackv2_api.js insights) and Dashboard 3's Needs you shows (src/d3.js, display only). A failed check retries hourly.
+export const SKOOL_RECONCILE = 'skool_reconcile';
+const RECONCILE_PAGES = 3;
+export async function reconcileSkool(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), force = false } = {}) {
+  const token = String(env?.SKOOL_AUTH_TOKEN || '').trim();
+  if (!env?.DB || !token) return null;
+  const { day: today, time } = pacific(iso(nowMs));
+  if (!force && time < '08:00') return null;
+  const day = addDays(today, -1);
+  const row = await env.DB.prepare('SELECT last_run_at, cursor FROM tr_collectors WHERE name = ?').bind(SKOOL_RECONCILE).first();
+  let c = null;
+  try { c = JSON.parse(row?.cursor || 'null'); } catch { /* bad cursor: run */ }
+  if (!force && c?.day === day && c.done) return null;
+  if (!force && row?.last_run_at && nowMs - Date.parse(row.last_run_at) < FEED_EVERY_MS) return null;
+  const from = dayStartUtc(day), to = dayStartUtc(today);
+  try {
+    const skool = { joins: 0, amount: 0 };
+    for (let p = 1; p <= RECONCILE_PAGES; p++) {
+      const res = await skoolPage(fetchFn, token, 'active', p);
+      let older = false;
+      for (const m of res.rows) {
+        const t = Date.parse(m.approved_at || '');
+        if (t < from) older = true;
+        else if (t < to) { skool.joins++; skool.amount += m.ltv_cents / 100; }
+      }
+      if (older || !res.rows.length || p * 30 >= res.total) break;
+    }
+    const t = await env.DB.prepare("SELECT COUNT(*) n, SUM(COALESCE(amount, 0)) amt FROM tr_sales WHERE source = 'skool' AND kind = 'join' AND at >= ? AND at < ?")
+      .bind(iso(from), iso(to)).first();
+    const track = { joins: t?.n || 0, amount: Math.round((t?.amt || 0) * 100) / 100 };
+    skool.amount = Math.round(skool.amount * 100) / 100;
+    const gap = skool.joins !== track.joins || Math.abs(skool.amount - track.amount) >= 0.01;
+    const said = (x) => `${x.joins} joins ($${x.amount})`;
+    const reason = gap ? `Sales gap on ${day}: Skool has ${said(skool)}, Track has ${said(track)}` : `Skool and Track agree on ${day}: ${said(skool)}`;
+    await setCollector(env.DB, SKOOL_RECONCILE, { status: gap ? 'blocked' : 'live', ok: !gap, reason, items: skool.joins, cursor: { day, done: true, gap, skool, track } }, nowMs);
+    return { day, gap, skool, track };
+  } catch (err) {
+    await setCollector(env.DB, SKOOL_RECONCILE, { status: 'blocked', reason: `reconcile not run: ${String(err?.message || err).slice(0, 200)}`, error: String(err?.message || err).slice(0, 300), cursor: { day, done: false } }, nowMs);
+    throw err;
+  }
 }
 
 // ---- YouTube -------------------------------------------------------------------------------------------------
@@ -762,8 +842,12 @@ export async function runTick(env, opts = {}) {
   try { feed = await discoverYouTube(env, opts); } catch (err) { console.error('youtube feed', err?.message || err); }
   let social = null;
   try { social = await discoverSocial(env, opts); } catch (err) { console.error('social feed', err?.message || err); }
+  let skool = null;
+  try { skool = await quickSkool(env, opts); } catch (err) { console.error('skool quick', err?.message || err); }
+  let reconcile = null;
+  try { reconcile = await reconcileSkool(env, opts); } catch (err) { console.error('skool reconcile', err?.message || err); }
   const daily = await runDaily(env, opts);
-  return daily || feed || social ? { ...(daily || {}), complete: daily ? daily.complete : null, feed, social } : null;
+  return daily || feed || social || skool || reconcile ? { ...(daily || {}), complete: daily ? daily.complete : null, feed, social, skool, reconcile } : null;
 }
 
 // ---- import: public lifetime counts pushed from GPU1 (tools/yt_public_pull.py, yt-dlp), YouTube only ----------
