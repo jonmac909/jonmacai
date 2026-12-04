@@ -286,7 +286,7 @@ export function salesCheckCard(body) {
 const KIND_LABEL = { join: 'Join', renewal: 'Renewal', upsell: 'Upsell', cancel: 'Cancel' };
 export function recentSalesCard(d) {
   if (!d || d.failed) return '';
-  const rows = arr(d.sales).map((s) => `<tr><td class="nowrap">${esc(s.time || '')}</td><td>${esc(KIND_LABEL[s.kind] || s.kind || '')}</td><td class="r">${s.amount == null ? '' : money(s.amount)}</td><td>${esc([s.source, s.joined_from].filter(Boolean).join(': '))}</td><td>${esc(s.piece?.title || s.unmatched || '')}</td><td>${esc(CONF_LABEL[s.confidence] || s.confidence || '')}</td></tr>`).join('');
+  const rows = arr(d.sales).map((s) => `<tr><td class="nowrap">${esc(s.time || '')}</td><td>${esc(KIND_LABEL[s.kind] || s.kind || '')}</td><td class="r">${s.amount == null ? '' : money(s.amount)}</td><td>${esc([s.source, s.joined_from].filter(Boolean).join(': '))}</td><td>${esc(s.piece?.title || s.unmatched || '')}</td><td>${esc(CONF_LABEL[s.confidence] || s.confidence || '')}${s.match && s.match !== 'no source' ? `<div class="mut" style="font-size: 12px">${esc(s.match)}</div>` : ''}</td></tr>`).join('');
   return card('Recent sales', rows ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>Time (Kelowna)</th><th>Kind</th><th class="r">Amount</th><th>Source</th><th>Piece</th><th>Match</th></tr></thead><tbody>${rows}</tbody></table></div>` : empty('No sales in this range'));
 }
 function homeView(body, skool, audit, mrr, recent) {

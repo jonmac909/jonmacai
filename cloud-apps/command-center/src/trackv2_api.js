@@ -1,7 +1,7 @@
 // Track v2 JSON API (spec t_b186ff189c6741d1) at /dashboard/api/track2/*. Reads: Jon's session or a bot token.
 // Writes: a bot token, or Jon's session with the X-CC header. Tables: migrations/0040_track_v2.sql, 0041_track_v2_api.sql.
 import { readSession } from './auth.js';
-import { explainSales, matchedBy, METHODS, CONFIDENCE } from './trackv2_match.js';
+import { explainSales, matchedBy, loosePiece, looseMethod, howText, METHODS, CONFIDENCE } from './trackv2_match.js';
 import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, RESOURCE_LINKS, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
 import { linkStats, lastClicks, statsResetAt, OLD_SOCIAL, SOCIAL } from './skool.js';
@@ -173,6 +173,10 @@ async function looseSales(db, rg) {
   const rows = (await db.prepare(`SELECT s.source, s.kind, s.amount, s.at, m.joined_from FROM tr_sales s
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
     WHERE s.matched_piece IS NULL AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(rg.fromUtc, rg.toUtc).all()).results;
+  return looseOf(db, rows);
+}
+// rows: unmatched tr_sales rows (source, kind, amount, at, joined_from), in order; one looseSales row each.
+async function looseOf(db, rows) {
   const out = rows.map((r) => {
     const src = joinedFrom(r.joined_from);
     return { code: src?.code || null, known: !!src, said: src?.label || null, source: r.source, at: r.at, kind: r.kind, amt: r.kind === 'cancel' ? 0 : Number(r.amount) || 0 };
@@ -187,6 +191,23 @@ async function looseSales(db, rg) {
     if (x.code === c.code) x.slug = c.slug;
   });
   return out;
+}
+// Sets x.piece and x.method on each loose sale the platform view puts on a piece (trackv2_match.js loosePiece), so recent
+// sales and Home's Unmatched buckets use the same rule. Returns the pieces by id.
+async function claimLoose(db, loose, pre = {}) {
+  const codes = [...new Set(loose.filter((x) => x.code && x.slug).map((x) => x.code))];
+  if (!codes.length) return new Map();
+  const pieces = pre.pieces || (await db.prepare('SELECT * FROM tr_pieces').all()).results;
+  const links = pre.links || await linkStats(db);
+  for (const code of codes) {
+    const own = await linkOwners(db, pieces.filter((p) => p.platform === code), links.filter((l) => l.code === code));
+    for (const x of loose) {
+      if (x.code !== code || x.kind === 'cancel') continue;
+      const id = loosePiece(x, own);
+      if (id != null) { x.piece = id; x.method = looseMethod(x); }
+    }
+  }
+  return new Map(pieces.map((p) => [p.id, p]));
 }
 const addSale = (m, x) => { m[KIND_FIELD[x.kind]] += 1; m.revenue += x.amt; if (x.kind === 'upsell') m.upsell_revenue += x.amt; if (x.kind === 'renewal') m.renewal_revenue += x.amt; };
 // No source = joins with no platform code: exactly the sales on the Other / no source tile.
@@ -209,8 +230,8 @@ export function unmatchedBuckets(loose) {
 }
 
 // Recent sales, newest first, matched or not: Vancouver time, kind, amount, source (Skool's Joined from, Commas), the piece
-// and how sure the match is. high/medium = a stored click (src/trackv2_match.js); low = /track's 24 h last-click estimate;
-// "no source" = nothing. No buyer names or emails.
+// and how sure the match is, by the same rule as /sales?platform= (src/trackv2_match.js: a stored click, else loosePiece);
+// "no source" = no piece. No buyer names or emails.
 const whenFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 export const localTime = (at) => {
   const t = Date.parse(at || '');
@@ -226,9 +247,10 @@ export async function recentSales(db, rg, limit = 50) {
     FROM tr_sales s LEFT JOIN tr_pieces p ON p.id = s.matched_piece LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
     WHERE s.at >= ? AND s.at < ? ORDER BY s.at DESC, s.id LIMIT ?`).bind(rg.fromUtc, rg.toUtc, n).all()).results || [];
-  const loose = rows.filter((r) => r.matched_piece == null);
-  const hits = await lastClicks(db, loose.map((r) => r.at));
-  const est = new Map(loose.map((r, i) => [r, hits[i]]));
+  const free = rows.filter((r) => r.matched_piece == null);
+  const loose = await looseOf(db, free);
+  const byId = await claimLoose(db, loose);
+  const est = new Map(free.map((r, i) => [r, loose[i]]));
   const sales = rows.map((r) => {
     const said = r.source === 'skool' ? joinedFrom(r.joined_from)?.label || null : null;
     const out = { at: r.at, time: localTime(r.at), tz: TZ, kind: r.kind, amount: r.amount == null ? null : r2(Number(r.amount)), currency: r.currency || 'USD',
@@ -240,14 +262,20 @@ export async function recentSales(db, rg, limit = 50) {
       out.match = method === 'stored' ? 'tracked click (details gone)' : `tracked click (${method === 'visitor' ? 'same browser' : method === 'email' ? 'same email' : 'same IG handle'})`;
       return out;
     }
-    const c = est.get(r);
-    if (c?.slug) { out.confidence = 'low'; out.match = `last click in 24 h: ${SHORT_HOST}/${c.slug}`; }
+    const x = est.get(r);
+    const p = x?.piece != null ? byId.get(x.piece) : null;
+    if (p) { // same rule as /sales?platform= (trackv2_match.js)
+      out.piece = { id: p.id, platform: p.platform, title: pieceTitle(p) };
+      out.confidence = METHODS[x.method].confidence;
+      out.method = x.method;
+      out.match = howText(x.method, x.code);
+      return out;
+    }
     out.unmatched = unmatchedLabel({ source: r.source, said });
     return out;
   });
   return { ok: true, ...rangeOut(rg), tz: TZ, sales, limit: n };
 }
-const SHORT_HOST = 'jonmac.ai';
 
 // The jonmac.ai/track short links of a piece (src/skool.js linkStats rows): same platform, and the same YouTube video id or title.
 const ytId = (u) => (String(u || '').match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i) || [])[1] || '';
@@ -294,8 +322,6 @@ export async function untrackedLinks(db) {
   return out.sort();
 }
 const PIECE_LINKS = ['agenthq', 'chat', 'hq', 'skool']; // jonmac.ai/agenthq (migration 0054), jonmac.ai/chat (0056), jonmac.ai/hq (0048) and jonmac.ai/skool (0050): web pieces, clicks in tr_clicks
-// The piece a loose sale counts on: the owner of its estimate's link, same platform only.
-const saleOwner = (x, own, code) => (x.slug && x.code === code ? own.get(x.slug) ?? null : null);
 
 // How each of a platform's sales was tied to a piece, and the ones no piece claims (src/trackv2_match.js). pre: what
 // platformView / pieceView already read ({ all, links, loose, own }), so nothing is read twice.
@@ -349,7 +375,7 @@ async function resourceClicks(db, per) {
   return out;
 }
 async function home(db, rg, nowMs) {
-  const pieces = (await db.prepare('SELECT id, platform FROM tr_pieces').all()).results;
+  const pieces = (await db.prepare('SELECT * FROM tr_pieces').all()).results; // all columns: claimLoose reuses them
   const platforms = (await db.prepare('SELECT code, name FROM tr_platforms ORDER BY created_at, code').all()).results;
   const per = await pieceMetrics(db, rg);
   const totals = sum0();
@@ -383,7 +409,9 @@ async function home(db, rg, nowMs) {
   const skoolCashOut = skoolCashflowFor(flow, rg, today)
     || await skoolMembers(db).then((m) => skoolCash(m, rg.fromUtc ? Date.parse(rg.fromUtc) : null, Date.parse(rg.toUtc), nowMs), (e) => ({ ok: false, error: e.message }));
   const [ig_reel_median, resources] = await Promise.all([igReelMedian(db, nowMs), resourceClicks(db, per)]);
-  const unmatched = unmatchedBuckets(loose);
+  await claimLoose(db, loose, { pieces, links }); // a loose sale the platform view puts on a piece is matched, not Unmatched
+  for (const x of loose) if (x.piece != null && x.kind !== 'cancel') { matched.sales += 1; matched.revenue = r2(matched.revenue + x.amt); }
+  const unmatched = unmatchedBuckets(loose.filter((x) => x.piece == null));
   const off = { sales: unmatched.reduce((n, b) => n + b.sales, 0), revenue: r2(unmatched.reduce((n, b) => n + b.revenue, 0)) };
   const fin = finish(totals);
   const all = { sales: fin.joins + fin.renewals + fin.upsells, revenue: fin.revenue };
@@ -423,7 +451,7 @@ async function platformView(db, code, sp, rg, origin) {
   const list = rows.map((p) => {
     const m = { ...(per.get(p.id) || blank()) };
     addLinks(m, links.filter((l) => own.get(l.slug) === p.id));
-    for (const x of loose) if (saleOwner(x, own, code) === p.id) addSale(m, x);
+    for (const x of loose) if (x.code === code && loosePiece(x, own) === p.id) addSale(m, x);
     add(kpis, m);
     return { ...pieceOut(origin, p), ...finish(m) };
   });
@@ -431,7 +459,7 @@ async function platformView(db, code, sp, rg, origin) {
   if (!format && !wants.length && !pf && !pt) { // unfiltered: the platform's other short links and its Joined-from sales count too
     const m = blank(), free = links.filter((l) => !own.has(l.slug));
     addLinks(m, free);
-    for (const x of loose) if (x.code === code && saleOwner(x, own, code) == null) addSale(m, x);
+    for (const x of loose) if (x.code === code && loosePiece(x, own) == null) addSale(m, x);
     add(kpis, m);
     // IG (t_4b2d210fc3194eb0): what no post owns (bio link, DM links not mapped to a post) is one row, so rows add up to the tile.
     if (code === 'ig') shared = { title: 'IG shared link (bio/DM), not per post', ...finish(m), links: free.filter((l) => l.clicks || l.leads).map((l) => ({ slug: l.slug, clicks: l.clicks })) };
@@ -457,7 +485,7 @@ async function pieceView(db, id, rg, origin, nowMs) {
   const own = await linkOwners(db, all, links);
   addLinks(raw, links.filter((l) => own.get(l.slug) === p.id));
   const loose = await looseSales(db, rg);
-  for (const x of loose) if (saleOwner(x, own, p.platform) === p.id) addSale(raw, x);
+  for (const x of loose) if (x.code === p.platform && loosePiece(x, own) === p.id) addSale(raw, x);
   const sales = (await salesExplained(db, p.platform, rg, { all, links, loose, own })).byPiece.get(p.id) || [];
   const funnel = finish(raw);
   let from = rg.from;
