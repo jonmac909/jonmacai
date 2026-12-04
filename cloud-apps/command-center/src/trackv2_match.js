@@ -30,9 +30,15 @@ export function matchedBy(s) {
   return 'stored';
 }
 
+// The one rule for a sale no stored click claims (a looseSales row): the piece that owns the link of its 24 h last click,
+// on the platform the sale counts on (own = linkOwners of that platform). Used by the platform view, recent sales and Home.
+export const loosePiece = (x, own) => (x.slug ? own.get(x.slug) ?? null : null);
+export const looseMethod = (x) => (x.by === 'click' ? 'click' : 'joined_click');
+export const howText = (method, code) => METHODS[method].how.replace('{platform}', label(code));
+
 const row = (x, method, code, extra = {}) => ({
   at: x.at, amount: x.kind === 'cancel' ? 0 : r2(Number(x.amount ?? x.amt) || 0), kind: x.kind, product: PRODUCT[x.kind] || x.kind,
-  method, confidence: METHODS[method].confidence, how: METHODS[method].how.replace('{platform}', label(code)), ...extra,
+  method, confidence: METHODS[method].confidence, how: howText(method, code), ...extra,
 });
 
 // Why a sale counted on the platform tile reached no piece.
@@ -56,8 +62,8 @@ export function explainSales({ code, pieceIds, own, matched = [], loose = [] }) 
   const unmatched = [];
   for (const x of loose) {
     if (x.code !== code || x.kind === 'cancel') continue; // a cancel is not a sale: it has no row to explain
-    const id = x.slug ? own.get(x.slug) : undefined;
-    if (id != null && ids.has(id)) put(id, row(x, x.by === 'click' ? 'click' : 'joined_click', code, { link: x.slug }));
+    const id = loosePiece(x, own);
+    if (id != null && ids.has(id)) put(id, row(x, looseMethod(x), code, { link: x.slug }));
     else unmatched.push({ at: x.at, amount: x.kind === 'cancel' ? 0 : r2(x.amt || 0), kind: x.kind, product: PRODUCT[x.kind] || x.kind, reason: reason(x, code, own) });
   }
   for (const list of byPiece.values()) list.sort((a, b) => (a.at < b.at ? 1 : -1));

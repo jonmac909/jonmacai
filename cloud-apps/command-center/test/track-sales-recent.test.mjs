@@ -134,3 +134,25 @@ test('planted: the daily reconcile raises a health alert on a gap and stays quie
   assert.ok(!buildD3(await d3Data(env, NOW)).blockers.some((b) => b.id === 'g:skool_reconcile'), 'no gap: not in Needs you');
   assert.equal((await db.prepare("SELECT status FROM tr_collectors WHERE name = 'skool_reconcile'").first()).status, 'live');
 });
+
+test('planted: recent sales, the YouTube view and Home credit a Skool-says-YouTube sale to the same piece (one rule)', async () => {
+  const { db, env } = await setup();
+  await quickSkool(env, { fetchFn: roster([member(1)]), nowMs: NOW }); // m1 joins 2026-12-02T20:00Z from YouTube
+  const p = await ensurePiece(db, { platform: 'yt', external_id: 'neonvideo01', title: 'I Tested Gemini 4 Neon' }, NOW);
+  await db.prepare("INSERT INTO skool_links (slug, title, youtube_url, created_at, capture) VALUES ('neon', 'I Tested Gemini 4 Neon', 'https://youtu.be/neonvideo01', '2026-11-01T00:00:00Z', 0)").run();
+  await db.prepare("INSERT INTO skool_clicks (slug, at) VALUES ('neon', '2026-12-02T19:00:00Z')").run(); // an hour before the join
+  const yt = (await api(env, '/sales?platform=yt&range=all')).body;
+  assert.deepEqual(yt.pieces.map((x) => [x.id, x.sales[0].method, x.sales[0].confidence]), [[p.id, 'joined_click', 'medium']]);
+  assert.equal(yt.unmatched.length, 0);
+  const s = (await api(env, '/sales/recent?range=all')).body.sales.find((x) => x.joined_from === 'YouTube');
+  assert.equal(s.piece?.id, p.id, 'recent sales: same piece as the YouTube view');
+  assert.equal(s.piece.title, 'I Tested Gemini 4 Neon');
+  assert.equal(s.confidence, 'medium');
+  assert.equal(s.method, 'joined_click');
+  assert.equal(s.match, yt.pieces[0].sales[0].how);
+  assert.equal(s.unmatched, undefined);
+  const b = (await api(env, '/home?range=all')).body;
+  assert.deepEqual(b.unmatched, [], 'the YouTube sale is not Unmatched (was 1 before the fix)');
+  assert.deepEqual(b.sales_check.matched, { sales: 1, revenue: 9 });
+  assert.equal(b.sales_check.equal, true);
+});
