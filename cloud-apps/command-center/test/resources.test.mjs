@@ -28,7 +28,7 @@ test('/resources answers 200 with the live guide (MOTION), no STYLE, the Skool C
   assert.match(h, /MOTION/);
   assert.ok(h.includes('href="https://jonmac.ai/motion"'));
   assert.doesNotMatch(h, /jonmac\.ai\/style|>STYLE</);
-  assert.ok(h.includes('https://www.skool.com/jonmac/about?utm_source=web&amp;utm_medium=resources'));
+  assert.ok(h.includes('href="/skool?utm_source=web&amp;utm_medium=resources&amp;utm_campaign=resources"'), 'Skool CTA through the tracked /skool');
   assert.ok(!h.includes('—'));
   assert.deepEqual(GUIDES.map((g) => g.word), ['motion']);
   assert.equal((await visit({}, '/resources/')).status, 200);

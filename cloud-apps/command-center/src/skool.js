@@ -351,6 +351,19 @@ export async function linkStats(db, fromUtc = '', toUtc = '9999') {
   });
 }
 
+// The same clicks linkStats counts (reset, filters, test links), per UTC hour and /track code: Track's daily trend lines.
+export async function linkClicksByHour(db, fromUtc = '', toUtc = '9999') {
+  const since = await statsResetAt(db);
+  const from = since && since > fromUtc ? since : fromUtc;
+  const F = await clickFilter(db);
+  const [{ L }, rows] = await Promise.all([
+    trackerLinks(db),
+    db.prepare(`SELECT slug, substr(at, 1, 13) AS h, COUNT(*) AS n FROM skool_clicks WHERE at >= ? AND at < ? AND ${F.clause} GROUP BY 1, 2`).bind(from, toUtc, ...F.params).all(),
+  ]);
+  const code = new Map(L.map((l) => [l.slug, GROUP_CODE[platformOf(l)] || null]));
+  return (rows.results || []).filter((r) => code.has(r.slug)).map((r) => ({ code: code.get(r.slug), h: r.h, n: r.n }));
+}
+
 async function addLink(request, env, nowMs) {
   if (request.headers.get('X-CC') !== '1') return json({ error: 'Missing header' }, 403);
   const b = await body(request);

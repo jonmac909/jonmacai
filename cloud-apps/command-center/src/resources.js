@@ -23,6 +23,7 @@ export function resourcesHtml(src) {
   skool.searchParams.set('utm_source', SKOOL_SOURCE[s] || 'web');
   skool.searchParams.set('utm_medium', 'resources');
   skool.searchParams.set('utm_campaign', s || 'resources');
+  // The button goes through jonmac.ai/skool (click logged on the web piece 'skool'), which keeps these tags: same Skool URL.
   const items = GUIDES.map((g) => `<a class="item" href="https://jonmac.ai/${g.word}${SUFFIX[s] || ''}">
 <span class="word">${g.word.toUpperCase()}</span><span class="t">${g.title}</span><span class="l">${g.line}</span><span class="go">Grab the free guide</span></a>`).join('\n');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -35,7 +36,7 @@ ${CSS}
 <h2>Free guides</h2>
 ${items}
 <section class="skool"><p>And if you want more, come hang out in AI Income Lab. It's my Skool community, and I share everything I'm building with AI in there.</p>
-<a class="btn" href="${skool.href.replace(/&/g, '&amp;')}">Join AI Income Lab</a></section>
+<a class="btn" href="/skool${skool.search.replace(/&/g, '&amp;')}">Join AI Income Lab</a></section>
 </main></body></html>`;
 }
 
