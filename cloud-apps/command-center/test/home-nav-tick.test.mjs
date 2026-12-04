@@ -293,7 +293,8 @@ async function go(env, path, { method = 'POST', body, jon = false, cc = true } =
 
 test('signed out, the meeting tick and the nav order are refused and nothing is stored; signed in they save', async () => {
   const env = { DB: sqliteD1(), SESSION_SECRET: SECRET };
-  const tick = { id: 'e1', day: '2026-11-12', done: true };
+  const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' }); // inside /home's 21-day window on any run date
+  const tick = { id: 'e1', day, done: true };
   const order = { order: ['cards', 'home'] };
   for (const [path, body] of [['/dashboard/api/home/meetings/tick', tick], ['/dashboard/api/home/nav-order', order], ['/dashboard/api/home/nav-order', { reset: true }]]) {
     const r = await go(env, path, { body });
@@ -310,7 +311,7 @@ test('signed out, the meeting tick and the nav order are refused and nothing is 
   assert.equal((await go(env, '/dashboard/api/home/meetings/tick', { body: tick, jon: true })).status, 200);
   assert.equal((await go(env, '/dashboard/api/home/nav-order', { body: order, jon: true })).status, 200);
   const home = (await (await go(env, '/dashboard/api/home', { method: 'GET', jon: true })).json()).home;
-  assert.deepEqual([home.meetDone, home.navOrder], [[{ id: 'e1', day: '2026-11-12' }], ['cards', 'home']]);
+  assert.deepEqual([home.meetDone, home.navOrder], [[{ id: 'e1', day }], ['cards', 'home']]);
   // signed out, GET /home does not hand the order out
   assert.equal([401, 302].includes((await go(env, '/dashboard/api/home', { method: 'GET' })).status), true);
 });
