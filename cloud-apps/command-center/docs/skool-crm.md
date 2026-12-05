@@ -17,7 +17,7 @@ Zapier's sale zap may send `amount`; it is stored when present.
 
 ## The sequence
 `skool_sequence_on` in `skool_settings` is the master switch: OFF unless Jon clicks On (on `/track` or `/track/emails`; session + `X-CC`).
-The cron `*/15 * * * *` (`SEQ_CRON`) sends at most 8 emails per run: day 0 right after the email is entered, each next day 24 hours after the previous one was sent.
+The cron `*/15 * * * *` (`SEQ_CRON`) sends only in the 07:00 hour Kelowna time (America/Vancouver), at most 8 emails per run and one per lead per local date: day 0 at the first 7am after the email is entered, each next day at 7am on a later date than the previous one.
 One row per email + day in `skool_seq_sends` is claimed before the send (no double sends); a failed send is retried up to 3 times.
 It stops for an email that is in `skool_sales`, in `skool_seq_stops` (unsubscribed, bounced, complained). Only leads whose check is `valid` or `risky` are enrolled (a kept typo, and leads captured before the check existed, get nothing), and only leads from the last 7 days (day 0 says "you came over from my video").
 Unsubscribe: `/track/unsub?e=<email>&t=<hmac>` (GET or the one-click POST) stops all mail to that address.
