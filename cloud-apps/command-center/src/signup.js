@@ -40,13 +40,13 @@ ${inner}
 // The two email lists: their path, copy and thank-you.
 const LISTS = {
   free: {
-    title: 'Free AI prompts, workflows and setup guides - Jon Mac',
-    h1: 'Get Jon&#39;s free AI prompts, workflows &amp; setup guides from the YouTube videos',
+    title: 'Free AI income guide - Jon Mac',
+    h1: 'Get Jon&#39;s free AI income guide',
     sub: 'So just pop your email in below and you get instant access. It&#39;s totally free.',
     button: 'Get free access',
     thanks: () => `<h1>You&#39;re in!</h1>
-<p class="sub">So here&#39;s your free stuff. Every guide I&#39;ve put out so far is on one page, so grab whatever you need.</p>
-<a class="btn" href="/resources">Open the free guides</a>
+<p class="sub">So here&#39;s your free AI income guide.</p>
+<a class="btn" href="/resources">Open the free guide</a>
 <section class="skool"><p>And if you want more, come hang out in AI Income Lab. It&#39;s my Skool community, and I share everything I&#39;m building with AI in there.</p>
 <a class="btn" href="${SKOOL}">Join AI Income Lab</a></section>`,
   },
@@ -57,7 +57,7 @@ const LISTS = {
     button: 'Join the waitlist',
     thanks: () => `<h1>You&#39;re on the list!</h1>
 <p class="sub">So you&#39;re on the MacFrames early access list. Keep an eye on your inbox.</p>
-<a class="btn alt" href="/resources">While you wait, grab my free AI guides</a>`,
+<a class="btn alt" href="/resources">While you wait, grab my free AI income guide</a>`,
   },
 };
 

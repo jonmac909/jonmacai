@@ -21,7 +21,7 @@ const leads = async (e) => (await e.DB.prepare('SELECT slug, email, v, email_che
 
 test('the three pages answer 200 with their copy, mobile viewport, no banned words or em dashes', async () => {
   const e = env();
-  for (const [path, text] of [['/free', 'free AI prompts, workflows &amp; setup guides'], ['/free/', 'Get free access'], ['/waitlist', 'AI video production engine behind Jon Mac'], ['/sponsor', 'mailto:partners@thejonmac.com']]) {
+  for (const [path, text] of [['/free', 'Get Jon&#39;s free AI income guide'], ['/free/', 'Get free access'], ['/waitlist', 'AI video production engine behind Jon Mac'], ['/sponsor', 'mailto:partners@thejonmac.com']]) {
     const r = await go(e, path);
     assert.equal(r.status, 200, path);
     const html = await r.text();
