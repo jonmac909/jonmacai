@@ -46,7 +46,7 @@ async function seed() {
   const t2 = NOW - 40 * H;
   await run("INSERT INTO tr_visitors (visitor_id, email, updated_at) VALUES (?, 'secret.two@example.com', 'x')", VB);
   await sale('skool:m2:j', 9, t2, { vid: null, piece: C, click: await trClick(t2 - 2 * H, C, VB), email: 'secret.two@example.com' });
-  // 3. joined_click (medium): Skool says YouTube and the last short link clicked in 24 h is alpha (A).
+  // 3. yt_most (medium, estimated): Skool says YouTube and alpha (A) has the most YouTube clicks in 24 h.
   const t3 = NOW - 30 * H;
   await member('m3', 'external:youtube.com'); await sale('skool:m3:j', 79, t3);
   await run('INSERT INTO skool_clicks (slug, at) VALUES (?, ?)', 'alpha', iso(t3 - H));
@@ -81,7 +81,7 @@ test('YouTube sales: method and confidence per sale, unmatched listed, tile = vi
 
   const by = async (id) => (await call(env, `/pieces/${id}?range=7d`)).body.sales.map((s) => [s.amount, s.method, s.confidence]);
   assert.deepEqual(await by(C), [[39, 'visitor', 'high'], [9, 'email', 'high']]);
-  assert.deepEqual(await by(A), [[79, 'joined_click', 'medium']]);
+  assert.deepEqual(await by(A), [[79, 'yt_most', 'medium']]);
   assert.deepEqual(await by(B), [[18, 'click', 'low']]);
 
   const list = await call(env, '/sales?platform=youtube&range=7d');
@@ -112,4 +112,43 @@ test('YouTube sales: method and confidence per sale, unmatched listed, tile = vi
   assert.match(ph, /How matched/);
   assert.match(ph, /<td>High<\/td>/);
   assert.equal(emDashes(html + ph), 0);
+});
+
+// Planted (Jon, 2026-12-04): a Skool-says-YouTube sale goes to the link with the most YouTube clicks in the 24 h before,
+// not the last one clicked; a tie goes to the link clicked most recently. Marked estimated, medium confidence.
+test('planted: YouTube sale credits the link with the most YouTube clicks in 24 h; tie goes to the most recent click', async () => {
+  const db = sqliteD1();
+  const run = (sql, ...b) => db.prepare(sql).bind(...b).run();
+  await run("INSERT OR IGNORE INTO tr_platforms (code, name, created_at) VALUES ('yt', 'YouTube', 'x')");
+  const piece = async (ext) => {
+    await run("INSERT INTO tr_pieces (platform, external_id, title, url, tags, created_at, updated_at) VALUES ('yt', ?, ?, ?, '{}', 'x', 'x')", ext, ext, `https://www.youtube.com/watch?v=${ext}`);
+    return (await db.prepare('SELECT id FROM tr_pieces WHERE external_id = ?').bind(ext).first()).id;
+  };
+  const A = await piece('AAAAAAAAAAA'), B = await piece('BBBBBBBBBBB');
+  for (const [slug, v] of [['worda', 'AAAAAAAAAAA'], ['wordb', 'BBBBBBBBBBB']]) {
+    await run('INSERT INTO skool_links (slug, title, youtube_url, created_at, capture) VALUES (?, ?, ?, ?, 0)', slug, slug, `https://youtu.be/${v}`, '2026-11-01T00:00:00Z');
+  }
+  const click = (slug, at) => run('INSERT INTO skool_clicks (slug, at, referrer) VALUES (?, ?, ?)', slug, iso(at), 'https://www.youtube.com/');
+  const sale = async (id, amt, at) => {
+    await run("INSERT INTO tr_skool_members (member_id, name, status, ltv_cents, updated_at, joined_from) VALUES (?, 'X', 'active', 0, 'x', 'external:youtube.com')", id);
+    await run("INSERT INTO tr_sales (id, source, kind, amount, currency, at, created_at) VALUES (?, 'skool', 'join', ?, 'USD', ?, 'x')", `skool:${id}:j`, amt, iso(at));
+  };
+  // Sale 1: 2 clicks on worda, then 1 later on wordb (the last click) -> A.
+  const t1 = NOW - 10 * H;
+  await click('worda', t1 - 5 * H); await click('worda', t1 - 4 * H); await click('wordb', t1 - H);
+  await sale('p1', 11, t1);
+  // Sale 2 (more than 24 h after sale 1's clicks): 1 click each; wordb clicked first, worda most recently -> tie goes to A...
+  // and sale 3: 1 click each, worda first, wordb most recently -> tie goes to B.
+  const t2 = NOW - 50 * H;
+  await click('wordb', t2 - 3 * H); await click('worda', t2 - 2 * H);
+  await sale('p2', 22, t2);
+  const t3 = NOW - 90 * H;
+  await click('worda', t3 - 3 * H); await click('wordb', t3 - 2 * H);
+  await sale('p3', 33, t3);
+  const env = { DB: db, SESSION_SECRET: SECRET };
+  const sales = async (id) => (await call(env, `/pieces/${id}?range=7d`)).body.sales;
+  const a = await sales(A), b = await sales(B);
+  assert.deepEqual(a.map((s) => [s.amount, s.method, s.confidence]).sort(), [[11, 'yt_most', 'medium'], [22, 'yt_most', 'medium']]);
+  assert.deepEqual(b.map((s) => [s.amount, s.method, s.confidence]), [[33, 'yt_most', 'medium']]);
+  for (const s of [...a, ...b]) { assert.equal(s.estimated, true); assert.match(s.how, /^Estimated:/); }
 });
