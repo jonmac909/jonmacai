@@ -112,8 +112,8 @@ async function signup(request, env, list) {
 }
 
 function sponsorPage() {
-  const mail = 'mailto:partners@thejonmac.com?subject=' + encodeURIComponent('Sponsor inquiry: @JonMacAI');
-  const html = page('Sponsor @JonMacAI - Jon Mac', 'Sponsor a video on @JonMacAI, Jon Mac\'s AI YouTube channel.', `<h1>Sponsor a @JonMacAI video</h1>
+  const mail = 'mailto:partners@thejonmac.com?subject=' + encodeURIComponent('Sponsor inquiry: Jon Mac');
+  const html = page('Sponsor Jon Mac', 'Sponsor a video on Jon Mac\'s YouTube channel.', `<h1>Sponsor a Jon Mac video</h1>
 <p class="sub">So you want your AI tool in front of my audience? Awesome, let&#39;s talk.</p>
 <div class="card"><ul>
 <li>I&#39;ve been building online businesses since 2013.</li>

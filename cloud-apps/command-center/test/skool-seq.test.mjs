@@ -392,3 +392,15 @@ test('finished leads never crowd out new ones: 600 finished leads, and a new lea
   await runSequence(e, T0 + 3 * H, fx);
   assert.deepEqual(fx.calls.map((c) => c.body.to[0]), ['newest@gmail.com']);
 });
+
+test('planted: /free and /waitlist sign-ups in skool_leads never get the Skool emails; a Skool link lead still does', async () => {
+  const e = mkenv(); const fx = resendMock();
+  await e.DB.prepare('INSERT INTO skool_leads (slug, email, at, last_at, email_check) VALUES (?, ?, ?, ?, ?)').bind('free', 'free@gmail.com', iso(T0), iso(T0), 'valid').run();
+  await e.DB.prepare('INSERT INTO skool_leads (slug, email, at, last_at, email_check) VALUES (?, ?, ?, ?, ?)').bind('waitlist', 'wait@gmail.com', iso(T0), iso(T0), 'valid').run();
+  await addLead(e, 'skool@gmail.com');
+  await on(e);
+  await runSequence(e, T0 + 60e3, fx);
+  const to = fx.calls.map((c) => [].concat(c.body.to).join(','));
+  assert.ok(to.some((t) => t.includes('skool@gmail.com')), 'Skool lead emailed');
+  assert.ok(!to.some((t) => /free@|wait@/.test(t)), 'free/waitlist skipped');
+});

@@ -32,6 +32,8 @@ test('the three pages answer 200 with their copy, mobile viewport, no banned wor
   const s = await (await go(e, '/sponsor')).text();
   for (const fact of ['since 2013', 'CommerceHQ', '1,150+ members']) assert.ok(s.includes(fact), fact);
   assert.doesNotMatch(s, /subscribers/i); // no invented channel stats
+  assert.doesNotMatch(s, /JonMacAI/i); // team rule: @JonMacAI is never pitched to sponsors
+  assert.match(s, /Sponsor a Jon Mac video/);
   assert.equal((await go(e, '/sponsor', { method: 'POST', form: { email: 'a@b.co' } })).status, 405);
 });
 
@@ -92,7 +94,7 @@ test('protected links are unchanged: /macframes and a one-word video link still 
   }
   for (const path of ['/track', '/monitor', '/dashboard/review']) {
     const html = await (await go(e, path)).text().catch(() => '');
-    assert.doesNotMatch(html, /Get free access|Join the waitlist|Sponsor a @JonMacAI/, path);
+    assert.doesNotMatch(html, /Get free access|Join the waitlist|Sponsor a Jon Mac video/, path);
   }
   // other paths under the new wildcard routes go to the main site, not to these pages
   let apex = 0;
