@@ -52,7 +52,10 @@ async function passExp(request, env) {
 
 async function passCookie(env) {
   const exp = Math.floor(Date.now() / 1000) + SESSION_S;
-  return `${COOKIE}=${exp}.${await sign(env, exp)}; Path=/; Max-Age=${SESSION_S}; HttpOnly; Secure; SameSite=Strict`;
+  // Lax, not Strict: iOS Safari withholds a Strict cookie from the script and style requests of a page opened from
+  // another app or site, so the page loads but its JS gets a 401 and stays white. Writes and sockets still need
+  // this host's Origin (fromOwnPage), so Lax lets nothing new in.
+  return `${COOKIE}=${exp}.${await sign(env, exp)}; Path=/; Max-Age=${SESSION_S}; HttpOnly; Secure; SameSite=Lax`;
 }
 
 // Sliding session: an open tab in use never hits the 12-hour wall.

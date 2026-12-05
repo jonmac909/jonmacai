@@ -34,7 +34,7 @@ test('/__enter: only a live MacFrames ticket sets the cookie; a Hyper ticket is 
   assert.equal(res.status, 302);
   assert.equal(res.headers.get('Location'), `${HOST}/`);
   assert.equal(res.headers.get('Referrer-Policy'), 'no-referrer');
-  assert.match(res.headers.get('Set-Cookie'), /^__Host-macframes=\d+\.[0-9a-f]{64}; Path=\/; Max-Age=43200; HttpOnly; Secure; SameSite=Strict$/);
+  assert.match(res.headers.get('Set-Cookie'), /^__Host-macframes=\d+\.[0-9a-f]{64}; Path=\/; Max-Age=43200; HttpOnly; Secure; SameSite=Lax$/);
   assert.deepEqual(seen.checks, [`https://jonmac.ai/dashboard/api/macframes/check?t=${GOOD}`]);
   const hyper = await hyperTicket(DASH_ENV);
   const old = await macframesTicket(DASH_ENV, Date.now() - 61_000);
@@ -171,4 +171,11 @@ test('wrangler.jsonc: own name and host, no other address, no request logs', () 
   assert.equal(cfg.vpc_services[0].binding, 'MACFRAMES');
   assert.deepEqual(cfg.durable_objects.bindings, [{ name: 'TRIES', class_name: 'Tries' }]);
   assert.deepEqual(cfg.migrations, [{ tag: 'v1', new_sqlite_classes: ['Tries'] }]);
+});
+
+// iOS Safari: a Strict gate cookie is not sent with the JS of a page opened from another app, so the page stays white.
+test('the gate cookie is SameSite=Lax, never Strict', () => {
+  const src = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /__Host-macframes=[^`]*SameSite=Strict/);
+  assert.doesNotMatch(src.replace(/\/\/.*$/gm, ''), /SameSite=Strict/);
 });
