@@ -36,7 +36,7 @@ test('hub /free answers 200 with every bundled guide, search box and category pi
   assert.doesNotMatch(h, /undefined|—/);
 });
 
-test('every guide page answers 200 with its title; an unknown slug is a 404', async () => {
+test('every guide page answers 200 with its title; an unknown slug falls through to the main site', async () => {
   const e = env();
   for (const g of GUIDES) {
     const r = await go(e, `/free/${g.slug}`);
@@ -45,9 +45,8 @@ test('every guide page answers 200 with its title; an unknown slug is a 404', as
     assert.ok(h.includes(`<h1>${esc(g.title)}</h1>`), g.slug);
     assert.doesNotMatch(h, /undefined/, g.slug);
   }
-  const nf = await go(e, '/free/no-such-guide');
-  assert.equal(nf.status, 404);
-  assert.match(await nf.text(), /That guide isn/);
+  assert.equal(guideRoute(new Request('https://jonmac.ai/free/no-such-guide')), null);
+  assert.equal(guideRoute(new Request('https://jonmac.ai/resources/no-such-guide')), null);
 });
 
 test('planted: ?v=opus puts the opus guide in the "from the video you just watched" spotlight; a junk ?v shows none', async () => {
@@ -107,4 +106,23 @@ test('bundle is fresh and samples never ship', () => {
   const out = execFileSync(process.execPath, [new URL('../scripts/guides-bundle.mjs', import.meta.url).pathname.replace(/^\/(\w:)/, '$1'), '--check'], { encoding: 'utf8' });
   assert.match(out, /guides: \d+ ok/);
   assert.ok(!GUIDES.some((g) => g.sample || g.slug.startsWith('sample')));
+});
+
+test('a signup body with no Content-Length is cut off at 2 KB (413)', async () => {
+  const big = 'email=a%40b.co&x=' + 'y'.repeat(5000);
+  const body = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(big)); c.close(); } });
+  const req = new Request('https://jonmac.ai/waitlist', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, duplex: 'half' });
+  assert.equal(req.headers.get('Content-Length'), null);
+  const r = await worker.fetch(req, env(), { waitUntil() {} });
+  assert.equal(r.status, 413);
+});
+
+test('phones get title, read time and TL;DR first, then a collapsed TOC; desktop sidebar TOC stays', async () => {
+  const h = await (await go(env(), `/free/${GUIDES[0].slug}`)).text();
+  const art = h.slice(h.indexOf('<article'));
+  const [h1, tl, mt, s1] = ['<h1>', 'TL;DR', '<details class="card toc mtoc">', 'id="s1"'].map((x) => art.indexOf(x));
+  assert.ok(h1 > 0 && h1 < tl && tl < mt && mt < s1, 'order h1 < TL;DR < mobile TOC < first section');
+  assert.doesNotMatch(art.slice(mt, s1), /<details[^>]*\bopen/);
+  assert.match(h, /@media\(max-width:959px\)\{\.side\{order:2\}\.side \.toc\{display:none\}\}/);
+  assert.match(h, /<aside class="side"><nav class="card toc"/);
 });

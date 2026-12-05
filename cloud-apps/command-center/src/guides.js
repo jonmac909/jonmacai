@@ -92,7 +92,9 @@ ${emailForm('free', { v: ctx.v, button: 'Send me new guides' })}</section>
   return shell({ title: 'Free AI guides - Jon Mac', desc: 'Hand-built AI playbooks, workflows and step-by-step guides from Jon Mac\'s YouTube videos. Free.', body, extraCss: HUB_CSS, script: HUB_JS });
 }
 
-const GUIDE_CSS = `.layout{display:grid;gap:24px;margin-top:34px}@media(min-width:960px){.layout{grid-template-columns:280px 1fr;gap:40px;align-items:start}.side{position:sticky;top:96px}}
+const GUIDE_CSS = `.layout{display:grid;gap:24px;margin-top:34px}@media(min-width:960px){.layout{grid-template-columns:280px 1fr;gap:40px;align-items:start}.side{position:sticky;top:96px}.mtoc{display:none}}
+@media(max-width:959px){.side{order:2}.side .toc{display:none}}
+.mtoc{padding:14px 18px;margin:14px 0 0}.mtoc summary{cursor:pointer;font:600 12px Geist,Inter,sans-serif;letter-spacing:.1em;text-transform:uppercase}.mtoc ol{margin-top:10px}
 .side{display:flex;flex-direction:column;gap:16px}.toc{padding:18px}.toc h2{font:600 12px Geist,Inter,sans-serif;letter-spacing:.1em;text-transform:uppercase;margin:0 0 10px}
 .toc ol{list-style:none;margin:0;padding:0}.toc li{margin:0}.toc a{display:flex;gap:10px;text-decoration:none;padding:7px 0;font-weight:500;font-size:15px;border-top:1px solid var(--line)}.toc li:first-child a{border-top:0}
 .toc a span{font:600 12px Geist,Inter,sans-serif;padding-top:3px;color:var(--blue)}.toc a:hover{text-decoration:underline}
@@ -128,17 +130,12 @@ ${richText(s.body)}${s.code ? `\n<div class="code"><div class="bar"><span>${esc(
 <span class="tag"><span class="dot" style="width:10px;height:10px;border-radius:50%;;background:${DOT[k] || '#94A3B8'}"></span>${esc(catLabel(g.category))}</span>
 <h1>${esc(g.title)}</h1><span class="rt">${Number(g.readMinutes) | 0} min read</span>
 <div class="card tldr"><b>TL;DR</b><p>${esc(g.tldr)}</p></div>
+<details class="card toc mtoc"><summary>On this page</summary><ol>${toc}</ol></details>
 ${secs}
 <section class="card endcta"><h2>Want all my live systems, templates and weekly builds?</h2><p style="margin:0">So that's all in AI Income Lab, my Skool community. I share everything I'm building with AI in there.</p><a class="btn" href="${lab}">Join AI Income Lab &rarr;</a></section>
 <p><a class="back" href="/free${qs(ctx)}" style="margin-top:24px">&larr; All Free Guides</a></p>
 </article></div></main>`;
   return shell({ title: `${g.title} - Jon Mac`, desc: g.description, body, extraCss: GUIDE_CSS, script: COPY_JS });
-}
-
-function notFound() {
-  const body = `<main class="wrap" style="text-align:center;padding-top:80px"><span class="eyebrow">404</span><h1 style="font-size:44px;margin:16px 0">That guide isn't here</h1>
-<p>It may have moved. Every free guide is on one page.</p><p style="margin-top:22px"><a class="btn" href="/free">See all free guides &rarr;</a></p></main>`;
-  return new Response(shell({ title: 'Guide not found - Jon Mac', desc: 'Guide not found.', body }), { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
 }
 
 const ctxOf = (url) => {
@@ -157,5 +154,6 @@ export function guideRoute(request, guides = BUNDLED) {
   if (!m) return null;
   const g = findGuide(guides, m[2].toLowerCase());
   if (m[1].toLowerCase() === 'resources') return g ? new Response(null, { status: 301, headers: { Location: `/free/${g.slug}${url.search}`, 'Cache-Control': 'no-store' } }) : null;
-  return only(request) || (g ? html(request, guideHtml(g, ctxOf(url))) : notFound());
+  if (!g) return null; // unknown slug falls through to the main site
+  return only(request) || html(request, guideHtml(g, ctxOf(url)));
 }

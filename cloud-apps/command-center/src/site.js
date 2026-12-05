@@ -59,7 +59,7 @@ strong{color:var(--ink)}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;font:700 16px Geist,Inter,sans-serif;text-decoration:none;color:#fff;background:var(--cta);
 border:0;border-radius:16px;box-shadow:var(--ctash);padding:14px 22px;cursor:pointer;transition:transform .12s,box-shadow .12s}
 .btn:hover{transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 16px 32px -10px rgba(17,84,255,.65)}
-.btn.pill{border-radius:12px;padding:10px 16px;font-size:14px;margin-left:auto}.btn.white{background:#fff;color:var(--ink);box-shadow:var(--sh);border:1px solid var(--line)}.btn.block{display:flex;width:100%}
+.btn.pill{border-radius:12px;padding:10px 16px;font-size:14px;margin-left:auto}.pill .ps{display:none}@media(max-width:419px){.pill .pl{display:none}.pill .ps{display:inline}}.btn.white{background:#fff;color:var(--ink);box-shadow:var(--sh);border:1px solid var(--line)}.btn.block{display:flex;width:100%}
 .menu{position:relative}.menu summary{list-style:none;cursor:pointer;font-weight:600;font-size:14px;color:var(--ink);border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 12px}
 .menu summary::-webkit-details-marker{display:none}.menu div{position:absolute;right:0;top:46px;background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:var(--sh2);padding:8px;min-width:210px}
 .menu div a{display:block;font-weight:500;text-decoration:none;padding:10px 12px;border-radius:10px;color:var(--ink)}.menu div a:hover{background:rgba(17,84,255,.06)}
@@ -81,7 +81,7 @@ function nav() {
   const a = NAV_LINKS.map(([t, h]) => `<a href="${h}">${t}</a>`).join('');
   return `<header class="nav"><div class="navin"><a class="logo" href="/free"><b>JM</b>JON MAC</a>
 <nav class="links" aria-label="Main">${a}</nav>
-<a class="btn pill" href="${SKOOL_URL}">Join AI Income Lab</a>
+<a class="btn pill" href="${SKOOL_URL}"><span class="pl">Join AI Income Lab</span><span class="ps">Join</span></a>
 <details class="menu"><summary aria-label="Menu">MENU</summary><div>${a}<a href="/sponsor">Sponsor</a></div></details></div></header>`;
 }
 

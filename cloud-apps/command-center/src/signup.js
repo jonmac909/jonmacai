@@ -111,12 +111,31 @@ function thanksPage(list) {
   return respond(shell({ title: LISTS[list].title, desc: LISTS[list].desc, body, extraCss: PAGE_CSS }), 200, false);
 }
 
+// Streams the body and stops at MAX_BODY bytes, so a chunked POST with no Content-Length can't make us buffer it all.
+async function readCapped(request) {
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const parts = []; let n = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      n += value.byteLength;
+      if (n > MAX_BODY) { reader.cancel().catch(() => {}); return null; }
+      parts.push(value);
+    }
+  } catch { return ''; }
+  const all = new Uint8Array(n); let o = 0;
+  for (const p of parts) { all.set(p, o); o += p.byteLength; }
+  return new TextDecoder().decode(all);
+}
+
 async function readForm(request) {
   const len = Number(request.headers.get('Content-Length') || 0);
   if (len > MAX_BODY) return null;
   const type = request.headers.get('Content-Type') || '';
-  const text = await request.text().catch(() => '');
-  if (text.length > MAX_BODY) return null;
+  const text = await readCapped(request);
+  if (text === null) return null;
   if (type.includes('application/json')) { try { const o = JSON.parse(text); return o && typeof o === 'object' ? o : {}; } catch { return {}; } }
   return Object.fromEntries(new URLSearchParams(text));
 }
