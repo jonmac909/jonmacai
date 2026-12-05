@@ -21,7 +21,7 @@ const leads = async (e) => (await e.DB.prepare('SELECT slug, email, v, email_che
 
 test('the three pages answer 200 with their copy, mobile viewport, no banned words or em dashes', async () => {
   const e = env();
-  for (const [path, text] of [['/free', 'Get Jon&#39;s free AI income guide'], ['/free/', 'Get free access'], ['/waitlist', 'AI video production engine behind Jon Mac'], ['/sponsor', 'mailto:partners@thejonmac.com']]) {
+  for (const [path, text] of [['/free', 'Free resources from'], ['/free/', 'Get new guides when they drop'], ['/waitlist', 'AI video production engine behind Jon Mac'], ['/sponsor', 'mailto:partners@thejonmac.com']]) {
     const r = await go(e, path);
     assert.equal(r.status, 200, path);
     const html = await r.text();
@@ -40,7 +40,7 @@ test('the three pages answer 200 with their copy, mobile viewport, no banned wor
 test('?v=<word> rides along in the form; a clean word only', async () => {
   const e = env();
   assert.match(await (await go(e, '/free?v=neon')).text(), /name="v" value="neon"/);
-  assert.doesNotMatch(await (await go(e, '/free?v=%22%3E%3Cscript%3E')).text(), /name="v"|<script>/);
+  assert.doesNotMatch(await (await go(e, '/free?v=%22%3E%3Cscript%3E')).text(), /name="v"|"><script>|<script>[^(]/);
 });
 
 test('invalid email is rejected and stores nothing', async () => {
@@ -59,7 +59,7 @@ test('valid email on /free is stored with its v, thank-you links the free guides
   assert.equal(r.status, 200);
   const html = await r.text();
   assert.match(html, /You&#39;re in!/);
-  assert.match(html, /href="\/resources"/);
+  assert.match(html, /href="\/free"/);
   assert.match(html, /href="https:\/\/jonmac\.ai\/macframes"/);
   assert.equal(r.headers.get('Cache-Control'), 'no-store');
   // a repeat with another v keeps the first v
@@ -104,7 +104,7 @@ test('protected links are unchanged: /macframes and a one-word video link still 
   }
   for (const path of ['/track', '/monitor', '/dashboard/review']) {
     const html = await (await go(e, path)).text().catch(() => '');
-    assert.doesNotMatch(html, /Get free access|Join the waitlist|Sponsor a Jon Mac video/, path);
+    assert.doesNotMatch(html, /Get free access|Free resources from|Join the waitlist|Sponsor a Jon Mac video/, path);
   }
   // other paths under the new wildcard routes go to the main site, not to these pages
   let apex = 0;

@@ -1,0 +1,59 @@
+{
+  "slug": "deepswe",
+  "words": [
+    "deepswe"
+  ],
+  "category": "WORKFLOWS",
+  "title": "Amazon Ergo and Open-Weight Coding Model Testing Playbook",
+  "description": "Amazon's Ergo claims 74.2% on DeepSWE and over 400 tokens per second on Bedrock. Here's how to test it, or any new coding model, fairly before you switch anything over, plus the Claude Code setting that keeps long sessions lighter.",
+  "readMinutes": 6,
+  "tldr": "Ergo is a fast, open-weight coding model from Amazon, with weights on Hugging Face. It scores 38 on the Artificial Analysis index and burns a lot more output tokens than its rivals, so test it on your own work first. Run one long agent job, keep the prompt identical across every model, and track time and cost.",
+  "sections": [
+    {
+      "heading": "What Ergo is",
+      "body": "So Ergo is a frontier open-weight model from Amazon, built for software engineering and agent workflows. Here's what Amazon claims:\n- First among U.S. open-weight models on all seven coding benchmarks it reported.\n- **74.2%** on DeepSWE.\n- **Over 400 output tokens per second** on Amazon Bedrock.\n- Faster than Claude Opus 5.5 at a fraction of the cost. That one is Amazon's claim to prove.\n\nIt's a large mixture of experts model, so only a slice of it fires for each token. That's how something this big can still run this fast. And speed matters more than it sounds, because on a long agent job the model writes a lot before you see anything."
+    },
+    {
+      "heading": "The honest part",
+      "body": "Artificial Analysis gives Ergo a **38** on its intelligence index. Solid for an open model, but not the top, and some open models from China still sit above it.\n\nThe weak spot: Ergo burns a lot more output tokens than its rivals to reach the same score. More tokens means more cost and more waiting on long jobs. So I'd want to see it hold up on real work before switching anything over."
+    },
+    {
+      "heading": "Step 1: Get access",
+      "body": "You've got two routes:\n- **Self-host:** the weights are on **Hugging Face**, with day one support for **vLLM** and **SGLang**. You can fine-tune it, self-host it and build it into your own products.\n- **Bedrock playground:** AWS gives new accounts free credits, so you can try models like Ergo in the Bedrock playground without paying up front.\n\nOne warning. Some people say new AWS accounts with unverified details get flagged by security checks. So set your account up properly before you start testing.\n\nWhy bother with open weights? You're not stuck with one company's pricing, limits or rules. If the hosted price goes up, you can run it somewhere else."
+    },
+    {
+      "heading": "Step 2: Pick your test jobs",
+      "body": "The public tests going around are smart ones, and each checks a different skill:\n- **Long agent work:** a hardware job in tscircuit code.\n- **Structure:** an SVG of an Xbox controller.\n- **Visual taste:** a full 3D scene from a single prompt.\n\nIf you only run one, run the long agent job. That's where speed and token use show up on your bill.",
+      "code": {
+        "label": "The three test prompts",
+        "text": "Design a low-cost handheld camera in tscircuit code, with the schematic, the board, and the assembly all done properly.\n\n---\n\nMake an SVG of an Xbox controller.\n\n---\n\nBuild a full 3D scene of [your scene] from this single prompt."
+      }
+    },
+    {
+      "heading": "Step 3: Keep the prompt identical",
+      "body": "This is super important. Keep the prompt exactly the same across every model you compare. Change one word and you're not testing the model anymore, you're testing your prompt."
+    },
+    {
+      "heading": "Step 4: Track time and cost",
+      "body": "For every run, write down two things: how long it took and what it cost. Because Ergo writes a lot of tokens, a fast model can still end up slower or pricier on a long job. Your own numbers tell you the truth, not the launch card."
+    },
+    {
+      "heading": "Step 5: Keep your setup flexible",
+      "body": "Model menus are changing fast right now. In Antigravity, Gemini 3.8 Flash and Argon are leaving the app, and Gemini quotas are being reset for every user. So use the reset while you have it, and if a model you rely on just left the menu, move your workflows now, not on launch day.\n\nAntigravity also now supports third-party clients and agents through ACP, the agent client protocol. So you can call its headless command line as a tool or sub-agent inside your own workflow."
+    },
+    {
+      "heading": "Bonus: lighter long sessions in Claude Code",
+      "body": "Claude Code is rolling out 400k auto-compact as the default for most models with a 1M token context window. When a session hits that point, it summarizes older history, so long sessions burn fewer tokens. Every turn sends everything in the context again, so compacting earlier keeps each turn lighter and keeps the model focused on what you're doing now.\n\nIf you want the full window back, run the command below, or change it in **/config**.",
+      "code": {
+        "label": "Restore the full 1M window",
+        "text": "/autocompact 1M"
+      }
+    },
+    {
+      "heading": "My verdict",
+      "body": "Ergo isn't the smartest model out there. But fast, open and built by an American company is rare. If Amazon fixes the token use, it becomes a real option for coding agents. Test it on one long job of your own before you move anything."
+    }
+  ],
+  "sourceVideoWord": "deepswe",
+  "sourceScript": "C:\\Users\\jonst\\OpenBot\\Shared\\macframes-v3\\projects\\8-new-gemini-models-incoming-amazon-ergo-is-insa\\script\\script_voice.txt"
+}

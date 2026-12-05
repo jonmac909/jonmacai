@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import worker from '../src/worker.js';
 import { RESOURCE_LINKS, upsertPiece } from '../src/trackv2.js';
 import { RESERVED } from '../src/skoolroutes.js';
-import { GUIDES } from '../src/resources.js';
+import GUIDES from '../src/data/guides.gen.js';
 import { signSession, COOKIE } from '../src/auth.js';
 import { addDays, dayStartUtc, igReelMedian, ymdOf } from '../src/trackv2_api.js';
 import { scorecardCard } from '../public/d3/js/track.js';
@@ -30,7 +30,7 @@ test('/resources answers 200 with the live guide (MOTION), no STYLE, the Skool C
   assert.doesNotMatch(h, /jonmac\.ai\/style|>STYLE</);
   assert.ok(h.includes('href="/skool?utm_source=web&amp;utm_medium=resources&amp;utm_campaign=resources"'), 'Skool CTA through the tracked /skool');
   assert.ok(!h.includes('—'));
-  assert.deepEqual(GUIDES.map((g) => g.word), ['motion']);
+  assert.ok(GUIDES.some((g) => g.slug === 'motion'), 'MOTION guide is in the bundle');
   assert.equal((await visit({}, '/resources/')).status, 200);
 });
 
@@ -114,7 +114,7 @@ test('planted: /resources never calls the Skool community free (it is paid), the
   for (const old of ['AI Income Lab, his free Skool community.', "AI Income Lab. It's my free Skool community", "Join AI Income Lab, it's free"]) assert.match(old, paid);
   const h = await (await visit({}, '/resources')).text();
   assert.doesNotMatch(h, paid);
-  assert.ok(h.includes('>Join AI Income Lab</a>') && h.includes('Grab the free guide'));
+  assert.ok(h.includes('>Join AI Income Lab &rarr;</a>') && h.includes('Free resources from'));
 });
 
 test('/resources?src= keeps the source on guide and Skool links (IG -> motionig, TikTok -> motiontt, YouTube -> motion)', async () => {
@@ -125,7 +125,7 @@ test('/resources?src= keeps the source on guide and Skool links (IG -> motionig,
   const yt = await (await visit({}, '/resources?src=ytai')).text();
   assert.ok(yt.includes('href="https://jonmac.ai/motion"') && yt.includes('utm_campaign=ytai'));
   const junk = await (await visit({}, '/resources?src=%3Cscript%3E')).text();
-  assert.ok(!junk.includes('<script>'));
+  assert.ok(!junk.includes('"><script') && !/<script>[^(]/.test(junk), 'only the page search script, nothing injected');
 });
 
 test('planted: every /r/<code> answers 302 to /resources?src=<code> on this host and logs one click under its own piece', async () => {

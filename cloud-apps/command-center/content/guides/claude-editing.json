@@ -1,0 +1,71 @@
+{
+ "slug": "claude-editing",
+ "words": [
+  "claude-editing"
+ ],
+ "category": "AI VIDEO",
+ "title": "Copy Any Viral Video Editing Style With Claude",
+ "description": "How I trained Claude on Kallaway's addictive short form editing style: break the style down, turn it into a Claude skill, plan every line, then let the skill build the edit.",
+ "readMinutes": 7,
+ "tldr": "Don't just type \"edit this like a pro\". That gets you the cheap AI look. Break the style down into its fundamentals and scene types, put it all on one board, turn that board into a Claude skill, plan every line of your video, and then let the skill do the editing.",
+ "sections": [
+  {
+   "heading": "Why this style is worth copying",
+   "body": "Kallaway is a short form content expert who grew to six figure followers in under nine months. His editing does one thing really well: it keeps people watching to the end.\n\nWhen I broke his videos down, here's what jumped out:\n- **More than a dozen scene types**, used over and over to keep the viewer hooked.\n- **Only about a quarter** of each video is talking head and text. The other three quarters is full screen animation.\n- **A new element or a whole new scene every half a second to a second.**\n\nAnd five design fundamentals show up in every single scene. Learn those first and the scene types get really easy."
+  },
+  {
+   "heading": "The 5 design fundamentals",
+   "body": "- **Layout:** cinematic text in the top third, the animation in the middle, the speaker at the bottom, cut out from his background. The viewer reads it, sees it and hears it all at once.\n- **Text:** one simple sans serif font, usually six or seven words, with the key phrase at the bottom and usually a red underline.\n- **Colors:** a base color, dark gray or a light off white, for backgrounds and most elements. Then one red accent on a single focus object, the exact spot the viewer should look.\n- **Background:** dark gray with a dotted texture and a vignette, or off white with a simple half-tone texture and a grid that fades out in the middle.\n- **Shapes:** circles for profiles and avatars, rounded squares everywhere, pill shapes for emphasis. Same corner roundness, thin strokes, clean and modern."
+  },
+  {
+   "heading": "The scene types",
+   "body": "Each one is just the same five fundamentals in a different format:\n1. **Object showcase:** a real object or document with rounded corners. Adds credibility.\n2. **Phone or video showcase:** a phone or rounded video in the center, for content or a video style.\n3. **Circular previews:** rounded avatars rotating around an object, for creators or a bunch of reels.\n4. **Listicles and chapters:** rounded rectangles as a list, or a funnel shape as a chapter marker. Helps the viewer follow along.\n5. **Script animation:** a big script box, sometimes with key words colored. Shows up for storytelling or content.\n6. **Graphs and numbers:** simple graphs and colored lines for progress or growth.\n7. **Personal brand animation:** profile cards designed like a social media profile.\n8. **Claude and AI prompt scene:** a Claude prompt box or real Claude documents, whenever he mentions a prompt.\n9. **Element pipeline:** interface elements or logos linked with lines, for automations and workflows.\n10. **Selectors:** rounded options with one lit up with a glow.\n11. **User illustrations:** user icons spread across a field, colored to show how an audience reacts.\n12. **Brain animation:** a realistic 3D brain with icons or text around it, for the viewer's mind.\n\nThere are a few more, like circular line scenes, and they all follow the same five fundamentals."
+  },
+  {
+   "heading": "Step 1: Build a reference folder",
+   "body": "Claude needs examples first. Go to the creator's Instagram profile, download a batch of the best edits you can find in the style, and save them all in one reference folder."
+  },
+  {
+   "heading": "Step 2: Break the style down on a board",
+   "body": "This is the step most people skip, and it's the whole secret.\n\n- Open Figma. Watch your first reference video and screenshot every scene you like onto the board. Text scenes, illustrations, script animations, every kind.\n- Do the same for every reference video.\n- On the right, build a table with four columns: **type of scene, design, animations, when it was used.**\n- Pick one common animation, like the script animation, and pile every example of it from every video into one row.\n- Break down its design (thin interface, dark background, cinematic text, rounded boxes), how it's animated (text pop up, slide in, glitch), and where and why it was used.\n- Fill in the rest of the board the same way.\n\nNow you have one table that tells Claude how each scene is designed, how it's animated and where it goes."
+  },
+  {
+   "heading": "Step 3: Turn the board into a Claude skill",
+   "body": "Claude needs to understand three things: how the designs are put together, how the animations are made, and which animations get used when. Attach the reference videos and the board and have Claude write it all into one skill.",
+   "code": {
+    "label": "Build the editing skill",
+    "text": "I want you to learn the Kallaway editing style. Attached are my reference videos of what the style looks like, and the Figma board where I broke it down.\nThe board has a table with every type of animation, how it's designed, how it's animated, and when and why it was used.\nFrom it, build a Kallaway editing skill that writes down, in one place:\n1. The design rules: how the designs in this style are put together (layout, text, colors, backgrounds, shapes).\n2. The animation rules: how each type of scene is animated.\n3. The psychology: which animation he uses and when.\nMake it ready to use on any video."
+   }
+  },
+  {
+   "heading": "Step 4: Ask for a planning document first",
+   "body": "Shoot your raw talking head clip horizontal, because the speaker gets cut out and placed at the bottom later. Load up Claude, pick the Opus model at high effort and upload the clip. You don't need the top model here, because the skill does most of the thinking.\n\nThen plan before you build. It's like building a house: no plan, crooked walls. This step takes a few minutes and the results can be 10 times better.",
+   "code": {
+    "label": "Planning document prompt",
+    "text": "Edit this raw clip in the Kallaway style.\nFirst, send me a planning document: every line of the script on the right, and an empty text box on the left for each line where I can tell you what to build there."
+   }
+  },
+  {
+   "heading": "Step 5: Fill in the plan, line by line",
+   "body": "This is where your study of the style pays off. Tell Claude what to build next to each line, and attach a visual reference wherever you have one. Mix explainer scenes with quick snaps back to the talking head to pull the viewer back in.\n\nHere's how I planned the hook of a clip about traffic, funnels and offers:",
+   "code": {
+    "label": "Example plan lines",
+    "text": "Make a funnel shape split into three segments, labeled offers, funnels and traffic (reference attached). Write the cinematic text up top and underline it.\n\nFade out the funnel and bring in a user icon in the middle, with fields of user icons around it for an audience (reference attached). On the last line, a white circle closes in, selects a group of those users, and a buyer icon pops up in the center.\n\nSnap back to the talking head with text.\n\nSwitch to the white theme. Put a user icon on the left and one on the right, link them with cornered lines, and have money and edits move between them.\n\nBuild an automation (reference attached): a video pops up, a line draws down to a button, the button links to a shape with a Gmail icon, and a line draws down to a money icon."
+   }
+  },
+  {
+   "heading": "Step 6: Send the plan and let the skill edit",
+   "body": "Click Copy Plan, paste it into Claude and hit enter. Claude loads the skill, reads the design and animation rules, opens a HyperFrames project, cuts the speaker out and tracks him in the lower third, then builds each scene and sends you previews.",
+   "code": {
+    "label": "Send the full plan",
+    "text": "[paste the full plan here]\nUse the Kallaway skill. Cut the speaker out from the background and keep him in the lower third, then build every line of the plan following the skill's design and animation rules."
+   }
+  },
+  {
+   "heading": "If you're an editor",
+   "body": "Two things to keep in mind:\n- This edit would never have looked this good if I didn't tell the AI what to edit and where. Content psychology is still a really important skill, and that part is you.\n- If you've watched what AI has done with video editing over the last six months and haven't done anything about it, let this be your sign. The editors who learn it now are the ones who stay ahead and keep their clients."
+  }
+ ],
+ "sourceVideoWord": "claude-editing",
+ "sourceScript": "C:\\Users\\jonst\\OpenBot\\Shared\\macframes-v3\\projects\\addictive-editing-claude\\script\\script_voice.txt"
+}

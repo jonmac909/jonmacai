@@ -17,17 +17,22 @@ const OLD_PAGES = [
 ];
 
 const SUFFIX_SRC = { ig: 'instagram', tt: 'tiktok', yts: 'youtube', yt: 'youtube', ytai: 'youtube' };
+// A guide with "shortLink": "<word>" is a stub for a reel's short link: its card goes straight to jonmac.ai/<word><suffix>
+// (src/skoolroutes.js SHORT_PLATFORMS), so a click from /resources?src=ig still lands on that account's tracked link.
+const LINK_SUFFIX = { ig: 'ig', tt: 'tt', yts: '', yt: '', ytai: '' };
 const V_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const cleanWord = (v) => { const s = String(v || '').trim().toLowerCase(); return V_RE.test(s) ? s : null; };
 
 // ctx = { v, src }: query string for our own links, and the AI Income Lab link (tracked /skool when we know the source).
 function qs(ctx) { const p = new URLSearchParams(); if (ctx.v) p.set('v', ctx.v); if (ctx.src) p.set('src', ctx.src); const s = p.toString(); return s ? `?${s}` : ''; }
 export function skoolHref(ctx, medium = 'free') {
+  // /resources keeps its tracked button and the same Skool tags as before the redesign (test/track-qa-3617.test.mjs).
+  if (ctx.page === 'resources') return `/skool?${new URLSearchParams({ utm_source: SUFFIX_SRC[ctx.src] || 'web', utm_medium: 'resources', utm_campaign: ctx.src || 'resources' })}`;
   if (!ctx.src && !ctx.v) return SKOOL_URL;
   const p = new URLSearchParams({ utm_source: ctx.src ? SUFFIX_SRC[ctx.src] : 'youtube', utm_medium: ctx.src ? 'resources' : medium, utm_campaign: ctx.src || ctx.v });
   return `/skool?${p}`;
 }
-const guideHref = (g, ctx) => g.href || `/free/${g.slug}${qs(ctx)}`;
+const guideHref = (g, ctx) => g.href || (g.shortLink ? `https://jonmac.ai/${g.shortLink}${LINK_SUFFIX[ctx.src] || ''}` : `/free/${g.slug}${qs(ctx)}`);
 export const findGuide = (guides, slug) => guides.find((g) => g.slug === slug) || null;
 export const guideForWord = (guides, v) => (v ? guides.find((g) => (g.words || []).includes(v)) || null : null);
 
@@ -138,7 +143,7 @@ function notFound() {
 
 const ctxOf = (url) => {
   const src = (url.searchParams.get('src') || '').toLowerCase();
-  return { v: cleanWord(url.searchParams.get('v')), src: Object.hasOwn(SUFFIX_SRC, src) ? src : null };
+  return { v: cleanWord(url.searchParams.get('v')), src: Object.hasOwn(SUFFIX_SRC, src) ? src : null, page: /^\/resources/i.test(url.pathname) ? 'resources' : 'free' };
 };
 const html = (request, text) => new Response(request.method === 'HEAD' ? null : text, { headers: PAGE_HEAD });
 const only = (request) => (['GET', 'HEAD'].includes(request.method) ? null : new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } }));

@@ -1,0 +1,53 @@
+{
+  "slug": "apps",
+  "words": ["apps"],
+  "category": "WORKFLOWS",
+  "title": "Build Desktop Claude Apps: Install As App Walkthrough",
+  "description": "Claude can now turn an artifact into a real desktop app on your Mac or Windows computer, with its own icon and window. Here's how to build three of them step by step, with the exact prompts.",
+  "readMinutes": 6,
+  "tldr": "Ask Claude for an app, click Install as app on the artifact, and it lands on your computer like any other app. It can use the connectors you've already hooked up, like Google Calendar, Gmail and Higgsfield. It's rolling out in beta on every plan, free or paid, and it asks your permission before it touches anything beyond a normal window.",
+  "sections": [
+    {
+      "heading": "What Install as app actually is",
+      "body": "So when you ask Claude for a little tool or a dashboard, it builds an artifact, a small app that lives inside your chat. The problem was you had to dig through old chats to find it.\n\nNow there's **Install as app**. You take that exact same artifact and put it right on your computer, with its own icon and its own window. It's rolling out in beta on every plan, free or paid. And because it's still the same artifact, when you ask Claude for a change in the chat, the app on your desktop updates too."
+    },
+    {
+      "heading": "Step 1: Build Sprout, a desktop buddy",
+      "body": "Open a new chat in Claude and send the prompt below. When the artifact shows on the right hand side:\n- Open the menu up top and click **Install as app**, then **Install** to confirm.\n- Click **Allow** when it asks to float over your other windows.\n- It'll say this artifact uses connectors. Allow **Google Calendar** so it sees your meetings and **Gmail** so it can check your email.\n\nSprout sits right above your dock, turns to follow your cursor, and stays there even when you close Claude, because it's its own app now.",
+      "code": {
+        "label": "Sprout prompt",
+        "text": "Make me a tiny desk plant called Sprout that lives along the bottom of my screen. When my mouse gets close, it turns to look at it. When I tap the plant, it bounces and says a short line of encouragement that Claude writes. Five minutes before a meeting on my Google Calendar, it pops up a little speech bubble with the meeting name. And when a new email lands in my Gmail, it tells me who it's from with an open button."
+      }
+    },
+    {
+      "heading": "Step 2: Connect your tools first",
+      "body": "While you build these apps, Claude has access to every connector on your account. Setting one up takes maybe a minute: go into **Settings**, open **Connectors**, add the app (I use **Higgsfield**), sign in, done. No extra logins, no keys, nothing to install. You can do this with your calendar, your email, your notes, pretty much any app you've connected."
+    },
+    {
+      "heading": "Step 3: Build a video and image maker",
+      "body": "This one turns idea to file in one click, without opening a chat. Send the first prompt, then click the new icon on your desktop. Type an idea, pick image or video and a shape, and click make. You can click in to see the full detailed prompt Claude wrote, with the lighting, camera angle and mood.\n\nIt'll look basic at first. So go back into the exact same chat and send the upgrade prompt. You get dark mode, a library that fills itself in every time you generate, and a progress ring so you're not staring at a blank screen.\n\nThen send the compare prompt. Same chat, so Claude already knows the app. Now you type one idea, click compare, and pick the best of three side by side.",
+      "code": {
+        "label": "Video maker prompts (send one at a time)",
+        "text": "Make me a Mac app that uses my Higgsfield connector. I type an idea, pick video or image. Claude turns my idea into a detailed prompt and then Higgsfield makes it. Make the videos five seconds long, save everything into a folder on my desktop called B-roll Drops and send me a notification when it's ready.\n\n---\n\nGive it a dark theme, add a progress ring while it's working, show a grid of every clip I've made and make the whole thing feel like a premium pro app.\n\n---\n\nAdd a model picker with three different video models, then add a compare button that makes the same video with all three at once."
+      }
+    },
+    {
+      "heading": "Step 4: Build Record Mode, a focus timer",
+      "body": "I made this one in about a minute. Pick the apps you want blocked, set the timer, click **Allow** so it can stop those apps from opening, then click **Start**. It shuts them down, and if you click one in your dock, it won't open. When the timer runs out, everything comes back on by itself.",
+      "code": {
+        "label": "Record Mode prompt",
+        "text": "Make me a Mac app called Record Mode. Let me pick any of the apps on my computer, like Slack, Messages, Mail and Spotify, and set a timer, for example half an hour. When I start the timer, close every app I picked so nothing pings me while I'm recording. Add a setting so I can't open those apps until the timer is done. When the timer runs out, bring everything back on by itself."
+      }
+    },
+    {
+      "heading": "Step 5: Find, update and control your apps",
+      "body": "- **Where they live:** on a Mac, in a folder called **Claude Apps** inside your Applications folder. Find them with Spotlight and keep them on your dock.\n- **Updating:** go back into the chat and ask Claude for the change. The app on your computer updates too.\n- **Permissions:** the app has to ask before it uses anything beyond a normal window: notifications, a keyboard shortcut that works in other apps, floating on top, a menu bar icon, or **full access**, which lets it run programs and read, change or delete files.\n\nYou get a simple allow or don't allow every time, and it asks again after any update, including your own changes. So you're always in control of what it can touch."
+    },
+    {
+      "heading": "The quick recap",
+      "body": "Describe the app, install it in one click, and let it use the tools you already have. You stop paying for apps that only do half of what you want, and start building tools that fit the way you actually work."
+    }
+  ],
+  "sourceVideoWord": "apps",
+  "sourceScript": "D:\\AgentTeam\\hyperframes-fork\\packages\\studio\\data\\projects\\anthropic-just-dropped-claude-apps-huge-update\\assets\\script_voice.txt"
+}

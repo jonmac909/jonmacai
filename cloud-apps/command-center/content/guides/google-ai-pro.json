@@ -1,0 +1,69 @@
+{
+  "slug": "google-ai-pro",
+  "words": ["gemini", "should"],
+  "category": "GEMINI",
+  "title": "Google AI Pro vs Ultra: Hidden Colab and Cloud Credits Guide",
+  "description": "Google's AI plans hide two perks most people never use: monthly Colab GPU time and monthly Google Cloud credits. Here's which tier to pick, how to claim both, and how to get the most out of Antigravity, NotebookLM and Flow.",
+  "readMinutes": 8,
+  "tldr": "Skip Plus, start on Pro at $19.99 a month, and only move up to Ultra when you keep hitting the limit. Pro users now get Carbon too, so the gap to Ultra got a lot smaller. Claim your Colab compute units and Google Cloud credits on day one, because nothing switches on by itself.",
+  "sections": [
+    {
+      "heading": "Step 1: Pick the right tier",
+      "body": "So there are three tiers: AI Plus, AI Pro and AI Ultra.\n- **Plus:** the entry plan with Gemini 4 Hydrogen, the lighter model. Fine for quick questions, not for coding or deep research.\n- **Pro:** $19.99 a month. The plans page lists it with Neon, but Varun Mohan from Google posted that paid Pro users now get Carbon too.\n- **Ultra:** comes in two sizes and mostly buys you more usage, not a different product. The smaller one is close to stacking several Pro plans, so the discount isn't big. The larger one is where usage really jumps, so that's the one for people running agents all day.\n\nVerdict: skip Plus, start on Pro, only move up when you keep hitting the ceiling."
+    },
+    {
+      "heading": "Step 2: Find your real usage limit",
+      "body": "I haven't seen Google put a dollar value on any tier. The plans page describes Ultra as a multiple of Pro's usage, and that's about it. So when someone quotes an exact number, it's their estimate, not yours.\n\nHere's the honest way to find yours:\n- Use Pro for a week the way you really work.\n- Jot down which model you used, which effort setting, and roughly when the limit showed up.\n- Never hit the wall? Stay. Hitting it every day? Move up to Ultra.\n\nAnd think about efficiency, not just size. A model that finishes in fewer steps stretches the same allowance further."
+    },
+    {
+      "heading": "Step 3: Use your hidden Colab GPU time",
+      "body": "This one isn't on the pricing page. Open the full Ultra benefits list on the upgrade page and scroll past Flow, Search, NotebookLM, Antigravity and AI Studio. There's a row called **Colab compute units**. That's monthly GPU time, and it grows with your tier.\n\nColab is Google's hosted notebook tool. You write Python in the browser and Google runs it on its machines, so you can train a small language model, fine-tune something, run image jobs or render in Blender.\n\nTo use it:\n- Open a notebook and click **Connect** in the top right.\n- Open the menu and pick **Change runtime type**.\n- Pick H100, A100, L4, T4 or a TPU, then hit **Save**.\n- Check your balance in the resources panel.\n\nTwo tips: test on a smaller card like an L4 or T4 first, then switch to an H100 for the real run. And disconnect the runtime when you're done, because a connected GPU keeps using units.\n\nIf you already rent GPUs on something like RunPod, pull up their hourly H100 rate, work out how many hours your units cover, and multiply. Run that math before you pay for another hour anywhere else.",
+      "code": {
+        "label": "Have your agent write the notebook",
+        "text": "Write me a Google Colab notebook that trains a small model on a GPU.\nAdd a first cell that checks which GPU is connected and prints its name.\nKeep it to plain cells I can run top to bottom, with a short comment on each cell.\nI'll open it in Colab, click Connect, and pick the GPU under Change runtime type."
+      }
+    },
+    {
+      "heading": "Step 4: Claim your monthly Google Cloud credits",
+      "body": "Depending on your plan, you also get monthly Google Cloud credits through the Google Developer Program. Most people never claim them, because you have to go link them.\n\n- Go to your **Google Developer Program profile** and open **Benefits**.\n- Find the **Gen AI and Cloud credits** card and link it to a Google Cloud billing account.\n- Open **Cloud Console > Billing > Credits**. Your monthly credit should show as available.\n- Create a project and attach it to that billing account.\n- Create an API key for that project. Anything on that project now draws from the credit first.\n\nTwo guardrails: set a **budget alert** on the billing account so you get an email before you go past the credit, and keep the API key in an environment file, never in your code or a public repo. An agent can do every one of these steps for you.",
+      "code": {
+        "label": "Step-by-step credits walkthrough prompt",
+        "text": "Walk me through using the monthly Google Cloud credits that come with my Google AI plan, one step at a time:\n1. Open the Google Developer Program benefits page and connect my Google Cloud billing account.\n2. Claim the credits in Google Cloud Billing.\n3. Create a new project and link it to that billing account.\n4. Create a key for that project.\nStop after each step and tell me what I should see before we go on."
+      }
+    },
+    {
+      "heading": "Step 5: Build a cleanup agent with a safety net",
+      "body": "Here's an idea I like. Your laptop is running out of space and you want an agent to clean it up, but the risk is it deletes something you needed. So don't let it use the trash. Have it move files into a Cloud Storage bucket, then set a lifecycle rule that deletes anything older than a few weeks. It's a safety net that empties itself, paid for by credits you already have.\n\nYou can also spin up a virtual machine, run a GPU job, or call Gemini through the API against that same credit.",
+      "code": {
+        "label": "Safe cleanup agent prompt",
+        "text": "Build me a safe cleanup agent for my laptop.\nRules:\n- Never delete anything and never send anything to the trash.\n- Move the files it would clean up into a Google Cloud Storage bucket instead.\n- Set a lifecycle rule on that bucket that deletes anything older than [number] weeks.\n- Write a short log of what it moved, so I can find a file again before it expires."
+      }
+    },
+    {
+      "heading": "Step 6: Work smart in Antigravity",
+      "body": "Open the model picker above the prompt bar. You'll see Gemini 4 Neon, Gemini 4 Carbon and Claude Opus 5.5, with Low, Medium and High thinking.\n- **Neon:** your default for everyday coding, planning, system design and writing.\n- **Carbon:** hard science or research problems where the extra depth is worth the wait.\n- **Hydrogen:** works best as a worker under a bigger model.\n- **Opus:** build with Neon, then ask Opus to review it for a second opinion.\n\nA simple way to work: pick Neon on High, give it the goal, the files and what done looks like, and read the plan before it touches code. Fixing a plan is quick. Fixing finished code takes much longer.\n\n**Orchestrator mode** lets Carbon plan and hand simple pieces to Hydrogen workers. Great for the same change across lots of files. **/swarm** launches a team with a live graph of how they talk. Use it for jobs that split cleanly, like several pages in parallel. For one tricky bug, a single agent is easier to follow.\n\nThe agent can go quiet for a long time, so give it smaller jobs with a clear finish line.",
+      "code": {
+        "label": "Orchestrator prompt",
+        "text": "Use Gemini Carbon to plan this task, then spin up agents on Gemini Hydrogen to do the actual work:\n[describe your task here]\nShow me the plan before the agents start."
+      }
+    },
+    {
+      "heading": "Step 7: Stay inside the rules with other tools",
+      "body": "Strictly speaking, your plan is meant for Antigravity, and Google has been cracking down on third-party harnesses.\n- **Allowed:** T3 Code, a control panel on top of the real Antigravity binary.\n- **Not allowed:** a harness like Pi that uses a fake Antigravity shim to reach the same API.\n- **The legit route anywhere:** use the API key from your cloud project. You pay per call, but your monthly credits cover the first chunk."
+    },
+    {
+      "heading": "Step 8: Use the extras you're already paying for",
+      "body": "- **NotebookLM:** drop in sources, even a YouTube video, and it builds a study kit: slide decks, video overviews, reports, quizzes, infographics. Generate the quiz after you watch the source, because it shows you what didn't stick.\n- **Flow:** Google's video tool. Let it pick the idea to see what it can really do, and check your credit balance before you queue a batch.\n- **YouTube Premium (some tiers):** click your profile picture, open **Purchases and memberships**, hit **Manage**, and invite other Google accounts.\n- **Gemini app:** images and video, and it feels more like a knowledge-work space than Antigravity. If your day is mostly docs and email, it's the better home for now.",
+      "code": {
+        "label": "Flow test prompt",
+        "text": "Invent an original video that makes someone want to show it to a friend and say, \"look what Google Flow did.\""
+      }
+    },
+    {
+      "heading": "My call",
+      "body": "Buy it today if you train models or run GPU jobs, if you're a student or researcher, or if you already live in Gmail, Docs, Drive and YouTube. If you purely write code, I'd lean Anthropic. You don't have to switch everything over. Add Pro next to what you already pay for and let it earn its place."
+    }
+  ],
+  "sourceVideoWord": "gemini",
+  "sourceScript": "C:\\Users\\jonst\\OpenBot\\Shared\\macframes-v3\\projects\\google-ai-pro-is-suddenly-too-good-to-ignore\\script\\script_voice.txt"
+}

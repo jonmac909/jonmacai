@@ -18,6 +18,7 @@ export function validateGuide(g) {
     if (typeof s.body !== 'string' || s.body.length > 20000) return `section ${i + 1}: bad body`;
     if (s.code !== undefined && !(s.code && typeof s.code.text === 'string' && s.code.text.length <= 20000 && (s.code.label === undefined || typeof s.code.label === 'string'))) return `section ${i + 1}: bad code`;
   }
+  if (g.shortLink !== undefined && !WORD_RE.test(String(g.shortLink))) return 'shortLink must be one lowercase word';
   if (/—/.test(JSON.stringify(g))) return 'em dash in copy';
   return null;
 }
