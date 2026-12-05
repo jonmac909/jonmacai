@@ -10,6 +10,11 @@ export const MONITOR = '/monitor';
 export const STALE_MS = 30 * 1000; // pusher sends every ~3 s; a push can take up to 8 s plus GPU2's 1.5 s read
 export const MAX_PUSH_BYTES = 64 * 1024;
 export const MACHINES = ['gpu1', 'gpu2'];
+// Qwen Local on/off switch: the page stores one pending command, GPU1's pusher gets it in the push answer and
+// acks it in a later push. A command nobody acks in 10 minutes expires.
+export const QWEN_CMD_TTL_MS = 10 * 60 * 1000;
+export const QWEN_STATES = ['off', 'starting', 'on', 'stopping'];
+export const QWEN_ACTIONS = ['on', 'off'];
 // Memory holds the live sample and exact last-seen; storage is only read on a cold start (deploy or eviction).
 // Persisting every 10 s keeps a cold-start copy well inside STALE_MS, so a restart never flashes a live machine offline.
 const PERSIST_MS = 10 * 1000;
@@ -41,6 +46,13 @@ export function scrub(v, n = 120) {
   return t.trim().slice(0, n);
 }
 // Per machine the running tasks, split into GPU and CPU: friendly name, CPU %, GPU memory, start time (seconds).
+// GPU1's Qwen Local state, or null when the pusher sends none (older pushers). ack is a command id (uuid), so it is
+// kept with str(), not scrub() (scrub hides 32+ character tokens).
+export function shapeQwen(q) {
+  if (!q || typeof q !== 'object' || Array.isArray(q) || !QWEN_STATES.includes(q.state)) return null;
+  const mb = num(q.vram_mb);
+  return { state: q.state, vram_mb: mb === null ? null : Math.max(0, Math.round(mb)), ack: typeof q.ack === 'string' && q.ack ? str(q.ack, 64) : null };
+}
 const task = (t) => ({ name: scrub(obj(t).name, 80), cpu: num(obj(t).cpu), vram: num(obj(t).vram), started: num(obj(t).started) });
 export function shapeSample(s) {
   s = obj(s);
@@ -61,6 +73,7 @@ export function shapeSample(s) {
     queued: scrub(s.queued, 400),
     loaded: scrub(s.loaded, 200),
     sampled_at: num(s.sampled_at),
+    qwen: shapeQwen(s.qwen),
   };
 }
 
@@ -126,9 +139,46 @@ export class GpuMonitor {
     return this.latest[m];
   }
 
+  // The pending Qwen command, or null. An expired one is moved to 'qwen_expired' so the page can say so.
+  async qwenCmd(now) {
+    if (this.cmd === undefined) this.cmd = (await this.ctx.storage.get('qwen_cmd')) || null;
+    if (this.cmd && now - this.cmd.at > QWEN_CMD_TTL_MS) {
+      await this.ctx.storage.put('qwen_expired', this.cmd);
+      await this.ctx.storage.put('qwen_cmd', null);
+      this.cmd = null;
+    }
+    return this.cmd;
+  }
+
+  async setQwenCmd(cmd) {
+    await this.ctx.storage.put('qwen_cmd', cmd);
+    this.cmd = cmd;
+  }
+
+  // What the page shows for the Qwen card: GPU1's reported state (unknown while GPU1 is not live), VRAM in GB,
+  // the pending command and whether the last one expired.
+  async qwenView(gpu1, now) {
+    const pending = await this.qwenCmd(now);
+    const q = gpu1 && gpu1.state === 'live' ? gpu1.sample?.qwen : null;
+    const expired = !pending && !!(await this.ctx.storage.get('qwen_expired'));
+    return {
+      state: q ? q.state : 'unknown',
+      vram_gb: q && num(q.vram_mb) !== null ? Math.round(q.vram_mb / 1024 * 10) / 10 : null,
+      pending: pending ? { id: pending.id, action: pending.action } : null,
+      expired,
+    };
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
     const now = Date.now();
+    if (url.pathname === '/qwen' && request.method === 'POST') {
+      const { action } = await request.json();
+      const cmd = { id: crypto.randomUUID(), action, at: now };
+      await this.setQwenCmd(cmd);
+      await this.ctx.storage.put('qwen_expired', null);
+      return json({ ok: true, cmd: { id: cmd.id, action: cmd.action } });
+    }
     if (url.pathname === '/push' && request.method === 'POST') {
       const body = await request.json();
       for (const m of MACHINES) {
@@ -139,12 +189,18 @@ export class GpuMonitor {
           this.persistedAt[m] = now; // only after the save worked, so a failed put is retried on the next push
         }
       }
-      return json({ ok: true });
+      let cmd = await this.qwenCmd(now);
+      if (cmd && body.gpu1?.qwen?.ack === cmd.id) {
+        await this.setQwenCmd(null);
+        cmd = null;
+      }
+      return json({ ok: true, qwen_cmd: cmd ? { id: cmd.id, action: cmd.action } : null });
     }
     if (url.pathname === '/data' && request.method === 'GET') {
       const machines = {};
       for (const m of MACHINES) machines[m] = machineView(await this.entry(m), now);
-      return json({ now: new Date(now).toISOString(), updated_text: `Updated ${kelownaTime(now).clock} (Kelowna)`, stale_after_s: STALE_MS / 1000, machines });
+      const qwen = await this.qwenView(machines.gpu1, now);
+      return json({ now: new Date(now).toISOString(), updated_text: `Updated ${kelownaTime(now).clock} (Kelowna)`, stale_after_s: STALE_MS / 1000, machines, qwen });
     }
     return text('Not found', 404);
   }
@@ -179,6 +235,19 @@ async function data(request, env) {
   return stub(env).fetch(new Request('https://monitor/data'));
 }
 
+// The page's Qwen On/Off buttons: same dashboard session as the page and /api/data, plus a same-origin check.
+// The push secret never reaches the browser.
+async function qwen(request, env) {
+  if (!(await readSession(request, env))) return text('Sign in', 401);
+  if (request.method !== 'POST') return text('Method not allowed', 405);
+  if (request.headers.get('Origin') !== new URL(request.url).origin) return text('Forbidden', 403);
+  let body;
+  try { body = obj(JSON.parse(await request.text())); } catch { return text('Bad JSON', 400); }
+  if (!QWEN_ACTIONS.includes(body.action)) return text('Unknown action', 400);
+  if (!env.GPU_MONITOR) return text('Monitor is not set up', 503);
+  return stub(env).fetch(new Request('https://monitor/qwen', { method: 'POST', body: JSON.stringify({ action: body.action }) }));
+}
+
 // Read-only summary for the pusher's own watchdog and for checks without a browser: per machine only live/offline,
 // last seen and age (no samples). Same bearer secret as the push, so it is never open to the public.
 async function status(request, env) {
@@ -206,6 +275,7 @@ export async function handleMonitor(request, env, asset) {
   if (path === '/api/push') return push(request, env);
   if (path === '/api/data') return data(request, env);
   if (path === '/api/status') return status(request, env);
+  if (path === '/api/qwen') return qwen(request, env);
   if (request.method !== 'GET' && request.method !== 'HEAD') return text('Not found', 404);
   if (path === '/' || path === '/index.html') {
     const page = (await readSession(request, env)) ? '/monitor/index.html' : '/login.html';

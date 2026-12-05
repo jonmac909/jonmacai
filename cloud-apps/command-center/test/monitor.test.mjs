@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { readFileSync } from 'node:fs';
-import { GpuMonitor, shapeSample, withTimes, machineView, scrub, kelownaTime, STALE_MS, MAX_PUSH_BYTES } from '../src/monitor.js';
+import { GpuMonitor, QWEN_CMD_TTL_MS, shapeSample, withTimes, machineView, scrub, kelownaTime, STALE_MS, MAX_PUSH_BYTES } from '../src/monitor.js';
 import { signSession, COOKIE } from '../src/auth.js';
 
 const SECRET = 's'.repeat(40);
@@ -251,4 +251,83 @@ test('tasks are kept as GPU and CPU lists, scrubbed, capped and given Kelowna st
   assert.equal(t.running_text, '1 h 15 min');
   assert.match(t.started_text, /^\d+:\d\d:\d\d (a|p)\.m\.$/);
   assert.equal(withTimes({ gpu: {} }, 1).tasks, undefined); // an older stored sample has no tasks: left alone
+});
+
+// Qwen Local switch (page -> pending command -> GPU1 push answer -> ack in a later push).
+const qwenInit = async (action, extra = {}) => ({ method: 'POST', headers: { Cookie: await cookie(), Origin: 'https://jonmac.ai', 'Content-Type': 'application/json', ...extra }, body: JSON.stringify({ action }) });
+const qsample = (q) => ({ ...sample, sampled_at: Date.now() / 1000, qwen: q });
+
+test('qwen: POST /monitor/api/qwen needs a session and same origin; the push secret is not enough', async () => {
+  const { env, store } = makeEnv();
+  const body = JSON.stringify({ action: 'on' });
+  assert.equal((await call(env, '/monitor/api/qwen', { method: 'POST', body })).status, 401);
+  assert.equal((await call(env, '/monitor/api/qwen', { method: 'POST', body, headers: { Authorization: `Bearer ${SECRET}` } })).status, 401);
+  assert.equal((await call(env, '/monitor/api/qwen', await qwenInit('on', { Origin: 'https://evil.example' }))).status, 403);
+  assert.equal((await call(env, '/monitor/api/qwen', { headers: { Cookie: await cookie() } })).status, 405);
+  for (const a of ['restart', '', null]) assert.equal((await call(env, '/monitor/api/qwen', await qwenInit(a))).status, 400, String(a));
+  assert.equal(store.get('qwen_cmd') ?? null, null);
+});
+
+test('planted qwen round trip: signed-in POST stores the command, push answers it, matching ack clears it', async () => {
+  const { env, store } = makeEnv();
+  const res = await call(env, '/monitor/api/qwen', await qwenInit('off'));
+  assert.equal(res.status, 200);
+  const { ok, cmd } = await res.json();
+  assert.equal(ok, true);
+  assert.equal(cmd.action, 'off');
+  assert.match(cmd.id, /^[0-9a-f-]{36}$/);
+  assert.equal(store.get('qwen_cmd').id, cmd.id);
+  let push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'on', vram_mb: 29800, ack: null }) }))).json();
+  assert.deepEqual(push.qwen_cmd, { id: cmd.id, action: 'off' });
+  let d = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
+  assert.deepEqual(d.qwen, { state: 'on', vram_gb: 29.1, pending: { id: cmd.id, action: 'off' }, expired: false });
+  push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'on', vram_mb: 29800, ack: 'other-id' }) }))).json();
+  assert.deepEqual(push.qwen_cmd, { id: cmd.id, action: 'off' }, 'a different ack keeps it pending');
+  push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'stopping', vram_mb: 29800, ack: cmd.id }) }))).json();
+  assert.equal(push.qwen_cmd, null);
+  push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'off', vram_mb: 0, ack: cmd.id }) }))).json();
+  assert.equal(push.qwen_cmd, null);
+  d = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
+  assert.deepEqual(d.qwen, { state: 'off', vram_gb: 0, pending: null, expired: false });
+});
+
+test('qwen: a command nobody acks expires after 10 minutes and the page is told', async () => {
+  const { env, instance } = makeEnv();
+  const { cmd } = await (await call(env, '/monitor/api/qwen', await qwenInit('on'))).json();
+  instance.cmd.at = Date.now() - QWEN_CMD_TTL_MS - 1000;
+  const push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'off', vram_mb: 0, ack: null }) }))).json();
+  assert.equal(push.qwen_cmd, null);
+  const d = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
+  assert.equal(d.qwen.pending, null);
+  assert.equal(d.qwen.expired, true);
+  const again = await (await call(env, '/monitor/api/qwen', await qwenInit('on'))).json();
+  assert.notEqual(again.cmd.id, cmd.id);
+  const d2 = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
+  assert.equal(d2.qwen.expired, false);
+});
+
+test('qwen: an old push without qwen still works; offline or silent GPU1 shows Unknown', async () => {
+  const { env, instance } = makeEnv();
+  const res = await call(env, '/monitor/api/push', pushInit({ gpu1: sample, gpu2: sample }));
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, qwen_cmd: null });
+  let d = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
+  assert.equal(d.qwen.state, 'unknown');
+  await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'on', vram_mb: 29000, ack: null }) }));
+  instance.latest.gpu1.received_at = Date.now() - (STALE_MS + 5000);
+  d = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
+  assert.equal(d.qwen.state, 'unknown', 'stale GPU1: state Unknown');
+  assert.equal(shapeSample({ qwen: { state: 'bogus' } }).qwen, null);
+  assert.deepEqual(shapeSample({ qwen: { state: 'starting', vram_mb: 12.6, ack: 5, x: 1 } }).qwen, { state: 'starting', vram_mb: 13, ack: null });
+});
+
+test('qwen page card: confirm before Off, buttons off while Unknown or pending, plain text', () => {
+  const page = readFileSync(new URL('../public/monitor/index.html', import.meta.url), 'utf8');
+  assert.match(page, /Qwen Local \(GPU1\)/);
+  assert.match(page, /confirm\('Stops Qwen and frees ~29 GB VRAM'\)/);
+  assert.match(page, /Sent, waiting for GPU1…/);
+  assert.match(page, /Command expired/);
+  assert.match(page, /st === 'unknown'/);
+  assert.match(page, /fetch\('api\/qwen'/);
+  assert.doesNotMatch(page, /Authorization|Bearer/, 'the browser never holds the push secret');
 });
