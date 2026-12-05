@@ -112,9 +112,9 @@ ${footer()}${script ? `\n<script>${script}</script>` : ''}
 }
 
 // The email box: posts to /free or /waitlist, keeps v, has the honeypot. Never blocks the page.
-export function emailForm(list, { v = null, button, error = '', typed = '', placeholder = 'you@example.com' } = {}) {
+export function emailForm(list, { v = null, button, error = '', typed = '', next = '', placeholder = 'you@example.com' } = {}) {
   return `<form class="form" method="post" action="/${list}">${error ? `<p class="err" role="alert">${esc(error)}</p>` : ''}
 <input type="email" name="email" placeholder="${esc(placeholder)}" autocomplete="email" aria-label="Email" required maxlength="254" value="${esc(typed)}">
-${v ? `<input type="hidden" name="v" value="${esc(v)}">` : ''}<div class="hp" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+${v ? `<input type="hidden" name="v" value="${esc(v)}">` : ''}${next ? `<input type="hidden" name="next" value="${esc(next)}">` : ''}<div class="hp" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
 <button class="btn block" type="submit">${esc(button)} &rarr;</button></form>`;
 }

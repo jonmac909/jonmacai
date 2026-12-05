@@ -1,5 +1,5 @@
-// The two hand-built guide pages under /resources. /resources itself is now the free guides hub (src/guides.js, t_8595ac15ec2d46bf).
-const HEAD = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300' };
+import { freeUnlocked, lockedPageHtml, GATE_HEAD } from './guides.js';
+// The two hand-built guide pages under /resources. Locked behind the same email gate as /free/<slug> (src/guides.js). /resources itself is now the free guides hub (src/guides.js, t_8595ac15ec2d46bf).
 const CSS = `*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0d0d10;color:#f2f2f4;line-height:1.45}
 main{max-width:520px;margin:0 auto;padding:40px 18px 56px}h1{font-size:28px;margin:0 0 6px}.sub{color:#b4b4bd;margin:0 0 28px}
 h2{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#8d8d98;margin:0 0 12px}
@@ -46,9 +46,14 @@ Only say what you can see or measure. If you did not check something, say so.</p
 <a class="btn" href="/skool?utm_source=instagram&amp;utm_medium=resources&amp;utm_campaign=viral-guide">Join AI Income Lab</a></section>
 </main></body></html>`;
 
-export function viralGuidePage(request) {
+const VIRAL_DESC = 'Give Claude Code a video link. It pulls the video, measures the cuts, grabs a frame from every shot, scores the hook, maps the pacing and writes why it worked.';
+async function gated(request, env, full, locked) {
   if (!['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
-  return new Response(request.method === 'HEAD' ? null : VIRAL_HTML, { headers: HEAD });
+  const page = (await freeUnlocked(request, env)) ? full : lockedPageHtml(locked);
+  return new Response(request.method === 'HEAD' ? null : page, { headers: GATE_HEAD });
+}
+export function viralGuidePage(request, env) {
+  return gated(request, env, VIRAL_HTML, { title: 'Find out why a video went viral with Claude Code', desc: VIRAL_DESC, next: '/resources/viral' });
 }
 
 // jonmac.ai/resources/addons (ADDONS DM, reel remake-2): the five add-ons from the ADDONS reel, one line each, taken only from that
@@ -73,7 +78,6 @@ ${ADDONS.map((a, i) => `<a class="item" href="${a.url}"><span class="word">${i +
 <a class="btn" href="/skool?utm_source=instagram&amp;utm_medium=resources&amp;utm_campaign=addons">Join AI Income Lab</a></section>
 </main></body></html>`;
 
-export function addonsPage(request) {
-  if (!['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
-  return new Response(request.method === 'HEAD' ? null : ADDONS_HTML, { headers: HEAD });
+export function addonsPage(request, env) {
+  return gated(request, env, ADDONS_HTML, { title: '5 Claude Code add-ons', desc: 'The five add-ons from my ADDONS reel that make Claude Code more useful, one line each.', next: '/resources/addons' });
 }

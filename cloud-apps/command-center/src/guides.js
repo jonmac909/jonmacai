@@ -3,7 +3,41 @@
 // ?src= for per-account tracking); /resources/viral and /resources/addons stay where they are and show up as cards.
 // ?v=<word> (which video sent the visitor) puts that video's guide in a spotlight and rides along on every link and form.
 import BUNDLED from './data/guides.gen.js';
-import { esc, richText, shell, emailForm, SKOOL_URL, PAGE_HEAD } from './site.js';
+import { esc, richText, shell, emailForm, SKOOL_URL } from './site.js';
+import { hmacHex, timingSafeEqualString } from './auth.js';
+
+// ---- the email gate (Jon, 2026-12-05) ----
+// Every guide is locked until the visitor enters an email once. POST /free (src/signup.js) stores the lead and sets
+// FREE_COOKIE: '<exp>.<hmac>', signed with SESSION_SECRET, checked here on every request. One opt-in unlocks every guide in
+// that browser. A locked visitor gets the title, TL;DR and section names only: the full guide body is never sent to them.
+// Pages vary by cookie, so they are never cached by the browser or a proxy (private, no-store).
+export const FREE_COOKIE = '__Host-jm_free';
+export const FREE_DAYS = 400; // the longest a browser keeps a cookie
+const GATE_MSG = 'free-unlock:';
+export const GATE_HEAD = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', Vary: 'Cookie' };
+export async function freeCookie(env, nowMs = Date.now()) {
+  if (!env?.SESSION_SECRET) return null;
+  const exp = Math.floor(nowMs / 1000) + FREE_DAYS * 86400;
+  return `${FREE_COOKIE}=${exp}.${await hmacHex(env.SESSION_SECRET, GATE_MSG + exp)}; Max-Age=${FREE_DAYS * 86400}; Path=/; Secure; HttpOnly; SameSite=Lax`;
+}
+export async function freeUnlocked(request, env, nowMs = Date.now()) {
+  if (!env?.SESSION_SECRET) return false;
+  const raw = (request.headers.get('Cookie') || '').split(/;\s*/).find((c) => c.startsWith(`${FREE_COOKIE}=`));
+  const m = /^(\d{1,12})\.([0-9a-f]{64})$/.exec(raw ? raw.slice(FREE_COOKIE.length + 1) : '');
+  if (!m || Number(m[1]) * 1000 < nowMs) return false;
+  return timingSafeEqualString(m[2], await hmacHex(env.SESSION_SECRET, GATE_MSG + m[1]));
+}
+// Where the form sends the visitor back to after the opt-in: a guide page or the hub, nothing else (no open redirect).
+const NEXT_RE = /^\/(free(\/[a-z0-9][a-z0-9-]{0,59})?|resources\/(viral|addons))$/;
+export const cleanNext = (n) => (NEXT_RE.test(String(n || '')) ? String(n) : '/free');
+export const GATE_CSS = `.gate{margin:22px 0 8px;padding:24px;border:1px solid rgba(17,84,255,.25);box-shadow:var(--sh2);background:linear-gradient(160deg,#EAF2FF 0%,#FFFFFF 70%)}
+.gate h2{font-size:clamp(22px,3.4vw,28px);margin:12px 0 8px}.gate p{margin:0 0 14px}.gate .small{margin:10px 0 0;font-size:13px;opacity:.75}
+.inside{padding:20px 22px;margin:22px 0 0}.inside b{font:600 12px Geist,Inter,sans-serif;letter-spacing:.1em;display:block;margin-bottom:8px;color:var(--blue)}.inside ol{margin:0;padding-left:22px}.inside li{margin:0 0 4px}`;
+export function gateBox({ next = '/free', v = null, count = 0, error = '', typed = '', heading } = {}) {
+  return `<section class="card gate" id="unlock"><span class="eyebrow">Free with your email</span>
+<h2>${esc(heading || 'Unlock the full guide')}</h2><p>Pop your email in and every guide opens up${count ? `, all ${count} of them` : ''}. One time, that&#39;s it.</p>
+${emailForm('free', { v, error, typed, next, button: 'Unlock the guides' })}<p class="small">I&#39;ll also send you a few short emails with my best AI tips. Unsubscribe any time.</p></section>`;
+}
 
 export const CATS = [['all', 'All'], ['claude-code', 'Claude Code'], ['gemini', 'Gemini'], ['ai-video', 'AI Video'], ['ai-agents', 'AI Agents'], ['workflows', 'Workflows']];
 const DOT = { 'claude-code': '#E8540D', gemini: '#3B82F6', 'ai-video': '#A855F7', 'ai-agents': '#16A34A', workflows: '#F59E0B' };
@@ -32,6 +66,7 @@ export function skoolHref(ctx, medium = 'free') {
   const p = new URLSearchParams({ utm_source: ctx.src ? SUFFIX_SRC[ctx.src] : 'youtube', utm_medium: ctx.src ? 'resources' : medium, utm_campaign: ctx.src || ctx.v });
   return `/skool?${p}`;
 }
+export const guideCount = (guides = BUNDLED) => guides.length + OLD_PAGES.length;
 const guideHref = (g, ctx) => g.href || (g.shortLink ? `https://jonmac.ai/${g.shortLink}${LINK_SUFFIX[ctx.src] || ''}` : `/free/${g.slug}${qs(ctx)}`);
 export const findGuide = (guides, slug) => guides.find((g) => g.slug === slug) || null;
 export const guideForWord = (guides, v) => (v ? guides.find((g) => (g.words || []).includes(v)) || null : null);
@@ -65,7 +100,7 @@ function card(g, ctx) {
   const text = [g.title, g.description, catLabel(g.category), ...(g.words || [])].join(' ').toLowerCase();
   return `<a class="card g" href="${esc(guideHref(g, ctx))}" data-cat="${esc(k)}" data-text="${esc(text)}">
 <span class="meta"><span class="dot" style="background:${DOT[k] || '#94A3B8'}"></span>${esc(catLabel(g.category))}<span class="rt">${Number(g.readMinutes) | 0} min read</span></span>
-<h3>${esc(g.title)}</h3><p>${esc(g.description)}</p><span class="go">Read it free &rarr;</span></a>`;
+<h3>${esc(g.title)}</h3><p>${esc(g.description)}</p><span class="go">Read the guide &rarr;</span></a>`;
 }
 
 export function hubHtml(guides, ctx = {}) {
@@ -76,20 +111,19 @@ export function hubHtml(guides, ctx = {}) {
   cards.splice(Math.min(5, cards.length), 0, lab);
   const body = `<section class="hero"><div class="wrap"><span class="eyebrow">Free guides</span>
 <h1>Free resources from <span class="hl">Jon Mac</span></h1><p>Hand-built AI playbooks, workflows and step-by-step guides from my YouTube videos. Free.</p>
-<p class="count">${all.length} free guides &middot; no sign-up needed</p></div></section>
+<p class="count">${all.length} free guides &middot; ${ctx.unlocked ? 'unlocked' : 'one email unlocks them all'}</p>
+${ctx.unlocked ? '' : `<div style="max-width:560px;margin:24px auto 0;text-align:left">${gateBox({ next: '/free', v: ctx.v, count: all.length, heading: 'Unlock all the guides' })}</div>`}</div></section>
 <main class="wrap">
 ${spot ? `<section class="card spot"><div><span class="eyebrow">From the video you just watched</span><h2>${esc(spot.title)}</h2><p>${esc(spot.description)}</p></div>
-<a class="btn" href="${esc(guideHref(spot, ctx))}">Read it free &rarr;</a></section>` : ''}
+<a class="btn" href="${esc(guideHref(spot, ctx))}">Read the guide &rarr;</a></section>` : ''}
 <section class="grab"><h2>Grab what you need</h2><p>Pick a guide, follow the steps, copy the prompts. That's it.</p>
 <div class="tools"><input class="search" id="q" type="search" placeholder="Search guides..." aria-label="Search guides">
 <div class="pills" role="group" aria-label="Category">${CATS.map(([k, t], i) => `<button type="button" data-k="${k}" aria-pressed="${i ? 'false' : 'true'}">${t}</button>`).join('')}</div></div>
 <div class="grid">
 ${cards.join('\n')}
 </div><div class="card empty" id="empty">No guides match that yet. Try another word.</div></section>
-<section class="card signup" id="signup"><div><span class="eyebrow">Optional</span><h2 style="margin-top:12px">Get new guides when they drop</h2><p>I'll email you when a new free guide goes up. The guides above stay free either way.</p></div>
-${emailForm('free', { v: ctx.v, button: 'Send me new guides' })}</section>
 </main>`;
-  return shell({ title: 'Free AI guides - Jon Mac', desc: 'Hand-built AI playbooks, workflows and step-by-step guides from Jon Mac\'s YouTube videos. Free.', body, extraCss: HUB_CSS, script: HUB_JS });
+  return shell({ title: 'Free AI guides - Jon Mac', desc: 'Hand-built AI playbooks, workflows and step-by-step guides from Jon Mac\'s YouTube videos. Free.', body, extraCss: HUB_CSS + GATE_CSS, script: HUB_JS });
 }
 
 const GUIDE_CSS = `.layout{display:grid;gap:24px;margin-top:34px}@media(min-width:960px){.layout{grid-template-columns:280px 1fr;gap:40px;align-items:start}.side{position:sticky;top:96px}.mtoc{display:none}}
@@ -116,6 +150,7 @@ function sel(){var r=document.createRange();r.selectNodeContents(p);var s=getSel
 if(navigator.clipboard){navigator.clipboard.writeText(p.textContent).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1800)},sel)}else sel()});`;
 
 export function guideHtml(g, ctx = {}) {
+  if (!ctx.unlocked) return lockedGuideHtml(g, ctx);
   const k = catKey(g.category);
   const num = (i) => String(i + 1).padStart(2, '0');
   const toc = g.sections.map((s, i) => `<li><a href="#s${i + 1}"><span>${num(i)}</span>${esc(s.heading)}</a></li>`).join('');
@@ -124,8 +159,7 @@ ${richText(s.body)}${s.code ? `\n<div class="code"><div class="bar"><span>${esc(
   const lab = esc(skoolHref(ctx));
   const body = `<main class="wrap"><div class="layout">
 <aside class="side"><nav class="card toc" aria-label="On this page"><h2>On this page</h2><ol>${toc}</ol></nav>
-<a class="btn block" href="${lab}">Join AI Income Lab &rarr;</a>
-<div class="card mini"><p>Get new guides by email</p>${emailForm('free', { v: ctx.v, button: 'Send me new guides' })}</div></aside>
+<a class="btn block" href="${lab}">Join AI Income Lab &rarr;</a></aside>
 <article class="art"><a class="back" href="/free${qs(ctx)}">&larr; All Free Guides</a><br>
 <span class="tag"><span class="dot" style="width:10px;height:10px;border-radius:50%;;background:${DOT[k] || '#94A3B8'}"></span>${esc(catLabel(g.category))}</span>
 <h1>${esc(g.title)}</h1><span class="rt">${Number(g.readMinutes) | 0} min read</span>
@@ -138,22 +172,45 @@ ${secs}
   return shell({ title: `${g.title} - Jon Mac`, desc: g.description, body, extraCss: GUIDE_CSS, script: COPY_JS });
 }
 
+// Locked: title, read time, TL;DR and the section names, then the email box. No section bodies, no code blocks.
+export function lockedGuideHtml(g, ctx = {}) {
+  const k = catKey(g.category);
+  const body = `<main class="wrap" style="max-width:820px;padding-top:34px"><article class="art"><a class="back" href="/free${qs(ctx)}">&larr; All Free Guides</a><br>
+<span class="tag"><span class="dot" style="width:10px;height:10px;border-radius:50%;background:${DOT[k] || '#94A3B8'}"></span>${esc(catLabel(g.category))}</span>
+<h1>${esc(g.title)}</h1><span class="rt">${Number(g.readMinutes) | 0} min read</span>
+<div class="card tldr"><b>TL;DR</b><p>${esc(g.tldr || g.description)}</p></div>
+${gateBox({ next: `/free/${g.slug}`, v: ctx.v, count: ctx.count, error: ctx.error, typed: ctx.typed })}
+${(g.sections || []).length ? `<div class="card inside"><b>What&#39;s inside</b><ol>${g.sections.map((s) => `<li>${esc(s.heading)}</li>`).join('')}</ol></div>` : ''}
+</article></main>`;
+  return shell({ title: `${g.title} - Jon Mac`, desc: g.description, body, extraCss: GUIDE_CSS + GATE_CSS });
+}
+
+// The two older pages (src/resources.js) when locked: same white page, their title and intro, the email box.
+export function lockedPageHtml({ title, desc, next }) {
+  const body = `<main class="wrap" style="max-width:820px;padding-top:34px"><article class="art"><a class="back" href="/free">&larr; All Free Guides</a>
+<h1>${esc(title)}</h1><div class="card tldr"><b>TL;DR</b><p>${esc(desc)}</p></div>
+${gateBox({ next, count: guideCount() })}</article></main>`;
+  return shell({ title: `${title} - Jon Mac`, desc, body, extraCss: GUIDE_CSS + GATE_CSS });
+}
+
 const ctxOf = (url) => {
   const src = (url.searchParams.get('src') || '').toLowerCase();
   return { v: cleanWord(url.searchParams.get('v')), src: Object.hasOwn(SUFFIX_SRC, src) ? src : null, page: /^\/resources/i.test(url.pathname) ? 'resources' : 'free' };
 };
-const html = (request, text) => new Response(request.method === 'HEAD' ? null : text, { headers: PAGE_HEAD });
+const html = (request, text) => new Response(request.method === 'HEAD' ? null : text, { headers: GATE_HEAD });
 const only = (request) => (['GET', 'HEAD'].includes(request.method) ? null : new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } }));
 
-export function hubPage(request, guides = BUNDLED) { return only(request) || html(request, hubHtml(guides, ctxOf(new URL(request.url)))); }
+export async function hubPage(request, env, guides = BUNDLED) {
+  return only(request) || html(request, hubHtml(guides, { ...ctxOf(new URL(request.url)), unlocked: await freeUnlocked(request, env) }));
+}
 
 // /free/<slug> and /resources/<slug> (old guide URLs move to /free/<slug>); null for anything else so the caller carries on.
-export function guideRoute(request, guides = BUNDLED) {
+export async function guideRoute(request, env, guides = BUNDLED) {
   const url = new URL(request.url);
   const m = /^\/(free|resources)\/([a-z0-9][a-z0-9-]{0,59})\/?$/i.exec(url.pathname);
   if (!m) return null;
   const g = findGuide(guides, m[2].toLowerCase());
   if (m[1].toLowerCase() === 'resources') return g ? new Response(null, { status: 301, headers: { Location: `/free/${g.slug}${url.search}`, 'Cache-Control': 'no-store' } }) : null;
   if (!g) return null; // unknown slug falls through to the main site
-  return only(request) || html(request, guideHtml(g, ctxOf(url)));
+  return only(request) || html(request, guideHtml(g, { ...ctxOf(url), unlocked: await freeUnlocked(request, env), count: guideCount(guides) }));
 }

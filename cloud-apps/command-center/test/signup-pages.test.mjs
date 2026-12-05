@@ -21,7 +21,7 @@ const leads = async (e) => (await e.DB.prepare('SELECT slug, email, v, email_che
 
 test('the three pages answer 200 with their copy, mobile viewport, no banned words or em dashes', async () => {
   const e = env();
-  for (const [path, text] of [['/free', 'Free resources from'], ['/free/', 'Get new guides when they drop'], ['/waitlist', 'AI video production engine behind Jon Mac'], ['/sponsor', 'mailto:partners@thejonmac.com']]) {
+  for (const [path, text] of [['/free', 'Free resources from'], ['/free/', 'Unlock all the guides'], ['/waitlist', 'AI video production engine behind Jon Mac'], ['/sponsor', 'mailto:partners@thejonmac.com']]) {
     const r = await go(e, path);
     assert.equal(r.status, 200, path);
     const html = await r.text();
@@ -56,11 +56,9 @@ test('invalid email is rejected and stores nothing', async () => {
 test('valid email on /free is stored with its v, thank-you links the free guides and AI Income Lab via /macframes', async () => {
   const e = env();
   const r = await go(e, '/free', { method: 'POST', form: { email: 'Fan@Example.com', v: 'neon' } });
-  assert.equal(r.status, 200);
-  const html = await r.text();
-  assert.match(html, /You&#39;re in!/);
-  assert.match(html, /href="\/free"/);
-  assert.match(html, /href="https:\/\/jonmac\.ai\/macframes"/);
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get('Location'), '/free?v=neon');
+  assert.match(r.headers.get('Set-Cookie'), /^__Host-jm_free=/);
   assert.equal(r.headers.get('Cache-Control'), 'no-store');
   // a repeat with another v keeps the first v
   await go(e, '/free', { method: 'POST', form: { email: 'fan@example.com', v: 'opus' } });
@@ -72,13 +70,15 @@ test('waitlist stores in the same table under its own list', async () => {
   const r = await go(e, '/waitlist', { method: 'POST', form: { email: 'maker@example.com' } });
   assert.equal(r.status, 200);
   assert.match(await r.text(), /on the list/);
+  assert.match(r.headers.get('Set-Cookie'), /^__Host-jm_free=/); // the guides open too
   assert.deepEqual(await leads(e), [{ slug: 'waitlist', email: 'maker@example.com', v: null, email_check: 'valid' }]);
 });
 
 test('abuse guards: honeypot stores nothing, an oversized body is refused', async () => {
   const e = env();
   const hp = await go(e, '/free', { method: 'POST', form: { email: 'bot@example.com', website: 'http://spam' } });
-  assert.equal(hp.status, 200);
+  assert.equal(hp.status, 303);
+  assert.equal(hp.headers.get('Set-Cookie'), null); // a bot unlocks nothing
   const big = await go(e, '/free', { method: 'POST', form: `email=a%40example.com&x=${'a'.repeat(5000)}` });
   assert.equal(big.status, 413);
   assert.deepEqual(await leads(e), []);
@@ -87,10 +87,11 @@ test('abuse guards: honeypot stores nothing, an oversized body is refused', asyn
 test('planted: one IP is capped at 5 sign-ups per 10 min per list; another IP still gets in', async () => {
   const e = env();
   const ip = (a) => ({ 'CF-Connecting-IP': a });
-  for (let i = 0; i < 5; i++) assert.equal((await go(e, '/free', { method: 'POST', form: { email: `p${i}@example.com` }, headers: ip('203.0.113.9') })).status, 200);
+  for (let i = 0; i < 5; i++) assert.equal((await go(e, '/free', { method: 'POST', form: { email: `p${i}@example.com` }, headers: ip('203.0.113.9') })).status, 303);
   const sixth = await go(e, '/free', { method: 'POST', form: { email: 'p5@example.com' }, headers: ip('203.0.113.9') });
   assert.equal(sixth.status, 429);
-  assert.equal((await go(e, '/free', { method: 'POST', form: { email: 'other@example.com' }, headers: ip('198.51.100.7') })).status, 200);
+  assert.match(await sixth.text(), /Try again in a few minutes/); // a friendly retry page with the form, not a broken page
+  assert.equal((await go(e, '/free', { method: 'POST', form: { email: 'other@example.com' }, headers: ip('198.51.100.7') })).status, 303);
   assert.equal((await leads(e)).length, 6);
 });
 
