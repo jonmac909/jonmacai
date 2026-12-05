@@ -161,6 +161,7 @@ h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04
   }
   function qwenPanel(q) {
     const p = $('section', 'panel');
+    p.style.gridColumn = '1 / -1'; // own full row on wide screens so GPU1/GPU2 stay side by side below
     const st = QSTATE[q.state] ? q.state : 'unknown';
     const head = $('div', 'ph');
     head.append($('h2', null, 'Qwen Local (GPU1)'), $('span', 'pill ' + (st === 'on' ? 'ok' : st === 'unknown' ? 'wait' : st === 'off' ? 'off' : 'wait'), QSTATE[st]));
@@ -192,7 +193,7 @@ h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04
       if (res.status === 401) { location.reload(); return; }
       if (!res.ok) throw new Error('Monitor answered ' + res.status);
       const d = await res.json();
-      panels.replaceChildren(...['gpu1', 'gpu2'].map((k) => panel(k, d.machines[k] || { state: 'waiting' })), qwenPanel(d.qwen || { state: 'unknown' }));
+      panels.replaceChildren(qwenPanel(d.qwen || { state: 'unknown' }), ...['gpu1', 'gpu2'].map((k) => panel(k, d.machines[k] || { state: 'waiting' }))); // Qwen first: Jon finds it without scrolling on his phone
       panels.classList.remove('stale');
       document.getElementById('updated').textContent = d.updated_text || '';
       err.style.display = 'none';
