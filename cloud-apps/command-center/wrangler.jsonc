@@ -49,7 +49,7 @@
     { "binding": "SELF", "service": "jonmac-command-center" }
   ],
   // Skool slug routes (src/skoolroutes.js): written only here (ROUTES_LIVE "1"), with secret CF_ROUTES_TOKEN (Zone > Workers Routes > Edit, jonmac.ai).
-  "vars": { "CF_ZONE_ID": "8f58dee14f7fc0e66494d6278aec53aa", "ROUTES_LIVE": "1" },
+  "vars": { "CF_ZONE_ID": "8f58dee14f7fc0e66494d6278aec53aa", "ROUTES_LIVE": "1", "SKOOL_ADDRESS": "2475 Dobbin Road, West Kelowna, BC, Canada" },
   "triggers": {
     "crons": ["*/10 * * * *", "*/15 * * * *"]
   },
