@@ -183,13 +183,13 @@ async function looseOf(db, rows) {
     return { code: src?.code || null, known: !!src, said: src?.label || null, source: r.source, at: r.at, kind: r.kind, amt: r.kind === 'cancel' ? 0 : Number(r.amount) || 0 };
   });
   const timed = out.filter((x) => x.at);
-  const hits = await lastClicks(db, timed.map((x) => x.at));
+  const hits = await lastClicks(db, timed.map((x) => x.at), timed.map((x) => x.code)); // Skool says YouTube: most YouTube clicks in 24 h
   timed.forEach((x, i) => {
     const c = hits[i];
     if (c) x.click = c; // kept for the how-matched view (src/trackv2_match.js)
     if (!c?.code) return;
     if (!x.code) { x.code = c.code; x.by = 'click'; }
-    if (x.code === c.code) x.slug = c.slug;
+    if (x.code === c.code) { x.slug = c.slug; if (c.rule === 'most') x.rule = 'most'; }
   });
   return out;
 }
@@ -274,6 +274,7 @@ export async function recentSales(db, rg, limit = 50) {
       out.confidence = METHODS[x.method].confidence;
       out.method = x.method;
       out.match = howText(x.method, x.code);
+      if (METHODS[x.method].estimated) out.estimated = true;
       return out;
     }
     out.unmatched = unmatchedLabel({ source: r.source, said });

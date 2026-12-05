@@ -263,19 +263,43 @@ async function rosterSales(db, from, zap) {
 // filtered clicks (team, bot, sweep: clickFilter) from 24 h before the oldest sale to the newest, newest first; a test-link
 // click never claims a real sale.
 async function clickWindow(db, F, testSlugs, oldestAt, newestAt) {
-  const rows = (await db.prepare(`SELECT slug, at FROM skool_clicks WHERE at >= ? AND at <= ? AND ${F.clause} ORDER BY at DESC LIMIT 50000`)
+  const rows = (await db.prepare(`SELECT slug, at, referrer FROM skool_clicks WHERE at >= ? AND at <= ? AND ${F.clause} ORDER BY at DESC LIMIT 50000`)
     .bind(iso(Date.parse(oldestAt) - ESTIMATE_HOURS * 3600e3), newestAt, ...F.params).all()).results || [];
   return rows.filter((c) => !testSlugs.has(c.slug));
 }
 const lastClickIn = (win, at) => { const from = iso(Date.parse(at) - ESTIMATE_HOURS * 3600e3); return win.find((c) => c.at <= at && c.at >= from) || null; };
-// For each sale time: the link /track's estimate would credit, { slug, code } (code = its /track group's tr_platforms code), or null.
-export async function lastClicks(db, ats) {
+// A YouTube-referred click: the browser came from youtube.com / youtu.be, or the link is a YouTube link (the YouTube app sends no referrer).
+const YT_REF = /(^|\.|\/)(youtube\.com|youtu\.be)(\/|$)/i;
+export const isYtClick = (c, codeOf) => YT_REF.test(String(c.referrer || '')) || codeOf(c.slug) === 'yt';
+// A sale Skool says came from YouTube, with no exact match (Jon, 2026-12-04, t_2180120c61c247af): the link with the most
+// YouTube-referred clicks in the 24 h before; a tie goes to the link clicked most recently. win is newest first. An estimate.
+export function mostYtClickIn(win, at, codeOf) {
+  const from = iso(Date.parse(at) - ESTIMATE_HOURS * 3600e3);
+  const n = new Map(); // slug -> { slug, n, last }; the first click seen per slug is its newest
+  for (const c of win) {
+    if (c.at > at || c.at < from || !isYtClick(c, codeOf)) continue;
+    const x = n.get(c.slug);
+    if (x) x.n++; else n.set(c.slug, { slug: c.slug, n: 1, last: c.at });
+  }
+  let best = null;
+  for (const x of n.values()) if (!best || x.n > best.n || (x.n === best.n && x.last > best.last)) best = x;
+  return best;
+}
+// For each sale time: the link /track's estimate would credit, { slug, code, rule, n } (code = its /track group's tr_platforms
+// code), or null. codes[i] = the platform Skool names for sale i: 'yt' uses the most-YouTube-clicks rule, else the last click.
+export async function lastClicks(db, ats, codes = []) {
   if (!ats.length) return [];
   const sorted = [...ats].sort();
   const [F, { L, testSlugs }] = await Promise.all([clickFilter(db), trackerLinks(db)]);
   const win = await clickWindow(db, F, testSlugs, sorted[0], sorted[sorted.length - 1]);
   const code = new Map(L.map((l) => [l.slug, GROUP_CODE[platformOf(l)] || null]));
-  return ats.map((at) => { const c = lastClickIn(win, at); return c ? { slug: c.slug, code: code.get(c.slug) || null } : null; });
+  const codeOf = (slug) => code.get(slug) || null;
+  return ats.map((at, i) => {
+    const m = codes[i] === 'yt' ? mostYtClickIn(win, at, codeOf) : null;
+    if (m) return { slug: m.slug, code: codeOf(m.slug), rule: 'most', n: m.n };
+    const c = lastClickIn(win, at);
+    return c ? { slug: c.slug, code: codeOf(c.slug), rule: 'last' } : null;
+  });
 }
 export async function lastClickCodes(db, ats) { return (await lastClicks(db, ats)).map((c) => c?.code || null); }
 
@@ -307,16 +331,18 @@ export async function trackerData(db, nowMs = Date.now()) {
   // The clicks any estimate could use, read once (newest first): from 24 h before the oldest sale to the newest sale.
   const S = (sales.results || []).filter((s) => !isTestEmail(s.email));
   const win = S.length ? await clickWindow(db, F, testSlugs, S[S.length - 1].at, S[0].at) : [];
+  const codeMap = new Map(L.map((l) => [l.slug, GROUP_CODE[platformOf(l)] || null]));
+  const codeOf = (slug) => codeMap.get(slug) || null;
   const list = S.map((s) => {
     const answer = s.email ? A.get(s.email) ?? null : null;
     const lead = s.email ? (byEmail.get(s.email) || []).find((x) => x.at <= s.at && !testSlugs.has(x.slug)) : null; // newest email captured before the sale
     let slug = lead ? lead.slug : answer ? matchAnswer(answer, L) : null;
     let how = lead ? 'email' : slug ? 'answer' : 'none';
-    if (!slug) {
-      const last = lastClickIn(win, s.at);
-      if (last) { slug = last.slug; how = 'estimate'; }
-    }
     const src = joinedFrom(s.joined_from);
+    if (!slug) {
+      const pick = (src?.code === 'yt' && mostYtClickIn(win, s.at, codeOf)) || lastClickIn(win, s.at); // YouTube: most YouTube clicks in 24 h
+      if (pick) { slug = pick.slug; how = 'estimate'; }
+    }
     if (!slug && src) how = 'source'; // no link match: Skool's "Joined from" names the site (an estimate, never a video)
     return { at: s.at, name: s.name, slug, how, answer, amount: s.amount ?? null, source: src ? src.label : null, platform: src ? src.code : null };
   }).filter((x) => !testSlugs.has(x.slug));
