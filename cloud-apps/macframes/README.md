@@ -3,7 +3,7 @@
 The MacFrames app runs on GPU1 as a local server on `127.0.0.1:5200`. This Worker makes it reachable from the dashboard's MacFrames page, `https://jonmac.ai/dash/#macframes`, and with a password on any device at `https://macframes.jonmac.ai`. It is a copy of `cloud-apps/hyper` with stricter rules. `jonmac.ai/macframes` is something else (a Skool link) and is not touched by this.
 
 - GPU1 has no public address. The app is reached only over a Cloudflare tunnel, bound here as the Workers VPC service `MACFRAMES`.
-- Nothing reaches the app without the cookie `__Host-macframes` (12 hours, sliding, HttpOnly, Secure, SameSite=Strict, signed with `GATE_SECRET`).
+- Nothing reaches the app without the cookie `__Host-macframes` (12 hours, sliding, HttpOnly, Secure, SameSite=Lax (Strict left iOS Safari pages white), signed with `GATE_SECRET`).
 - The cookie is set in two places only. `/__login`: the right password (below). `/__enter?t=<ticket>`: when the dashboard Worker confirms the 60-second ticket (`GET /dashboard/api/macframes/check`, binding `DASH`). A Hyper ticket does not work here, nor the reverse.
 - If a secret or a binding is missing, every request gets 503.
 - A write or a WebSocket must carry `Origin: https://macframes.jonmac.ai`.

@@ -72,7 +72,7 @@ test('/__login: the right password opens the app; the route itself never reaches
   assert.equal(res.status, 303);
   assert.equal(res.headers.get('Location'), `${HOST}/`);
   const [cookie, back] = res.headers.getSetCookie();
-  assert.match(cookie, /^__Host-macframes=\d+\.[0-9a-f]{64}; Path=\/; Max-Age=43200; HttpOnly; Secure; SameSite=Strict$/);
+  assert.match(cookie, /^__Host-macframes=\d+\.[0-9a-f]{64}; Path=\/; Max-Age=43200; HttpOnly; Secure; SameSite=Lax$/);
   assert.match(back, /^__Host-macframes-back=; Path=\/; Max-Age=0;/);
   assert.equal(count(), 0); // the try was given back
   const Cookie = cookie.split(';')[0];
