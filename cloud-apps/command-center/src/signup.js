@@ -1,79 +1,114 @@
-// jonmac.ai/free, /waitlist and /sponsor (card t_fdf764ab90b54efd): links for the YouTube video descriptions.
-// /free and /waitlist take one email and store it in the existing skool_leads table (slug 'free' or 'waitlist', the same
-// table /track's leads page and sale matching read). ?v=<word> says which video sent the visitor (column v, migration 0058).
-// The thank-you on /free links the real free guides page (/resources) and AI Income Lab through the tracked /macframes link.
-// /sponsor is one static page with a mailto to partners@. No email is ever logged.
+// jonmac.ai/free, /waitlist and /sponsor (cards t_fdf764ab90b54efd, t_8595ac15ec2d46bf): links for the YouTube video descriptions.
+// GET /free is the free guides hub (src/guides.js). POST /free and /waitlist take one email and store it in skool_leads (slug
+// 'free' or 'waitlist', the table /track's leads page and sale matching read). ?v=<word> says which video sent the visitor (column v).
+// /sponsor is one static page with a mailto to partners@. No email is ever logged. Look: src/site.js.
 import { checkEmail } from './skoolcheck.js';
+import { esc, shell, emailForm, SKOOL_URL, PAGE_HEAD, NO_STORE } from './site.js';
+import { hubPage } from './guides.js';
 
 const MAX_BODY = 2048; // bytes: one email field, a hidden v and the honeypot fit easily
 const MAX_PER_10_MIN = 60; // per list: backstop that stops a script from filling the table
 const MAX_PER_IP_10_MIN = 5; // per list and IP: one script can't use up the list cap for real visitors
 const V_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const SKOOL = 'https://jonmac.ai/macframes';
-const PAGE_HEAD = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300' };
-const NO_STORE = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' };
-
-const CSS = `*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0d0d10;color:#f2f2f4;line-height:1.45}
-main{max-width:520px;margin:0 auto;padding:40px 18px 56px}h1{font-size:28px;line-height:1.2;margin:0 0 10px}.sub{color:#b4b4bd;margin:0 0 24px}
-.card{background:#18181d;border:1px solid #2a2a31;border-radius:14px;padding:18px}
-input[type=email]{width:100%;font-size:17px;padding:13px 14px;border-radius:10px;border:1px solid #3a3a44;background:#0f0f13;color:#f2f2f4;margin:0 0 12px}
-button,.btn{display:block;width:100%;text-align:center;background:#5b5bf0;color:#fff;text-decoration:none;font-weight:700;font-size:17px;border:0;border-radius:10px;padding:13px 22px;cursor:pointer}
-.btn.alt{background:#2b2b6b;color:#e2e2ff;margin-top:12px}.err{color:#ff9b9b;margin:0 0 12px}.small{color:#8d8d98;font-size:14px;margin:12px 0 0}
-.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
-.skool{margin-top:28px;background:#1d1d42;border:1px solid #3a3a8a;border-radius:16px;padding:20px 18px;text-align:center}.skool p{margin:0 0 14px;color:#d6d6e6}
-ul{padding-left:20px;color:#d6d6e6}li{margin:0 0 6px}`;
-
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const iso = (ms) => new Date(ms).toISOString();
 export const cleanV = (v) => { const s = String(v || '').trim().toLowerCase(); return V_RE.test(s) ? s : null; };
 
-function page(title, desc, inner) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title><meta name="description" content="${esc(desc)}"><meta name="referrer" content="strict-origin-when-cross-origin">
-<style>
-${CSS}
-</style></head><body><main>
-${inner}
-</main></body></html>`;
-}
+const PAGE_CSS = `.hero{padding:64px 0 36px;text-align:center}.hero h1{font-size:clamp(34px,6.4vw,64px);max-width:980px;margin:18px auto 16px}
+.hero .sub{font-size:19px;max-width:640px;margin:0 auto}.signbox{max-width:520px;margin:28px auto 0;padding:18px;text-align:left}.signbox .small{margin-top:10px;text-align:center}
+.sec{margin-top:72px}.sec>h2{font-size:clamp(26px,4vw,40px);text-align:center;margin:12px 0 10px}.sec>.lead{text-align:center;max-width:620px;margin:0 auto 28px;font-size:17px}.sec>.eyebrow{display:flex;width:max-content;margin:0 auto}
+.proof{display:grid;gap:16px;grid-template-columns:1fr;margin-top:48px}@media(min-width:700px){.proof{grid-template-columns:1fr 1fr}}@media(min-width:1024px){.proof{grid-template-columns:repeat(4,1fr)}}
+.proof .card{padding:22px}.proof .ic{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:12px;background:var(--cta);box-shadow:var(--ctash);color:#fff;font-weight:800;font-size:15px;margin-bottom:14px}
+.proof h3{font-size:19px;margin:0 0 6px}.proof p{margin:0;font-size:15px}
+.steps{display:grid;gap:14px;grid-template-columns:1fr}@media(min-width:820px){.steps{grid-template-columns:1fr 1fr}}
+.step{display:flex;gap:16px;padding:20px}.step b{flex:none;display:inline-grid;place-items:center;width:44px;height:44px;border-radius:14px;background:#EAF2FF;color:var(--blue);font-weight:800}
+.step h3{font-size:18px;margin:2px 0 4px}.step p{margin:0;font-size:15px}
+.tbl{overflow-x:auto;padding:0}.tbl table{width:100%;border-collapse:collapse;min-width:720px;font-size:15px}.tbl th,.tbl td{text-align:left;padding:14px 16px;border-bottom:1px solid var(--line);vertical-align:top}
+.tbl thead th{color:var(--ink);font-size:14px}.tbl th.mf,.tbl td.mf{background:#F2F7FF;color:var(--ink);font-weight:600}.tbl tbody th{color:var(--ink);font-weight:600}.tbl tr:last-child td,.tbl tr:last-child th{border-bottom:0}
+.faq{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:12px}.faq details{padding:18px 20px}.faq summary{cursor:pointer;color:var(--ink);font-weight:600;font-size:17px}.faq details p{margin:10px 0 0}
+.facts{display:grid;gap:16px;grid-template-columns:1fr;max-width:900px;margin:40px auto 0}@media(min-width:760px){.facts{grid-template-columns:repeat(3,1fr)}}
+.facts .card{padding:22px;text-align:center}.facts .big{display:block;color:var(--ink);font-weight:800;font-size:28px;letter-spacing:-.02em}.facts p{margin:6px 0 0}
+.mail{max-width:640px;margin:0 auto;padding:28px;text-align:center}.mail ul{text-align:left;max-width:420px;margin:14px auto 22px}.mail li{margin:0 0 6px}
+.done{max-width:620px;margin:0 auto;padding:30px;text-align:center}.done h1{font-size:40px;margin:14px 0 10px}.done .btn{margin-top:10px}.done .row{display:flex;flex-direction:column;gap:12px;margin-top:18px}`;
 
-// The two email lists: their path, copy and thank-you.
+// The two email lists: what the thank-you says and where it points.
 const LISTS = {
   free: {
-    title: 'Free AI income guide - Jon Mac',
-    h1: 'Get Jon&#39;s free AI income guide',
-    sub: 'So just pop your email in below and you get instant access. It&#39;s totally free.',
-    button: 'Get free access',
-    thanks: () => `<h1>You&#39;re in!</h1>
-<p class="sub">So here&#39;s your free AI income guide.</p>
-<a class="btn" href="/resources">Open the free guide</a>
-<section class="skool"><p>And if you want more, come hang out in AI Income Lab. It&#39;s my Skool community, and I share everything I&#39;m building with AI in there.</p>
-<a class="btn" href="${SKOOL}">Join AI Income Lab</a></section>`,
+    title: 'Free AI guides - Jon Mac', desc: "Hand-built AI playbooks and step-by-step guides from Jon Mac's YouTube videos. Free.",
+    thanks: () => `<span class="eyebrow">You're in</span><h1>You&#39;re in!</h1>
+<p>So I'll email you when a new free guide drops. Every guide is already open on the free guides page.</p>
+<div class="row"><a class="btn" href="/free">Open the free guides</a><a class="btn white" href="${SKOOL_URL}">Join AI Income Lab</a></div>`,
   },
   waitlist: {
-    title: 'MacFrames early access - Jon Mac',
-    h1: 'MacFrames early access',
-    sub: 'MacFrames: the AI video production engine behind Jon Mac&#39;s YouTube channel. Join early access.',
-    button: 'Join the waitlist',
-    thanks: () => `<h1>You&#39;re on the list!</h1>
-<p class="sub">So you&#39;re on the MacFrames early access list. Keep an eye on your inbox.</p>
-<a class="btn alt" href="/resources">While you wait, grab my free AI income guide</a>`,
+    title: 'MacFrames early access - Jon Mac', desc: "MacFrames: the AI video production engine behind Jon Mac's YouTube channel. Join early access.",
+    thanks: () => `<span class="eyebrow">Early access</span><h1>You&#39;re on the list!</h1>
+<p>So you&#39;re on the MacFrames early access list. Keep an eye on your inbox.</p>
+<div class="row"><a class="btn white" href="/free">While you wait, grab my free AI guides</a></div>`,
   },
 };
 
-function formPage(list, { v = null, error = '', typed = '' } = {}, status = 200) {
-  const L = LISTS[list];
-  const html = page(L.title, L.sub.replace(/&#39;/g, "'"), `<h1>${L.h1}</h1>
-<p class="sub">${L.sub}</p>
-<form class="card" method="post" action="/${list}">${error ? `<p class="err" role="alert">${esc(error)}</p>` : ''}
-<input type="email" name="email" placeholder="you@example.com" autocomplete="email" aria-label="Email" required maxlength="254" value="${esc(typed)}">
-${v ? `<input type="hidden" name="v" value="${esc(v)}">` : ''}<div class="hp" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
-<button type="submit">${L.button}</button></form>`);
-  return new Response(html, { status, headers: status === 200 && !error ? PAGE_HEAD : NO_STORE });
+const respond = (html, status, store) => new Response(html, { status, headers: store ? PAGE_HEAD : NO_STORE });
+const PROOF = [
+  ['01', 'End-to-End Pipeline', 'One run takes a video from the source to script, shot plan, render, QC and packaging.'],
+  ['02', 'Real App Captures + Motion Graphics', 'It films the real app on screen, not stock clips, and builds the motion graphics around it.'],
+  ['03', '200+ WPM Studio Audio', 'Pacing is held at 200 words a minute or faster, with clean, level studio audio.'],
+  ['04', 'Auto Packaging and A/B Thumbs', 'Titles, timestamps and thumbnails come out with the video, plus A/B thumbnail options to test.'],
+];
+const STAGES = [
+  ['Measure', 'It studies the source video first: length, pace and what holds attention.'],
+  ['Script', 'It writes the script in a real speaking voice, tight and fast.'],
+  ['Shot plan', 'Every line gets a shot: talking head, screen capture or motion graphic.'],
+  ['Capture', 'It opens the real app and records the actual workflow on screen.'],
+  ['Render', 'Voice, footage and motion graphics come together into one cut.'],
+  ['Visual QC', 'Every frame gets checked, and anything off gets rebuilt before you see it.'],
+  ['Package', 'Titles, timestamps and thumbnails, with A/B options ready to test.'],
+];
+const ROWS = [
+  ['From idea to finished video', 'One run', 'You do every step', 'Briefs, back and forth', 'Clips only, you finish it'],
+  ['Real app footage', 'Recorded for you', 'You record it', 'You send it', 'Rarely'],
+  ['Motion graphics', 'Built in', 'Hours per video', 'Depends on who you hire', 'Templates'],
+  ['Pacing and audio', 'Held to a set pace', 'Up to you', 'Varies', 'Varies'],
+  ['Titles and thumbnails', 'Included, with A/B options', 'Separate job', 'Often extra', 'Not included'],
+  ['Your time per video', 'Review and approve', 'Most of your week', 'Managing people', 'Lots of fixing'],
+];
+const FAQ = [
+  ['What is MacFrames?', "So it's the AI video production engine I built for my own channel. It takes a video from the idea to a finished, packaged upload."],
+  ['Is this what you actually use?', "Yes. It's the engine behind Jon Mac's channel, the same one I run every day."],
+  ['When do I get access?', "Early access opens in waves. Join the list and you'll get an email when your spot is ready."],
+  ['Does joining the list cost anything?', 'No. The waitlist is free. Just pop your email in.'],
+  ['Do I need to know how to edit?', "No. You don't need editing skills, you don't need a team, you just review and approve."],
+];
+
+function waitlistPage({ v = null, error = '', typed = '' } = {}, status = 200) {
+  const form = `<div class="card signbox" id="join">${emailForm('waitlist', { v, error, typed, button: 'Join early access' })}<p class="small">No spam. Just your early access invite.</p></div>`;
+  const body = `<section class="hero"><div class="wrap"><span class="eyebrow">MacFrames early access</span>
+<h1>MacFrames: The AI Video Production Engine Behind <span class="hl">Jon Mac&#39;s Channel</span></h1>
+<p class="sub">So MacFrames takes a video from the idea to a <span class="ul">finished, packaged upload</span>. It&#39;s what I use on my own channel, and early access is opening up.</p>
+${form}
+<div class="proof">${PROOF.map(([n, t, d]) => `<div class="card"><span class="ic">${n}</span><h3>${t}</h3><p>${d}</p></div>`).join('')}</div></div></section>
+<main class="wrap">
+<section class="sec"><span class="eyebrow">How it works</span><h2>How MacFrames works</h2><p class="lead">Seven stages, one run. You review the finished video at the end.</p>
+<div class="steps">${STAGES.map(([t, d], i) => `<div class="card step"><b>${String(i + 1).padStart(2, '0')}</b><div><h3>${t}</h3><p>${d}</p></div></div>`).join('')}</div></section>
+<section class="sec"><span class="eyebrow">Compare</span><h2>MacFrames vs the other ways</h2><p class="lead">How it stacks up against editing it yourself, hiring freelancers or using a generic AI clip tool.</p>
+<div class="card tbl"><table><thead><tr><th></th><th class="mf">MacFrames</th><th>Manual editing</th><th>Freelancers</th><th>Generic AI clip tools</th></tr></thead><tbody>
+${ROWS.map(([h, ...c]) => `<tr><th scope="row">${h}</th><td class="mf">${c[0]}</td><td>${c[1]}</td><td>${c[2]}</td><td>${c[3]}</td></tr>`).join('\n')}
+</tbody></table></div></section>
+<section class="sec"><span class="eyebrow">FAQ</span><h2>Questions</h2><div class="faq">${FAQ.map(([q, a]) => `<details class="card"><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}</div></section>
+<section class="sec" style="text-align:center"><h2>Get in early</h2><p class="lead">Join the list and I&#39;ll send your invite when your spot opens.</p><a class="btn" href="#join">Join early access &rarr;</a></section>
+</main>`;
+  return respond(shell({ title: LISTS.waitlist.title, desc: LISTS.waitlist.desc, body, extraCss: PAGE_CSS }), status, status === 200 && !error);
 }
 
+// A bad email on /free shows the error on a small page with the box (the hub itself never blocks).
+function freeErrorPage({ v = null, error = '', typed = '' }, status) {
+  const body = `<main class="wrap" style="padding-top:56px"><div class="card done"><span class="eyebrow">New guide drops</span><h1>Get new guides by email</h1>
+${emailForm('free', { v, error, typed, button: 'Send me new guides' })}<p class="small" style="margin-top:14px"><a href="/free">Back to the free guides</a></p></div></main>`;
+  return respond(shell({ title: LISTS.free.title, desc: LISTS.free.desc, body, extraCss: PAGE_CSS }), status, false);
+}
+const formPage = (list, opts, status) => (list === 'free' ? freeErrorPage(opts, status) : waitlistPage(opts, status));
+
 function thanksPage(list) {
-  return new Response(page(LISTS[list].title, LISTS[list].sub.replace(/&#39;/g, "'"), LISTS[list].thanks()), { status: 200, headers: NO_STORE });
+  const body = `<main class="wrap" style="padding-top:56px"><div class="card done">${LISTS[list].thanks()}</div></main>`;
+  return respond(shell({ title: LISTS[list].title, desc: LISTS[list].desc, body, extraCss: PAGE_CSS }), 200, false);
 }
 
 async function readForm(request) {
@@ -119,16 +154,17 @@ async function signup(request, env, list) {
 
 function sponsorPage() {
   const mail = 'mailto:partners@thejonmac.com?subject=' + encodeURIComponent('Sponsor inquiry: Jon Mac');
-  const html = page('Sponsor Jon Mac', 'Sponsor a video on Jon Mac\'s YouTube channel.', `<h1>Sponsor a Jon Mac video</h1>
-<p class="sub">So you want your AI tool in front of my audience? Awesome, let&#39;s talk.</p>
-<div class="card"><ul>
-<li>I&#39;ve been building online businesses since 2013.</li>
-<li>I co-founded CommerceHQ.</li>
-<li>I run AI Income Lab, my Skool community.</li>
-</ul></div>
-<p class="sub" style="margin-top:22px">Just send me a quick note with your product, what you want the video to do, and your timing.</p>
-<a class="btn" href="${esc(mail)}">Email partners@thejonmac.com</a>`);
-  return new Response(html, { status: 200, headers: PAGE_HEAD });
+  const body = `<section class="hero"><div class="wrap"><span class="eyebrow">Sponsorships</span>
+<h1>Sponsor a Jon Mac video</h1>
+<p class="sub">So you want your AI tool in front of my audience? Awesome, <span class="ul">let&#39;s talk</span>.</p>
+<div class="facts"><div class="card"><span class="big">2013</span><p>Building online businesses since 2013.</p></div>
+<div class="card"><span class="big">CommerceHQ</span><p>I co-founded CommerceHQ.</p></div>
+<div class="card"><span class="big">AI Income Lab</span><p>I run AI Income Lab, my Skool community.</p></div></div></div></section>
+<main class="wrap"><section class="sec"><div class="card mail"><h2>Send me a quick note</h2>
+<p>Just tell me three things and I&#39;ll get back to you.</p>
+<ul><li>Your product and what it does</li><li>What you want the video to do</li><li>Your timing</li></ul>
+<a class="btn" href="${esc(mail)}">Email partners@thejonmac.com &rarr;</a></div></section></main>`;
+  return new Response(shell({ title: 'Sponsor Jon Mac', desc: "Sponsor a video on Jon Mac's YouTube channel.", body, extraCss: PAGE_CSS }), { status: 200, headers: PAGE_HEAD });
 }
 
 // The paths this file answers; anything else returns null so the caller carries on.
@@ -142,5 +178,6 @@ export async function signupRoute(request, env) {
   if (!allowed.includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: allowed.join(', ') } });
   if (name === 'sponsor') return sponsorPage();
   if (request.method === 'POST') return signup(request, env, name);
-  return formPage(name, { v: cleanV(url.searchParams.get('v')) });
+  if (name === 'free') return hubPage(request);
+  return waitlistPage({ v: cleanV(url.searchParams.get('v')) });
 }
