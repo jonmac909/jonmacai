@@ -360,9 +360,9 @@ test('planted real pusher shape: want/age_s out, vram bytes + note in, cleared w
 
 test('monitor page renders the Qwen switch first, above the GPU1 card', () => {
   const html = readFileSync(new URL('../public/monitor/index.html', import.meta.url), 'utf8');
+  const wrap = html.indexOf('<div id="qwen-wrap"></div>'), main = html.indexOf('<main id="panels">');
+  assert.ok(wrap >= 0 && main >= 0 && wrap < main, 'qwen-wrap must sit before the GPU panels in the page');
+  assert.match(html, /qwenWrap\.replaceChildren\(qwenPanel\(/, 'Qwen panel renders into qwen-wrap');
   const call = html.match(/panels\.replaceChildren\(([^;]*)\);/);
-  assert.ok(call, 'panels.replaceChildren call not found');
-  const q = call[1].indexOf('qwenPanel('), g = call[1].indexOf("'gpu1'");
-  assert.ok(q >= 0 && g >= 0, 'qwen and gpu1 panels both rendered');
-  assert.ok(q < g, 'Qwen panel must come before the GPU1 card');
+  assert.ok(call && call[1].includes("'gpu1'") && !call[1].includes('qwenPanel('), 'GPU panels render without the Qwen panel appended after them');
 });

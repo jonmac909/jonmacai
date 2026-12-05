@@ -25,8 +25,9 @@ main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1
 .pill.wait{background:var(--idle-bg);color:var(--idle-ink);border-color:var(--idle-line)}
 .off-note{padding:14px;border-radius:12px;background:var(--crit-bg);color:var(--crit-ink);border:1px solid var(--crit-line);font-weight:600;margin-bottom:12px}
 .stale{opacity:.45}
+#qwen-wrap{padding:12px 20px 0}
 .tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-@media (max-width:560px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}header,main{padding-left:12px;padding-right:12px}}
+@media (max-width:560px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}header,main,#qwen-wrap{padding-left:12px;padding-right:12px}}
 .tile{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:8px 10px;min-width:0}
 .tile .k{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
 .tile .v{font-size:18px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -53,6 +54,7 @@ h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04
 <body>
 <header><h1>GPU Monitor</h1><span id="updated">Loading...</span></header>
 <div id="err"></div>
+<div id="qwen-wrap"></div>
 <main id="panels"></main>
 <script>
 (() => {
@@ -161,7 +163,6 @@ h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04
   }
   function qwenPanel(q) {
     const p = $('section', 'panel');
-    p.style.gridColumn = '1 / -1'; // own full row on wide screens so GPU1/GPU2 stay side by side below
     const st = QSTATE[q.state] ? q.state : 'unknown';
     const head = $('div', 'ph');
     head.append($('h2', null, 'Qwen Local (GPU1)'), $('span', 'pill ' + (st === 'on' ? 'ok' : st === 'unknown' ? 'wait' : st === 'off' ? 'off' : 'wait'), QSTATE[st]));
@@ -187,18 +188,20 @@ h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04
 
   const err = document.getElementById('err');
   const panels = document.getElementById('panels');
+  const qwenWrap = document.getElementById('qwen-wrap');
   async function tick() {
     try {
       const res = await fetch('api/data', { cache: 'no-store', credentials: 'same-origin' });
       if (res.status === 401) { location.reload(); return; }
       if (!res.ok) throw new Error('Monitor answered ' + res.status);
       const d = await res.json();
-      panels.replaceChildren(qwenPanel(d.qwen || { state: 'unknown' }), ...['gpu1', 'gpu2'].map((k) => panel(k, d.machines[k] || { state: 'waiting' }))); // Qwen first: Jon finds it without scrolling on his phone
-      panels.classList.remove('stale');
+      qwenWrap.replaceChildren(qwenPanel(d.qwen || { state: 'unknown' })); // own row above GPU1: Jon finds it without scrolling on his phone
+      panels.replaceChildren(...['gpu1', 'gpu2'].map((k) => panel(k, d.machines[k] || { state: 'waiting' })));
+      panels.classList.remove('stale'); qwenWrap.classList.remove('stale');
       document.getElementById('updated').textContent = d.updated_text || '';
       err.style.display = 'none';
     } catch (e) {
-      panels.classList.add('stale'); // old Live pills must not look current while the monitor can't be reached
+      panels.classList.add('stale'); qwenWrap.classList.add('stale'); // old Live pills must not look current while the monitor can't be reached
       err.textContent = 'Could not reach the monitor: ' + e.message + '. Retrying.';
       err.style.display = 'block';
     } finally {
