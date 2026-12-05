@@ -357,3 +357,12 @@ test('planted real pusher shape: want/age_s out, vram bytes + note in, cleared w
   assert.equal(d.qwen.note, 'Off check failed: still running');
   assert.equal(d.qwen.pending.action, 'off');
 });
+
+test('monitor page renders the Qwen switch first, above the GPU1 card', () => {
+  const html = readFileSync(new URL('../public/monitor/index.html', import.meta.url), 'utf8');
+  const wrap = html.indexOf('<div id="qwen-wrap"></div>'), main = html.indexOf('<main id="panels">');
+  assert.ok(wrap >= 0 && main >= 0 && wrap < main, 'qwen-wrap must sit before the GPU panels in the page');
+  assert.match(html, /qwenWrap\.replaceChildren\(qwenPanel\(/, 'Qwen panel renders into qwen-wrap');
+  const call = html.match(/panels\.replaceChildren\(([^;]*)\);/);
+  assert.ok(call && call[1].includes("'gpu1'") && !call[1].includes('qwenPanel('), 'GPU panels render without the Qwen panel appended after them');
+});
