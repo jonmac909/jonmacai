@@ -11,8 +11,9 @@ import './dnsstub.mjs';
 const SECRET = 'test-session-secret-32-bytes-ok!';
 const KEY = 're_test_key_do_not_print_123456';
 const WH = `whsec_${Buffer.from('webhook-test-secret').toString('base64')}`;
-const T0 = Date.parse('2026-11-20T10:00:00Z');
+const T0 = Date.parse('2026-11-20T14:00:00Z'); // 07:00 in Kelowna (PDT, UTC-7 all year): the only send hour
 const H = 3600e3;
+const DAY = 24 * H;
 const mkenv = (extra = {}) => ({ DB: sqliteD1(), SESSION_SECRET: SECRET, RESEND_API_KEY: KEY, RESEND_WEBHOOK_SECRET: WH, SKOOL_ADDRESS: '1 Test Street, Kelowna BC', SKOOL_ZAP_TOKEN: 'zap', ...extra });
 const iso = (ms) => new Date(ms).toISOString();
 function resendMock({ fail = 0 } = {}) {
@@ -46,23 +47,23 @@ async function go(e, path, { method = 'GET', body, jon, headers = {}, raw } = {}
 test('the switch is OFF by default: with leads waiting, the cron sends nothing and claims nothing', async () => {
   const e = mkenv(); const fx = resendMock();
   await addLead(e, 'a@gmail.com');
-  const r = await runSequence(e, T0 + H, fx);
+  const r = await runSequence(e, T0 + 60e3, fx);
   assert.equal(r.skipped, 'off');
   assert.equal(fx.calls.length, 0);
   assert.deepEqual(await sends(e), []);
   await e.DB.prepare("INSERT INTO skool_settings (key, value, updated_at) VALUES ('skool_sequence_on', '0', 'x')").run();
-  assert.equal((await runSequence(e, T0 + H, fx)).skipped, 'off');
+  assert.equal((await runSequence(e, T0 + 60e3, fx)).skipped, 'off');
   assert.equal(fx.calls.length, 0);
 });
 
 test('ON still sends nothing without the Resend key, or while the mailing address is the placeholder', async () => {
   const fx = resendMock();
   const noKey = mkenv({ RESEND_API_KEY: undefined }); await addLead(noKey, 'a@gmail.com'); await on(noKey);
-  assert.equal((await runSequence(noKey, T0 + H, fx)).skipped, 'no-key');
+  assert.equal((await runSequence(noKey, T0 + 60e3, fx)).skipped, 'no-key');
   const noAddr = mkenv({ SKOOL_ADDRESS: undefined }); await addLead(noAddr, 'a@gmail.com'); await on(noAddr);
-  assert.equal((await runSequence(noAddr, T0 + H, fx)).skipped, 'no-address');
+  assert.equal((await runSequence(noAddr, T0 + 60e3, fx)).skipped, 'no-address');
   const ph = mkenv({ SKOOL_ADDRESS: '[ADDRESS]' }); await addLead(ph, 'a@gmail.com'); await on(ph);
-  assert.equal((await runSequence(ph, T0 + H, fx)).skipped, 'no-address');
+  assert.equal((await runSequence(ph, T0 + 60e3, fx)).skipped, 'no-address');
   assert.equal(fx.calls.length, 0);
   assert.deepEqual(await sends(noKey), []);
 });
@@ -95,16 +96,16 @@ test('no double sends: a second run, two runs at once and a re-run all leave one
   await runSequence(e, T0 + 2 * 60e3, fx);
   assert.equal(fx.calls.length, 2);
   assert.equal((await sends(e)).length, 2);
-  await runSequence(e, T0 + 20 * H, fx); // day 1 is not due for 24 h after day 0
+  await runSequence(e, T0 + 45 * 60e3, fx); // day 1 is not due until 7am on a later date
   assert.equal(fx.calls.length, 2);
 });
 
-test('the week runs: day 1 to 6 each 24 h after the last, 7 emails in all, then it is finished', async () => {
+test('the week runs: day 1 to 6 each at 7am on the next date, 7 emails in all, then it is finished', async () => {
   const e = mkenv(); const fx = resendMock();
   await addLead(e, 'sam@gmail.com'); await on(e);
   let t = T0 + 60e3;
   await runSequence(e, t, fx);
-  await runSequence(e, t + 23 * H, fx);
+  await runSequence(e, t + 45 * 60e3, fx);
   assert.equal(fx.calls.length, 1);
   for (let d = 1; d <= 6; d++) {
     t += 24 * H; await runSequence(e, t, fx);
@@ -131,7 +132,7 @@ test('a sale stops it: the buyer gets no more emails, also a sale that lands jus
   await runSequence(e, T0 + 60e3, fx);
   assert.equal(fx.calls.length, 2);
   await e.DB.prepare("INSERT INTO skool_sales (id, email, name, at, created_at, amount) VALUES ('s1', 'buyer@gmail.com', 'B', ?, ?, 9)").bind(iso(T0 + 5 * H), iso(T0 + 5 * H)).run();
-  await runSequence(e, T0 + 25 * H, fx);
+  await runSequence(e, T0 + DAY, fx);
   assert.deepEqual(fx.calls.slice(2).map((c) => c.body.to[0]), ['other@gmail.com']);
   assert.equal((await sends(e)).filter((s) => s.email === 'buyer@gmail.com').length, 1);
 });
@@ -148,15 +149,15 @@ test('unsubscribe: one click stops all mail; a bad link does nothing; POST (mail
   assert.equal(ok.status, 200);
   assert.match(await ok.text(), /unsubscribed/);
   assert.deepEqual((await e.DB.prepare('SELECT email, reason FROM skool_seq_stops').all()).results, [{ email: 'leave@gmail.com', reason: 'unsubscribed' }]);
-  await runSequence(e, T0 + 25 * H, fx);
+  await runSequence(e, T0 + DAY, fx);
   assert.deepEqual(fx.calls.slice(2).map((c) => c.body.to[0]), ['stay@gmail.com']);
   const post = new URL(await unsubUrl(e, 'stay@gmail.com'));
   assert.equal((await go(e, post.pathname + post.search, { method: 'POST', raw: 'List-Unsubscribe=One-Click', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })).status, 200);
-  await runSequence(e, T0 + 50 * H, fx);
+  await runSequence(e, T0 + 2 * DAY, fx);
   assert.equal(fx.calls.length, 3);
   // someone who unsubscribed and enters their email again on another video still gets nothing
-  await addLead(e, 'leave@gmail.com', { slug: 'vid-two', title: 'Two', at: T0 + 60 * H });
-  await runSequence(e, T0 + 61 * H, fx);
+  await addLead(e, 'leave@gmail.com', { slug: 'vid-two', title: 'Two', at: T0 + 2 * DAY + H });
+  await runSequence(e, T0 + 3 * DAY, fx);
   assert.equal(fx.calls.length, 3);
 });
 
@@ -187,7 +188,7 @@ test('Resend webhook: bounce and complaint stop the lead, open is recorded, unsi
   assert.equal((await hook(e, 'email.bounced', { email_id: 'someone-elses-email', to: ['bounce@gmail.com'] })).status, 200); // not ours: ignored
   assert.deepEqual((await e.DB.prepare('SELECT email, reason FROM skool_seq_stops ORDER BY email').all()).results, [{ email: 'bounce@gmail.com', reason: 'bounced' }, { email: 'spam@gmail.com', reason: 'complained' }]);
   assert.ok((await e.DB.prepare("SELECT opened_at FROM skool_seq_sends WHERE email = 'reader@gmail.com'").first()).opened_at);
-  await runSequence(e, T0 + 25 * H, fx);
+  await runSequence(e, T0 + DAY, fx);
   assert.deepEqual(fx.calls.slice(4).map((c) => c.body.to[0]).sort(), ['reader@gmail.com', 'soft@gmail.com']);
   assert.equal(await verifySvix('', new Headers(), '{}'), false);
   const noSecret = mkenv({ RESEND_WEBHOOK_SECRET: undefined });
@@ -221,8 +222,9 @@ test('who is not enrolled: a kept typo, a lead with no check, a lead older than 
 
 test('the cron entry point: the 15-minute trigger runs the sequence, and it does nothing while OFF', async () => {
   const e = mkenv(); await addLead(e, 'sam@gmail.com');
-  const real = globalThis.fetch; const fx = resendMock();
+  const real = globalThis.fetch; const fx = resendMock(); const realNow = Date.now;
   globalThis.fetch = (u, i) => (String(u).startsWith('https://api.resend.com') ? fx(u, i) : real(u, i));
+  Date.now = () => T0 + 5 * DAY + 60e3; // the cron uses the clock: pin it to 07:01 Kelowna
   try {
     const waits = [];
     await worker.scheduled({ cron: SEQ_CRON }, e, { waitUntil: (p) => waits.push(p) }); await Promise.all(waits);
@@ -231,7 +233,7 @@ test('the cron entry point: the 15-minute trigger runs the sequence, and it does
     await e.DB.prepare('UPDATE skool_leads SET at = ?, last_at = ?').bind(iso(Date.now() - 60e3), iso(Date.now() - 60e3)).run();
     await worker.scheduled({ cron: SEQ_CRON }, e, { waitUntil: (p) => waits.push(p) }); await Promise.all(waits);
     assert.equal(fx.calls.length, 1);
-  } finally { globalThis.fetch = real; }
+  } finally { globalThis.fetch = real; Date.now = realNow; }
 });
 
 test('the On/Off switch needs the session and X-CC, starts Off, and never turns itself on', async () => {
@@ -389,7 +391,7 @@ test('finished leads never crowd out new ones: 600 finished leads, and a new lea
   }
   e.DB.sqlite.exec('COMMIT');
   await addLead(e, 'newest@gmail.com', { at: T0 + 2 * H });
-  await runSequence(e, T0 + 3 * H, fx);
+  await runSequence(e, T0 + DAY, fx);
   assert.deepEqual(fx.calls.map((c) => c.body.to[0]), ['newest@gmail.com']);
 });
 
@@ -407,4 +409,33 @@ test('planted: /free and /waitlist sign-ups get the sequence too, with day 0 nam
   assert.match(text('free@gmail.com'), /So you grabbed my free AI guides,[^]*jonmac\.ai\/free to unlock my free AI guides/);
   assert.match(text('wait@gmail.com'), /So you joined the MacFrames early access list,[^]*jonmac\.ai\/waitlist/);
   for (const w of ['free@gmail.com', 'wait@gmail.com']) assert.doesNotMatch(text(w), /my video|""|to get to the AI Income Lab/);
+});
+
+test('planted: 7am Kelowna only: runs at 06:59 and 08:00 send and claim nothing, 07:00 sends; same hour in July and November (UTC-7 all year)', async () => {
+  const e = mkenv(); const fx = resendMock();
+  await addLead(e, 'sam@gmail.com', { at: T0 - 3 * H }); await on(e);
+  assert.equal((await runSequence(e, T0 - 60e3, fx)).skipped, 'not-7am'); // 06:59
+  assert.equal((await runSequence(e, T0 + H, fx)).skipped, 'not-7am'); // 08:00
+  assert.equal((await runSequence(e, T0 + 12 * H, fx)).skipped, 'not-7am'); // 19:00
+  assert.equal(fx.calls.length, 0);
+  assert.equal((await sends(e)).length, 0);
+  const r = await runSequence(e, T0, fx); // 07:00
+  assert.equal(r.sent, 1); assert.equal(r.skipped, '');
+  const s = mkenv(); const fs = resendMock(); const J = Date.parse('2026-07-01T14:00:00Z'); // 07:00 PDT
+  await addLead(s, 'summer@gmail.com', { at: J - 3 * H }); await on(s);
+  assert.equal((await runSequence(s, J + H, fs)).skipped, 'not-7am'); // 15:00Z is 08:00
+  assert.equal((await runSequence(s, J, fs)).sent, 1);
+});
+
+test('day 1 goes the next day at 07:00 even when less than 24 h after day 0; never two emails to a lead on one date', async () => {
+  const e = mkenv(); const fx = resendMock();
+  await addLead(e, 'sam@gmail.com', { at: T0 - H }); await on(e);
+  await runSequence(e, T0 + 58e3, fx); // day 0 at 07:00:58
+  for (const m of [15, 30, 45, 59]) await runSequence(e, T0 + m * 60e3, fx); // later runs the same hour
+  assert.equal(fx.calls.length, 1);
+  await runSequence(e, T0 + DAY + 30e3, fx); // 07:00:30 next day: under 24 h, still due
+  assert.equal(fx.calls.length, 2);
+  assert.equal(fx.calls[1].body.subject, EMAILS[1].subject);
+  await runSequence(e, T0 + DAY + 15 * 60e3, fx);
+  assert.equal(fx.calls.length, 2);
 });
