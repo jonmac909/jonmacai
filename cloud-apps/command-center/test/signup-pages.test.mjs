@@ -30,7 +30,7 @@ test('the three pages answer 200 with their copy, mobile viewport, no banned wor
     assert.doesNotMatch(html, /—|published author|NameSilo|biggest|Jack Roberts|Nick Saraev|Chase/i, path);
   }
   const s = await (await go(e, '/sponsor')).text();
-  for (const fact of ['since 2013', 'CommerceHQ', '1,150+ members']) assert.ok(s.includes(fact), fact);
+  for (const fact of ['since 2013', 'CommerceHQ', 'AI Income Lab']) assert.ok(s.includes(fact), fact);
   assert.doesNotMatch(s, /subscribers/i); // no invented channel stats
   assert.doesNotMatch(s, /JonMacAI/i); // team rule: @JonMacAI is never pitched to sponsors
   assert.match(s, /Sponsor a Jon Mac video/);
@@ -82,6 +82,16 @@ test('abuse guards: honeypot stores nothing, an oversized body is refused', asyn
   const big = await go(e, '/free', { method: 'POST', form: `email=a%40example.com&x=${'a'.repeat(5000)}` });
   assert.equal(big.status, 413);
   assert.deepEqual(await leads(e), []);
+});
+
+test('planted: one IP is capped at 5 sign-ups per 10 min per list; another IP still gets in', async () => {
+  const e = env();
+  const ip = (a) => ({ 'CF-Connecting-IP': a });
+  for (let i = 0; i < 5; i++) assert.equal((await go(e, '/free', { method: 'POST', form: { email: `p${i}@example.com` }, headers: ip('203.0.113.9') })).status, 200);
+  const sixth = await go(e, '/free', { method: 'POST', form: { email: 'p5@example.com' }, headers: ip('203.0.113.9') });
+  assert.equal(sixth.status, 429);
+  assert.equal((await go(e, '/free', { method: 'POST', form: { email: 'other@example.com' }, headers: ip('198.51.100.7') })).status, 200);
+  assert.equal((await leads(e)).length, 6);
 });
 
 test('protected links are unchanged: /macframes and a one-word video link still go to Skool; /track, /monitor, /dashboard/review not taken', async () => {

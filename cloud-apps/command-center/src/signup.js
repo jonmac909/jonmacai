@@ -6,7 +6,8 @@
 import { checkEmail } from './skoolcheck.js';
 
 const MAX_BODY = 2048; // bytes: one email field, a hidden v and the honeypot fit easily
-const MAX_PER_10_MIN = 60; // per list: stops a script from filling the table
+const MAX_PER_10_MIN = 60; // per list: backstop that stops a script from filling the table
+const MAX_PER_IP_10_MIN = 5; // per list and IP: one script can't use up the list cap for real visitors
 const V_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const SKOOL = 'https://jonmac.ai/macframes';
 const PAGE_HEAD = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300' };
@@ -96,9 +97,14 @@ async function signup(request, env, list) {
   if (!env.DB) return new Response('Sign-up is down, try again soon', { status: 503, headers: { 'Cache-Control': 'no-store' } });
   try {
     const now = Date.now();
-    const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM skool_leads WHERE slug = ? AND at >= ?').bind(list, iso(now - 600e3)).first();
-    if ((recent?.n || 0) >= MAX_PER_10_MIN) return formPage(list, { v, error: 'Lots of sign-ups right now. Try again in a few minutes.', typed }, 429);
     const ip = (request.headers.get('CF-Connecting-IP') || '').slice(0, 64) || null;
+    const busy = { v, error: 'Lots of sign-ups right now. Try again in a few minutes.', typed };
+    if (ip) {
+      const mine = await env.DB.prepare('SELECT COUNT(*) AS n FROM skool_leads WHERE slug = ? AND ip = ? AND at >= ?').bind(list, ip, iso(now - 600e3)).first();
+      if ((mine?.n || 0) >= MAX_PER_IP_10_MIN) return formPage(list, busy, 429);
+    }
+    const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM skool_leads WHERE slug = ? AND at >= ?').bind(list, iso(now - 600e3)).first();
+    if ((recent?.n || 0) >= MAX_PER_10_MIN) return formPage(list, busy, 429);
     const ua = (request.headers.get('User-Agent') || '').slice(0, 300);
     // at and v stay from the first sign-up; a repeat only moves last_at and the email check, like /s/<slug>.
     await env.DB.prepare(`INSERT INTO skool_leads (slug, email, at, email_check, last_at, ip, ua, v) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -118,7 +124,7 @@ function sponsorPage() {
 <div class="card"><ul>
 <li>I&#39;ve been building online businesses since 2013.</li>
 <li>I co-founded CommerceHQ.</li>
-<li>I run AI Income Lab, my Skool community with 1,150+ members.</li>
+<li>I run AI Income Lab, my Skool community.</li>
 </ul></div>
 <p class="sub" style="margin-top:22px">Just send me a quick note with your product, what you want the video to do, and your timing.</p>
 <a class="btn" href="${esc(mail)}">Email partners@thejonmac.com</a>`);
