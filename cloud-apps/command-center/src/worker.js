@@ -15,6 +15,7 @@ import { runSequence, SEQ_CRON } from './skoolseq.js';
 import { FILE_PREFIX, serveProofFile, uploadProofFile } from './prooffiles.js';
 import { MONITOR, handleMonitor } from './monitor.js';
 import { handleTwilioAnswer, ROUTE as TWILIO_ANSWER } from './twilioanswer.js';
+import { signupRoute, SIGNUP_PATHS } from './signup.js';
 
 export { CallRelay } from './call.js';
 export { GpuMonitor } from './monitor.js';
@@ -101,6 +102,8 @@ export default {
     // Skool short links and the /track page (src/skool.js).
     if (url.pathname.startsWith('/s/')) return skoolRedirect(request, env, ctx);
     if (url.pathname === '/skool' || url.pathname === '/skool/') return skoolHome(request, env, ctx); // jonmac.ai/skool -> AI Income Lab
+    // Video description pages /free, /waitlist, /sponsor (t_fdf764ab90b54efd, src/signup.js); other paths under their wildcard routes go to the main site below.
+    { const page = await signupRoute(request, env); if (page) return page; }
     // Unlisted Reviewer Bonus Vault (Jon 2026-11-27): static page + 3 allowlisted downloads, X-Robots-Tag noindex.
     if (url.pathname === REVIEWER_VAULT || url.pathname.startsWith(`${REVIEWER_VAULT}/`)) {
       if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -167,7 +170,7 @@ export default {
         if (known || dbDown) return skoolRedirect(request, env, ctx);
       }
       // The built-in routes are wildcards (jonmac.ai/x* so /x?fbclid=1 reaches us); any other path under them is the main site's, unchanged.
-      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'hq', 'agenthq', 'chat', 'threads', 'resources', 'r/', ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
+      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'hq', 'agenthq', 'chat', 'threads', 'resources', 'r/', ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
         try { return await env.APEX.fetch(request); } catch (err) { console.error('apex pass-through', err.message); return new Response('Bad gateway', { status: 502 }); }
       }
       return new Response('Not found', { status: 404 });
