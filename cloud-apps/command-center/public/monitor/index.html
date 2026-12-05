@@ -177,6 +177,7 @@ h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04
     off.onclick = () => sendQwen('off');
     b.append(on, off);
     p.append(b);
+    if (q.note) p.append($('div', 'qnote', q.note));
     if (q.pending) p.append($('div', 'qnote', 'Sent, waiting for GPU1…'));
     else if (q.expired) p.append($('div', 'qnote', 'Command expired'));
     else if (st === 'unknown') p.append($('div', 'qnote', 'GPU1 is not reporting'));

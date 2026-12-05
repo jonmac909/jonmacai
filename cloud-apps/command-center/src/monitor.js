@@ -11,7 +11,8 @@ export const STALE_MS = 30 * 1000; // pusher sends every ~3 s; a push can take u
 export const MAX_PUSH_BYTES = 64 * 1024;
 export const MACHINES = ['gpu1', 'gpu2'];
 // Qwen Local on/off switch: the page stores one pending command, GPU1's pusher gets it in the push answer and
-// acks it in a later push. A command nobody acks in 10 minutes expires.
+// either acks it (ack = id) or reports the wanted end state ('on'/'off') in a later push. A command still pending
+// after 10 minutes expires: same as CMD_MAX_AGE_S = 600 in GPU1's qwen_switch.py, which ignores older commands.
 export const QWEN_CMD_TTL_MS = 10 * 60 * 1000;
 export const QWEN_STATES = ['off', 'starting', 'on', 'stopping'];
 export const QWEN_ACTIONS = ['on', 'off'];
@@ -46,13 +47,21 @@ export function scrub(v, n = 120) {
   return t.trim().slice(0, n);
 }
 // Per machine the running tasks, split into GPU and CPU: friendly name, CPU %, GPU memory, start time (seconds).
-// GPU1's Qwen Local state, or null when the pusher sends none (older pushers). ack is a command id (uuid), so it is
-// kept with str(), not scrub() (scrub hides 32+ character tokens).
+// GPU1's Qwen Local state, or null when the pusher sends none (older pushers). VRAM comes as bytes (vram, the
+// pusher's shape) or MiB (vram_mb) and is kept as bytes. note (or error) may hold a failure text, so it is scrubbed.
+// ack is a command id (uuid), so it is kept with str(), not scrub() (scrub hides 32+ character tokens).
 export function shapeQwen(q) {
   if (!q || typeof q !== 'object' || Array.isArray(q) || !QWEN_STATES.includes(q.state)) return null;
-  const mb = num(q.vram_mb);
-  return { state: q.state, vram_mb: mb === null ? null : Math.max(0, Math.round(mb)), ack: typeof q.ack === 'string' && q.ack ? str(q.ack, 64) : null };
+  const bytes = num(q.vram) ?? (num(q.vram_mb) === null ? null : q.vram_mb * 1048576);
+  return {
+    state: q.state,
+    vram: bytes === null ? null : Math.max(0, Math.round(bytes)),
+    ack: typeof q.ack === 'string' && q.ack ? str(q.ack, 64) : null,
+    note: scrub(typeof q.note === 'string' && q.note ? q.note : q.error, 200) || null,
+  };
 }
+// The push answer's command: want is what the pusher reads, action is the same value (first contract).
+const cmdOut = (c, now) => ({ id: c.id, want: c.action, action: c.action, age_s: Math.max(0, Math.floor((now - c.at) / 1000)) });
 const task = (t) => ({ name: scrub(obj(t).name, 80), cpu: num(obj(t).cpu), vram: num(obj(t).vram), started: num(obj(t).started) });
 export function shapeSample(s) {
   s = obj(s);
@@ -163,7 +172,8 @@ export class GpuMonitor {
     const expired = !pending && !!(await this.ctx.storage.get('qwen_expired'));
     return {
       state: q ? q.state : 'unknown',
-      vram_gb: q && num(q.vram_mb) !== null ? Math.round(q.vram_mb / 1024 * 10) / 10 : null,
+      vram_gb: q && num(q.vram) !== null ? Math.round(q.vram / 1e8) / 10 : null,
+      note: q ? q.note : null,
       pending: pending ? { id: pending.id, action: pending.action } : null,
       expired,
     };
@@ -190,11 +200,13 @@ export class GpuMonitor {
         }
       }
       let cmd = await this.qwenCmd(now);
-      if (cmd && body.gpu1?.qwen?.ack === cmd.id) {
+      const q = body.gpu1?.qwen;
+      // Done when acked, or when GPU1 reports the wanted end state in a push that arrived after the press.
+      if (cmd && q && (q.ack === cmd.id || (q.state === cmd.action && now >= cmd.at))) {
         await this.setQwenCmd(null);
         cmd = null;
       }
-      return json({ ok: true, qwen_cmd: cmd ? { id: cmd.id, action: cmd.action } : null });
+      return json({ ok: true, qwen_cmd: cmd ? cmdOut(cmd, now) : null });
     }
     if (url.pathname === '/data' && request.method === 'GET') {
       const machines = {};

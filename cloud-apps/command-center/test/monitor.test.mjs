@@ -278,17 +278,17 @@ test('planted qwen round trip: signed-in POST stores the command, push answers i
   assert.match(cmd.id, /^[0-9a-f-]{36}$/);
   assert.equal(store.get('qwen_cmd').id, cmd.id);
   let push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'on', vram_mb: 29800, ack: null }) }))).json();
-  assert.deepEqual(push.qwen_cmd, { id: cmd.id, action: 'off' });
+  assert.deepEqual(push.qwen_cmd, { id: cmd.id, want: 'off', action: 'off', age_s: 0 });
   let d = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
-  assert.deepEqual(d.qwen, { state: 'on', vram_gb: 29.1, pending: { id: cmd.id, action: 'off' }, expired: false });
-  push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'on', vram_mb: 29800, ack: 'other-id' }) }))).json();
-  assert.deepEqual(push.qwen_cmd, { id: cmd.id, action: 'off' }, 'a different ack keeps it pending');
+  assert.deepEqual(d.qwen, { state: 'on', vram_gb: 31.2, note: null, pending: { id: cmd.id, action: 'off' }, expired: false });
+  push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'stopping', vram_mb: 29800, ack: 'other-id' }) }))).json();
+  assert.equal(push.qwen_cmd.id, cmd.id, 'a different ack and a transition state keep it pending');
   push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'stopping', vram_mb: 29800, ack: cmd.id }) }))).json();
-  assert.equal(push.qwen_cmd, null);
+  assert.equal(push.qwen_cmd, null, 'old shape: matching ack clears it');
   push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'off', vram_mb: 0, ack: cmd.id }) }))).json();
   assert.equal(push.qwen_cmd, null);
   d = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
-  assert.deepEqual(d.qwen, { state: 'off', vram_gb: 0, pending: null, expired: false });
+  assert.deepEqual(d.qwen, { state: 'off', vram_gb: 0, note: null, pending: null, expired: false });
 });
 
 test('qwen: a command nobody acks expires after 10 minutes and the page is told', async () => {
@@ -318,7 +318,8 @@ test('qwen: an old push without qwen still works; offline or silent GPU1 shows U
   d = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
   assert.equal(d.qwen.state, 'unknown', 'stale GPU1: state Unknown');
   assert.equal(shapeSample({ qwen: { state: 'bogus' } }).qwen, null);
-  assert.deepEqual(shapeSample({ qwen: { state: 'starting', vram_mb: 12.6, ack: 5, x: 1 } }).qwen, { state: 'starting', vram_mb: 13, ack: null });
+  assert.deepEqual(shapeSample({ qwen: { state: 'starting', vram_mb: 1, ack: 5, x: 1 } }).qwen, { state: 'starting', vram: 1048576, ack: null, note: null });
+  assert.deepEqual(shapeSample({ qwen: { state: 'off', vram: 0, error: 'Off check failed: C:\\x\\y.log' } }).qwen, { state: 'off', vram: 0, ack: null, note: 'Off check failed: [path]' });
 });
 
 test('qwen page card: confirm before Off, buttons off while Unknown or pending, plain text', () => {
@@ -327,7 +328,32 @@ test('qwen page card: confirm before Off, buttons off while Unknown or pending, 
   assert.match(page, /confirm\('Stops Qwen and frees ~29 GB VRAM'\)/);
   assert.match(page, /Sent, waiting for GPU1…/);
   assert.match(page, /Command expired/);
+  assert.match(page, /if \(q\.note\)/);
   assert.match(page, /st === 'unknown'/);
   assert.match(page, /fetch\('api\/qwen'/);
   assert.doesNotMatch(page, /Authorization|Bearer/, 'the browser never holds the push secret');
+});
+
+test('planted real pusher shape: want/age_s out, vram bytes + note in, cleared when GPU1 reports the wanted state', async () => {
+  const { env, instance } = makeEnv();
+  const { cmd } = await (await call(env, '/monitor/api/qwen', await qwenInit('on'))).json();
+  instance.cmd.at = Date.now() - 42000; // pressed 42 s ago
+  let push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'off', vram: 0, note: '' }) }))).json();
+  assert.equal(push.qwen_cmd.want, 'on');
+  assert.equal(push.qwen_cmd.id, cmd.id);
+  assert.ok(push.qwen_cmd.age_s >= 42 && push.qwen_cmd.age_s <= 43, String(push.qwen_cmd.age_s));
+  push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'starting', vram: 12e9, note: 'Loading model' }) }))).json();
+  assert.equal(push.qwen_cmd.id, cmd.id, 'still pending while starting');
+  let d = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
+  assert.deepEqual(d.qwen, { state: 'starting', vram_gb: 12, note: 'Loading model', pending: { id: cmd.id, action: 'on' }, expired: false });
+  push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'on', vram: 29_400_000_000, note: '' }) }))).json();
+  assert.equal(push.qwen_cmd, null, 'state on = wanted end state clears it, no ack needed');
+  d = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
+  assert.deepEqual(d.qwen, { state: 'on', vram_gb: 29.4, note: null, pending: null, expired: false });
+  // An Off press that fails shows the pusher's note.
+  await call(env, '/monitor/api/qwen', await qwenInit('off'));
+  await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'on', vram: 29_400_000_000, note: 'Off check failed: still running' }) }));
+  d = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
+  assert.equal(d.qwen.note, 'Off check failed: still running');
+  assert.equal(d.qwen.pending.action, 'off');
 });
