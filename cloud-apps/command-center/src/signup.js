@@ -1,13 +1,15 @@
 // jonmac.ai/free, /waitlist and /sponsor (cards t_fdf764ab90b54efd, t_8595ac15ec2d46bf): links for the YouTube video descriptions.
 // GET /free is the free guides hub (src/guides.js). POST /free and /waitlist take one email and store it in skool_leads (slug
 // 'free' or 'waitlist', the table /track's leads page and sale matching read). ?v=<word> says which video sent the visitor (column v).
+// Both lists get the 7-day email sequence (src/skoolseq.js). A good email sets the guide unlock cookie (src/guides.js); POST /free
+// then sends the visitor back (303) to the guide they came from (form field next), so the unlock needs no JavaScript.
 // /sponsor is one static page with a mailto to partners@. No email is ever logged. Look: src/site.js.
 import { checkEmail } from './skoolcheck.js';
 import { esc, shell, emailForm, SKOOL_URL, PAGE_HEAD, NO_STORE } from './site.js';
-import { hubPage } from './guides.js';
+import { hubPage, freeCookie, cleanNext } from './guides.js';
 
 const MAX_BODY = 2048; // bytes: one email field, a hidden v and the honeypot fit easily
-const MAX_PER_10_MIN = 60; // per list: backstop that stops a script from filling the table
+const MAX_PER_10_MIN = 600; // per list: backstop that stops a script from filling the table; high, since the guides open only after a sign-up
 const MAX_PER_IP_10_MIN = 5; // per list and IP: one script can't use up the list cap for real visitors
 const V_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const iso = (ms) => new Date(ms).toISOString();
@@ -35,7 +37,7 @@ const LISTS = {
   free: {
     title: 'Free AI guides - Jon Mac', desc: "Hand-built AI playbooks and step-by-step guides from Jon Mac's YouTube videos. Free.",
     thanks: () => `<span class="eyebrow">You're in</span><h1>You&#39;re in!</h1>
-<p>So I'll email you when a new free guide drops. Every guide is already open on the free guides page.</p>
+<p>So every free guide is open for you now.</p>
 <div class="row"><a class="btn" href="/free">Open the free guides</a><a class="btn white" href="${SKOOL_URL}">Join AI Income Lab</a></div>`,
   },
   waitlist: {
@@ -79,7 +81,7 @@ const FAQ = [
 ];
 
 function waitlistPage({ v = null, error = '', typed = '' } = {}, status = 200) {
-  const form = `<div class="card signbox" id="join">${emailForm('waitlist', { v, error, typed, button: 'Join early access' })}<p class="small">No spam. Just your early access invite.</p></div>`;
+  const form = `<div class="card signbox" id="join">${emailForm('waitlist', { v, error, typed, button: 'Join early access' })}<p class="small">No spam. Your early access invite, plus a few short emails with my best AI tips.</p></div>`;
   const body = `<section class="hero"><div class="wrap"><span class="eyebrow">MacFrames early access</span>
 <h1>MacFrames: The AI Video Production Engine Behind <span class="hl">Jon Mac&#39;s Channel</span></h1>
 <p class="sub">So MacFrames takes a video from the idea to a <span class="ul">finished, packaged upload</span>. It&#39;s what I use on my own channel, and early access is opening up.</p>
@@ -99,9 +101,9 @@ ${ROWS.map(([h, ...c]) => `<tr><th scope="row">${h}</th><td class="mf">${c[0]}</
 }
 
 // A bad email on /free shows the error on a small page with the box (the hub itself never blocks).
-function freeErrorPage({ v = null, error = '', typed = '' }, status) {
-  const body = `<main class="wrap" style="padding-top:56px"><div class="card done"><span class="eyebrow">New guide drops</span><h1>Get new guides by email</h1>
-${emailForm('free', { v, error, typed, button: 'Send me new guides' })}<p class="small" style="margin-top:14px"><a href="/free">Back to the free guides</a></p></div></main>`;
+function freeErrorPage({ v = null, error = '', typed = '', next = '/free' }, status) {
+  const body = `<main class="wrap" style="padding-top:56px"><div class="card done"><span class="eyebrow">Free guides</span><h1>Unlock the free guides</h1>
+${emailForm('free', { v, error, typed, next, button: 'Unlock the guides' })}<p class="small" style="margin-top:14px"><a href="/free">Back to the free guides</a></p></div></main>`;
   return respond(shell({ title: LISTS.free.title, desc: LISTS.free.desc, body, extraCss: PAGE_CSS }), status, false);
 }
 const formPage = (list, opts, status) => (list === 'free' ? freeErrorPage(opts, status) : waitlistPage(opts, status));
@@ -140,19 +142,27 @@ async function readForm(request) {
   return Object.fromEntries(new URLSearchParams(text));
 }
 
+// After a good /free opt-in: back to the page the form was on, now unlocked.
+function backTo(next, v, cookie) {
+  const h = new Headers({ Location: v ? `${next}?v=${v}` : next, 'Cache-Control': 'no-store' });
+  if (cookie) h.append('Set-Cookie', cookie);
+  return new Response(null, { status: 303, headers: h });
+}
+
 async function signup(request, env, list) {
   const b = await readForm(request);
   if (!b) return new Response('Too large', { status: 413, headers: { 'Cache-Control': 'no-store' } });
   const v = cleanV(b.v);
-  if (String(b.website || '').trim()) return thanksPage(list); // honeypot filled: a bot. Looks like success, stores nothing.
+  const next = cleanNext(b.next);
+  if (String(b.website || '').trim()) return list === 'free' ? backTo(next, v, null) : thanksPage(list); // honeypot filled: a bot. Looks like success, stores nothing, unlocks nothing.
   const typed = String(b.email || '').trim().toLowerCase().slice(0, 254);
   const res = await checkEmail(typed);
-  if (!res.ok) return formPage(list, { v, error: res.message, typed }, 400);
+  if (!res.ok) return formPage(list, { v, error: res.message, typed, next }, 400);
   if (!env.DB) return new Response('Sign-up is down, try again soon', { status: 503, headers: { 'Cache-Control': 'no-store' } });
   try {
     const now = Date.now();
     const ip = (request.headers.get('CF-Connecting-IP') || '').slice(0, 64) || null;
-    const busy = { v, error: 'Lots of sign-ups right now. Try again in a few minutes.', typed };
+    const busy = { v, error: 'Lots of sign-ups right now. Try again in a few minutes.', typed, next };
     if (ip) {
       const mine = await env.DB.prepare('SELECT COUNT(*) AS n FROM skool_leads WHERE slug = ? AND ip = ? AND at >= ?').bind(list, ip, iso(now - 600e3)).first();
       if ((mine?.n || 0) >= MAX_PER_IP_10_MIN) return formPage(list, busy, 429);
@@ -166,9 +176,13 @@ async function signup(request, env, list) {
       .bind(list, res.email, iso(now), res.check, iso(now), ip, ua, v).run();
   } catch {
     console.error('signup save failed', list); // never the email
-    return formPage(list, { v, error: 'Something went wrong. Please try again.', typed }, 500);
+    return formPage(list, { v, error: 'Something went wrong. Please try again.', typed, next }, 500);
   }
-  return thanksPage(list);
+  const cookie = await freeCookie(env);
+  if (list === 'free') return backTo(next, v, cookie);
+  const page = thanksPage(list); // waitlist: the thank-you page, and the guides open too
+  if (cookie) page.headers.append('Set-Cookie', cookie);
+  return page;
 }
 
 function sponsorPage() {
@@ -197,6 +211,6 @@ export async function signupRoute(request, env) {
   if (!allowed.includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: allowed.join(', ') } });
   if (name === 'sponsor') return sponsorPage();
   if (request.method === 'POST') return signup(request, env, name);
-  if (name === 'free') return hubPage(request);
+  if (name === 'free') return hubPage(request, env);
   return waitlistPage({ v: cleanV(url.searchParams.get('v')) });
 }

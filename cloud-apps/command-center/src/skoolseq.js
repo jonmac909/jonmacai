@@ -6,14 +6,12 @@
 //  - One row per email + day (skool_seq_sends primary key) is claimed before sending: no double sends, even with overlapping crons.
 //  - A lead stops getting mail the moment they buy (their email is in skool_sales), unsubscribe, bounce or complain.
 //  - Only leads the email check passed (valid or risky) are enrolled: a kept typo ("suggested") and leads captured before the check existed get nothing.
+//  - /free (guide unlock) and /waitlist sign-ups get the sequence too (Jon, 2026-12-05); their copy names the list, not a video.
 //  - Finished leads and leads given up on are left out of the query, so a long list never crowds out new leads.
 //  - The test send goes to TEST_TO only.
 import { hmacHex, timingSafeEqualString } from './auth.js';
 import { renderEmail, SEQUENCE_DAYS } from './skoolmail.js';
 import { loadWords, variantsOf } from './skoolroutes.js';
-// Lists in skool_leads that are not Skool links (src/signup.js SIGNUP_LISTS): the sequence skips them.
-export const NOT_SKOOL_LISTS = ['free', 'waitlist'];
-const NOT_SKOOL_SQL = NOT_SKOOL_LISTS.map((x) => `'${x}'`).join(', ');
 
 export const TEST_TO = 'jon@thejonmac.com';
 export const DEFAULT_FROM = 'Jon Mac <support@viralview.io>'; // the sender domain the clone app already uses on Resend; override with SKOOL_FROM
@@ -101,8 +99,7 @@ export async function runSequence(env, nowMs = Date.now(), fetchImpl = fetch) {
     if (!env.RESEND_API_KEY) { out.skipped = 'no-key'; return out; }
     if (addressIsPlaceholder(env)) { out.skipped = 'no-address'; return out; }
     const rows = (await env.DB.prepare(`SELECT l.email AS email, MIN(l.at) AS first_at FROM skool_leads l
-      WHERE l.slug NOT IN (${NOT_SKOOL_SQL}) -- /free and /waitlist sign-ups (src/signup.js) never get the Skool emails
-        AND NOT EXISTS (SELECT 1 FROM skool_seq_stops s WHERE s.email = l.email)
+      WHERE NOT EXISTS (SELECT 1 FROM skool_seq_stops s WHERE s.email = l.email)
         AND NOT EXISTS (SELECT 1 FROM skool_sales b WHERE b.email = l.email)
         AND l.email_check IN ('valid', 'risky')
         AND (SELECT COUNT(*) FROM skool_seq_sends q WHERE q.email = l.email AND q.status IN ('sent', 'sending')) < ${SEQUENCE_DAYS}
@@ -127,7 +124,7 @@ export async function runSequence(env, nowMs = Date.now(), fetchImpl = fetch) {
         const prev = mine.get(day - 1);
         if (prev?.status !== 'sent' || !prev.sent_at || Date.parse(prev.sent_at) + GAP_MS > nowMs) continue; // not due yet (or the last one's outcome is unknown)
       } else if (Date.parse(lead.first_at) > nowMs) continue;
-      const first = await env.DB.prepare(`SELECT l.slug AS slug, k.title AS title FROM skool_leads l LEFT JOIN skool_links k ON k.slug = l.slug WHERE l.email = ? AND l.slug NOT IN (${NOT_SKOOL_SQL}) ORDER BY l.at LIMIT 1`).bind(lead.email).first();
+      const first = await env.DB.prepare(`SELECT l.slug AS slug, k.title AS title FROM skool_leads l LEFT JOIN skool_links k ON k.slug = l.slug WHERE l.email = ? ORDER BY l.at LIMIT 1`).bind(lead.email).first();
       // Claim the day. Only one winner: a second cron run or a retry finds the row and does nothing.
       const claim = row
         ? await env.DB.prepare("UPDATE skool_seq_sends SET status = 'sending', attempts = attempts + 1, error = NULL WHERE email = ? AND day = ? AND status = 'failed' AND attempts < 3").bind(lead.email, day).run()

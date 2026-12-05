@@ -393,7 +393,7 @@ test('finished leads never crowd out new ones: 600 finished leads, and a new lea
   assert.deepEqual(fx.calls.map((c) => c.body.to[0]), ['newest@gmail.com']);
 });
 
-test('planted: /free and /waitlist sign-ups in skool_leads never get the Skool emails; a Skool link lead still does', async () => {
+test('planted: /free and /waitlist sign-ups get the sequence too, with day 0 naming the list (no empty video title)', async () => {
   const e = mkenv(); const fx = resendMock();
   await e.DB.prepare('INSERT INTO skool_leads (slug, email, at, last_at, email_check) VALUES (?, ?, ?, ?, ?)').bind('free', 'free@gmail.com', iso(T0), iso(T0), 'valid').run();
   await e.DB.prepare('INSERT INTO skool_leads (slug, email, at, last_at, email_check) VALUES (?, ?, ?, ?, ?)').bind('waitlist', 'wait@gmail.com', iso(T0), iso(T0), 'valid').run();
@@ -402,5 +402,9 @@ test('planted: /free and /waitlist sign-ups in skool_leads never get the Skool e
   await runSequence(e, T0 + 60e3, fx);
   const to = fx.calls.map((c) => [].concat(c.body.to).join(','));
   assert.ok(to.some((t) => t.includes('skool@gmail.com')), 'Skool lead emailed');
-  assert.ok(!to.some((t) => /free@|wait@/.test(t)), 'free/waitlist skipped');
+  assert.ok(to.some((t) => t.includes('free@gmail.com')) && to.some((t) => t.includes('wait@gmail.com')), 'free/waitlist enrolled');
+  const text = (who) => fx.calls.find((c) => [].concat(c.body.to).includes(who)).body.text;
+  assert.match(text('free@gmail.com'), /So you grabbed my free AI guides,[^]*jonmac\.ai\/free to unlock my free AI guides/);
+  assert.match(text('wait@gmail.com'), /So you joined the MacFrames early access list,[^]*jonmac\.ai\/waitlist/);
+  for (const w of ['free@gmail.com', 'wait@gmail.com']) assert.doesNotMatch(text(w), /my video|""|to get to the AI Income Lab/);
 });

@@ -6,6 +6,7 @@ import worker from '../src/worker.js';
 import { RESOURCE_LINKS, upsertPiece } from '../src/trackv2.js';
 import { RESERVED } from '../src/skoolroutes.js';
 import GUIDES from '../src/data/guides.gen.js';
+import { freeCookie } from '../src/guides.js';
 import { signSession, COOKIE } from '../src/auth.js';
 import { addDays, dayStartUtc, igReelMedian, ymdOf } from '../src/trackv2_api.js';
 import { scorecardCard } from '../public/d3/js/track.js';
@@ -13,9 +14,13 @@ import { sqliteD1 } from './sqlited1.mjs';
 
 const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148';
 const SECRET = 'test-session-secret-32-bytes-ok!';
+// The two old guide pages sit behind the email gate (src/guides.js): these tests read them as an unlocked visitor.
+const UNLOCK = (await freeCookie({ SESSION_SECRET: SECRET })).split(';')[0];
 async function visit(env, path, init = {}) {
   const waits = [];
-  const r = await worker.fetch(new Request(`https://jonmac.ai${path}`, { redirect: 'manual', ...init, headers: { 'User-Agent': UA, ...(init.headers || {}) } }), env, { waitUntil: (p) => waits.push(p) });
+  const gate = /^\/resources\/(viral|addons)/.test(path);
+  if (gate) env = { SESSION_SECRET: SECRET, ...env };
+  const r = await worker.fetch(new Request(`https://jonmac.ai${path}`, { redirect: 'manual', ...init, headers: { 'User-Agent': UA, ...(gate ? { Cookie: UNLOCK } : {}), ...(init.headers || {}) } }), env, { waitUntil: (p) => waits.push(p) });
   await Promise.all(waits);
   return r;
 }
