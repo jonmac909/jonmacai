@@ -167,6 +167,10 @@ ${suggestion ? `<input type="hidden" name="suggest" value="${esc(suggestion)}"><
 
 // Zapier sends JSON, form-encoded, or a raw body with no or a text/plain Content-Type (t_1b340e25405e4960): read all three.
 async function body(request) {
+  if (/multipart\/form-data/i.test(request.headers.get('Content-Type') || '')) { // Zapier's "Form" payload type
+    const f = await request.formData().catch(() => null);
+    return f ? Object.fromEntries([...f].filter(([, v]) => typeof v === 'string')) : {};
+  }
   const text = await request.text().catch(() => '');
   let b = null;
   if (/^\s*\{/.test(text)) { try { b = JSON.parse(text); } catch { b = null; } }
@@ -180,17 +184,21 @@ const field = (b, ...names) => {
   for (const n of want) for (const [k, v] of Object.entries(b)) if (key(k) === n && v != null && typeof v !== 'object' && String(v).trim()) return String(v).trim();
   return '';
 };
-// A join-question answer: a named answer field, else any field whose name holds "answer" or the question itself ("Which video sent you?").
+// A join-question answer: a named answer field ("answer", "answer_2", "Answer 1"), else a field named by the question itself
+// ("Which video sent you?"). Never a timestamp: "answered_at" or a date value is not the answer.
+const DATE_KEY = /(date|time|stamp|created|updated|answeredat|at$)/;
+const DATE_VAL = /^\d{4}-\d{2}-\d{2}([t ]\d|$)|^\d{9,13}$/i;
+const answerKey = (k) => /^(answers?\d*|questionanswers?|membershipanswers?)$/.test(k) || (/video/.test(k) && !DATE_KEY.test(k));
 const answerOf = (b) => field(b, 'answer', 'answers', 'answer1', 'membership_answer', 'membership_answers', 'question_answer', 'which_video_sent_you')
-  || Object.entries(b).filter(([k, v]) => /answer|whichvideo/.test(key(k)) && v != null && typeof v !== 'object' && String(v).trim()).map(([, v]) => String(v).trim()).join(' | ');
+  || Object.entries(b).filter(([k, v]) => answerKey(key(k)) && v != null && typeof v !== 'object' && String(v).trim() && !DATE_VAL.test(String(v).trim())).map(([, v]) => String(v).trim()).join(' | ');
 function when(s, nowMs) {
   const t = s ? Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T23:59:59Z` : s) : NaN; // a bare date means the end of that day
   return iso(Number.isFinite(t) && t <= nowMs + 3600e3 ? t : nowMs);
 }
 
-// POST /track/api/sale and /track/api/answer from Zapier. Token in the X-Track-Token header (or Authorization: Bearer) only.
+// POST /track/api/sale and /track/api/answer from Zapier. Token in the X-Track-Token header or Authorization: Bearer <token> (the prefix is required) only.
 async function zapIntake(request, env, kind, nowMs) {
-  const given = request.headers.get('X-Track-Token') || (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, ''); // header only: a token in the URL ends up in logs
+  const given = request.headers.get('X-Track-Token') || (/^Bearer\s+(\S+)\s*$/i.exec(request.headers.get('Authorization') || '') || [])[1]; // header only: a token in the URL ends up in logs
   if (!env.SKOOL_ZAP_TOKEN || !given || !timingSafeEqualString(given, env.SKOOL_ZAP_TOKEN)) return json({ error: 'Bad token' }, 401);
   const b = await body(request);
   const email = field(b, 'email', 'member_email', 'subscription_email', 'email_address', 'user_email', 'customer_email').toLowerCase().slice(0, 200);
