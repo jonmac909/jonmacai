@@ -20,6 +20,9 @@ import { ensureTracked } from './shortlinks.js';
 // Every Skool landing page sends people to the about page, not the email opt-in (Jon 2026-11-25): a GET counts the click and forwards.
 export const SKOOL = 'https://www.skool.com/jonmac/about';
 export const ESTIMATE_HOURS = 24;
+// Plan prices (USD/month). A sale with no amount shows the Standard price as an estimate, read-time only (rows untouched).
+// Premium's price is not on the public about page (checked 2026-12-05), so it is estimated at the Standard price.
+export const SKOOL_PLAN_USD = { standard: 9, premium: 9 };
 export const YT_RE = /^https:\/\/(www\.|m\.)?(youtube\.com\/(watch\?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i;
 const MAX_LEADS_PER_10_MIN = 60; // per link: stops a script from filling the table
 const NO_STORE = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' };
@@ -318,7 +321,9 @@ export async function trackerData(db, nowMs = Date.now()) {
     }
     const src = joinedFrom(s.joined_from);
     if (!slug && src) how = 'source'; // no link match: Skool's "Joined from" names the site (an estimate, never a video)
-    return { at: s.at, name: s.name, slug, how, answer, amount: s.amount ?? null, source: src ? src.label : null, platform: src ? src.code : null };
+    const paid = Number(s.amount) > 0 ? Number(s.amount) : null; // NULL or 0: no real amount, so the plan price is shown as an estimate
+    return { at: s.at, name: s.name, slug, how, answer, amount: paid, ...(paid == null && { amount_est: SKOOL_PLAN_USD.standard, estimated: true }),
+      source: src ? src.label : null, platform: src ? src.code : null };
   }).filter((x) => !testSlugs.has(x.slug));
   const rows = L.map((l) => {
     const c = C.get(l.slug) || {};
@@ -327,8 +332,8 @@ export async function trackerData(db, nowMs = Date.now()) {
     return { ...l, capture: l.capture === 1, emails: captured.get(l.slug) || 0, clicks: { d7: c.d7 || 0, d30: c.d30 || 0, all: c.total || 0 },
       sales: sure, estimated: est, conversion: c.total ? (sure + est) / c.total : null };
   });
-  const revenue = Math.round(list.reduce((t, x) => t + (Number(x.amount) || 0), 0) * 100) / 100;
-  return { rows, sales: list, unattributed: list.filter((x) => !x.slug).length, revenue, since };
+  const sum = (k) => Math.round(list.reduce((t, x) => t + (Number(x[k]) || 0), 0) * 100) / 100;
+  return { rows, sales: list, unattributed: list.filter((x) => !x.slug).length, revenue: sum('amount'), revenue_est: sum('amount_est'), since };
 }
 
 // Clicks and leads per /track link between fromUtc and toUtc, counted exactly as trackerData counts them (same reset,
@@ -420,6 +425,10 @@ async function resetStats(request, env, nowMs) {
 const pct = (x) => (x == null ? '–' : `${(x * 100).toFixed(1)}%`);
 const HOW = { email: 'email match (exact)', answer: 'their answer (exact)', estimate: 'estimate: last click within 24 h', source: 'estimate: Skool says joined from', none: 'unknown' };
 const usd = (n) => (n == null ? '' : `$${Number(n).toFixed(2)}`);
+// A stored UTC time shown in Kelowna time, e.g. "2026-10-01 11:30 PDT".
+const VAN = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' });
+const vanTime = (at) => { const p = Object.fromEntries(VAN.formatToParts(new Date(at)).map((x) => [x.type, x.value])); return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute} ${p.timeZoneName}`; };
+const saleAmt = (s) => (s.estimated ? `<span class="est">~$${Number(s.amount_est)} est.</span>` : esc(usd(s.amount)));
 
 export function trackerPage(data, origin) {
   const row = (r) => `<tr><td>${r.youtube_url ? `<a href="${esc(r.youtube_url)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title)}</td>
@@ -433,16 +442,16 @@ export function trackerPage(data, origin) {
   const groups = [...PLATFORMS, ['other', 'Other']].map(([k, name]) => [k, name, data.rows.filter((r) => platformOf(r) === k)]).filter((g) => g[2].length);
   const links = groups.length ? groups.map(([k, name, rs]) => `<h2 class="plat" id="p-${k}">${name} <span class="cnt">(${rs.length})</span></h2>${table(`links-${k}`, rs.map(row).join(''))}`).join('')
     : table('links', '<tr><td colspan="11">No links yet. Add one below.</td></tr>');
-  const sales = data.sales.slice(0, 50).map((s) => `<tr><td>${esc(s.at.slice(0, 16).replace('T', ' '))} UTC</td><td>${esc(s.name || '')}</td>
-<td>${esc(s.slug || '–')}</td><td>${esc(HOW[s.how])}${s.how === 'source' ? ` ${esc(s.source)}` : ''}</td><td class="n">${esc(usd(s.amount))}</td><td>${esc(s.answer || '')}</td></tr>`).join('');
+  const sales = data.sales.slice(0, 50).map((s) => `<tr><td>${esc(vanTime(s.at))}</td><td>${esc(s.name || '')}</td>
+<td>${esc(s.slug || '–')}</td><td>${esc(HOW[s.how])}${s.how === 'source' ? ` ${esc(s.source)}` : ''}</td><td class="n">${saleAmt(s)}</td><td>${esc(s.answer || '')}</td></tr>`).join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>Skool tracker</title><style>${BASE_CSS}${SORT_CSS}</style></head><body>${nav('videos')}
 <h1>Skool tracker</h1>
 <div class="row"><button class="cap" id="reset" type="button">Reset stats</button><span id="since">${data.since ? `Since ${esc(data.since.slice(0, 16).replace('T', ' '))} UTC. <a href="#" id="undo">Undo reset</a>` : 'Showing all stats since the start.'}</span></div>
-<p>Every short link forwards to skool.com/jonmac. Sales come from the Skool members list (read daily) and Zapier. Exact = the buyer's email was captured on the link, or they named the video in their answer; "est." means neither, so the sale goes to the last link clicked in the 24 hours before it.</p>
+<p>Every short link forwards to skool.com/jonmac. Sales come from the Skool members list (read daily) and Zapier. Exact = the buyer's email was captured on the link, or they named the video in their answer; "est." means neither, so the sale goes to the last link clicked in the 24 hours before it. "~$9 est." means Skool sent no amount, so the $9 plan price is shown.</p>
 ${links}
 <p>Email step: when On, the short link first asks for an email in a pop-over, then forwards to Skool. On for every new link.</p>
-<p>Sales: ${data.sales.length}, ${esc(usd(data.revenue || 0))}. Not tied to any video: ${data.unattributed}</p>
+<p>Sales: ${data.sales.length}. Revenue ${esc(usd(data.revenue || 0))}${data.revenue_est ? ` <span class="est">+ ${esc(usd(data.revenue_est))} est.</span>` : ''}. Not tied to any video: ${data.unattributed}</p>
 <div class="panel"><strong>Email sequence</strong> <button class="cap" id="seq" data-on="${data.seq?.on ? 1 : 0}" aria-pressed="${!!data.seq?.on}">${data.seq?.on ? 'On' : 'Off'}</button>
 <p>${data.seq?.on ? 'ON: leads get the 7-day emails as they come due.' : 'OFF: nothing is sent to anyone.'} <a href="/track/emails">Read the 7 emails and send yourself a test</a>. ${data.seq && !data.seq.key ? 'Blocked: Resend key is missing.' : ''}</p></div>
 <h2>Add a link</h2><form id="add"><input name="slug" placeholder="slug, e.g. seedance-ugc" required pattern="[a-z0-9][a-z0-9-]{0,38}[a-z0-9]">
