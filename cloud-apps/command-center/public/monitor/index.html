@@ -26,7 +26,7 @@ main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1
 .off-note{padding:14px;border-radius:12px;background:var(--crit-bg);color:var(--crit-ink);border:1px solid var(--crit-line);font-weight:600;margin-bottom:12px}
 .stale{opacity:.45}
 .tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-@media (max-width:560px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}header,main{padding-left:12px;padding-right:12px}}
+@media (max-width:560px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}header,main,#qwen-wrap{padding-left:12px;padding-right:12px}}
 .tile{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:8px 10px;min-width:0}
 .tile .k{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
 .tile .v{font-size:18px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -44,11 +44,18 @@ h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04
 .chip{font-size:12px;padding:2px 8px;border-radius:999px;background:var(--idle-bg);color:var(--idle-ink);border:1px solid var(--idle-line)}
 .chip.running{background:var(--ok-bg);color:var(--ok-ink);border-color:var(--ok-line)}
 .chip.error{background:var(--crit-bg);color:var(--crit-ink);border-color:var(--crit-line)}
+#qwen-wrap{padding:12px 20px 0}
+.qwen{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.qwen .ph{margin:0}
+.qwen .info{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.qbtn{font:inherit;font-weight:600;padding:8px 18px;border-radius:999px;border:1px solid var(--line);background:var(--ink);color:var(--card-bg);cursor:pointer;min-width:110px}
+.qbtn:disabled{opacity:.45;cursor:default}
 </style>
 </head>
 <body>
 <header><h1>GPU Monitor</h1><span id="updated">Loading...</span></header>
 <div id="err"></div>
+<div id="qwen-wrap"></div>
 <main id="panels"></main>
 <script>
 (() => {
@@ -138,7 +145,48 @@ h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04
     return p;
   }
 
+  // Qwen Local switch: state from GPU1's own report (sample.qwen), the last press from the worker (qwen_cmd).
+  const QLABEL = { off: 'Off', starting: 'Starting', on: 'On', stopping: 'Stopping' };
+  let sending = false, qwenErrTicks = 0;
+  function qwenPanel(m, cmd) {
+    const p = $('section', 'panel qwen');
+    const live = m && m.state === 'live';
+    const q = live && m.sample ? m.sample.qwen : null;
+    const state = q ? q.state : null;
+    const pending = !!(cmd && cmd.pending); // worker: a press GPU1 has not acted on yet
+    const left = $('div', 'info');
+    const title = $('div');
+    title.append($('h2', null, 'Qwen Local · GPU1'));
+    let sub = !live ? 'GPU1 offline' : !q ? 'No report from GPU1 yet' : q.note || '';
+    if (q && n(q.vram) && q.vram > 0) sub = (sub ? sub + ' · ' : '') + gb(q.vram) + ' GB VRAM';
+    if (q && state === 'off') sub = sub || 'VRAM free';
+    title.append($('div', 'sub', sub));
+    const label = pending ? (cmd.want === 'off' ? 'Turning off' : 'Turning on') : state ? QLABEL[state] : 'Unknown';
+    left.append(title, $('span', 'pill ' + (state === 'on' && !pending ? 'ok' : 'wait'), label));
+    const want = state === 'off' ? 'on' : 'off';
+    const btn = $('button', 'qbtn', want === 'on' ? 'Turn on' : 'Turn off');
+    btn.type = 'button';
+    btn.disabled = sending || pending || !q || state === 'stopping';
+    btn.onclick = async () => {
+      sending = true; btn.disabled = true;
+      try {
+        const res = await fetch('api/qwen', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ want }) });
+        if (res.status === 401) { location.reload(); return; }
+        if (!res.ok) throw new Error('Switch answered ' + res.status);
+      } catch (e) {
+        err.textContent = 'Could not switch Qwen: ' + e.message;
+        err.style.display = 'block';
+        qwenErrTicks = 3; // keep the message up for ~3 polls
+      } finally {
+        sending = false;
+      }
+    };
+    p.append(left, btn);
+    return p;
+  }
+
   const err = document.getElementById('err');
+  const qwenWrap = document.getElementById('qwen-wrap');
   const panels = document.getElementById('panels');
   async function tick() {
     try {
@@ -146,10 +194,11 @@ h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04
       if (res.status === 401) { location.reload(); return; }
       if (!res.ok) throw new Error('Monitor answered ' + res.status);
       const d = await res.json();
+      qwenWrap.replaceChildren(qwenPanel(d.machines.gpu1, d.qwen_cmd));
       panels.replaceChildren(...['gpu1', 'gpu2'].map((k) => panel(k, d.machines[k] || { state: 'waiting' })));
       panels.classList.remove('stale');
       document.getElementById('updated').textContent = d.updated_text || '';
-      err.style.display = 'none';
+      if (qwenErrTicks > 0) qwenErrTicks--; else err.style.display = 'none';
     } catch (e) {
       panels.classList.add('stale'); // old Live pills must not look current while the monitor can't be reached
       err.textContent = 'Could not reach the monitor: ' + e.message + '. Retrying.';

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { readFileSync } from 'node:fs';
+import { pageQwen } from '../src/monitor.js';
 import { GpuMonitor, shapeSample, withTimes, machineView, scrub, kelownaTime, STALE_MS, MAX_PUSH_BYTES } from '../src/monitor.js';
 import { signSession, COOKIE } from '../src/auth.js';
 
@@ -251,4 +252,72 @@ test('tasks are kept as GPU and CPU lists, scrubbed, capped and given Kelowna st
   assert.equal(t.running_text, '1 h 15 min');
   assert.match(t.started_text, /^\d+:\d\d:\d\d (a|p)\.m\.$/);
   assert.equal(withTimes({ gpu: {} }, 1).tasks, undefined); // an older stored sample has no tasks: left alone
+});
+
+// Qwen Local switch (card t_a7f78a8f6c9f4631).
+const qwenInit = async (body, { origin = 'https://jonmac.ai', signedIn = true, method = 'POST' } = {}) => ({
+  method,
+  headers: { 'Content-Type': 'application/json', ...(origin ? { Origin: origin } : {}), ...(signedIn ? { Cookie: await cookie() } : {}) },
+  ...(method === 'POST' ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {}),
+});
+
+test('qwen switch: signed in, same origin, POST, want on|off only', async () => {
+  const { env } = makeEnv();
+  assert.equal((await call(env, '/monitor/api/qwen', await qwenInit({ want: 'off' }, { signedIn: false }))).status, 401);
+  assert.equal((await call(env, '/monitor/api/qwen', await qwenInit({ want: 'off' }, { origin: 'https://evil.example' }))).status, 403);
+  assert.equal((await call(env, '/monitor/api/qwen', await qwenInit({ want: 'off' }, { origin: null }))).status, 403);
+  assert.equal((await call(env, '/monitor/api/qwen', await qwenInit(null, { method: 'GET' }))).status, 405);
+  assert.equal((await call(env, '/monitor/api/qwen', await qwenInit({ want: 'reboot' }))).status, 400);
+  assert.equal((await call(env, '/monitor/api/qwen', await qwenInit('{nope'))).status, 400);
+  // the pusher's bearer secret is not a sign-in
+  assert.equal((await call(env, '/monitor/api/qwen', { method: 'POST', headers: { Authorization: `Bearer ${SECRET}`, Origin: 'https://jonmac.ai' }, body: '{"want":"off"}' })).status, 401);
+  const ok = await call(env, '/monitor/api/qwen', await qwenInit({ want: 'off' }));
+  assert.equal(ok.status, 200);
+  const j = await ok.json();
+  assert.equal(j.qwen_cmd.want, 'off');
+  assert.ok(j.qwen_cmd.id && j.qwen_cmd.age_s === 0);
+});
+
+test('qwen switch: the press reaches the pusher in the push answer and the page in data; a new press gets a new id', async () => {
+  const { env, store } = makeEnv();
+  let r = await (await call(env, '/monitor/api/push', pushInit({ gpu1: sample }))).json();
+  assert.equal(r.qwen_cmd, null); // no press yet: the pusher does nothing
+  await call(env, '/monitor/api/qwen', await qwenInit({ want: 'off' }));
+  r = await (await call(env, '/monitor/api/push', pushInit({ gpu1: sample }))).json();
+  assert.equal(r.qwen_cmd.want, 'off');
+  const first = r.qwen_cmd.id;
+  assert.equal(store.get('qwen_cmd').id, first); // kept across a cold start
+  await call(env, '/monitor/api/qwen', await qwenInit({ want: 'on' }));
+  r = await (await call(env, '/monitor/api/push', pushInit({ gpu1: sample }))).json();
+  assert.equal(r.qwen_cmd.want, 'on');
+  assert.notEqual(r.qwen_cmd.id, first);
+  const d = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
+  assert.equal(d.qwen_cmd.want, 'on');
+  assert.match(d.qwen_cmd.at_text, /m\.$/);
+  assert.equal(d.qwen_cmd.age_s, undefined); // the page gets no ages to judge
+  assert.equal(d.qwen_cmd.pending, false); // sample has no qwen report
+  // cold start: a fresh object reads the press back from storage
+  const cold = new GpuMonitor({ storage: { get: async (k) => store.get(k), put: async () => {} } });
+  assert.equal((await cold.qwenView(Date.now())).id, r.qwen_cmd.id);
+});
+
+test('qwen state in the gpu1 sample is shaped: known states only, scrubbed note', () => {
+  assert.deepEqual(shapeSample({ ...sample, qwen: { state: 'on', vram: 28.7e9, note: 'Model loaded', pid: 116040 } }).qwen,
+    { state: 'on', vram: 28.7e9, note: 'Model loaded' });
+  assert.equal(shapeSample({ ...sample, qwen: { state: 'exploded' } }).qwen, null);
+  assert.equal(shapeSample(sample).qwen, null);
+  assert.equal(shapeSample({ ...sample, qwen: { state: 'off', note: 'see E:\\lbench\\logs\\x.log pid 99' } }).qwen.note, 'see [path] pid');
+});
+
+test('pending: a fresh press GPU1 has not acted on yet; never once done, stale or GPU1 offline', () => {
+  const g = (state, online = true) => ({ online, sample: { qwen: { state } } });
+  const c = (want, age_s = 5) => ({ want, age_s, at_text: '9:00:00 p.m.' });
+  assert.equal(pageQwen(c('off'), g('on')).pending, true);
+  assert.equal(pageQwen(c('off'), g('stopping')).pending, true);
+  assert.equal(pageQwen(c('off'), g('off')).pending, false);
+  assert.equal(pageQwen(c('on'), g('off')).pending, true);
+  assert.equal(pageQwen(c('on'), g('starting')).pending, false);
+  assert.equal(pageQwen(c('off', 500), g('on')).pending, false);
+  assert.equal(pageQwen(c('off'), g('on', false)).pending, false);
+  assert.equal(pageQwen(null, g('on')), null);
 });

@@ -3,6 +3,9 @@
 // The page polls /monitor/api/data with a dashboard session. A machine whose last sample is older than
 // STALE_MS shows "offline since <last seen>". The worker alone decides live/offline (its own clock) and formats
 // every time in Kelowna time (pacific(): UTC-7 all year from Nov 2026); the page only displays what it gets.
+// Qwen Local switch (card t_a7f78a8f6c9f4631): the page posts on/off to /monitor/api/qwen (dashboard session, same
+// origin); the Durable Object keeps the latest press and hands it back in every push answer. GPU1's pusher acts once
+// per press (D:\gpu-monitor\qwen_switch.py) and reports the real state in its gpu1 sample (sample.qwen).
 import { readSession, timingSafeEqualString } from './auth.js';
 import { pacific } from './channels.js';
 
@@ -10,6 +13,7 @@ export const MONITOR = '/monitor';
 export const STALE_MS = 30 * 1000; // pusher sends every ~3 s; a push can take up to 8 s plus GPU2's 1.5 s read
 export const MAX_PUSH_BYTES = 64 * 1024;
 export const MACHINES = ['gpu1', 'gpu2'];
+export const QWEN_STATES = ['off', 'starting', 'on', 'stopping'];
 // Memory holds the live sample and exact last-seen; storage is only read on a cold start (deploy or eviction).
 // Persisting every 10 s keeps a cold-start copy well inside STALE_MS, so a restart never flashes a live machine offline.
 const PERSIST_MS = 10 * 1000;
@@ -60,8 +64,15 @@ export function shapeSample(s) {
     jobs: scrub(s.jobs, 400),
     queued: scrub(s.queued, 400),
     loaded: scrub(s.loaded, 200),
+    qwen: shapeQwen(s.qwen),
     sampled_at: num(s.sampled_at),
   };
+}
+// GPU1's Qwen Local report: state, GPU memory it holds (bytes), a short note. Anything else -> null (no switch shown live).
+export function shapeQwen(v) {
+  const q = obj(v);
+  if (!QWEN_STATES.includes(q.state)) return null;
+  return { state: q.state, vram: num(q.vram), note: scrub(q.note, 150) };
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -111,11 +122,33 @@ export function machineView(entry, now) {
   };
 }
 
+export const QWEN_PENDING_S = 120;
+// The page's view of the last press: want, Kelowna time, and pending = pressed under 2 min ago and GPU1 (live) does
+// not show it yet (Off while Qwen still runs, On while it is still off). The worker decides; the page only displays.
+export function pageQwen(cmd, gpu1) {
+  if (!cmd) return null;
+  const st = gpu1 && gpu1.online ? gpu1.sample?.qwen?.state : null;
+  const pending = cmd.age_s < QWEN_PENDING_S && !!st && ((cmd.want === 'off' && st !== 'off') || (cmd.want === 'on' && st === 'off'));
+  return { want: cmd.want, at_text: cmd.at_text, pending };
+}
+
 export class GpuMonitor {
   constructor(ctx) {
     this.ctx = ctx;
     this.latest = {}; // machine -> {received_at, sample}
     this.persistedAt = {};
+    this.qwenCmd = undefined; // latest switch press {want, id, at}; undefined = not read from storage yet
+  }
+
+  async qwen() {
+    if (this.qwenCmd === undefined) this.qwenCmd = (await this.ctx.storage.get('qwen_cmd')) || null;
+    return this.qwenCmd;
+  }
+
+  // The press as the pusher and the page get it: age by the worker's own clock, never the machine's.
+  async qwenView(now) {
+    const c = await this.qwen();
+    return c ? { want: c.want, id: c.id, age_s: Math.max(0, Math.round((now - c.at) / 1000)), at_text: kelownaTime(c.at).clock } : null;
   }
 
   async entry(m) {
@@ -139,12 +172,18 @@ export class GpuMonitor {
           this.persistedAt[m] = now; // only after the save worked, so a failed put is retried on the next push
         }
       }
-      return json({ ok: true });
+      return json({ ok: true, qwen_cmd: await this.qwenView(now) });
+    }
+    if (url.pathname === '/qwen' && request.method === 'POST') {
+      const { want } = await request.json();
+      this.qwenCmd = { want, id: crypto.randomUUID(), at: now };
+      await this.ctx.storage.put('qwen_cmd', this.qwenCmd);
+      return json({ ok: true, qwen_cmd: await this.qwenView(now) });
     }
     if (url.pathname === '/data' && request.method === 'GET') {
       const machines = {};
       for (const m of MACHINES) machines[m] = machineView(await this.entry(m), now);
-      return json({ now: new Date(now).toISOString(), updated_text: `Updated ${kelownaTime(now).clock} (Kelowna)`, stale_after_s: STALE_MS / 1000, machines });
+      return json({ now: new Date(now).toISOString(), updated_text: `Updated ${kelownaTime(now).clock} (Kelowna)`, stale_after_s: STALE_MS / 1000, machines, qwen_cmd: pageQwen(await this.qwenView(now), machines.gpu1) });
     }
     return text('Not found', 404);
   }
@@ -179,6 +218,18 @@ async function data(request, env) {
   return stub(env).fetch(new Request('https://monitor/data'));
 }
 
+// The Qwen Local switch: signed in, POST from this site only (no cross-site form can press it), body {want: on|off}.
+async function qwenSwitch(request, env) {
+  if (request.method !== 'POST') return text('Method not allowed', 405);
+  if (!(await readSession(request, env))) return text('Sign in', 401);
+  if (request.headers.get('Origin') !== new URL(request.url).origin) return text('Forbidden', 403);
+  let body;
+  try { body = obj(JSON.parse((await request.text()).slice(0, 1024))); } catch { return text('Bad JSON', 400); }
+  if (body.want !== 'on' && body.want !== 'off') return text('want must be on or off', 400);
+  if (!env.GPU_MONITOR) return text('Monitor is not set up', 503);
+  return stub(env).fetch(new Request('https://monitor/qwen', { method: 'POST', body: JSON.stringify({ want: body.want }) }));
+}
+
 // Read-only summary for the pusher's own watchdog and for checks without a browser: per machine only live/offline,
 // last seen and age (no samples). Same bearer secret as the push, so it is never open to the public.
 async function status(request, env) {
@@ -206,6 +257,7 @@ export async function handleMonitor(request, env, asset) {
   if (path === '/api/push') return push(request, env);
   if (path === '/api/data') return data(request, env);
   if (path === '/api/status') return status(request, env);
+  if (path === '/api/qwen') return qwenSwitch(request, env);
   if (request.method !== 'GET' && request.method !== 'HEAD') return text('Not found', 404);
   if (path === '/' || path === '/index.html') {
     const page = (await readSession(request, env)) ? '/monitor/index.html' : '/login.html';
