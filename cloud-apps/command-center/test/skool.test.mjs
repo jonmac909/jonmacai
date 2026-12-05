@@ -103,3 +103,22 @@ test('root short links (Jon 2026-11-21): jonmac.ai/<slug> works like /s/<slug>; 
   const add = await go(e, '/track/api/links', { method: 'POST', jon: true, body: { slug: 'root-two', title: 'Two' } });
   assert.equal((await add.json()).url, 'https://jonmac.ai/root-two');
 });
+
+// t_1b340e25405e4960: Zapier's real "New Paid Member" posts were never landing. Planted: a form-encoded post with
+// Zapier-style labels, a raw body with no JSON Content-Type, and the join answer riding on the sale.
+test('Zapier sale posts land: form-encoded, raw text body, Zapier labels, join answer saved', async () => {
+  const e = env();
+  const post = (path, bodyText, type) => worker.fetch(new Request(`https://jonmac.ai${path}`, { method: 'POST', headers: { 'X-Track-Token': TOKEN, ...(type ? { 'Content-Type': type } : {}) }, body: bodyText }), e, { waitUntil() {} });
+  const form = new URLSearchParams({ 'Email': 'Zap@Gmail.com', 'First Name': 'Zed', 'Last Name': 'Ap', 'Amount Paid': '$49.00', 'Which video sent you?': 'the seedance ugc one' });
+  assert.equal((await post('/track/api/sale', form.toString(), 'application/x-www-form-urlencoded; charset=utf-8')).status, 200);
+  const r1 = await e.DB.prepare("SELECT * FROM skool_sales WHERE email = 'zap@gmail.com'").first();
+  assert.equal(r1.name, 'Zed Ap');
+  assert.equal(r1.amount, 49);
+  assert.equal((await e.DB.prepare("SELECT answer FROM skool_answers WHERE email = 'zap@gmail.com'").first()).answer, 'the seedance ugc one');
+  assert.equal((await post('/track/api/sale', JSON.stringify({ member_email: 'raw@gmail.com', transaction_id: 'tx9', price: '29' }), 'text/plain')).status, 200);
+  assert.equal((await e.DB.prepare("SELECT amount FROM skool_sales WHERE id = 'tx9'").first()).amount, 29);
+  assert.equal((await post('/track/api/answer', 'email=ans%40gmail.com&Answer%201=Claude%20video', '')).status, 200);
+  assert.equal((await e.DB.prepare("SELECT answer FROM skool_answers WHERE email = 'ans@gmail.com'").first()).answer, 'Claude video');
+  const bearer = await worker.fetch(new Request('https://jonmac.ai/track/api/sale', { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' }, body: '{"email":"b@gmail.com"}' }), e, { waitUntil() {} });
+  assert.equal(bearer.status, 200);
+});
