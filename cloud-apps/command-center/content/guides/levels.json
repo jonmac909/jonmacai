@@ -1,0 +1,69 @@
+{
+  "slug": "levels",
+  "words": ["levels"],
+  "category": "CLAUDE CODE",
+  "title": "The 7 Levels of Claude Skills Playbook",
+  "description": "Anthropic's own engineers stopped building a new agent for every task. They load one good agent with skills instead. Here's how to do the same, level by level, with the prompts.",
+  "readMinutes": 7,
+  "tldr": "A skill is a folder with a skill.md file, and its name and description are what Claude reads to decide when to use it. Run one main agent and keep sharpening its skills instead of spinning up new agents. Let Claude write skills with Skill Creator, build them by doing the job once, and test against no skills every so often.",
+  "sections": [
+    {
+      "heading": "What a skill really is",
+      "body": "So think of your laptop. The chip is the model, the operating system is the agent, and the apps are the skills. You don't buy a new laptop to do something new, you install an app.\n\nIn Anthropic's words, a skill is basically a folder. The key file inside is **skill.md**. At the top it has a **name** and a short **description**, and the description matters most, because that's what Claude reads to decide if the skill fits what you asked. Inside, you write the steps in plain English, and you can add examples, templates or little scripts.\n\nSkills are now an open standard, picked up by Cursor, Codex and Copilot, so a skill you build for Claude can work in other tools too."
+    },
+    {
+      "heading": "Level 0: Writing a skill by hand",
+      "body": "I never recommend it. It's slow and it's the hard way. You're already talking to an AI agent, so let it write the skill for you."
+    },
+    {
+      "heading": "Level 1: Let Claude build it with Skill Creator",
+      "body": "Skill Creator is Anthropic's own skill and it ships with Claude. Make it your default, so every skill follows the same best practices Anthropic uses. Then hand it a few of your best examples so it copies your layout and tone.",
+      "code": {
+        "label": "Skill Creator prompts",
+        "text": "From now on, every time I ask you for a new skill, use Skill Creator to build it. Make this the default for every skill I ask for.\n\n---\n\nUse Skill Creator to build me a skill that turns my call notes into a one-page proposal. I've attached a few of the best proposals I've ever sent. Copy their layout and their tone."
+      }
+    },
+    {
+      "heading": "Level 2: Do it once, then skillify it",
+      "body": "This is how I'd tell most people to make skills. Do the job with Claude once, correct it like you'd coach a new intern, then ask it to package everything as a skill. Every new edge case you tell it about makes the skill a little sharper.",
+      "code": {
+        "label": "Skillify prompts",
+        "text": "We're going to do this task together one time. Pay attention to how we do it and every fix I make, because when we're done, I want you to package everything we did here into a skill with Skill Creator.\n\n---\n\nOkay, package all of that up as a skill."
+      }
+    },
+    {
+      "heading": "Level 3: Record your screen",
+      "body": "For click-heavy jobs, record yourself doing it once, start to finish, and talk while you record. Say which button you're clicking and why. Claude watches it back and turns it into a skill, even for a site with no connector at all.",
+      "code": {
+        "label": "Screen recording prompt",
+        "text": "I've attached a recording of me doing this task once, start to finish. I talk through every step, which button I click and why. Watch it back and turn it into a skill I can save, so you can drive my browser and click those buttons yourself next time."
+      }
+    },
+    {
+      "heading": "Level 4: Skills that aren't a list of steps",
+      "body": "- **Database skill:** a folder of links to your own data, like each customer's purchases and messages.\n- **Artifact skill:** holds your design system, so everything comes out on brand.\n- **Definition skill:** pins down what you mean by a word, like wildcard.\n- **One-liners:** grill-me interviews you about your plan one question at a time. A voice skill makes scripts sound like you.\n\nA skill can be as big as a library or as small as one sentence.",
+      "code": {
+        "label": "Level 4 skill prompts",
+        "text": "Make a customer database skill. It should just be a folder with a few links for each customer: background on what they've purchased, every message we've sent them, how we've talked to them as a brand, and how much they're worth to us over time.\n\n---\n\nMake an artifact skill that holds my design system: my brand colors, my fonts and my layouts, all in one place, so everything you make for me comes out on brand.\n\n---\n\nMake a tiny skill called grill-me that just tells you to interview me about my plan, one question at a time."
+      }
+    },
+    {
+      "heading": "Level 5: Use skills other people built",
+      "body": "Start with Anthropic's directory right next to your skills in the Claude app, with partner skills from Notion, Figma and Atlassian. **skills.sh** from Vercel ranks skills by installs. Don't scroll them yourself, let Claude browse for you. Only use sources you trust, have your agent check a skill before you install it, and tweak it to fit how you work.",
+      "code": {
+        "label": "Directory and safety prompts",
+        "text": "Browse this skills directory for me: [directory you like]. Tell me which skills fit my setup.\n\n---\n\nBefore I install this skill, check it first to make sure it's safe: [skill]"
+      }
+    },
+    {
+      "heading": "Level 6: Test with no skills at all",
+      "body": "Boris Cherny, who created Claude Code, suggested clearing out your Claude.md, skills and hooks every six months to see what the model does. You don't have to delete anything. Old, detailed instructions can hold a smarter model back, and that's called hobbling. So test with and without, and cut anything the model already does better on its own.",
+      "code": {
+        "label": "Skill vs no skill prompt",
+        "text": "Run this task once with my skill, then run it again without the skill and show me both."
+      }
+    }
+  ],
+  "sourceVideoWord": "levels",
+  "sourceScript": "D:\\AgentTeam\\hyperframes-fork\\packages\\studio\\data\\projects\\anthropic-s-engineers-stopped-building-ai-agents\\assets\\script_voice.txt"
+}

@@ -1,0 +1,14 @@
+{
+  "sample": true,
+  "slug": "sample-claude-prompt",
+  "words": ["opus", "sample"],
+  "category": "CLAUDE CODE",
+  "title": "Sample guide: one prompt that plans your week",
+  "description": "Sample guide for development only. Never ships.",
+  "readMinutes": 3,
+  "tldr": "Sample only. Paste one prompt, get a plan.",
+  "sections": [
+    { "heading": "Set it up", "body": "Open Claude Code in an empty folder.\n\n- Make a file called **notes.md**\n- Paste your to-do list in it" },
+    { "heading": "Run the prompt", "body": "1. Copy the prompt\n2. Paste it into Claude Code", "code": { "label": "Prompt", "text": "Read notes.md and plan my week.\nKeep it to 5 lines a day." } }
+  ]
+}

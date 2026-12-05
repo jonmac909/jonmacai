@@ -1,0 +1,14 @@
+{
+  "sample": true,
+  "slug": "sample-agent",
+  "words": ["agent"],
+  "category": "AI AGENTS",
+  "title": "Sample guide: a tiny inbox agent",
+  "description": "Second sample guide for development only. <b>escaped</b>",
+  "readMinutes": 4,
+  "tldr": "Sample only.",
+  "sections": [
+    { "heading": "Why", "body": "So this is a sample." },
+    { "heading": "The script", "body": "Run it.", "code": { "label": "Terminal", "text": "echo \"<script>alert(1)</script>\"" } }
+  ]
+}

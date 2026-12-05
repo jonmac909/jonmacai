@@ -1,0 +1,73 @@
+{
+  "slug": "antigravity",
+  "words": ["hand"],
+  "category": "AI AGENTS",
+  "title": "Google Antigravity + Agent Swarm Full Setup Guide",
+  "description": "The rebuilt Google Antigravity, set up step by step: the right layout and models, the browser agent, files and Sheets, Orchestrator, Chrome extensions and Swarm. Every feature with a real prompt you can copy.",
+  "readMinutes": 9,
+  "tldr": "Antigravity is Google's agent app, and it's now built for everyday work, not just code. Use Neon for most work, Hydrogen for small stuff, and Claude when your Gemini quota runs dry. Turn on Orchestrator before you build anything, and save Swarm for big research jobs that need checking. Every prompt follows one pattern: the job, the limits, and how you'll check it.",
+  "sections": [
+    {
+      "heading": "Step 1: Install and pick your layout",
+      "body": "So go to **antigravity.google**, download the desktop app, install it and sign in with your Google account. If you had the old version, update it, because it's a different app now.\n\nThen open **Settings > General**:\n- **Interface Layout:** the default is now Knowledge Work, which hides the terminal and code views. If you build software, click **Software Engineering** to get the sidebar, projects and dev tools back. You can flip any time.\n- **Global Permissions:** leave it on Auto for now.\n- **Input Box:** if you write long prompts, pick Command Enter so Enter just starts a new line.\n- **Voice mode:** pick your microphone if you'd rather talk than type."
+    },
+    {
+      "heading": "Step 2: Pick the right model",
+      "body": "Click the model picker under the prompt box:\n- **Hydrogen:** small, fast, cheapest. Quick tasks. It's the one you get on the free plan.\n- **Neon:** creative work, building things, agent workflows. If you only remember one name, remember Neon.\n- **Carbon:** the heavy one for huge piles of data. Most non-developers won't need it much.\n- **Argon:** marked as leaving soon. Carbon does its job better.\n\nHover a model to set thinking effort from low to extra high. Medium is a good default.\n\nNow the perk almost nobody knows about. Opus and Sonnet are in here too. Click **View Usage** and you'll see Claude runs on its own quota, separate from Gemini. So when Gemini runs dry, you switch to Claude and keep going without losing your work."
+    },
+    {
+      "heading": "Step 3: Let the browser agent do your domain admin",
+      "body": "Type **/browser** in the prompt box and pick the Browser agent preset. It drives a real browser window.\n\nIf you're not logged in, it stops and asks you to log in yourself, so your password stays with you. Type done in the chat and it picks up from there. It flips each auto renew toggle and clicks through the confirmation pop ups.\n\nThen it writes every DNS record in a table: type, host, value and what it thinks each one does. Read that table. Reply in plain English with which to keep, and it deletes only the ones you approved.\n\nTips: name your main site so there's no guessing, say what it must never touch, and stay near your screen for the login.",
+      "code": {
+        "label": "Browser agent prompt",
+        "text": "Open my domain registrar. Turn off auto renew on every domain except my main site, [your main site]. Then look at the DNS records and clean out the junk. Keep the records that connect my site to my host and my email. Before you delete any DNS record, list them all and wait for my OK."
+      }
+    },
+    {
+      "heading": "Step 4: Sort every receipt on your laptop",
+      "body": "Each rule does a job. The folder rule keeps it out of anything private. The skip rule stops refunds and copies landing in your records. The skip list lets you check its work fast.\n\nBefore you send, look at the mode switch. **Auto** checks every move with you, which is the safe choice for a first run. **Turbo** does everything by itself, so only use it once your prompt has clear limits.\n\nSafety tip: on your first run, ask it to copy files instead of moving them. Check the result, then delete the originals yourself.",
+      "code": {
+        "label": "Receipts prompt",
+        "text": "Find every receipt and bill on my laptop. Put them all in a single Receipts folder on my desktop. Rename each file with the date and the shop. Stay out of my Documents folder. Skip duplicates and anything that isn't a real payment. Then tell me what you skipped and why."
+      }
+    },
+    {
+      "heading": "Step 5: Sync it to Google Sheets",
+      "body": "In the same chat, it already knows the files it just sorted. The \"only the ones that aren't in it yet\" part stops it doubling up rows.\n\nThen check it: sort the sheet by date, scan for doubles, and compare the rows to the files in your Receipts folder. They should match. You may need to match the new rows' formatting to the old ones.\n\nSheets is just one connection. Open **Customizations** and search for any app you use. If it isn't listed, go to **Installed > Create** and ask the agent to build the integration.",
+      "code": {
+        "label": "Sheets sync prompt",
+        "text": "Add everything you just organized to my expenses sheet, but only the ones that aren't in it yet."
+      }
+    },
+    {
+      "heading": "Step 6: Turn on Orchestrator before you build",
+      "body": "Building apps eats quota fast, so this is my favorite feature. Open **Settings > Models**:\n- **Orchestrator model** (the boss that plans, makes the calls and reviews): Neon, or Claude Opus.\n- **Executor** (the worker that searches, edits, builds and tests): Hydrogen, or Sonnet.\n\nThe expensive model mostly thinks and the cheap one does the long, repetitive part.\n\nTo build: pick Orchestrator in the model menu, click **No Project**, create a new folder on your desktop called Free Loom and open it. Open **View Usage** and note your weekly and short-term bars, send the prompt, then compare the bars after. That's your real cost.\n\nTest it: launch it, allow camera, microphone and screen recording, check your face bubble shows and drags, pick your mic, record, try pause and mute, then play the file. If something's off, tell the agent exactly what broke.\n\nSkip Orchestrator for quick questions and tiny edits. Just use Hydrogen or Neon.",
+      "code": {
+        "label": "Orchestrator build prompt",
+        "text": "Build me a free version of Loom. Record my screen with my face in a small circle, then save the video to my desktop as an MP4."
+      }
+    },
+    {
+      "heading": "Step 7: Build your own Chrome extensions",
+      "body": "Make a project folder on your desktop called Focus Mode and send the first prompt below.\n\nTo install: open Chrome's extensions page, turn on **Developer mode** in the top right, click **Load unpacked**, and pick the whole Focus Mode folder, not a single file. Pin it next to the address bar. When the agent changes the files, click the reload arrow on the extension card.\n\nTest it by opening YouTube and Instagram during work hours. You want the photo and the time left in your day, no feed.\n\nFor the tab organizer, close duplicates first, then hit tidy. If it guesses a category wrong, tell it and it'll fix the rules.",
+      "code": {
+        "label": "Extension prompts",
+        "text": "Build me a Chrome extension that, during work hours on weekdays, hides my YouTube home feed, Shorts, and my Instagram feed. Instead, show a calm photo and a countdown to the end of my workday.\n\n---\n\nBuild a Chrome extension with a button that tidies all my open tabs into colored groups by topic, and another button that closes duplicate tabs."
+      }
+    },
+    {
+      "heading": "Step 8: Run a Swarm for research and outreach",
+      "body": "Type **/swarm** in the prompt box. Swarm runs several agents in parallel that coordinate on a shared message board. Fair warning, it uses a lot of quota and it isn't fast, so save it for big jobs where quality really matters.\n\nThe guardrail lines matter, because a cold email with a wrong fact burns your name.\n\nWhile it runs, open the Swarm view. **Overview** shows the Coordinator splitting the job. **Board** is like a team Slack channel. When it's done, click **Tasks** to see the scouts, verifiers and drafter, so you can trace any email back to who found the fact and who checked it.\n\nThen open Gmail Drafts. Check the subject mentions their news, the name is right, and it's short. Make it sound like you and hit send yourself.",
+      "code": {
+        "label": "Swarm outreach prompt",
+        "text": "Find companies that just opened a new location, raised money, or launched something big, because they're likely to need marketing help. For each one, find the decision maker and a public email. Write a short first email that mentions their news.\n\nSave each email as a draft in my Gmail. Don't send anything. List where you found each fact. Have someone open every link to check it. Skip anyone you'd have to guess about."
+      }
+    },
+    {
+      "heading": "The one habit that makes this safe",
+      "body": "Notice the pattern in every prompt: **the job, the limits, and how you'll check it.** Tell it what to do, what not to touch, and what to report back. That's what makes these agents safe to hand real work."
+    }
+  ],
+  "sourceVideoWord": "hand",
+  "sourceScript": "C:\\Users\\jonst\\OpenBot\\Shared\\macframes-v3\\projects\\google-antigravity-is-a-whole-new-app-now-full-t\\script\\script_voice.txt"
+}

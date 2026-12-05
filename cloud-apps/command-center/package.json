@@ -5,7 +5,8 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "word-routes": "node scripts/word-routes.mjs --write",
-    "predeploy": "node scripts/word-routes.mjs --check",
+    "guides": "node scripts/guides-bundle.mjs --write",
+    "predeploy": "node scripts/word-routes.mjs --check && node scripts/guides-bundle.mjs --check",
     "deploy": "powershell -NoProfile -File scripts/deploy.ps1"
   }
 }

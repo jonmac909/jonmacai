@@ -8,7 +8,8 @@ import { reviewProxy } from './videoreview.js';
 import { reviewHook } from './reviewhook.js';
 import { trackRedirect } from './track.js';
 import { agenthqRedirect, chatRedirect, goRedirect, hqRedirect, resourcesRedirect, threadsRedirect } from './trackv2.js';
-import { addonsPage, resourcesPage, viralGuidePage } from './resources.js';
+import { addonsPage, viralGuidePage } from './resources.js';
+import { hubPage, guideRoute } from './guides.js';
 import { skoolRedirect, skoolHome, handleTracker, isBuiltIn } from './skool.js';
 import { syncOnNewVersion, SOCIAL_SLUGS, shortWords } from './skoolroutes.js';
 import { runSequence, SEQ_CRON } from './skoolseq.js';
@@ -95,10 +96,11 @@ export default {
     if (url.pathname === '/chat') return chatRedirect(request, env, ctx); // WhatsApp chat (Skool DMs), tracked; every other path under the chat* route (/chatgpt) is the main site's
     if (url.pathname === '/threads') return threadsRedirect(request, env, ctx); // Threads bio (@jonmacofficial), tracked; every other path under the threads* route is the main site's
     // Free guides page and its one-link-per-account /r/<code> (t_4aa9d1b07c5c4708); other paths under them go to the main site below.
-    if (url.pathname === '/resources' || url.pathname === '/resources/') return resourcesPage(request);
+    if (url.pathname === '/resources' || url.pathname === '/resources/') return hubPage(request); // same hub as /free (t_8595ac15ec2d46bf), keeps ?src=
     if (url.pathname === '/resources/viral' || url.pathname === '/resources/viral/') return viralGuidePage(request);
     if (url.pathname === '/resources/addons' || url.pathname === '/resources/addons/') return addonsPage(request); // ADDONS reel (remake-2)
     if (url.pathname.startsWith('/r/')) { const r = await resourcesRedirect(request, env, ctx); if (r) return r; }
+    { const g = guideRoute(request); if (g) return g; } // /free/<slug> guide pages; /resources/<slug> moves there
     // Skool short links and the /track page (src/skool.js).
     if (url.pathname.startsWith('/s/')) return skoolRedirect(request, env, ctx);
     if (url.pathname === '/skool' || url.pathname === '/skool/') return skoolHome(request, env, ctx); // jonmac.ai/skool -> AI Income Lab

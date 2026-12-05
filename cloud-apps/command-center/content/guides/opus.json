@@ -1,0 +1,61 @@
+{
+  "slug": "opus",
+  "words": ["opus"],
+  "category": "GEMINI",
+  "title": "Gemini 4 Neon vs Claude Opus 5.5: 5-Step AI Code Security Audit Guide",
+  "description": "Gemini 4 Neon beats Claude Opus 5.5 by about 14 points on Google's web hacking test. Here's how to point that skill at your own code, step by step, plus how to run agents that read the open web safely.",
+  "readMinutes": 6,
+  "tldr": "Neon ties Carbon at 60 when both run at the same setting, it runs about twice as fast, and since December 1st it costs less per input token. Its real strength is security: 51.3% on WebExploitBench vs 37.1% for Opus 5.5. So use it to review your own code with the 5 steps below, one file at a time, and always have a person check the fix.",
+  "sections": [
+    {
+      "heading": "What Neon is and when to use it",
+      "body": "So Neon is the new middle model in Google's Gemini 4 family. Carbon is the big one for long, hard jobs, Hydrogen is the small fast one, and Neon sits right in between. It already replaced Argon inside the Gemini app, so if you use Gemini you may be on it right now.\n\nHere's how I'd split the work:\n- **Carbon:** long, hard jobs where one wrong step is expensive, like a big code change across dozens of files.\n- **Hydrogen:** quick, simple, high volume work like sorting or tagging.\n- **Neon:** everything in between. Writing code, research, spreadsheets, agents that take many steps.\n\nTwo ways in: the Gemini app, or Google's API where you pick Neon by its model name and pay by the token."
+    },
+    {
+      "heading": "The numbers that matter",
+      "body": "- **Intelligence:** Neon scores 61 on Artificial Analysis, third in the world behind Claude Fable 5.2 and GPT 6.2 Astra. But that's at its extra high thinking setting. At the same setting as Carbon, they tie at 60.\n- **Price:** Neon is 3 dollars per million input tokens. Carbon's launch price ended on December 1st and it doubled to 4 dollars. So Neon is now the cheaper one.\n- **Speed:** about 110 tokens a second vs about 57 for Carbon. Roughly twice as fast.\n- **Security:** 51.3% on WebExploitBench vs 37.1% for Claude Opus 5.5. 90.5% on SEC-bench Pro vs 88.3% for GPT 6.2 Sol. And 3.4 points higher than Carbon on CWE-Bench.\n\nOne practical lesson from the small print: Neon's best scores come from its top thinking setting. So on a hard job, turn the thinking up. And if you moved API jobs to Carbon because it was cheap at launch, check your setup this week, because that math flipped."
+    },
+    {
+      "heading": "Step 1: Only point it at code you own",
+      "body": "This is super important. Only review code you own, or code you have written permission to test. That's the line between a security review and a crime."
+    },
+    {
+      "heading": "Step 2: Give it one file at a time",
+      "body": "Don't paste your whole app. Give it one file, like an upload handler or a login route, so it can really focus on that one piece."
+    },
+    {
+      "heading": "Step 3: Ask for every weak point, with the exact line",
+      "body": "Ask it to list every weak point it sees, name the type of each one, and point to the exact line. Turn the thinking setting up for this.\n\nHere's the kind of thing you want it to catch. Picture a small Python file that saves uploaded files and looks up users:\n- **Path traversal:** a sneaky file name lets someone write files outside the upload folder.\n- **SQL injection:** a user name gets pasted straight into a database query, so a clever input can rewrite the query.",
+      "code": {
+        "label": "Security review prompt",
+        "text": "This is my own code. Review this one file for security problems.\n\nList every weak point you see. For each one:\n- name the type of weakness (for example path traversal or SQL injection)\n- point to the exact line\n- say in one sentence how someone could abuse it\n\n[paste the file]"
+      }
+    },
+    {
+      "heading": "Step 4: Get the fix, then try to break the fix",
+      "body": "Ask for the fix. Then paste the fixed version back and ask it to try to break that too. That second pass matters, because a first fix isn't always complete.",
+      "code": {
+        "label": "Fix, then break-the-fix prompts",
+        "text": "Now fix every weak point you listed. Give me the full fixed file.\n\n---\n\nHere is the fixed version. Try to break it. List any weak point that is still there or that the fix added, with the exact line.\n\n[paste the fixed file]"
+      }
+    },
+    {
+      "heading": "Step 5: Don't stop at the model's answer",
+      "body": "Run your own tests. And have a person read any change that touches money, logins or customer data. A strong model makes the review faster. It doesn't take the responsibility off you."
+    },
+    {
+      "heading": "Bonus: running agents that read the open web",
+      "body": "Here's the hidden perk. In Google's tests, attackers hid instructions inside the pages and files Neon read. That's prompt injection. At its highest thinking setting, none of those attacks worked. Not a few. None.\n\nSo if you build agents that read outside content:\n- Run them at the top thinking setting.\n- Give them the smallest set of permissions the job needs.\n- Make them ask before they send, delete or buy anything.\n\nNeon's result is a strong layer. Your own limits are the layer behind it.",
+      "code": {
+        "label": "Agent rules prompt",
+        "text": "Rules for this job:\n- Only use the tools and access you need for this one task: [task].\n- Ask me and wait for my OK before you send, delete or buy anything."
+      }
+    },
+    {
+      "heading": "Check any Gemini model card yourself",
+      "body": "It takes two minutes:\n- Open the model card and find **Model dependencies**. That tells you what the model was built from.\n- Scroll to the **Frontier Safety Assessment** and look at the table of risk areas.\n- If the results say carried forward from another model, that model's tests are doing the work.\n\nNeon's full safety report is listed as coming soon. When it lands, look for three things: does Neon get its own cyber test, does Google state the threshold, and how close did Neon come to it."
+    }
+  ],
+  "sourceVideoWord": "opus",
+  "sourceScript": "C:\\Users\\jonst\\OpenBot\\Shared\\macframes-v3\\projects\\gemini-4-neon-has-a-strange-skill\\script\\script_voice.txt"
+}
