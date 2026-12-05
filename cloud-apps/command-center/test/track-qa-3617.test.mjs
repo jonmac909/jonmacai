@@ -123,3 +123,18 @@ test('planted: Insights shows the reconcile as OK when Skool and Track agree and
   assert.match(view({ ok: false, stale: true, text: 'Daily Skool reconcile has not run since 2026-12-01' }), /<span class="pill warn">Check<\/span> Daily Skool reconcile/);
   assert.match(view('Sales gap (old string)'), /<span class="pill bad">Fix<\/span> Sales gap \(old string\)/);
 });
+
+// Every /resources link must be a logged jonmac.ai link: a direct skool.com href would be an uncounted click.
+const directSkool = (html) => [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]).filter((u) => /^(https?:)?\/\/([\w-]+\.)*skool\.com/i.test(u.replace(/&amp;/g, '&')));
+test('planted: /resources has no direct skool.com link for any ?src; the check catches one planted in a guide card', async () => {
+  const { env } = await setup();
+  for (const src of ['', 'ig', 'tt', 'yts', 'yt', 'ytai']) {
+    const h = await (await visit(env, `/resources${src ? `?src=${src}` : ''}`)).text();
+    assert.deepEqual(directSkool(h), [], `src=${src}`);
+  }
+  const { hubPage } = await import('../src/guides.js');
+  const GUIDES = (await import('../src/data/guides.gen.js')).default;
+  const planted = [{ ...GUIDES[0], href: 'https://www.skool.com/jonmac/about' }, ...GUIDES.slice(1)];
+  const bad = await (await hubPage(new Request('https://jonmac.ai/resources?src=ig'), env, planted)).text();
+  assert.deepEqual(directSkool(bad), ['https://www.skool.com/jonmac/about'], 'the planted direct link is caught');
+});
