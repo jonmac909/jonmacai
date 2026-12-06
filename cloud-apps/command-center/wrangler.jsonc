@@ -136,6 +136,7 @@
     { "pattern": "jonmac.ai/seo*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/deepswe*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/hand*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/handoff*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/helium*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/should*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/opus*", "zone_name": "jonmac.ai" },
