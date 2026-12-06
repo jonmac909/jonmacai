@@ -7,9 +7,9 @@
 import { joinedFromRaw } from './skoolsource.js';
 import { cashflowUrl, parseCashflow, CASHFLOW_FIELDS } from './skoolcash.js';
 import { clickFilter } from './trackfilter.js';
-import { attributeSale, createLink, PLATFORM_LABEL, platformCode, safeTarget, upsertPiece, WINDOW_DAYS } from './trackv2.js';
+import { attributeSale, createLink, igHandle, PLATFORM_LABEL, platformCode, safeTarget, upsertPiece, WINDOW_DAYS } from './trackv2.js';
 import { pacific } from './channels.js';
-import { addDays, dayStartUtc } from './trackv2_api.js';
+import { addDays, dayStartUtc, matchSale } from './trackv2_api.js';
 import { accessToken, getJson } from './youtube.js';
 import { discoverSocial } from './trackv2_social.js';
 
@@ -185,10 +185,25 @@ export async function recordSale(db, s, nowMs = Date.now()) {
 }
 
 // apps/openreply/lib/skool/roster.ts parseRosterUser, plus the email the members page carries.
-export function igHandle(link) {
-  const m = String(link || '').trim().match(/^(?:https?:\/\/)?(?:www\.)?(?:instagram\.com\/)?@?([A-Za-z0-9._]{1,30})\/?(?:[?#].*)?$/i);
-  return m ? m[1].toLowerCase() : null;
+export { igHandle };
+// Skool's join survey (member.metadata.survey): JSON whose shape varies, read as [question, answer] pairs. Bad JSON = none.
+const txt = (x) => (x == null ? '' : typeof x === 'object' ? String(x.answer ?? x.value ?? x.text ?? x.label ?? x.question ?? '') : String(x)).trim();
+export function surveyAnswers(raw) {
+  let d = raw;
+  if (typeof d === 'string') { try { d = JSON.parse(d); } catch { return []; } }
+  if (!d || typeof d !== 'object') return [];
+  if (!Array.isArray(d)) {
+    if (Array.isArray(d.questions) && Array.isArray(d.answers)) return d.questions.map((q, i) => [txt(q?.question ?? q?.label ?? q?.text ?? q), txt(d.answers[i])]);
+    const list = d.survey ?? d.answers ?? d.questions;
+    if (!Array.isArray(list)) return Object.entries(d).filter(([, v]) => v == null || typeof v !== 'object').map(([k, v]) => [k, txt(v)]);
+    d = list;
+  }
+  return d.filter((x) => x && typeof x === 'object')
+    .map((x) => [`${x.question ?? x.label ?? x.title ?? x.q ?? x.key ?? ''} ${x.type ?? ''}`.trim(), txt(x.answer ?? x.value ?? x.a ?? x.response)]);
 }
+const okEmail = (e) => { const v = low(e); return v && v.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? v : null; };
+const surveyEmail = (qa) => okEmail((qa.find(([q, a]) => /e-?mail/i.test(q) && okEmail(a)) || qa.find(([, a]) => okEmail(a)))?.[1]);
+const surveyIg = (qa) => qa.filter(([q]) => /instagram/i.test(q)).map(([, a]) => igHandle(a)).find(Boolean) || null;
 export function parseMembers(html, tab) {
   const data = /<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/.exec(String(html));
   if (!data) return null;
@@ -203,8 +218,15 @@ export function parseMembers(html, tab) {
     const removed = Number(m.metadata?.removedAt || 0); // nanoseconds
     const cancelled = Date.parse(m.billingCanceled || '');
     const ltv = Number(m.metadata?.mbsltv || 0);
+    const raw = m.metadata?.survey;
+    const survey = raw == null || raw === '' ? null : typeof raw === 'string' ? raw : JSON.stringify(raw);
+    const qa = surveyAnswers(raw);
     return {
-      member_id: String(m.id), name: `${u.firstName || ''} ${u.lastName || ''}`.trim() || null, email: low(u.email), ig_handle: igHandle(u.metadata?.linkInstagram), status,
+      member_id: String(m.id), name: `${u.firstName || ''} ${u.lastName || ''}`.trim() || null, status,
+      email: okEmail(m.metadata?.mbme) || surveyEmail(qa) || low(u.email),
+      ig_handle: igHandle(u.metadata?.linkInstagram) || surveyIg(qa),
+      location: String(m.metadata?.requestLocation || '').trim().slice(0, 200) || null, // e.g. "austin (united states)"
+      survey_json: survey ? survey.slice(0, 4000) : null,
       approved_at: Number.isFinite(joined) ? iso(joined) : null,
       removed_at: status === 'churned' && removed > 0 ? iso(Math.round(removed / 1e6)) : null,
       cancelled_at: status === 'cancelling' && Number.isFinite(cancelled) ? iso(cancelled) : null,
@@ -265,7 +287,8 @@ async function skoolPage(fetchFn, token, tab, page) {
   return parsed;
 }
 
-const MEMBER_FIELDS = ['name', 'email', 'ig_handle', 'status', 'approved_at', 'removed_at', 'cancelled_at', 'ltv_cents'];
+const MEMBER_FIELDS = ['name', 'status', 'approved_at', 'removed_at', 'cancelled_at', 'ltv_cents'];
+const FILL_FIELDS = ['email', 'ig_handle', 'location', 'survey_json']; // set once: a stored value is never overwritten
 // The writes for one roster page: sales from each member's change, and the member rows that changed. null = over budget.
 async function skoolPageWrites(db, rows, seen, nowMs, room) {
   const fresh = rows.filter((r) => !seen.has(r.member_id));
@@ -274,7 +297,7 @@ async function skoolPageWrites(db, rows, seen, nowMs, room) {
     for (const r of (await db.prepare(`SELECT * FROM tr_skool_members WHERE member_id IN (${marks(fresh.length)})`).bind(...fresh.map((r) => r.member_id)).all()).results || []) prevs.set(r.member_id, r);
   }
   const stmts = [];
-  const sales = []; // [index of its insert in stmts, kind, flagged]
+  const sales = []; // [index of its insert in stmts, kind, flagged, sale]
   for (const cur of fresh) {
     const prev = prevs.get(cur.member_id) || null;
     // An old churned entry for someone who has since rejoined: the newer membership wins.
@@ -283,19 +306,31 @@ async function skoolPageWrites(db, rows, seen, nowMs, room) {
     for (const s of list) {
       if (s.firstPay) stmts.push(db.prepare('UPDATE tr_sales SET amount = ? WHERE id = ? AND amount IS NULL').bind(s.amount, s.id));
       const hit = attributeSale(s, []); // roster sales carry no visitor id
-      sales.push([stmts.length, s.kind, hit.flagged]);
+      sales.push([stmts.length, s.kind, hit.flagged, s]);
       stmts.push(saleStmt(db, s, hit, nowMs));
     }
-    const same = prev && !(cur.joined_from && !prev.joined_from) && MEMBER_FIELDS.every((k) => (k === 'email' || k === 'ig_handle' ? (cur[k] ?? prev[k]) : cur[k]) === prev[k]);
+    const same = prev && !(cur.joined_from && !prev.joined_from) && MEMBER_FIELDS.every((k) => cur[k] === prev[k]) && FILL_FIELDS.every((k) => prev[k] != null || cur[k] == null);
     if (same && !list.length) continue;
-    stmts.push(db.prepare(`INSERT INTO tr_skool_members (member_id, name, email, ig_handle, status, approved_at, removed_at, cancelled_at, ltv_cents, updated_at, joined_from)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (member_id) DO UPDATE SET name = excluded.name, email = COALESCE(excluded.email, email), joined_from = COALESCE(excluded.joined_from, joined_from),
-      ig_handle = COALESCE(excluded.ig_handle, ig_handle), status = excluded.status, approved_at = excluded.approved_at, removed_at = excluded.removed_at,
-      cancelled_at = excluded.cancelled_at, ltv_cents = excluded.ltv_cents, updated_at = excluded.updated_at`)
-      .bind(cur.member_id, cur.name, cur.email, cur.ig_handle, cur.status, cur.approved_at, cur.removed_at, cur.cancelled_at, cur.ltv_cents, iso(nowMs), cur.joined_from ?? null));
+    stmts.push(db.prepare(`INSERT INTO tr_skool_members (member_id, name, email, ig_handle, status, approved_at, removed_at, cancelled_at, ltv_cents, updated_at, joined_from, location, survey_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (member_id) DO UPDATE SET name = excluded.name, email = COALESCE(email, excluded.email), joined_from = COALESCE(excluded.joined_from, joined_from),
+      ig_handle = COALESCE(ig_handle, excluded.ig_handle), status = excluded.status, approved_at = excluded.approved_at, removed_at = excluded.removed_at,
+      cancelled_at = excluded.cancelled_at, ltv_cents = excluded.ltv_cents, updated_at = excluded.updated_at,
+      location = COALESCE(location, excluded.location), survey_json = COALESCE(survey_json, excluded.survey_json)`)
+      .bind(cur.member_id, cur.name, cur.email, cur.ig_handle, cur.status, cur.approved_at, cur.removed_at, cur.cancelled_at, cur.ltv_cents, iso(nowMs), cur.joined_from ?? null, cur.location ?? null, cur.survey_json ?? null));
   }
   if (stmts.length > room()) return null;
   return { fresh, stmts, sales };
+}
+// Counts the sales a page batch added. A new join with an email or IG handle is matched to that buyer's clicks
+// (matchSale); an existing tr_sales row is never re-matched here.
+async function countSales(db, w, done, counts) {
+  for (const [i, kind, flagged, s] of w.sales) {
+    if (done[i]?.meta?.changes !== 1) continue;
+    counts[{ join: 'joins', renewal: 'renewals', cancel: 'cancels' }[kind]]++;
+    let miss = flagged;
+    if (kind === 'join' && (s.email || s.ig_handle) && left(db) > 30) miss = !(await matchSale(db, s.id).catch(() => null))?.piece_id;
+    if (miss) counts.no_source++;
+  }
 }
 
 // Skool joins, renewals and cancels for AI Income Lab. Page 1 of the active tab once a day (new joins), then the
@@ -325,12 +360,7 @@ export async function collectSkool(env, { fetchFn = globalThis.fetch, nowMs = Da
     }
     const w = await skoolPageWrites(db, res.rows, seen, nowMs, () => left(db));
     if (!w) return { counts, cursor: save(), done: false }; // this page is read again next tick
-    const done = await db.batch(w.stmts);
-    for (const [i, kind, flagged] of w.sales) {
-      if (done[i]?.meta?.changes !== 1) continue;
-      counts[{ join: 'joins', renewal: 'renewals', cancel: 'cancels' }[kind]]++;
-      if (flagged) counts.no_source++;
-    }
+    await countSales(db, w, await db.batch(w.stmts), counts);
     for (const r of w.fresh) seen.add(r.member_id);
     counts.members += w.fresh.length;
     counts.pages++; read++;
@@ -375,12 +405,7 @@ export async function quickSkool(env, { fetchFn = globalThis.fetch, nowMs = Date
     const res = await skoolPage(fetchFn, token, 'active', 1);
     const w = await skoolPageWrites(db, res.rows, new Set(), nowMs, () => left(db));
     if (!w) throw new Error('page 1 did not fit the query budget');
-    const done = await db.batch(w.stmts);
-    for (const [i, kind, flagged] of w.sales) {
-      if (done[i]?.meta?.changes !== 1) continue;
-      counts[{ join: 'joins', renewal: 'renewals', cancel: 'cancels' }[kind]]++;
-      if (flagged) counts.no_source++;
-    }
+    await countSales(db, w, await db.batch(w.stmts), counts);
     counts.members = res.rows.length;
     await setCollector(env.DB, SKOOL_QUICK, { status: 'live', ok: true, items: counts.members, reason: `page 1 every 10 min: ${counts.joins} new joins, ${counts.renewals} renewals, ${counts.cancels} cancels`, cursor: counts }, nowMs);
     return counts;
