@@ -251,13 +251,23 @@ export const localTime = (at) => {
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 };
 export const RECENT_MAX = 200;
+// A sale's stored click: a tr_clicks row, or a word-link click (matchSale: matched_click = -skool_clicks.id). {CLICK} and
+// {VID} in sql; before migration 0059 (no skool_clicks.visitor_id) the old tr_clicks-only join.
+async function withClick(db, sql, args) {
+  const run = (join, vid) => db.prepare(sql.replace('{CLICK}', join).replace('{VID}', vid)).bind(...args).all();
+  try {
+    return (await run('LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN skool_clicks k ON s.matched_click < 0 AND k.id = -s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = COALESCE(c.visitor_id, k.visitor_id)', 'COALESCE(c.visitor_id, k.visitor_id)')).results || [];
+  } catch {
+    return (await run('LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id', 'c.visitor_id')).results || [];
+  }
+}
 export async function recentSales(db, rg, limit = 50) {
   const n = Math.min(RECENT_MAX, Math.max(1, Number(limit) | 0 || 50));
-  const rows = (await db.prepare(`SELECT s.source, s.kind, s.amount, s.currency, s.at, s.visitor_id, s.email, s.ig_handle, s.matched_piece, p.platform, p.external_id, p.title,
-      c.visitor_id click_vid, v.email click_email, v.ig_handle click_ig, m.joined_from
-    FROM tr_sales s LEFT JOIN tr_pieces p ON p.id = s.matched_piece LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
+  const rows = await withClick(db, `SELECT s.source, s.kind, s.amount, s.currency, s.at, s.visitor_id, s.email, s.ig_handle, s.matched_piece, p.platform, p.external_id, p.title,
+      {VID} click_vid, v.email click_email, v.ig_handle click_ig, m.joined_from
+    FROM tr_sales s LEFT JOIN tr_pieces p ON p.id = s.matched_piece {CLICK}
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
-    WHERE s.at >= ? AND s.at < ? ORDER BY s.at DESC, s.id LIMIT ?`).bind(rg.fromUtc, rg.toUtc, n).all()).results || [];
+    WHERE s.at >= ? AND s.at < ? ORDER BY s.at DESC, s.id LIMIT ?`, [rg.fromUtc, rg.toUtc, n]);
   for (const r of rows) if (r.kind === 'renewal') r.matched_piece = null; // read-time only: a renewal never sits on a piece
   const free = rows.filter((r) => r.matched_piece == null);
   const loose = await looseOf(db, free);
@@ -343,9 +353,9 @@ async function salesExplained(db, code, rg, pre = {}) {
   const links = pre.links || (await linkStats(db, rg.fromUtc, rg.toUtc)).filter((l) => l.code === code);
   const own = pre.own || await linkOwners(db, all, links);
   const loose = pre.loose || await looseSales(db, rg);
-  const matched = (await db.prepare(`SELECT s.kind, s.amount, s.at, s.matched_piece, s.visitor_id, s.email, s.ig_handle, c.visitor_id click_vid, v.email click_email, v.ig_handle click_ig
-    FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
-    WHERE p.platform = ? AND s.at >= ? AND s.at < ? AND s.${CREDITED} LIMIT 20000`).bind(code, rg.fromUtc, rg.toUtc).all()).results;
+  const matched = await withClick(db, `SELECT s.kind, s.amount, s.at, s.matched_piece, s.visitor_id, s.email, s.ig_handle, {VID} click_vid, v.email click_email, v.ig_handle click_ig
+    FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece {CLICK}
+    WHERE p.platform = ? AND s.at >= ? AND s.at < ? AND s.${CREDITED} LIMIT 20000`, [code, rg.fromUtc, rg.toUtc]);
   return { all, ...explainSales({ code, pieceIds: all.map((p) => p.id), own, matched, loose }) };
 }
 async function salesView(db, sp, rg) {
@@ -679,8 +689,27 @@ async function removeCompetitor(db, id) {
 
 const low = (s) => (s == null ? null : String(s).trim().toLowerCase().replace(/^@/, '') || null);
 
-// Credit one tr_sales row with its last tracked click (attributeSale): clicks by the sale's visitor id, or by any
-// visitor known (tr_visitors) to have that email or IG handle, within 30 days before the sale.
+// The buyer's word-link clicks (jonmac.ai/<word>: skool_clicks.visitor_id, migration 0059) as attributeSale clicks: same keys
+// as matchSale, slug -> piece by linkOwners (as claimLoose), id = -skool_clicks.id. Before 0059 (no column): none, old behaviour.
+async function wordClicks(db, from, sale, keys) {
+  try {
+    const F = await clickFilter(db, 'skool_clicks', 'k');
+    const rows = (await db.prepare(`SELECT k.id, k.at, k.slug, k.visitor_id, v.email, v.ig_handle FROM skool_clicks k LEFT JOIN tr_visitors v ON v.visitor_id = k.visitor_id
+      WHERE k.visitor_id IS NOT NULL AND k.at >= ? AND k.at <= ? AND (k.visitor_id = ? OR (v.email IS NOT NULL AND v.email = ?) OR (v.ig_handle IS NOT NULL AND v.ig_handle = ?)) AND ${F.clause}`)
+      .bind(from, sale.at, ...keys, ...F.params).all()).results || [];
+    if (!rows.length) return [];
+    const links = (await linkStats(db)).filter((l) => l.code && rows.some((r) => r.slug === l.slug));
+    const pieces = (await db.prepare('SELECT * FROM tr_pieces').all()).results || [];
+    const own = new Map();
+    for (const code of new Set(links.map((l) => l.code))) {
+      for (const [slug, id] of await linkOwners(db, pieces.filter((p) => p.platform === code), links.filter((l) => l.code === code))) own.set(slug, id);
+    }
+    return rows.filter((r) => own.has(r.slug)).map((r) => ({ id: -r.id, at: r.at, piece_id: own.get(r.slug), visitor_id: r.visitor_id, email: r.email, ig_handle: r.ig_handle }));
+  } catch { return []; }
+}
+
+// Credit one tr_sales row with its last tracked click (attributeSale): clicks (tr_clicks and word-link skool_clicks) by the
+// sale's visitor id, or by any visitor known (tr_visitors) to have that email or IG handle, within 30 days before the sale.
 export async function matchSale(db, saleId) {
   const sale = await db.prepare('SELECT * FROM tr_sales WHERE id = ?').bind(saleId).first();
   if (!sale) return null;
@@ -689,7 +718,8 @@ export async function matchSale(db, saleId) {
   const clicks = (await db.prepare(`SELECT c.id, c.at, c.piece_id, c.visitor_id, v.email, v.ig_handle FROM tr_clicks c LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
     WHERE c.at >= ? AND c.at <= ? AND (c.visitor_id = ? OR (v.email IS NOT NULL AND v.email = ?) OR (v.ig_handle IS NOT NULL AND v.ig_handle = ?)) AND ${F.clause}`)
     .bind(iso(saleMs - WINDOW_DAYS * 864e5), sale.at, sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '', ...F.params).all()).results;
-  const hit = attributeSale({ at: sale.at, visitor_id: sale.visitor_id, email: sale.email, ig_handle: sale.ig_handle }, clicks);
+  clicks.push(...await wordClicks(db, iso(saleMs - WINDOW_DAYS * 864e5), sale, [sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '']));
+  const hit =attributeSale({ at: sale.at, visitor_id: sale.visitor_id, email: sale.email, ig_handle: sale.ig_handle }, clicks);
   await db.prepare('UPDATE tr_sales SET matched_piece = ?, matched_click = ? WHERE id = ?').bind(hit.piece_id, hit.click_id, saleId).run();
   return hit;
 }

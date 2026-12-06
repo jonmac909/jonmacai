@@ -14,7 +14,7 @@ import { SORT_CSS, SORT_JS } from './tablesort.js';
 import { isBotUA, isTestEmail, hiddenLead, clickFilter, isTestLink, hasTeamCookie } from './trackfilter.js';
 import { joinedFrom, GROUP_CODE } from './skoolsource.js';
 import { ymdOf, addDays, dayStartUtc } from './trackv2_api.js';
-import { pieceForward } from './trackv2.js';
+import { pieceForward, visitorCookie, cfCity, insertClick, saveIg } from './trackv2.js';
 import { ensureTracked } from './shortlinks.js';
 
 // Every Skool landing page sends people to the about page, not the email opt-in (Jon 2026-11-25): a GET counts the click and forwards.
@@ -118,16 +118,20 @@ export async function skoolRedirect(request, env, ctx) {
     } catch { console.error('skool lead save failed', slug); }
     return forward(to);
   }
+  const res = forward(to); // ?ig= is never forwarded: `to` carries the utm tags only
+  const vid = visitorCookie(request, res.headers); // the same 1-year jm_vid as /go/, so a Skool join can be matched to its own click
   if (request.method === 'GET' && !url.searchParams.has('qc') && !isBotUA(ua)) { // as /go: team-IP clicks are stored, never counted (clickFilter, Jon 2026-11-26)
     let ref = null;
     try { const r = new URL(request.headers.get('Referer') || ''); ref = (r.host + r.pathname).slice(0, 200); } catch { /* none */ }
     const country = typeof request.cf?.country === 'string' ? request.cf.country.slice(0, 2) : null;
     try { // logging never blocks the redirect, even if D1 throws at once
-      ctx.waitUntil(env.DB.prepare('INSERT INTO skool_clicks (slug, at, referrer, country, ip, ua, team) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .bind(slug, iso(Date.now()), ref, country, ip, ua, hasTeamCookie(request) ? 1 : null).run().catch((err) => console.error('skool click', err)));
+      ctx.waitUntil(insertClick(env.DB, 'skool_clicks', { slug, at: iso(Date.now()), referrer: ref, country, ip, ua, team: hasTeamCookie(request) ? 1 : null,
+        visitor_id: vid, city: cfCity(request) }).catch((err) => console.error('skool click', err)));
+      const ig = saveIg(env.DB, request, vid);
+      if (ig) ctx.waitUntil(ig.catch((err) => console.error('skool ig', err)));
     } catch (err) { console.error('skool click', err); }
   }
-  return forward(to); // no email step on GET any more (Jon 2026-11-25); a POST from an already-open form still stores the email
+  return res; // no email step on GET any more (Jon 2026-11-25); a POST from an already-open form still stores the email
 }
 
 // The email step looks like the Skool about page with the email box as a pop-over. www.skool.com sends
