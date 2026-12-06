@@ -254,3 +254,20 @@ test('animate (remake-17, @jonmacreels): registers next to animrepos, links 302 
   const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
   assert.ok(cfg.includes('"jonmac.ai/animate*"'), 'wrangler.jsonc route for animate');
 });
+
+test('handoff (remake-15, @jonmacbiz ig): registers next to hand, links 302 to Skool with campaign handoff, hand links unchanged, and wrangler.jsonc keeps its route', async () => {
+  const e = env({ APEX: apex([]) });
+  assert.equal((await reg(e, { word: 'hand', title: 'hand' })).status, 201);
+  assert.equal((await reg(e, { word: 'handoff', title: "Claude Code Gets Dumber the Longer You Go. Here's the Fix." })).status, 201);
+  for (const [w, sfx, source] of [['handoff', '', 'youtube'], ['handoff', 'ig', 'instagram'], ['handoff', 'tt', 'tiktok'], ['handoff', 'fb', 'facebook'], ['hand', '', 'youtube'], ['hand', 'ig', 'instagram'], ['hand', 'tt', 'tiktok'], ['hand', 'fb', 'facebook']]) {
+    const r = await go(e, `/${w}${sfx}`, { auth: null });
+    assert.equal(r.status, 302, w + sfx);
+    const u = new URL(r.headers.get('Location'));
+    assert.equal(u.hostname, 'www.skool.com', w + sfx);
+    assert.equal(u.searchParams.get('utm_campaign'), w, w + sfx);
+    assert.equal(u.searchParams.get('utm_source'), source, w + sfx);
+  }
+  for (const s of ['igreels', 'igdaily', 'igai']) assert.equal((await go(e, `/handoff${s}`, { auth: null })).status, 404, 'handoff' + s);
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.ok(cfg.includes('"jonmac.ai/handoff*"'), 'wrangler.jsonc route for handoff');
+});
