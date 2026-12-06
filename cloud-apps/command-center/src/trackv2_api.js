@@ -22,6 +22,10 @@ const FORMATS = ['long', 'short', 'carousel', 'post'];
 const RANGES = { '7d': 7, '30d': 30, '90d': 90 };
 const SORTS = ['revenue', 'clicks', 'views', 'ctr', 'avd', 'joins', 'upsells', 'rpm', 'posted_at', 'title'];
 const PAID = "('join', 'renewal', 'upsell')";
+// Renewals never take a piece's credit (Dec 6 insights): Skool's renewal source is the member's old join, and the 24 h
+// last click is anyone's. Read time only: a renewal is "Renewal, no source", whatever tr_sales stores (rows never change).
+const CREDITED = "kind <> 'renewal'"; // SQL: the sale may sit on a piece
+const NO_SOURCE_RENEWAL = 'Renewal, no source';
 const HEAD = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: HEAD });
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
@@ -99,7 +103,7 @@ async function pieceMetrics(db, rg, pieceId = null) {
   const F = await clickFilter(db, 'tr_clicks'); // team, own tools, bots and sweeps are not counted (src/trackfilter.js)
   const clicks = await db.prepare(`SELECT piece_id, COUNT(*) n FROM tr_clicks WHERE at >= ? AND at < ?${one} AND ${F.clause} GROUP BY piece_id`).bind(...args([rg.fromUtc, rg.toUtc]), ...F.params).all();
   const sales = await db.prepare(`SELECT matched_piece piece_id, kind, COUNT(*) n, SUM(CASE WHEN kind IN ${PAID} THEN COALESCE(amount, 0) ELSE 0 END) amt
-    FROM tr_sales WHERE at >= ? AND at < ? AND matched_piece IS NOT NULL${pieceId == null ? '' : ' AND matched_piece = ?'} GROUP BY matched_piece, kind`).bind(...args([rg.fromUtc, rg.toUtc])).all();
+    FROM tr_sales WHERE at >= ? AND at < ? AND matched_piece IS NOT NULL AND ${CREDITED}${pieceId == null ? '' : ' AND matched_piece = ?'} GROUP BY matched_piece, kind`).bind(...args([rg.fromUtc, rg.toUtc])).all();
   const out = new Map();
   const get = (id) => { if (!out.has(id)) out.set(id, blank()); return out.get(id); };
   // View coverage. Lifetime sources (YouTube/TikTok public counts) put everything before the first read on the posted day,
@@ -141,7 +145,7 @@ async function series(db, from, to, by, pieceId = null) {
     WHERE c.at >= ? AND c.at < ?${one} AND ${F.clause} GROUP BY 1, 2`).bind(...a([fromUtc, toUtc]), ...F.params).all();
   for (const r of c.results) cell(r.k, hourDay(r.h)).clicks += r.n;
   const s = await db.prepare(`SELECT ${key} k, substr(s.at, 1, 13) h, s.kind, COUNT(*) n, SUM(CASE WHEN s.kind IN ${PAID} THEN COALESCE(s.amount, 0) ELSE 0 END) amt
-    FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece WHERE s.at >= ? AND s.at < ?${one} GROUP BY 1, 2, 3`).bind(...a([fromUtc, toUtc])).all();
+    FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece WHERE s.at >= ? AND s.at < ? AND s.${CREDITED}${one} GROUP BY 1, 2, 3`).bind(...a([fromUtc, toUtc])).all();
   for (const r of s.results) {
     const x = cell(r.k, hourDay(r.h));
     if (r.kind === 'join') x.joins += r.n;
@@ -173,16 +177,18 @@ const rangeOut = (rg) => ({ range: rg.range, from: rg.from, to: rg.to, tz: TZ })
 async function looseSales(db, rg) {
   const rows = (await db.prepare(`SELECT s.source, s.kind, s.amount, s.at, m.joined_from FROM tr_sales s
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
-    WHERE s.matched_piece IS NULL AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(rg.fromUtc, rg.toUtc).all()).results;
+    WHERE (s.matched_piece IS NULL OR NOT s.${CREDITED}) AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(rg.fromUtc, rg.toUtc).all()).results;
   return looseOf(db, rows);
 }
 // rows: unmatched tr_sales rows (source, kind, amount, at, joined_from), in order; one looseSales row each.
 async function looseOf(db, rows) {
   const out = rows.map((r) => {
     const src = joinedFrom(r.joined_from);
-    return { code: src?.code || null, known: !!src, said: src?.label || null, source: r.source, at: r.at, kind: r.kind, amt: r.kind === 'cancel' ? 0 : Number(r.amount) || 0 };
+    const x = { code: src?.code || null, known: !!src, said: src?.label || null, source: r.source, at: r.at, kind: r.kind, amt: r.kind === 'cancel' ? 0 : Number(r.amount) || 0 };
+    if (r.kind === 'renewal') Object.assign(x, { code: null, renewal: true }); // no platform, no piece: "Renewal, no source"
+    return x;
   });
-  const timed = out.filter((x) => x.at);
+  const timed = out.filter((x) => x.at && !x.renewal); // renewals get no 24 h last-click guess
   const hits = await lastClicks(db, timed.map((x) => x.at));
   timed.forEach((x, i) => {
     const c = hits[i];
@@ -222,7 +228,7 @@ function unmatchedOf(loose) {
 // Unmatched bucket (owner: "all sales must be tracked 100%"): every sale no piece claims, one row per Skool "Joined from",
 // so matched + these rows = the totals. sales = paid sales (joins, renewals, upsells); cancels are not sales.
 const SOURCE_NAME = { skool: 'Skool', commas: 'Commas' };
-export const unmatchedLabel = (x) => (x.source === 'skool' || !x.source ? `Unmatched (Skool says ${x.said || 'nothing'})` : `Unmatched (${SOURCE_NAME[x.source] || x.source})`);
+export const unmatchedLabel = (x) => (x.kind === 'renewal' ? NO_SOURCE_RENEWAL : x.source === 'skool' || !x.source ? `Unmatched (Skool says ${x.said || 'nothing'})` : `Unmatched (${SOURCE_NAME[x.source] || x.source})`);
 export function unmatchedBuckets(loose) {
   const by = new Map();
   for (const x of loose) {
@@ -252,6 +258,7 @@ export async function recentSales(db, rg, limit = 50) {
     FROM tr_sales s LEFT JOIN tr_pieces p ON p.id = s.matched_piece LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
     WHERE s.at >= ? AND s.at < ? ORDER BY s.at DESC, s.id LIMIT ?`).bind(rg.fromUtc, rg.toUtc, n).all()).results || [];
+  for (const r of rows) if (r.kind === 'renewal') r.matched_piece = null; // read-time only: a renewal never sits on a piece
   const free = rows.filter((r) => r.matched_piece == null);
   const loose = await looseOf(db, free);
   const byId = await claimLoose(db, loose);
@@ -276,7 +283,8 @@ export async function recentSales(db, rg, limit = 50) {
       out.match = howText(x.method, x.code);
       return out;
     }
-    out.unmatched = unmatchedLabel({ source: r.source, said });
+    out.unmatched = unmatchedLabel({ source: r.source, said, kind: r.kind });
+    if (r.kind === 'renewal') out.match = NO_SOURCE_RENEWAL.toLowerCase();
     return out;
   });
   return { ok: true, ...rangeOut(rg), tz: TZ, sales, limit: n };
@@ -337,7 +345,7 @@ async function salesExplained(db, code, rg, pre = {}) {
   const loose = pre.loose || await looseSales(db, rg);
   const matched = (await db.prepare(`SELECT s.kind, s.amount, s.at, s.matched_piece, s.visitor_id, s.email, s.ig_handle, c.visitor_id click_vid, v.email click_email, v.ig_handle click_ig
     FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
-    WHERE p.platform = ? AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(code, rg.fromUtc, rg.toUtc).all()).results;
+    WHERE p.platform = ? AND s.at >= ? AND s.at < ? AND s.${CREDITED} LIMIT 20000`).bind(code, rg.fromUtc, rg.toUtc).all()).results;
   return { all, ...explainSales({ code, pieceIds: all.map((p) => p.id), own, matched, loose }) };
 }
 async function salesView(db, sp, rg) {
