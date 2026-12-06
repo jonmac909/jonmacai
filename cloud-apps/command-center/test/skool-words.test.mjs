@@ -76,8 +76,8 @@ test('collisions and bad input are refused with one plain line', async () => {
     ['neon', 409, /already/], // existing word
     ['astra', 409, /already the word/], // existing word, other title
     ['astrax', 409, /overlaps/], // a variant of an existing word / prefix overlap
-    ['ast', 409, /overlaps/], // prefix of an existing word
-    ['neonlights', 409, /overlaps/], // existing word is its prefix
+    ['neonig', 409, /overlaps/], // neon + ig, the Instagram link of an existing word
+    ['astraigai', 409, /overlaps/], // astra + igai, an account link of an existing word
     ['igfun', 409, /social link/], // social prefix
     ['youtubers', 409, /social link/],
     ['team', 409, /another app/], // another worker's route
@@ -172,7 +172,7 @@ test("a word's own Instagram account link (vault -> vaultigdaily) forwards like 
   assert.deepEqual(Object.fromEntries(new URL(un.headers.get('Location')).searchParams), { utm_source: 'instagram', utm_medium: 'video', utm_campaign: 'uncensored' });
   for (const slug of ['uncensoredigreels', 'uncensoredigai']) assert.equal((await go(e, `/${slug}`, { auth: null })).status, 404, slug);
   // animrepos gets @jonmacreels (igreels), secondbrain and textcad get @jonmacdaily (igdaily); their other account links stay 404.
-  for (const [word, sfx, no] of [['animrepos', 'igreels', ['igdaily', 'igai']], ['secondbrain', 'igdaily', ['igreels', 'igai']], ['textcad', 'igdaily', ['igreels', 'igai']]]) {
+  for (const [word, sfx, no] of [['animrepos', 'igreels', ['igdaily', 'igai']], ['secondbrain', 'igdaily', ['igreels', 'igai']], ['textcad', 'igdaily', ['igreels', 'igai']], ['motionrepos', 'igai', ['igreels', 'igdaily']]]) {
     assert.equal((await reg(e, { word, title: word })).status, 201);
     assert.equal(await tied(word + sfx), 1);
     const x = await go(e, `/${word}${sfx}`, { auth: null });
@@ -203,4 +203,16 @@ test('an empty or missing skool_words table leaves neon working', async () => {
   assert.equal(await clicks(e, 'neonx'), 1);
   // The first register makes the table again.
   assert.equal((await reg(e, { word: 'astra', title: 'A' })).status, 201);
+});
+
+test('a word may start with another word when none of their links match (motionrepos next to motion)', async () => {
+  const e = env({ APEX: apex([]) });
+  assert.equal((await reg(e, { word: 'neonlights', title: 'Neon lights' })).status, 201);
+  assert.equal((await reg(e, { word: 'ast', title: 'Ast' })).status, 201);
+  assert.equal((await reg(e, { word: 'astra', title: 'Astra' })).status, 201);
+  for (const [path, campaign] of [['/neonlights', 'neonlights'], ['/neonlightsfb', 'neonlights'], ['/neon', 'neon'], ['/neonfb', 'neon'], ['/ast', 'ast'], ['/astra', 'astra']]) {
+    const r = await go(e, path, { auth: null });
+    assert.equal(r.status, 302, path);
+    assert.equal(new URL(r.headers.get('Location')).searchParams.get('utm_campaign'), campaign, path);
+  }
 });

@@ -8,10 +8,11 @@ import { YT_RE } from './skool.js';
 import { ensureTracked } from './shortlinks.js';
 import { GROUP_CODE } from './skoolsource.js';
 import {
-  WORD_RE, SHORT_LINKS, suffixesOf, SOCIAL_SLUGS, OTHER_ROUTES, HOST, SCRIPT,
+  WORD_RE, SHORT_LINKS, suffixesOf, SOCIAL_SLUGS, SHORT_PLATFORMS, IG_ACCOUNT_SUFFIXES, OTHER_ROUTES, HOST, SCRIPT,
   loadWords, videoLinks, listRoutes, slugRefusal, ensureSlugRoute, wordPattern,
 } from './skoolroutes.js';
 
+const ALL_SUFFIXES = [...Object.keys(SHORT_PLATFORMS), ...Object.keys(IG_ACCOUNT_SUFFIXES)];
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' } });
 const no = (error, status) => json({ ok: false, error }, status);
 // Ties every link of a word to a Track piece (idempotent), or throws.
@@ -38,7 +39,9 @@ export async function wordRefusal(env, word, words, routes) {
   if (social) return `"${word}" starts with "${social}", which is already a social link`;
   for (const w of Object.keys(words)) {
     if (w === word) return `"${word}" is already a word`;
-    if (word.startsWith(w) || w.startsWith(word)) return `"${word}" overlaps the word "${w}"`;
+    // A longer word may start with another (motionrepos next to motion): links resolve by exact word + suffix, so only
+    // refuse when one of its links could equal one of the other word's links (astrax = astra + x), any account suffix included.
+    if ((word.startsWith(w) || w.startsWith(word)) && ALL_SUFFIXES.some((a) => ALL_SUFFIXES.some((b) => word + a === w + b))) return `"${word}" overlaps the word "${w}"`;
   }
   const under = routeUnder(routes, word);
   if (under) return `"${word}" would cover another app on jonmac.ai (${under})`;
