@@ -4,7 +4,7 @@ import { readSession } from './auth.js';
 import { explainSales, matchedBy, loosePiece, looseMethod, howText, METHODS, CONFIDENCE } from './trackv2_match.js';
 import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, RESOURCE_LINKS, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
-import { linkStats, linkClicksByHour, lastClicks, statsResetAt, OLD_SOCIAL, SOCIAL } from './skool.js';
+import { linkStats, linkClicksByHour, lastClicks, parseLocation, statsResetAt, OLD_SOCIAL, SOCIAL } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
 import { skoolMembers } from './mrr.js';
 import { skoolCash, skoolCashflowFor } from './skoolcash.js';
@@ -174,22 +174,27 @@ const rangeOut = (rg) => ({ range: rg.range, from: rg.from, to: rg.to, tz: TZ })
 // sale takes the platform of the link /track's 24 h last-click estimate credits (src/skool.js lastClickCodes). Skool's
 // platform always wins when it names one. slug = that estimate's link, kept only when its platform is the sale's, so a
 // piece that owns the link (linkOwners) can show the sale on its row (t_b186ff189c6741d1, 11-30; sales rows never change).
+// Geo (Jon 12-06): a Skool join with a location credits the last click from its city, then its country, on its platform;
+// never a click from another country (src/skool.js lastClicks). No location: the global last click, as before.
 async function looseSales(db, rg) {
-  const rows = (await db.prepare(`SELECT s.source, s.kind, s.amount, s.at, m.joined_from FROM tr_sales s
+  const read = (loc) => db.prepare(`SELECT s.source, s.kind, s.amount, s.at, m.joined_from${loc} FROM tr_sales s
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
-    WHERE (s.matched_piece IS NULL OR NOT s.${CREDITED}) AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(rg.fromUtc, rg.toUtc).all()).results;
+    WHERE (s.matched_piece IS NULL OR NOT s.${CREDITED}) AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(rg.fromUtc, rg.toUtc).all();
+  const rows = (await read(', m.location').catch(() => read(''))).results; // location: migration 0059
   return looseOf(db, rows);
 }
-// rows: unmatched tr_sales rows (source, kind, amount, at, joined_from), in order; one looseSales row each.
+// rows: unmatched tr_sales rows (source, kind, amount, at, joined_from, location), in order; one looseSales row each.
 async function looseOf(db, rows) {
   const out = rows.map((r) => {
     const src = joinedFrom(r.joined_from);
-    const x = { code: src?.code || null, known: !!src, said: src?.label || null, source: r.source, at: r.at, kind: r.kind, amt: r.kind === 'cancel' ? 0 : Number(r.amount) || 0 };
+    const x = { code: src?.code || null, known: !!src, said: src?.label || null, source: r.source, at: r.at, kind: r.kind, amt: r.kind === 'cancel' ? 0 : Number(r.amount) || 0,
+      cc: parseLocation(r.location).cc };
     if (r.kind === 'renewal') Object.assign(x, { code: null, renewal: true }); // no platform, no piece: "Renewal, no source"
     return x;
   });
   const timed = out.filter((x) => x.at && !x.renewal); // renewals get no 24 h last-click guess
-  const hits = await lastClicks(db, timed.map((x) => x.at));
+  const loc = new Map(out.map((x, i) => [x, rows[i].location])); // Skool's location stays off the rows (no buyer detail in JSON)
+  const hits = await lastClicks(db, timed.map((x) => ({ at: x.at, location: loc.get(x), code: x.code })));
   timed.forEach((x, i) => {
     const c = hits[i];
     if (c) x.click = c; // kept for the how-matched view (src/trackv2_match.js)
