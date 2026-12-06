@@ -255,8 +255,9 @@ async function trackerLinks(db) {
 async function rosterSales(db, from, zap) {
   let rows;
   try {
-    rows = (await db.prepare(`SELECT s.id, s.email, s.amount, s.at, m.name, m.joined_from FROM tr_sales s LEFT JOIN tr_skool_members m ON m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
-      WHERE s.source = 'skool' AND s.kind = 'join' AND s.amount > 0 AND s.id NOT LIKE 'skool:zap:%' AND s.at >= ? ORDER BY s.at DESC LIMIT 2000`).bind(from).all()).results || [];
+    const read = (loc) => db.prepare(`SELECT s.id, s.email, s.amount, s.at, m.name, m.joined_from${loc} FROM tr_sales s LEFT JOIN tr_skool_members m ON m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
+      WHERE s.source = 'skool' AND s.kind = 'join' AND s.amount > 0 AND s.id NOT LIKE 'skool:zap:%' AND s.at >= ? ORDER BY s.at DESC LIMIT 2000`).bind(from).all();
+    rows = (await read(', m.location').catch(() => read(''))).results || []; // location: migration 0059
   } catch { return []; } // tr_sales missing (before migration 0040)
   const near = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) < 3 * 864e5;
   const low = (x) => String(x || '').trim().toLowerCase();
@@ -267,19 +268,69 @@ async function rosterSales(db, from, zap) {
 // filtered clicks (team, bot, sweep: clickFilter) from 24 h before the oldest sale to the newest, newest first; a test-link
 // click never claims a real sale.
 async function clickWindow(db, F, testSlugs, oldestAt, newestAt) {
-  const rows = (await db.prepare(`SELECT slug, at FROM skool_clicks WHERE at >= ? AND at <= ? AND ${F.clause} ORDER BY at DESC LIMIT 50000`)
-    .bind(iso(Date.parse(oldestAt) - ESTIMATE_HOURS * 3600e3), newestAt, ...F.params).all()).results || [];
+  const read = (cols) => db.prepare(`SELECT ${cols} FROM skool_clicks WHERE at >= ? AND at <= ? AND ${F.clause} ORDER BY at DESC LIMIT 50000`)
+    .bind(iso(Date.parse(oldestAt) - ESTIMATE_HOURS * 3600e3), newestAt, ...F.params).all();
+  let rows;
+  try { rows = (await read('slug, at, country, city')).results || []; } catch { rows = (await read('slug, at, country')).results || []; } // city: migration 0059
   return rows.filter((c) => !testSlugs.has(c.slug));
 }
-const lastClickIn = (win, at) => { const from = iso(Date.parse(at) - ESTIMATE_HOURS * 3600e3); return win.find((c) => c.at <= at && c.at >= from) || null; };
-// For each sale time: the link /track's estimate would credit, { slug, code } (code = its /track group's tr_platforms code), or null.
-export async function lastClicks(db, ats) {
-  if (!ats.length) return [];
-  const sorted = [...ats].sort();
+
+// Read-time geo for the 24 h estimate (t_skool_attrib, Jon 12-06): Skool's member location is "city (country name)"
+// (tr_skool_members.location), clicks carry Cloudflare's ISO2 country and city. Accent and case blind.
+export const geoKey = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const COUNTRY_ALIAS = { usa: 'US', us: 'US', america: 'US', uk: 'GB', england: 'GB', scotland: 'GB', wales: 'GB', northernireland: 'GB',
+  greatbritain: 'GB', russia: 'RU', turkey: 'TR', southkorea: 'KR', korea: 'KR', northkorea: 'KP', czechrepublic: 'CZ', ivorycoast: 'CI',
+  hongkong: 'HK', macau: 'MO', macao: 'MO', palestine: 'PS', myanmar: 'MM', burma: 'MM', holland: 'NL', thenetherlands: 'NL', uae: 'AE',
+  unitedstatesofamerica: 'US', vietnam: 'VN', eswatini: 'SZ', swaziland: 'SZ' };
+let countryCodes = null; // country name key -> ISO2, from Intl.DisplayNames (first code wins, so GB beats the old UK alias)
+export function countryCode(name) {
+  if (!countryCodes) {
+    countryCodes = new Map();
+    const names = new Intl.DisplayNames(['en'], { type: 'region' }), A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    for (const a of A) for (const b of A) {
+      let n; try { n = names.of(a + b); } catch { continue; }
+      const k = geoKey(n);
+      if (n && n !== a + b && !countryCodes.has(k)) countryCodes.set(k, a + b);
+    }
+  }
+  const k = geoKey(name);
+  return COUNTRY_ALIAS[k] || countryCodes.get(k) || null;
+}
+// "austin (united states)" -> { city: 'austin', cc: 'US' }; no or unknown country -> cc null (the old global estimate).
+export function parseLocation(loc) {
+  const m = String(loc || '').trim().match(/^(.*?)\s*\(([^()]*)\)\s*$/);
+  const cc = countryCode(m ? m[2] : loc);
+  return { city: m && cc ? geoKey(m[1]) || null : null, cc };
+}
+// The click the estimate credits for a sale at `at`. want = { city, cc, code } from the sale (parseLocation + Skool's platform).
+// Known country: same city + platform, then same country + platform, then the newest click from that country (its
+// platform may differ, so the sale stays unmatched with a reason); never a click from another country. No country: the
+// global newest click, as before. geo = 'city' | 'country' | null says which tier found it.
+const lastClickIn = (win, at, want = {}, codeOf = () => null) => {
+  const from = iso(Date.parse(at) - ESTIMATE_HOURS * 3600e3);
+  const inWin = (c) => c.at <= at && c.at >= from;
+  if (!want.cc) { const c = win.find(inWin); return c ? { ...c, geo: null } : null; }
+  const near = win.filter((c) => inWin(c) && c.country === want.cc);
+  const plat = (c) => !want.code || codeOf(c.slug) === want.code;
+  const city = want.city ? near.find((c) => plat(c) && geoKey(c.city) === want.city) : null;
+  if (city) return { ...city, geo: 'city' };
+  const c = near.find(plat) || near[0];
+  return c ? { ...c, geo: 'country' } : null;
+};
+// For each sale: the link /track's estimate would credit, { slug, code, geo } (code = its /track group's tr_platforms code),
+// or null. sales: sale times, or { at, location, code } (location: Skool's "city (country)", code: Skool's platform).
+export async function lastClicks(db, sales) {
+  if (!sales.length) return [];
+  const S = sales.map((s) => (typeof s === 'string' ? { at: s } : s));
+  const sorted = S.map((s) => s.at).sort();
   const [F, { L, testSlugs }] = await Promise.all([clickFilter(db), trackerLinks(db)]);
   const win = await clickWindow(db, F, testSlugs, sorted[0], sorted[sorted.length - 1]);
   const code = new Map(L.map((l) => [l.slug, GROUP_CODE[platformOf(l)] || null]));
-  return ats.map((at) => { const c = lastClickIn(win, at); return c ? { slug: c.slug, code: code.get(c.slug) || null } : null; });
+  const codeOf = (slug) => code.get(slug) || null;
+  return S.map((s) => {
+    const c = lastClickIn(win, s.at, { ...parseLocation(s.location), code: s.code || null }, codeOf);
+    return c ? { slug: c.slug, code: codeOf(c.slug), geo: c.geo } : null;
+  });
 }
 export async function lastClickCodes(db, ats) { return (await lastClicks(db, ats)).map((c) => c?.code || null); }
 
@@ -317,7 +368,7 @@ export async function trackerData(db, nowMs = Date.now()) {
     let slug = lead ? lead.slug : answer ? matchAnswer(answer, L) : null;
     let how = lead ? 'email' : slug ? 'answer' : 'none';
     if (!slug) {
-      const last = lastClickIn(win, s.at);
+      const last = lastClickIn(win, s.at, parseLocation(s.location));
       if (last) { slug = last.slug; how = 'estimate'; }
     }
     const src = joinedFrom(s.joined_from);
