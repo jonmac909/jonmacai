@@ -159,3 +159,23 @@ test('planted: recent sales, the YouTube view and Home credit a Skool-says-YouTu
   assert.deepEqual(b.sales_check.matched, { sales: 1, revenue: 9 });
   assert.equal(b.sales_check.equal, true);
 });
+
+test('planted: a renewal stored on a piece, with a last click 50 min before it, credits no piece: "Renewal, no source"', async () => {
+  const { db, env } = await setup();
+  const p = await ensurePiece(db, { platform: 'yt', external_id: 'neonvideo01', title: 'I Tested Gemini 4 Neon' }, NOW);
+  await db.prepare("INSERT INTO skool_links (slug, title, youtube_url, created_at, capture) VALUES ('neon', 'I Tested Gemini 4 Neon', 'https://youtu.be/neonvideo01', '2026-11-01T00:00:00Z', 0)").run();
+  await db.prepare("INSERT INTO skool_clicks (slug, at) VALUES ('neon', '2026-12-02T19:00:00Z')").run();
+  await db.prepare('INSERT INTO tr_sales (id, source, kind, amount, currency, matched_piece, at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind('skool:m7:renewal:1', 'skool', 'renewal', 9, 'USD', p.id, '2026-12-02T19:50:00Z', 'x').run(); // the stored row stays as is
+  const s = (await api(env, '/sales/recent?range=all')).body.sales.find((x) => x.kind === 'renewal');
+  assert.equal(s.piece ?? null, null, 'recent sales: no piece');
+  assert.equal(s.unmatched, 'Renewal, no source');
+  const yt = (await api(env, '/sales?platform=yt&range=all')).body;
+  assert.equal(yt.pieces.flatMap((x) => x.sales || []).length, 0, 'YouTube view: the piece gets no sale');
+  const b = (await api(env, '/home?range=all')).body;
+  assert.deepEqual(b.unmatched.map((u) => [u.label, u.sales, u.revenue]), [['Renewal, no source', 1, 9]]);
+  assert.deepEqual(b.sales_check.matched, { sales: 0, revenue: 0 });
+  assert.equal(b.sales_check.equal, true);
+  assert.equal(b.platforms.find((t) => t.code === 'yt')?.revenue ?? 0, 0, 'the YouTube tile gets no $9');
+  assert.equal((await db.prepare('SELECT matched_piece FROM tr_sales WHERE id = ?').bind('skool:m7:renewal:1').first()).matched_piece, p.id, 'no DB rewrite');
+});
