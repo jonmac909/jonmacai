@@ -1,6 +1,7 @@
 // One-word video links from data (src/skoolwords.js): POST /track/api/words with the LINK_REGISTER_TOKEN bearer token
 // registers a word in D1, gives its six links and its wildcard route; collisions are refused; neon is unchanged.
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { trackerData } from '../src/skool.js';
@@ -215,4 +216,22 @@ test('a word may start with another word when none of their links match (motionr
     assert.equal(r.status, 302, path);
     assert.equal(new URL(r.headers.get('Location')).searchParams.get('utm_campaign'), campaign, path);
   }
+});
+
+test('harness (remake-20) and local (remake-18): register, each link 302s to Skool with its own campaign, and wrangler.jsonc keeps their routes', async () => {
+  const e = env({ APEX: apex([]) });
+  assert.equal((await reg(e, { word: 'harness', title: 'This Free GitHub Repo Gives Your AI Agent 261 Skills' })).status, 201);
+  assert.equal((await reg(e, { word: 'local', title: 'Anthropic Quietly Created a New Job' })).status, 201);
+  for (const w of ['harness', 'local']) {
+    for (const [sfx, source] of [['', 'youtube'], ['ig', 'instagram'], ['tt', 'tiktok'], ['fb', 'facebook']]) {
+      const r = await go(e, `/${w}${sfx}`, { auth: null });
+      assert.equal(r.status, 302, w + sfx);
+      const u = new URL(r.headers.get('Location'));
+      assert.equal(u.hostname, 'www.skool.com', w + sfx);
+      assert.equal(u.searchParams.get('utm_campaign'), w, w + sfx);
+      assert.equal(u.searchParams.get('utm_source'), source, w + sfx);
+    }
+  }
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  for (const w of ['harness', 'local']) assert.ok(cfg.includes(`"jonmac.ai/${w}*"`), `wrangler.jsonc route for ${w}`);
 });
