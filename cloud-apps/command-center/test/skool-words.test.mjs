@@ -235,3 +235,22 @@ test('harness (remake-20) and local (remake-18): register, each link 302s to Sko
   const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
   for (const w of ['harness', 'local']) assert.ok(cfg.includes(`"jonmac.ai/${w}*"`), `wrangler.jsonc route for ${w}`);
 });
+
+test('animate (remake-17, @jonmacreels): registers next to animrepos, links 302 to Skool with campaign animate, igreels only, and wrangler.jsonc keeps its route', async () => {
+  const e = env({ APEX: apex([]) });
+  assert.equal((await reg(e, { word: 'animrepos', title: 'animrepos' })).status, 201);
+  assert.equal((await reg(e, { word: 'animate', title: 'I Reverse Engineered Zack D Films' })).status, 201);
+  for (const [sfx, source] of [['', 'youtube'], ['igreels', 'instagram'], ['tt', 'tiktok'], ['fb', 'facebook']]) {
+    const r = await go(e, `/animate${sfx}`, { auth: null });
+    assert.equal(r.status, 302, 'animate' + sfx);
+    const u = new URL(r.headers.get('Location'));
+    assert.equal(u.hostname, 'www.skool.com', 'animate' + sfx);
+    assert.equal(u.searchParams.get('utm_campaign'), 'animate', 'animate' + sfx);
+    assert.equal(u.searchParams.get('utm_source'), source, 'animate' + sfx);
+  }
+  for (const s of ['igdaily', 'igai']) assert.equal((await go(e, `/animate${s}`, { auth: null })).status, 404, 'animate' + s);
+  const ar = new URL((await go(e, '/animreposigreels', { auth: null })).headers.get('Location'));
+  assert.equal(ar.searchParams.get('utm_campaign'), 'animrepos');
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.ok(cfg.includes('"jonmac.ai/animate*"'), 'wrangler.jsonc route for animate');
+});
