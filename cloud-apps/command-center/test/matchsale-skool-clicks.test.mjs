@@ -4,7 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { signSession, COOKIE } from '../src/auth.js';
-import { matchSale, parseRange, recentSales } from '../src/trackv2_api.js';
+import { linkVisitor, matchSale, parseRange, recentSales } from '../src/trackv2_api.js';
+import { igHandle } from '../src/trackv2.js';
 import { sqliteD1 } from './sqlited1.mjs';
 
 const SECRET = 'test-session-secret-32-bytes-ok!';
@@ -75,4 +76,20 @@ test('before migration 0059 (no skool_clicks.visitor_id) matchSale and recent sa
   assert.deepEqual(await matchSale(db, 'skool:m5:join').then((h) => [h.piece_id, h.click_id]), [Q, c]);
   const rec = (await recentSales(db, parseRange(new URLSearchParams()))).sales.find((s) => s.piece?.id === Q);
   assert.equal(rec?.match, 'tracked click (same email)');
+});
+
+test('linkVisitor never credits an older unmatched sale from a word click (historical sales stay as they are)', async () => {
+  const { db, sale, word } = await setup();
+  await word(ago(3));
+  await sale('skool:m6:join', ago(1), 'fan@x.com');
+  const r = await linkVisitor(db, { visitor_id: VID, email: 'fan@x.com' });
+  assert.equal(r.rematched, 0);
+  assert.deepEqual(await row(db, 'skool:m6:join'), { matched_piece: null, matched_click: null });
+});
+
+test('igHandle: a bare instagram.com link is no handle', () => {
+  assert.equal(igHandle('https://instagram.com'), null);
+  assert.equal(igHandle('www.instagram.com/'), null);
+  assert.equal(igHandle('https://instagram.com/Neon_Check/'), 'neon_check');
+  assert.equal(igHandle('@Test_User.1'), 'test_user.1');
 });

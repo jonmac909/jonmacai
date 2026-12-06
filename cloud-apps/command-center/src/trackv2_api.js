@@ -715,7 +715,7 @@ async function wordClicks(db, from, sale, keys) {
 
 // Credit one tr_sales row with its last tracked click (attributeSale): clicks (tr_clicks and word-link skool_clicks) by the
 // sale's visitor id, or by any visitor known (tr_visitors) to have that email or IG handle, within 30 days before the sale.
-export async function matchSale(db, saleId) {
+export async function matchSale(db, saleId, { words = true } = {}) {
   const sale = await db.prepare('SELECT * FROM tr_sales WHERE id = ?').bind(saleId).first();
   if (!sale) return null;
   const saleMs = Date.parse(sale.at);
@@ -723,8 +723,8 @@ export async function matchSale(db, saleId) {
   const clicks = (await db.prepare(`SELECT c.id, c.at, c.piece_id, c.visitor_id, v.email, v.ig_handle FROM tr_clicks c LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
     WHERE c.at >= ? AND c.at <= ? AND (c.visitor_id = ? OR (v.email IS NOT NULL AND v.email = ?) OR (v.ig_handle IS NOT NULL AND v.ig_handle = ?)) AND ${F.clause}`)
     .bind(iso(saleMs - WINDOW_DAYS * 864e5), sale.at, sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '', ...F.params).all()).results;
-  clicks.push(...await wordClicks(db, iso(saleMs - WINDOW_DAYS * 864e5), sale, [sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '']));
-  const hit =attributeSale({ at: sale.at, visitor_id: sale.visitor_id, email: sale.email, ig_handle: sale.ig_handle }, clicks);
+  if (words) clicks.push(...await wordClicks(db, iso(saleMs - WINDOW_DAYS * 864e5), sale, [sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '']));
+  const hit = attributeSale({ at: sale.at, visitor_id: sale.visitor_id, email: sale.email, ig_handle: sale.ig_handle }, clicks);
   await db.prepare('UPDATE tr_sales SET matched_piece = ?, matched_click = ? WHERE id = ?').bind(hit.piece_id, hit.click_id, saleId).run();
   return hit;
 }
@@ -744,7 +744,8 @@ export async function linkVisitor(db, { visitor_id: vid, email, ig_handle: ig },
   const open = (await db.prepare(`SELECT id FROM tr_sales WHERE matched_piece IS NULL AND (visitor_id = ? OR (email IS NOT NULL AND lower(email) = ?) OR (ig_handle IS NOT NULL AND lower(ig_handle) = ?)) LIMIT 50`)
     .bind(v, e || '', h || '').all()).results;
   let rematched = 0;
-  for (const s of open) if ((await matchSale(db, s.id))?.piece_id) rematched += 1;
+  // words: false: word-link clicks only credit new joins (roster sync), never re-credit an older unmatched sale (Jon 2026-12-06).
+  for (const s of open) if ((await matchSale(db, s.id, { words: false }))?.piece_id) rematched += 1;
   return { ok: true, visitor_id: v, rematched };
 }
 

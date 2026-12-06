@@ -91,7 +91,7 @@ export const cfCity = (request) => (typeof request.cf?.city === 'string' && requ
 // An IG handle from a handle, @handle or instagram.com link (apps/openreply/lib/skool/roster.ts parseRosterUser). null = not one.
 export function igHandle(link) {
   const m = String(link || '').trim().match(/^(?:https?:\/\/)?(?:www\.)?(?:instagram\.com\/)?@?([A-Za-z0-9._]{1,30})\/?(?:[?#].*)?$/i);
-  return m ? m[1].toLowerCase() : null;
+  return m && !/^(www\.)?instagram\.com$/i.test(m[1]) ? m[1].toLowerCase() : null; // bare instagram.com is no handle
 }
 
 // One click row; before migration 0059 (no visitor_id/city column yet) the same row without the new columns.
@@ -204,10 +204,12 @@ async function pieceRedirect(request, env, ctx, piece, utm, location = null) {
     const country = typeof request.cf?.country === 'string' ? request.cf.country.slice(0, 2) : null;
     // ip, ua and team (jm_team cookie) let /track hide team and own-tool clicks at read time (src/trackfilter.js clickFilter).
     const ip = (request.headers.get('CF-Connecting-IP') || '').slice(0, 64) || null;
-    ctx.waitUntil(insertClick(env.DB, 'tr_clicks', { at: iso(), piece_id: piece.id, platform: piece.platform, referrer: ref, visitor_id: vid, country, ip, ua: ua.slice(0, 300) || null,
-      team: hasTeamCookie(request) ? 1 : null, city: cfCity(request) }, ['city']).catch((err) => console.error('go click', err)));
-    const ig = saveIg(env.DB, request, vid);
-    if (ig) ctx.waitUntil(ig.catch((err) => console.error('go ig', err)));
+    try { // logging never blocks the redirect, even if D1 throws at once
+      ctx.waitUntil(insertClick(env.DB, 'tr_clicks', { at: iso(), piece_id: piece.id, platform: piece.platform, referrer: ref, visitor_id: vid, country, ip, ua: ua.slice(0, 300) || null,
+        team: hasTeamCookie(request) ? 1 : null, city: cfCity(request) }, ['city']).catch((err) => console.error('go click', err)));
+      const ig = saveIg(env.DB, request, vid);
+      if (ig) ctx.waitUntil(ig.catch((err) => console.error('go ig', err)));
+    } catch (err) { console.error('go click', err); }
   }
   return new Response(null, { status: 302, headers });
 }
