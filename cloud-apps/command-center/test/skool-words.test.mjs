@@ -171,8 +171,8 @@ test("a word's own Instagram account link (vault -> vaultigdaily) forwards like 
   assert.equal(un.status, 302);
   assert.deepEqual(Object.fromEntries(new URL(un.headers.get('Location')).searchParams), { utm_source: 'instagram', utm_medium: 'video', utm_campaign: 'uncensored' });
   for (const slug of ['uncensoredigreels', 'uncensoredigai']) assert.equal((await go(e, `/${slug}`, { auth: null })).status, 404, slug);
-  // animrepos gets @jonmacreels (igreels), secondbrain gets @jonmacdaily (igdaily); their other account links stay 404.
-  for (const [word, sfx, no] of [['animrepos', 'igreels', ['igdaily', 'igai']], ['secondbrain', 'igdaily', ['igreels', 'igai']]]) {
+  // animrepos gets @jonmacreels (igreels), secondbrain and textcad get @jonmacdaily (igdaily); their other account links stay 404.
+  for (const [word, sfx, no] of [['animrepos', 'igreels', ['igdaily', 'igai']], ['secondbrain', 'igdaily', ['igreels', 'igai']], ['textcad', 'igdaily', ['igreels', 'igai']]]) {
     assert.equal((await reg(e, { word, title: word })).status, 201);
     assert.equal(await tied(word + sfx), 1);
     const x = await go(e, `/${word}${sfx}`, { auth: null });
