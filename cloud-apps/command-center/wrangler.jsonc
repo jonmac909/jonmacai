@@ -105,6 +105,8 @@
     { "pattern": "jonmac.ai/sponsor*", "zone_name": "jonmac.ai" },
     // Unlisted Founding Reviewer Bonus Vault (Jon 2026-11-27): static page + 3 downloads, noindex.
     { "pattern": "jonmac.ai/reviewer-vault*", "zone_name": "jonmac.ai" },
+    // Unlisted /join page (t_a12b9d05b25d43c4): static clone in public/join, noindex.
+    { "pattern": "jonmac.ai/join*", "zone_name": "jonmac.ai" },
     // Skool tracker links at the root (Jon 2026-11-21): one route per slug, the apex site owns every other path
     { "pattern": "jonmac.ai/ai-agents-hacking", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/astra-seedance", "zone_name": "jonmac.ai" },
