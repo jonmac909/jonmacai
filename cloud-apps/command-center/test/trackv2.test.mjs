@@ -236,7 +236,7 @@ test('planted: /chat redirects 302 to the WhatsApp chat exactly as stored and co
 
 test('planted: the chat* route keeps /chat?query, passes every other path under it to the main site, reserves chat, wa.me only', async () => {
   const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
-  assert.equal(cfg.split('"pattern": "jonmac.ai/chat').length - 1, 1);
+  assert.equal(cfg.split('"pattern": "jonmac.ai/chat*"').length - 1, 1); // exactly one chat* route; word routes like chatgpt* are separate
   assert.ok(cfg.includes('"pattern": "jonmac.ai/chat*"'));
   assert.ok(RESERVED.has('chat'));
   const db = sqliteD1(), seen = [];
