@@ -184,6 +184,7 @@
     { "pattern": "jonmac.ai/harness*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/local*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/animate*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/editor*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/driver*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/repos*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/addons*", "zone_name": "jonmac.ai" },

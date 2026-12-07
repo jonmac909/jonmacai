@@ -271,3 +271,20 @@ test('handoff (remake-15, @jonmacbiz ig): registers next to hand, links 302 to S
   const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
   assert.ok(cfg.includes('"jonmac.ai/handoff*"'), 'wrangler.jsonc route for handoff');
 });
+
+test('editor (remake-16, @jonmacreels): /editorigreels 302s to Skool with instagram + campaign editor, igreels only, and wrangler.jsonc keeps its route', async () => {
+  const e = env({ APEX: apex([]) });
+  assert.equal((await reg(e, { word: 'editor', title: "Most Claude Editing Videos Are Fake. Here's the Real Way" })).status, 201);
+  for (const [sfx, source] of [['', 'youtube'], ['igreels', 'instagram'], ['ig', 'instagram'], ['tt', 'tiktok'], ['fb', 'facebook']]) {
+    const r = await go(e, `/editor${sfx}`, { auth: null });
+    assert.equal(r.status, 302, 'editor' + sfx);
+    const u = new URL(r.headers.get('Location'));
+    assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/about', 'editor' + sfx);
+    assert.equal(u.searchParams.get('utm_campaign'), 'editor', 'editor' + sfx);
+    assert.equal(u.searchParams.get('utm_source'), source, 'editor' + sfx);
+    assert.equal(u.searchParams.get('utm_medium'), 'video', 'editor' + sfx);
+  }
+  for (const s of ['igdaily', 'igai']) assert.equal((await go(e, `/editor${s}`, { auth: null })).status, 404, 'editor' + s);
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.ok(cfg.includes('"jonmac.ai/editor*"'), 'wrangler.jsonc route for editor');
+});
