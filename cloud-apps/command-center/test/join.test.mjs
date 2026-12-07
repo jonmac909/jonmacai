@@ -304,3 +304,15 @@ test('/join/booking and /join/booked/elevation reject unknown paths and non-GET'
   assert.equal((await call('/join/booking', 'POST')).status, 405);
   assert.equal((await call('/join/booked/elevation', 'POST')).status, 405);
 });
+
+// Review nit (t_9001841635d14e24): prove the header check fails when the worker's noindex header is missing.
+test('planted fault: a response without the X-Robots-Tag noindex header is caught', async () => {
+  const noindexHeader = (r) => r.headers.get('X-Robots-Tag') === 'noindex, nofollow';
+  for (const p of ['/join/booking', '/join/booked/elevation']) {
+    const r = await call(p);
+    assert.ok(noindexHeader(r), `${p}: real response has the header`);
+    const stripped = new Response(r.body, r);
+    stripped.headers.delete('X-Robots-Tag');
+    assert.equal(noindexHeader(stripped), false, `${p}: planted missing header is caught`);
+  }
+});
