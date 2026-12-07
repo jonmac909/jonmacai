@@ -260,7 +260,7 @@ async function looseOf(db, rows) {
     if (x.at && !x.renewal && x.kind !== 'cancel' && em) emailCandidates.push({ x, email: em });
   }
   if (emailCandidates.length) await applyLeadMatches(db, emailCandidates);
-  const timed = out.filter((x) => x.at && !x.renewal && x.by !== 'email'); // renewals and email-matched sales get no 24 h last-click guess
+  const timed = out.filter((x) => x.at && !x.renewal && x.kind !== 'cancel' && x.by !== 'email'); // renewals, cancels and email-matched sales get no 24 h last-click guess
   const loc = new Map(out.map((x, i) => [x, rows[i].location])); // Skool's location stays off the rows (no buyer detail in JSON)
   const hits = await lastClicks(db, timed.map((x) => ({ at: x.at, location: loc.get(x), code: x.code })));
   timed.forEach((x, i) => {
@@ -275,14 +275,14 @@ async function looseOf(db, rows) {
 // Sets x.piece and x.method on each loose sale the platform view puts on a piece (trackv2_match.js loosePiece), so recent
 // sales and Home's Unmatched buckets use the same rule. Returns the pieces by id.
 async function claimLoose(db, loose, pre = {}) {
-  const codes = [...new Set(loose.filter((x) => x.code && x.slug).map((x) => x.code))];
+  const codes = [...new Set(loose.filter((x) => x.code && x.slug && x.kind !== 'cancel').map((x) => x.code))];
   if (!codes.length) return new Map();
   const pieces = pre.pieces || (await db.prepare('SELECT * FROM tr_pieces').all()).results;
   const links = pre.links || await linkStats(db);
   for (const code of codes) {
     const own = await linkOwners(db, pieces.filter((p) => p.platform === code), links.filter((l) => l.code === code));
     for (const x of loose) {
-      if (x.code !== code || x.kind === 'cancel') continue;
+      if (x.code !== code) continue;
       const id = loosePiece(x, own);
       if (id != null) { x.piece = id; x.method = looseMethod(x); }
     }
