@@ -174,9 +174,9 @@ for (const page of ['bridge', 'confirm']) {
     const html = await (await call(`/join/${page}`)).text();
     assert.doesNotMatch(html, /href\s*=\s*["']#["']/i);
     assert.match(html, /<span class="text-edu-smoke\/80 transition hover:text-edu-ink">support@ecomdegreeuniversity\.com<\/span>/);
-    assert.ok((html.match(/role="link" aria-disabled="true"/g) || []).length >= 10, 'placeholder links kept but inert');
+    assert.ok((html.match(/<a (?![^>]*href=)[^>]*>/g) || []).length >= 10, 'placeholder links kept, with no href so they do nothing');
     assert.deepEqual(pageProblems(html), []);
-    assert.notDeepEqual(pageProblems(html.replace('role="link" aria-disabled="true"', 'href="#"')), [], 'planted href="#" is caught');
+    assert.notDeepEqual(pageProblems(html.replace('<a class="text-edu-smoke/80 transition hover:text-edu-ink">', '<a class="text-edu-smoke/80 transition hover:text-edu-ink" href="#">')), [], 'planted href="#" is caught');
     assert.notDeepEqual(pageProblems(html.replace(/<span (class="[^"]*")>(support@ecomdegreeuniversity\.com)<\/span>/, '<a $1 href="/join/">$2</a>')), [], 'support email wrapped in a link is caught');
   });
 }
