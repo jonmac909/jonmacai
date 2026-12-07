@@ -7,7 +7,7 @@ import { TZ, WINDOW_DAYS, PLATFORM_LABEL, RESOURCE_LINKS, attributeSale, createL
 import { linkStats, linkClicksByHour, lastClicks, parseLocation, statsResetAt, OLD_SOCIAL, SOCIAL, ESTIMATE_HOURS } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
 import { skoolMembers } from './mrr.js';
-import { skoolCash, skoolCashflowFor } from './skoolcash.js';
+import { lumpedJoinIds, missingSkoolRenewals, skoolCash, skoolCashflowFor } from './skoolcash.js';
 import { clickFilter, clickAudit, hiddenLead } from './trackfilter.js';
 import { mrrView } from './mrr.js';
 import { isPlaceholder } from './shortlinks.js';
@@ -93,7 +93,14 @@ export const rpmOf = (revenue, views, partial = false) => (!partial && views >= 
 const KIND_FIELD = { join: 'joins', upsell: 'upsells', renewal: 'renewals', cancel: 'cancels' };
 
 // Raw (unfinished) metrics per piece id over the range; pieceId narrows it to one piece.
-async function pieceMetrics(db, rg, pieceId = null) {
+// A Skool join row that holds a lumped total (old first-sight code stored the whole lifetime value) is read as one $9
+// payment; its other months come in as renewals (skoolcash.js skoolFirstCents, missingSkoolRenewals). Read-side only.
+// AMT(prefix) is the amount column in SQL; its json_each(?) takes lumpedJson() and must be bound before the other args.
+const AMT = (p = '') => `(CASE WHEN ${p}id IN (SELECT value FROM json_each(?)) THEN 9 ELSE ${p}amount END)`;
+async function lumpedJson(db, nowMs = Date.now()) {
+  return JSON.stringify(await skoolMembers(db).then((m) => lumpedJoinIds(m, nowMs), () => []));
+}
+async function pieceMetrics(db, rg, pieceId = null, nowMs = Date.now()) {
   const one = pieceId == null ? '' : ' AND piece_id = ?';
   const args = (a) => (pieceId == null ? a : [...a, pieceId]);
   const daily = await db.prepare(`SELECT piece_id, SUM(COALESCE(views, 0)) v, SUM(COALESCE(impressions, 0)) imp, SUM(COALESCE(clicks, 0)) pc,
@@ -102,8 +109,8 @@ async function pieceMetrics(db, rg, pieceId = null) {
     FROM tr_daily WHERE date >= ? AND date <= ?${one} GROUP BY piece_id`).bind(...args([rg.from || '0000-00-00', rg.to])).all();
   const F = await clickFilter(db, 'tr_clicks'); // team, own tools, bots and sweeps are not counted (src/trackfilter.js)
   const clicks = await db.prepare(`SELECT piece_id, COUNT(*) n FROM tr_clicks WHERE at >= ? AND at < ?${one} AND ${F.clause} GROUP BY piece_id`).bind(...args([rg.fromUtc, rg.toUtc]), ...F.params).all();
-  const sales = await db.prepare(`SELECT matched_piece piece_id, kind, COUNT(*) n, SUM(CASE WHEN kind IN ${PAID} THEN COALESCE(amount, 0) ELSE 0 END) amt
-    FROM tr_sales WHERE at >= ? AND at < ? AND matched_piece IS NOT NULL AND ${CREDITED}${pieceId == null ? '' : ' AND matched_piece = ?'} GROUP BY matched_piece, kind`).bind(...args([rg.fromUtc, rg.toUtc])).all();
+  const sales = await db.prepare(`SELECT matched_piece piece_id, kind, COUNT(*) n, SUM(CASE WHEN kind IN ${PAID} THEN COALESCE(${AMT()}, 0) ELSE 0 END) amt
+    FROM tr_sales WHERE at >= ? AND at < ? AND matched_piece IS NOT NULL AND ${CREDITED}${pieceId == null ? '' : ' AND matched_piece = ?'} GROUP BY matched_piece, kind`).bind(await lumpedJson(db, nowMs), ...args([rg.fromUtc, rg.toUtc])).all();
   const out = new Map();
   const get = (id) => { if (!out.has(id)) out.set(id, blank()); return out.get(id); };
   // View coverage. Lifetime sources (YouTube/TikTok public counts) put everything before the first read on the posted day,
@@ -128,7 +135,7 @@ async function pieceMetrics(db, rg, pieceId = null) {
 }
 
 // Per Vancouver day: { key: { ymd: {views, clicks, joins, upsells, revenue} } }, key = platform code or piece id.
-async function series(db, from, to, by, pieceId = null) {
+async function series(db, from, to, by, pieceId = null, nowMs = Date.now()) {
   const key = by === 'piece' ? 'p.id' : 'p.platform';
   const one = pieceId == null ? '' : ' AND p.id = ?';
   const a = (x) => (pieceId == null ? x : [...x, pieceId]);
@@ -144,8 +151,8 @@ async function series(db, from, to, by, pieceId = null) {
   const c = await db.prepare(`SELECT ${key} k, substr(c.at, 1, 13) h, COUNT(*) n FROM tr_clicks c JOIN tr_pieces p ON p.id = c.piece_id
     WHERE c.at >= ? AND c.at < ?${one} AND ${F.clause} GROUP BY 1, 2`).bind(...a([fromUtc, toUtc]), ...F.params).all();
   for (const r of c.results) cell(r.k, hourDay(r.h)).clicks += r.n;
-  const s = await db.prepare(`SELECT ${key} k, substr(s.at, 1, 13) h, s.kind, COUNT(*) n, SUM(CASE WHEN s.kind IN ${PAID} THEN COALESCE(s.amount, 0) ELSE 0 END) amt
-    FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece WHERE s.at >= ? AND s.at < ? AND s.${CREDITED}${one} GROUP BY 1, 2, 3`).bind(...a([fromUtc, toUtc])).all();
+  const s = await db.prepare(`SELECT ${key} k, substr(s.at, 1, 13) h, s.kind, COUNT(*) n, SUM(CASE WHEN s.kind IN ${PAID} THEN COALESCE(${AMT('s.')}, 0) ELSE 0 END) amt
+    FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece WHERE s.at >= ? AND s.at < ? AND s.${CREDITED}${one} GROUP BY 1, 2, 3`).bind(await lumpedJson(db, nowMs), ...a([fromUtc, toUtc])).all();
   for (const r of s.results) {
     const x = cell(r.k, hourDay(r.h));
     if (r.kind === 'join') x.joins += r.n;
@@ -177,12 +184,24 @@ const rangeOut = (rg) => ({ range: rg.range, from: rg.from, to: rg.to, tz: TZ })
 // Geo + YouTube most-clicks (t_2180120c61c247af, Jon 12-06): YouTube joins credit the most-clicked YouTube link in the
 // buyer's city, then country, in 24 h (no location: global most YouTube clicks), else fall back to the geo rule. Non-YT
 // joins credit the last click from city, then country, on their platform; never a click from another country (src/skool.js lastClicks).
-async function looseSales(db, rg) {
-  const read = (loc) => db.prepare(`SELECT s.source, s.kind, s.amount, s.at, s.email, m.joined_from${loc} FROM tr_sales s
+// Renewals implied by tr_skool_members LTV in rg that have no matching row in tr_sales (read-time only: rows never change).
+async function unrecordedRenewals(db, rg, nowMs) {
+  const [members, recorded] = await Promise.all([
+    skoolMembers(db).catch(() => []),
+    db.prepare("SELECT id, at, amount FROM tr_sales WHERE source = 'skool' AND kind = 'renewal'").all().then((r) => r.results || [], () => []),
+  ]);
+  return missingSkoolRenewals(members, recorded, rg.fromUtc ? Date.parse(rg.fromUtc) : null, Date.parse(rg.toUtc), nowMs);
+}
+async function looseSales(db, rg, nowMs = Date.now()) {
+  const lumped = await lumpedJson(db, nowMs);
+  const read = (loc) => db.prepare(`SELECT s.source, s.kind, ${AMT('s.')} amount, s.at, s.email, m.joined_from${loc} FROM tr_sales s
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
-    WHERE (s.matched_piece IS NULL OR NOT s.${CREDITED}) AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(rg.fromUtc, rg.toUtc).all();
-  const rows = (await read(', m.location').catch(() => read(''))).results; // location: migration 0059
-  return looseOf(db, rows);
+    WHERE (s.matched_piece IS NULL OR NOT s.${CREDITED}) AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(lumped, rg.fromUtc, rg.toUtc).all();
+  const [rows, missing] = await Promise.all([
+    read(', m.location').catch(() => read('')).then((r) => r.results), // location: migration 0059
+    unrecordedRenewals(db, rg, nowMs),
+  ]);
+  return looseOf(db, [...rows, ...missing]);
 }
 // Read-time email match for historical unmatched sales (t_fd5b06227d564a45): when a non-hidden skool_leads row matches
 // sale.email within 30 days before sale.at, credit its video directly (high confidence, never /free or /waitlist).
@@ -336,14 +355,21 @@ async function withClick(db, sql, args) {
     return (await run('LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id', 'c.visitor_id', 'v.email')).results || [];
   }
 }
-export async function recentSales(db, rg, limit = 50) {
+export async function recentSales(db, rg, limit = 50, nowMs = Date.now()) {
   const n = Math.min(RECENT_MAX, Math.max(1, Number(limit) | 0 || 50));
-  const q = (loc) => withClick(db, `SELECT s.source, s.kind, s.amount, s.currency, s.at, s.visitor_id, s.email, s.ig_handle, s.matched_piece, p.platform, p.external_id, p.title,
+  const lumped = await lumpedJson(db, nowMs);
+  const q = (loc) => withClick(db, `SELECT s.id, s.source, s.kind, ${AMT('s.')} amount, s.currency, s.at, s.visitor_id, s.email, s.ig_handle, s.matched_piece, p.platform, p.external_id, p.title,
       {VID} click_vid, {EMAIL} click_email, v.ig_handle click_ig, m.joined_from${loc}
     FROM tr_sales s LEFT JOIN tr_pieces p ON p.id = s.matched_piece {CLICK}
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
-    WHERE s.at >= ? AND s.at < ? ORDER BY s.at DESC, s.id LIMIT ?`, [rg.fromUtc, rg.toUtc, n]);
-  const rows = await q(', m.location').catch(() => q('')); // location: migration 0059; never copied to JSON output
+    WHERE s.at >= ? AND s.at < ? ORDER BY s.at DESC, s.id LIMIT ?`, [lumped, rg.fromUtc, rg.toUtc, n]);
+  const [dbRows, missing] = await Promise.all([
+    q(', m.location').catch(() => q('')), // location: migration 0059; never copied to JSON output
+    unrecordedRenewals(db, rg, nowMs),
+  ]);
+  const rows = [...dbRows, ...missing]
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : String(a.id || '') < String(b.id || '') ? -1 : String(a.id || '') > String(b.id || '') ? 1 : 0))
+    .slice(0, n);
   for (const r of rows) if (r.kind === 'renewal') r.matched_piece = null; // read-time only: a renewal never sits on a piece
   const free = rows.filter((r) => r.matched_piece == null);
   const loose = await looseOf(db, free);
@@ -425,21 +451,21 @@ const PIECE_LINKS = ['agenthq', 'chat', 'hq', 'skool']; // jonmac.ai/agenthq (mi
 
 // How each of a platform's sales was tied to a piece, and the ones no piece claims (src/trackv2_match.js). pre: what
 // platformView / pieceView already read ({ all, links, loose, own }), so nothing is read twice.
-async function salesExplained(db, code, rg, pre = {}) {
+async function salesExplained(db, code, rg, pre = {}, nowMs = Date.now()) {
   const all = pre.all || (await db.prepare('SELECT * FROM tr_pieces WHERE platform = ? ORDER BY id').bind(code).all()).results;
   const links = pre.links || (await linkStats(db, rg.fromUtc, rg.toUtc)).filter((l) => l.code === code);
   const own = pre.own || await linkOwners(db, all, links);
-  const loose = pre.loose || await looseSales(db, rg);
-  const matched = await withClick(db, `SELECT s.kind, s.amount, s.at, s.matched_piece, s.visitor_id, s.email, s.ig_handle, {VID} click_vid, {EMAIL} click_email, v.ig_handle click_ig
+  const loose = pre.loose || await looseSales(db, rg, nowMs);
+  const matched = await withClick(db, `SELECT s.kind, ${AMT('s.')} amount, s.at, s.matched_piece, s.visitor_id, s.email, s.ig_handle, {VID} click_vid, {EMAIL} click_email, v.ig_handle click_ig
     FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece {CLICK}
-    WHERE p.platform = ? AND s.at >= ? AND s.at < ? AND s.${CREDITED} LIMIT 20000`, [code, rg.fromUtc, rg.toUtc]);
+    WHERE p.platform = ? AND s.at >= ? AND s.at < ? AND s.${CREDITED} LIMIT 20000`, [await lumpedJson(db, nowMs), code, rg.fromUtc, rg.toUtc]);
   return { all, ...explainSales({ code, pieceIds: all.map((p) => p.id), own, matched, loose }) };
 }
-async function salesView(db, sp, rg) {
+async function salesView(db, sp, rg, nowMs = Date.now()) {
   const code = platformCode(sp.get('platform') || '');
   if (!code) throw new Bad(400, 'platform is required');
   const piece = sp.get('piece');
-  const x = await salesExplained(db, code, rg);
+  const x = await salesExplained(db, code, rg, {}, nowMs);
   const pieces = x.all.filter((p) => x.byPiece.has(p.id) && (!piece || String(p.id) === piece)).map((p) => ({ id: p.id, title: p.title, sales: x.byPiece.get(p.id) }));
   return { ok: true, ...rangeOut(rg), platform: code, methods: METHODS, confidence: CONFIDENCE, pieces, unmatched: piece ? [] : x.unmatched, totals: x.totals };
 }
@@ -477,7 +503,7 @@ async function resourceClicks(db, per) {
 async function home(db, rg, nowMs) {
   const pieces = (await db.prepare('SELECT * FROM tr_pieces').all()).results; // all columns: claimLoose reuses them
   const platforms = (await db.prepare('SELECT code, name FROM tr_platforms ORDER BY created_at, code').all()).results;
-  const per = await pieceMetrics(db, rg);
+  const per = await pieceMetrics(db, rg, null, nowMs);
   const totals = sum0();
   const byPlat = new Map(platforms.map((p) => [p.code, { code: p.code, name: p.name, pieces: 0, m: sum0() }]));
   for (const p of pieces) {
@@ -488,7 +514,7 @@ async function home(db, rg, nowMs) {
   }
   // Short-link clicks and leads (jonmac.ai/track) by their /track group, and sales no piece claims by Skool's "Joined from".
   const tile = (code) => byPlat.get(code) || byPlat.set(code, { code, name: PLATFORM_LABEL[code] || code, pieces: 0, m: sum0() }).get(code);
-  const [loose, links] = await Promise.all([looseSales(db, rg), linkStats(db, rg.fromUtc, rg.toUtc)]);
+  const [loose, links] = await Promise.all([looseSales(db, rg, nowMs), linkStats(db, rg.fromUtc, rg.toUtc)]);
   // Sales and clicks with no platform code go on one "Other / no source" tile, so the tiles always add up to the totals.
   const tileOf = (code) => { if (code) return tile(code); const t = tile('other'); t.name = 'Other / no source'; return t; };
   const matched = { sales: totals.joins + totals.renewals + totals.upsells, revenue: r2(totals.revenue) };
@@ -500,7 +526,7 @@ async function home(db, rg, nowMs) {
     since: reset && reset > rg.fromUtc ? ymdOf(Date.parse(reset)) : null };
   const today = ymdOf(nowMs);
   const week = days(addDays(today, -6), today);
-  const trend = await series(db, week[0], today, 'platform');
+  const trend = await series(db, week[0], today, 'platform', null, nowMs);
   // Short-link clicks (skool_clicks) count in the totals, so they count in the trend lines too, on the same tile (no code: Other).
   for (const r of await linkClicksByHour(db, iso(dayStartUtc(week[0])), iso(dayStartUtc(addDays(today, 1))))) {
     const k = r.code || 'other';
@@ -534,7 +560,7 @@ function tagMatch(tags, wants) {
   });
 }
 
-async function platformView(db, code, sp, rg, origin) {
+async function platformView(db, code, sp, rg, origin, nowMs = Date.now()) {
   const plat = await db.prepare('SELECT code, name FROM tr_platforms WHERE code = ?').bind(code).first();
   if (!plat) throw new Bad(404, 'No such platform');
   const sort = sp.get('sort') || 'revenue';
@@ -550,8 +576,8 @@ async function platformView(db, code, sp, rg, origin) {
   const all = (await db.prepare('SELECT * FROM tr_pieces WHERE platform = ? ORDER BY id').bind(code).all()).results;
   const rows = all.filter((p) => (!format || p.format === format) && (!wants.length || tagMatch(parseTags(p.tags), wants))
     && (!pf || (p.posted_at && p.posted_at >= iso(dayStartUtc(pf)))) && (!pt || (p.posted_at && p.posted_at < iso(dayStartUtc(addDays(pt, 1))))));
-  const per = await pieceMetrics(db, rg);
-  const [links, loose] = await Promise.all([linkStats(db, rg.fromUtc, rg.toUtc).then((ls) => ls.filter((l) => l.code === code)), looseSales(db, rg)]);
+  const per = await pieceMetrics(db, rg, null, nowMs);
+  const [links, loose] = await Promise.all([linkStats(db, rg.fromUtc, rg.toUtc).then((ls) => ls.filter((l) => l.code === code)), looseSales(db, rg, nowMs)]);
   const own = await linkOwners(db, all, links); // a short link (and its sales) counts on one piece only, so totals never double
   const kpis = sum0();
   const list = rows.map((p) => {
@@ -570,7 +596,7 @@ async function platformView(db, code, sp, rg, origin) {
     // IG (t_4b2d210fc3194eb0): what no post owns (bio link, DM links not mapped to a post) is one row, so rows add up to the tile.
     if (code === 'ig') shared = { title: 'IG shared link (bio/DM), not per post', ...finish(m), links: free.filter((l) => l.clicks || l.leads).map((l) => ({ slug: l.slug, clicks: l.clicks })) };
   }
-  const ex = await salesExplained(db, code, rg, { all, links, loose, own });
+  const ex = await salesExplained(db, code, rg, { all, links, loose, own }, nowMs);
   const val = (p) => p[sort] ?? (sort === 'title' || sort === 'posted_at' ? '' : -Infinity);
   const sign = dir === 'asc' ? 1 : -1;
   list.sort((a, b) => {
@@ -585,14 +611,14 @@ async function platformView(db, code, sp, rg, origin) {
 async function pieceView(db, id, rg, origin, nowMs) {
   const p = await db.prepare('SELECT * FROM tr_pieces WHERE id = ?').bind(id).first();
   if (!p) throw new Bad(404, 'No such piece');
-  const raw = { ...((await pieceMetrics(db, rg, p.id)).get(p.id) || blank()) };
+  const raw = { ...((await pieceMetrics(db, rg, p.id, nowMs)).get(p.id) || blank()) };
   const links = (await linkStats(db, rg.fromUtc, rg.toUtc)).filter((l) => l.code === p.platform);
   const all = (await db.prepare('SELECT * FROM tr_pieces WHERE platform = ? ORDER BY id').bind(p.platform).all()).results;
   const own = await linkOwners(db, all, links);
   addLinks(raw, links.filter((l) => own.get(l.slug) === p.id));
-  const loose = await looseSales(db, rg);
+  const loose = await looseSales(db, rg, nowMs);
   for (const x of loose) if (x.code === p.platform && loosePiece(x, own) === p.id) addSale(raw, x);
-  const sales = (await salesExplained(db, p.platform, rg, { all, links, loose, own })).byPiece.get(p.id) || [];
+  const sales = (await salesExplained(db, p.platform, rg, { all, links, loose, own }, nowMs)).byPiece.get(p.id) || [];
   const funnel = finish(raw);
   let from = rg.from;
   if (!from) {
@@ -603,7 +629,7 @@ async function pieceView(db, id, rg, origin, nowMs) {
     from = cands.length ? cands.sort()[0] : ymdOf(nowMs);
   }
   if (Date.parse(rg.to) - Date.parse(from) > 3660 * 864e5) from = addDays(rg.to, -3660);
-  const s = await series(db, from, rg.to, 'piece', p.id);
+  const s = await series(db, from, rg.to, 'piece', p.id, nowMs);
   const life = await db.prepare('SELECT date, views_total, likes, comments FROM tr_daily WHERE piece_id = ? AND views_total IS NOT NULL ORDER BY date DESC LIMIT 1').bind(p.id).first();
   const lifetime = life ? { as_of: life.date, views: life.views_total, likes: life.likes, comments: life.comments } : null;
   return { ok: true, ...rangeOut(rg), piece: pieceOut(origin, p), funnel, lifetime, daily: fill(s[p.id], days(from, rg.to)), sales, wired: await wiredOf(db) };
@@ -646,7 +672,7 @@ async function postInsightDoc(db, b, who, nowMs) {
     ON CONFLICT (date) DO UPDATE SET text = excluded.text, by = excluded.by, updated_at = excluded.updated_at`).bind(date, text, String(who).slice(0, 40), iso(nowMs)).run();
   return { ok: true, doc: await insightDoc(db, date) };
 }
-async function insights(db, rg, date) {
+async function insights(db, rg, date, nowMs = Date.now()) {
   const rows = (await db.prepare(`SELECT id, date, kind, text, piece_id, platform FROM tr_insights WHERE date >= ? AND date <= ? ORDER BY date DESC, id DESC LIMIT 300`)
     .bind(rg.from || '0000-00-00', rg.to).all()).results;
   const noLink = (await db.prepare('SELECT COUNT(*) n FROM tr_pieces WHERE short_code IS NULL').first()).n;
@@ -660,7 +686,7 @@ async function insights(db, rg, date) {
   const stale = !!rec && rec.status !== 'blocked' && !(Date.parse(rec.last_run_at || '') > Date.now() - 36 * 3600e3);
   const salesReconcile = rec ? { ok: rec.status !== 'blocked' && !stale, stale, day: cur?.day || null, text: stale ? `Daily Skool reconcile has not run since ${cur?.day || 'unknown'}: ${rec.reason || ''}`.trim() : rec.reason || null, at: rec.last_run_at || null } : null;
   // Sales with no source: the same rows as Home's Unmatched (looseSales, then claimLoose), so the two never disagree.
-  const loose = await looseSales(db, rg);
+  const loose = await looseSales(db, rg, nowMs);
   await claimLoose(db, loose);
   const { off } = unmatchedOf(loose);
   return { ok: true, ...rangeOut(rg), insights: rows, doc: await insightDoc(db, date), health: { sales_reconcile: salesReconcile, pieces_without_link: noLink, untracked_links: untracked ? untracked.length : null, untracked_slugs: untracked || [], untracked_check: untrackedCheck, sales_no_source: off.sales, sales_no_source_revenue: off.revenue, lead_capture: LEAD_NOTE } };
@@ -952,7 +978,7 @@ export async function handleTrackApi(request, env, rest) {
     if (seg[0] === 'home' && seg.length === 1 && m === 'GET') return json(await home(db, parseRange(sp, now), now));
     if (seg[0] === 'platforms' && seg.length === 2 && m === 'GET') {
       if (!/^[a-z]{1,8}$/.test(seg[1])) throw new Bad(404, 'No such platform');
-      return json(await platformView(db, seg[1], sp, parseRange(sp, now), origin));
+      return json(await platformView(db, seg[1], sp, parseRange(sp, now), origin, now));
     }
     if (seg[0] === 'pieces') {
       if (seg.length === 1 && m === 'POST') return json(await createPiece(db, await readBody(request), origin, env));
@@ -965,13 +991,13 @@ export async function handleTrackApi(request, env, rest) {
       if (seg.length === 1 && m === 'POST') return json(await addCompetitor(db, await readBody(request)));
       if (seg.length === 2 && m === 'DELETE') return json(await removeCompetitor(db, idOf(seg[1])));
     }
-    if (seg[0] === 'sales' && seg.length === 2 && seg[1] === 'recent' && m === 'GET') return json(await recentSales(db, parseRange(sp, now), sp.get('limit') || 50));
-    if (seg[0] === 'sales' && seg.length === 1 && m === 'GET') return json(await salesView(db, sp, parseRange(sp, now)));
+    if (seg[0] === 'sales' && seg.length === 2 && seg[1] === 'recent' && m === 'GET') return json(await recentSales(db, parseRange(sp, now), sp.get('limit') || 50, now));
+    if (seg[0] === 'sales' && seg.length === 1 && m === 'GET') return json(await salesView(db, sp, parseRange(sp, now), now));
     if (seg[0] === 'collectors' && seg.length === 1 && m === 'GET') return json(await collectors(db));
     if (seg[0] === 'audit' && seg.length === 1 && m === 'GET') return json(await audit(db, parseRange(sp, now)));
     if (seg[0] === 'mrr' && seg.length === 1 && m === 'GET') return json(await mrrView(env, now)); // Overview MRR cards (src/mrr.js)
     if (seg[0] === 'outliers' && seg.length === 1 && m === 'GET') return json(await outliers(db, parseRange(sp, now)));
-    if (seg[0] === 'insights' && seg.length === 1 && m === 'GET') return json(await insights(db, parseRange(sp, now), sp.get('date')));
+    if (seg[0] === 'insights' && seg.length === 1 && m === 'GET') return json(await insights(db, parseRange(sp, now), sp.get('date'), now));
     if (seg[0] === 'insights' && seg.length === 1 && m === 'POST') return json(await postInsightDoc(db, await readBody(request, MAX_DOC), who, now));
     if (seg[0] === 'visitors' && seg.length === 1 && m === 'POST') return json(await linkVisitor(db, await readBody(request), now));
     return json({ error: 'Not found' }, 404);

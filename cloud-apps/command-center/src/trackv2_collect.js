@@ -5,7 +5,8 @@
 // Each tick spends at most QUERY_BUDGET D1 queries; every collector saves a cursor, so the next tick carries on
 // where the last one stopped until the day is complete. The first day is the 90-day backfill and makes the /go links.
 import { joinedFromRaw } from './skoolsource.js';
-import { cashflowUrl, parseCashflow, CASHFLOW_FIELDS } from './skoolcash.js';
+import { cashflowUrl, parseCashflow, CASHFLOW_FIELDS, missingSkoolRenewals, skoolPayments } from './skoolcash.js';
+import { skoolMembers } from './mrr.js';
 import { clickFilter } from './trackfilter.js';
 import { attributeSale, createLink, igHandle, PLATFORM_LABEL, platformCode, safeTarget, upsertPiece, WINDOW_DAYS } from './trackv2.js';
 import { pacific } from './channels.js';
@@ -306,10 +307,21 @@ export function skoolSales(prev, cur, nowMs, windowDays = BACKFILL_DAYS) {
   const base = { source: 'skool', email: cur.email, ig_handle: cur.ig_handle };
   const joinId = `skool:${cur.member_id}:join:${joinMs}`;
   const cancel = () => ({ ...base, id: `skool:${cur.member_id}:cancel:${joinMs}`, kind: 'cancel', amount: null, at: cur.cancelled_at || cur.removed_at || iso(nowMs) });
+  const minMs = nowMs - windowDays * 864e5;
   if (!prev) {
-    if (nowMs - joinMs > windowDays * 864e5) return out;
-    out.push({ ...base, id: joinId, kind: 'join', amount: cur.ltv_cents ? cur.ltv_cents / 100 : null, at: iso(joinMs) });
-    if (cur.status !== 'active') out.push(cancel());
+    const pays = cur.ltv_cents ? skoolPayments(cur, nowMs) : [];
+    if (joinMs >= minMs) {
+      const firstAmt = pays.length ? pays[0].cents / 100 : (cur.ltv_cents ? cur.ltv_cents / 100 : null);
+      out.push({ ...base, id: joinId, kind: 'join', amount: firstAmt, at: iso(joinMs) });
+      if (cur.status !== 'active') out.push(cancel());
+    }
+    let cum = 0;
+    for (const p of pays) {
+      cum += p.cents;
+      if (p.renewal && p.at >= minMs) {
+        out.push({ ...base, id: `skool:${cur.member_id}:renewal:${cum}`, kind: 'renewal', amount: p.cents / 100, at: iso(p.at) });
+      }
+    }
     return out;
   }
   const rejoined = prev.status === 'churned' && cur.status !== 'churned' && cur.approved_at && (!prev.approved_at || Date.parse(cur.approved_at) > Date.parse(prev.approved_at));
@@ -317,7 +329,24 @@ export function skoolSales(prev, cur, nowMs, windowDays = BACKFILL_DAYS) {
   const delta = cur.ltv_cents - (prev.ltv_cents || 0);
   if (delta > 0) {
     if (!prev.ltv_cents) out.push({ ...base, id: joinId, kind: 'join', amount: delta / 100, at: iso(joinMs), firstPay: true });
-    else out.push({ ...base, id: `skool:${cur.member_id}:renewal:${cur.ltv_cents}`, kind: 'renewal', amount: delta / 100, at: iso(renewalAt(cur.approved_at, nowMs)) });
+    else {
+      // Multi-cycle LTV jump (e.g. missed billing cycle): split into individual $9 renewal rows when payments align.
+      let multi = null;
+      if (delta > SKOOL_BASE_CENTS && delta % SKOOL_BASE_CENTS === 0 && cur.ltv_cents % SKOOL_BASE_CENTS === 0) {
+        const rows = [];
+        let cum = 0;
+        for (const p of skoolPayments(cur, nowMs)) {
+          cum += p.cents;
+          if (p.renewal && cum > prev.ltv_cents && cum <= cur.ltv_cents) rows.push({ cum, p });
+        }
+        if (rows.length > 1 && rows.reduce((n, x) => n + x.p.cents, 0) === delta) multi = rows;
+      }
+      if (multi) {
+        for (const { cum, p } of multi) out.push({ ...base, id: `skool:${cur.member_id}:renewal:${cum}`, kind: 'renewal', amount: p.cents / 100, at: iso(p.at) });
+      } else {
+        out.push({ ...base, id: `skool:${cur.member_id}:renewal:${cur.ltv_cents}`, kind: 'renewal', amount: delta / 100, at: iso(renewalAt(cur.approved_at, nowMs)) });
+      }
+    }
   }
   if (cur.status !== 'active' && (prev.status === 'active' || rejoined)) out.push(cancel());
   return out;
@@ -393,9 +422,10 @@ export async function collectSkool(env, { fetchFn = globalThis.fetch, nowMs = Da
   let read = fresh ? 0 : c.read | 0;
   let front = fresh ? false : !!c.front;
   let zap = fresh ? false : !!c.zap;
+  let ren = fresh ? false : !!c.ren;
   const counts = { pages: 0, members: 0, joins: 0, renewals: 0, cancels: 0, no_source: 0 };
   const seen = new Set();
-  const save = () => ({ tab: at.tab, page: at.page, read, front, zap });
+  const save = () => ({ tab: at.tab, page: at.page, read, front, zap, ren });
   let failed = null;
   while (read < pages) {
     if (left(db) < 2) return { counts, cursor: save(), done: false };
@@ -437,6 +467,19 @@ export async function collectSkool(env, { fetchFn = globalThis.fetch, nowMs = Da
     }
     zap = true;
   }
+  // Append-only self-heal for any unrecorded Skool renewals within BACKFILL_DAYS (INSERT OR IGNORE; existing rows never change).
+  if (!ren) {
+    if (left(db) < 3) return { counts, cursor: save(), done: false };
+    const members = await skoolMembers(db).catch(() => []);
+    const recorded = (await db.prepare("SELECT id, at, amount FROM tr_sales WHERE source = 'skool' AND kind = 'renewal'").all()).results || [];
+    const missing = missingSkoolRenewals(members, recorded, nowMs - BACKFILL_DAYS * 864e5, nowMs + 1, nowMs);
+    if (missing.length > left(db)) return { counts, cursor: save(), done: false };
+    if (missing.length) {
+      const done = await db.batch(missing.map((s) => saleStmt(db, s, { piece_id: null, click_id: null, flagged: true }, nowMs)));
+      for (const r of done) if (r?.meta?.changes === 1) { counts.renewals++; counts.no_source++; }
+    }
+    ren = true;
+  }
   return { counts, cursor: save(), done: true };
 }
 
@@ -447,20 +490,30 @@ export async function collectSkool(env, { fetchFn = globalThis.fetch, nowMs = Da
 export const SKOOL_QUICK = 'skool_quick';
 export const QUICK_EVERY_MS = 9 * 60e3; // under the 10-minute tick: runs every tick
 const QUICK_BUDGET = 100; // feed 100 + social 100 + quick 100 + daily 400 + reconcile (a few) stays far under D1 1000
+const QUICK_MAX_PAGES = 5; // covers up to 150 active paying members every 10 min; stops as soon as free members start
 export async function quickSkool(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), force = false } = {}) {
   const token = String(env?.SKOOL_AUTH_TOKEN || '').trim();
   if (!env?.DB || !token) return null;
   const last = await env.DB.prepare('SELECT last_run_at FROM tr_collectors WHERE name = ?').bind(SKOOL_QUICK).first();
   if (!force && last?.last_run_at && nowMs - Date.parse(last.last_run_at) < QUICK_EVERY_MS) return null;
   const counts = { members: 0, joins: 0, renewals: 0, cancels: 0, no_source: 0 };
+  const seen = new Set();
+  let pages = 0;
   try {
     const db = meter(env.DB, QUICK_BUDGET);
-    const res = await skoolPage(fetchFn, token, 'active', 1);
-    const w = await skoolPageWrites(db, res.rows, new Set(), nowMs, () => left(db));
-    if (!w) throw new Error('page 1 did not fit the query budget');
-    await countSales(db, w, await db.batch(w.stmts), counts);
-    counts.members = res.rows.length;
-    await setCollector(env.DB, SKOOL_QUICK, { status: 'live', ok: true, items: counts.members, reason: `page 1 every 10 min: ${counts.joins} new joins, ${counts.renewals} renewals, ${counts.cancels} cancels`, cursor: counts }, nowMs);
+    for (let p = 1; p <= QUICK_MAX_PAGES; p++) {
+      if (p > 1 && left(db) < 5) break;
+      const res = await skoolPage(fetchFn, token, 'active', p);
+      const w = await skoolPageWrites(db, res.rows, seen, nowMs, () => left(db));
+      if (!w) { if (p === 1) throw new Error('page 1 did not fit the query budget'); break; }
+      await countSales(db, w, await db.batch(w.stmts), counts);
+      for (const r of w.fresh) seen.add(r.member_id);
+      counts.members += w.fresh.length;
+      pages++;
+      if (!res.rows.length || p * 30 >= res.total || !res.rows.at(-1)?.ltv_cents) break;
+    }
+    const pg = pages <= 1 ? 'page 1' : `pages 1..${pages}`;
+    await setCollector(env.DB, SKOOL_QUICK, { status: 'live', ok: true, items: counts.members, reason: `${pg} every 10 min: ${counts.joins} new joins, ${counts.renewals} renewals, ${counts.cancels} cancels`, cursor: counts }, nowMs);
     return counts;
   } catch (err) {
     // Still stamp the window, so a failing read is shown and is not retried every tick.
