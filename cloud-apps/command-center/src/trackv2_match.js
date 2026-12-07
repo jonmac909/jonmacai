@@ -39,7 +39,7 @@ export function matchedBy(s) {
 // The one rule for a sale no stored click claims (a looseSales row): the piece that owns the link of its 24 h last click,
 // on the platform the sale counts on (own = linkOwners of that platform). Used by the platform view, recent sales and Home.
 export const loosePiece = (x, own) => (x.slug ? own.get(x.slug) ?? null : null);
-export const looseMethod = (x) => (x.by === 'click' ? 'click' : x.click?.rule === 'yt_most' ? (x.click.geo ? `yt_most_${x.click.geo}` : 'yt_most') : x.click?.geo ? `joined_geo_${x.click.geo}` : 'joined_click');
+export const looseMethod = (x) => (x.by === 'email' ? 'email' : x.by === 'click' ? 'click' : x.click?.rule === 'yt_most' ? (x.click.geo ? `yt_most_${x.click.geo}` : 'yt_most') : x.click?.geo ? `joined_geo_${x.click.geo}` : 'joined_click');
 export const howText = (method, code) => METHODS[method].how.replace('{platform}', label(code));
 
 const row = (x, method, code, extra = {}) => ({
@@ -49,6 +49,7 @@ const row = (x, method, code, extra = {}) => ({
 
 // Why a sale counted on the platform tile reached no piece.
 function reason(x, code, own) {
+  if (x.by === 'email') return x.slug ? `Buyer's email matched jonmac.ai/${x.slug}, which is not tied to any piece.` : "Buyer's email matched a link not tied to any piece.";
   const said = x.by === 'click' ? 'Skool names no platform' : `Skool says joined from ${label(code)}`;
   const c = x.click;
   const where = x.cc ? ` from ${countryName(x.cc)}` : ''; // geo estimate: only clicks from the buyer's country count

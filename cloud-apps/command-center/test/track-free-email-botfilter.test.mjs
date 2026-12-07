@@ -8,6 +8,7 @@ import { signSession, COOKIE } from '../src/auth.js';
 import { isBotUA, clickFilter, clickAudit } from '../src/trackfilter.js';
 import { trackerData } from '../src/skool.js';
 import { matchSale, linkVisitor, parseRange, recentSales } from '../src/trackv2_api.js';
+import { collectSkool } from '../src/trackv2_collect.js';
 import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
 
@@ -37,8 +38,10 @@ async function trackApi(db, path) {
   return { status: r.status, body: await r.json() };
 }
 
-test('planted 1: isBotUA and clickFilter drop Googlebot-Image, Google-Safety, Mediatoolkitbot, GoogleOther and common bots while keeping real browsers', async () => {
+test('planted 1: isBotUA and clickFilter drop Googlebot, Googlebot-Image, Google-Safety, Mediatoolkitbot, GoogleOther across skool_clicks, tr_clicks and /v/ while keeping real browsers', async () => {
   const bots = [
+    'Googlebot',
+    'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
     'Googlebot-Image/1.0',
     'Google-Safety',
     'Mediatoolkitbot (complaints@mediatoolkit.com)',
@@ -101,11 +104,41 @@ test('planted 1: isBotUA and clickFilter drop Googlebot-Image, Google-Safety, Me
 
   // Write-time: live GET requests from these bots on a short link are not even stored.
   await db.prepare("INSERT INTO skool_links (slug, title, created_at, capture) VALUES ('gravity', 'Gravity', ?, 0)").bind(iso(now - DAY)).run();
-  for (const ua of ['Googlebot-Image/1.0', 'Google-Safety', 'Mediatoolkitbot (complaints@mediatoolkit.com)', 'GoogleOther']) {
+  for (const ua of ['Googlebot', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)', 'Googlebot-Image/1.0', 'Google-Safety', 'Mediatoolkitbot (complaints@mediatoolkit.com)', 'GoogleOther']) {
     const r = await req({ DB: db, SESSION_SECRET: SECRET }, '/gravity', { headers: { 'User-Agent': ua, 'CF-Connecting-IP': '198.51.100.11' } });
     assert.equal(r.status, 302);
   }
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM skool_clicks').first()).n, 5);
+
+  // tr_clicks (Track v2 /go/<code>): both read-time (historical rows) and write-time drop Googlebot and Google-Safety.
+  await db.prepare("INSERT OR IGNORE INTO tr_platforms (code, name, created_at) VALUES ('yt', 'YouTube', 'x')").run();
+  const pid = (await db.prepare("INSERT INTO tr_pieces (platform, external_id, title, short_code, target_url, tags, created_at, updated_at) VALUES ('yt', 'BOTVID12345', 'Bot Test', 'yt-901', 'https://www.skool.com/jonmac/about', '{}', 'x', 'x')").run()).meta.last_row_id;
+  await db.prepare('UPDATE tr_pieces SET short_code = ? WHERE id = ?').bind(`yt-${pid}`, pid).run();
+  await db.prepare("INSERT INTO tr_clicks (at, piece_id, platform, ip, ua) VALUES (?, ?, 'yt', '198.51.100.20', 'Googlebot/2.1')").bind(iso(now - 60e3), pid).run();
+  await db.prepare("INSERT INTO tr_clicks (at, piece_id, platform, ip, ua) VALUES (?, ?, 'yt', '198.51.100.20', 'Googlebot-Image/1.0')").bind(iso(now - 50e3), pid).run();
+  await db.prepare("INSERT INTO tr_clicks (at, piece_id, platform, ip, ua) VALUES (?, ?, 'yt', '198.51.100.20', 'Google-Safety')").bind(iso(now - 40e3), pid).run();
+  await db.prepare("INSERT INTO tr_clicks (at, piece_id, platform, ip, ua) VALUES (?, ?, 'yt', '198.51.100.20', ?)").bind(iso(now - 30e3), pid, CHROME).run();
+  for (const ua of ['Googlebot', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)', 'Googlebot-Image/1.0', 'Google-Safety']) {
+    const r = await req({ DB: db, SESSION_SECRET: SECRET }, `/go/yt-${pid}`, { headers: { 'User-Agent': ua, 'CF-Connecting-IP': '198.51.100.21' } });
+    assert.equal(r.status, 302);
+  }
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tr_clicks').first()).n, 4, 'bot /go clicks not stored');
+  const trAudit = await clickAudit(db, 'tr_clicks');
+  assert.deepEqual([trAudit.total, trAudit.removed.bot_ua, trAudit.kept], [4, 3, 1]);
+  const pieceRes = (await trackApi(db, `/pieces/${pid}?range=7d`)).body;
+  assert.equal(pieceRes.funnel.clicks, 1, 'piece view counts only the 1 real tr_clicks click');
+  const homeRes = (await trackApi(db, '/home?range=7d')).body;
+  assert.equal(homeRes.totals.clicks, 2, 'home counts 1 real skool_clicks + 1 real tr_clicks, zero bots');
+
+  // /v/<code> (src/track.js trackRedirect): write-time drops Googlebot and Google-Safety while counting real visitors.
+  await db.prepare("INSERT INTO yt_links (code, video_id, channel, landing, clicks, created_at) VALUES ('abcdef1234', 'v1', 'botch', 'https://jonmac.ai/skool', 0, 'x')").run();
+  for (const ua of ['Googlebot', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)', 'Googlebot-Image/1.0', 'Google-Safety']) {
+    const r = await req({ DB: db, SESSION_SECRET: SECRET }, '/v/abcdef1234', { headers: { 'User-Agent': ua } });
+    assert.equal(r.status, 302);
+  }
+  assert.equal((await db.prepare("SELECT clicks FROM yt_links WHERE code = 'abcdef1234'").first()).clicks, 0, '/v/ drops bot clicks');
+  assert.equal((await req({ DB: db, SESSION_SECRET: SECRET }, '/v/abcdef1234')).status, 302);
+  assert.equal((await db.prepare("SELECT clicks FROM yt_links WHERE code = 'abcdef1234'").first()).clicks, 1, '/v/ counts real visitor');
 });
 
 test('planted 2: POST /free and /waitlist with jm_vid cookie upsert tr_visitors; safe without cookie or without tr_visitors table', async () => {
@@ -205,9 +238,9 @@ test('planted 4: trackerData fallback when /free lead has v=NULL resolves prior 
   await run("INSERT INTO skool_leads (slug, email, at, last_at, email_check, ip, ua, v) VALUES ('free', 'orphan@gmail.com', ?, ?, 'valid', '203.0.113.88', ?, NULL)", iso(now - 5 * DAY), iso(now - 5 * DAY), CHROME);
   await run("INSERT INTO skool_sales (id, email, name, at, created_at, amount) VALUES ('s-orphan', 'orphan@gmail.com', 'Orphan Buyer', ?, ?, 49)", iso(now - 4 * DAY), iso(now - 4 * DAY));
 
-  // Buyer 3: delayed purchase (clicked gravity + submitted /free with v=NULL 5 days before buying Skool).
+  // Buyer 3: delayed purchase (clicked gravity + submitted /free with v='' empty string 5 days before buying Skool).
   await run("INSERT INTO skool_clicks (slug, at, ip, ua) VALUES ('gravity', ?, '198.51.100.33', ?)", iso(now - 6 * DAY - 5 * MIN), CHROME);
-  await run("INSERT INTO skool_leads (slug, email, at, last_at, email_check, ip, ua, v) VALUES ('free', 'delayed@gmail.com', ?, ?, 'valid', '198.51.100.33', ?, NULL)", iso(now - 6 * DAY), iso(now - 6 * DAY), CHROME);
+  await run("INSERT INTO skool_leads (slug, email, at, last_at, email_check, ip, ua, v) VALUES ('free', 'delayed@gmail.com', ?, ?, 'valid', '198.51.100.33', ?, '')", iso(now - 6 * DAY), iso(now - 6 * DAY), CHROME);
   await run("INSERT INTO skool_sales (id, email, name, at, created_at, amount) VALUES ('s-delay', 'delayed@gmail.com', 'Delayed Buyer', ?, ?, 149)", iso(now - 1 * DAY), iso(now - 1 * DAY));
 
   const d = await trackerData(db, now);
@@ -290,4 +323,105 @@ test('planted 5: Track v2 matchSale credits gravity piece via skool_leads (pre-t
   assert.equal(salesView.totals.tile.sales, salesView.totals.pieces.sales + salesView.totals.unmatched.sales);
   const home = (await trackApi(db, '/home?range=30d')).body;
   assert.equal(home.sales_check.equal, true);
+});
+
+test('planted 6: historical Dec 6 path (matched_piece IS NULL, no DB rewrite) credits gravity ONCE as email/high across /track and /track2 with zero credit to /free or macframes and no double count', async () => {
+  const db = sqliteD1();
+  const now = Date.now();
+  const run = (sql, ...b) => db.prepare(sql).bind(...b).run();
+
+  await run("INSERT OR IGNORE INTO tr_platforms (code, name, created_at) VALUES ('yt', 'YouTube', 'x')");
+  const P = (await run("INSERT INTO tr_pieces (platform, external_id, title, url, tags, created_at, updated_at) VALUES ('yt', 'GGGGGGGGGGG', 'Master Antigravity', 'https://www.youtube.com/watch?v=GGGGGGGGGGG', '{}', 'x', 'x')")).meta.last_row_id;
+  const Pmac = (await run("INSERT INTO tr_pieces (platform, external_id, title, url, tags, created_at, updated_at) VALUES ('yt', 'link:macframes', 'jonmac.ai/macframes', 'https://jonmac.ai/macframes', '{}', 'x', 'x')")).meta.last_row_id;
+  const Pfree = (await run("INSERT INTO tr_pieces (platform, external_id, title, url, tags, created_at, updated_at) VALUES ('yt', 'link:free', 'jonmac.ai/free', 'https://jonmac.ai/free', '{}', 'x', 'x')")).meta.last_row_id;
+
+  await run("INSERT INTO skool_links (slug, title, youtube_url, created_at, capture) VALUES ('gravity', 'Master Antigravity', 'https://youtu.be/GGGGGGGGGGG', ?, 0)", iso(now - 10 * DAY));
+  await run("INSERT INTO skool_links (slug, title, created_at, capture) VALUES ('macframes', 'MacFrames', ?, 0)", iso(now - 10 * DAY));
+  await run("INSERT INTO skool_links (slug, title, created_at, capture) VALUES ('free', 'Free Guides', ?, 0)", iso(now - 10 * DAY));
+  await run("INSERT INTO tr_slug_pieces (slug, piece_id, created_at) VALUES ('gravity', ?, 'x')", P);
+  await run("INSERT INTO tr_slug_pieces (slug, piece_id, created_at) VALUES ('macframes', ?, 'x')", Pmac);
+  await run("INSERT INTO tr_slug_pieces (slug, piece_id, created_at) VALUES ('free', ?, 'x')", Pfree);
+
+  // Buyer A (exact Dec 6 sequence): clicked gravity -> entered email on /free with v='gravity' -> clicked macframes -> joined Skool ($299).
+  // Already stored in tr_sales with matched_piece = NULL (historical row before deploy; NO matchSale called).
+  await run("INSERT INTO skool_clicks (slug, at, ip, ua, country, city) VALUES ('gravity', ?, '203.0.113.42', ?, 'US', 'Katy')", iso(now - 30 * MIN), CHROME);
+  await run("INSERT INTO skool_leads (slug, email, at, last_at, email_check, ip, ua, v) VALUES ('free', 'dec6a@gmail.com', ?, ?, 'valid', '203.0.113.42', ?, 'gravity')", iso(now - 29 * MIN), iso(now - 29 * MIN), CHROME);
+  await run("INSERT INTO skool_clicks (slug, at, ip, ua, country, city) VALUES ('macframes', ?, '203.0.113.42', ?, 'US', 'Katy')", iso(now - 28 * MIN), CHROME);
+  await run("INSERT INTO tr_skool_members (member_id, name, email, status, ltv_cents, updated_at, joined_from, location) VALUES ('dec6a', 'Dec6 A', 'dec6a@gmail.com', 'active', 29900, 'x', 'external:youtube.com', 'katy (united states)')");
+  await run("INSERT INTO tr_sales (id, source, kind, amount, currency, email, at, created_at) VALUES ('skool:dec6a:join:1', 'skool', 'join', 299, 'USD', 'dec6a@gmail.com', ?, 'x')", iso(now - 27 * MIN));
+
+  // Buyer B: clicked gravity -> entered email on /free with v='' (empty) from same IP -> clicked macframes -> joined Skool ($79, direct).
+  await run("INSERT INTO skool_clicks (slug, at, ip, ua, country, city) VALUES ('gravity', ?, '203.0.113.43', ?, 'US', 'Katy')", iso(now - 20 * MIN), CHROME);
+  await run("INSERT INTO skool_leads (slug, email, at, last_at, email_check, ip, ua, v) VALUES ('free', 'dec6b@gmail.com', ?, ?, 'valid', '203.0.113.43', ?, '')", iso(now - 19 * MIN), iso(now - 19 * MIN), CHROME);
+  await run("INSERT INTO skool_clicks (slug, at, ip, ua, country, city) VALUES ('macframes', ?, '203.0.113.43', ?, 'US', 'Katy')", iso(now - 18 * MIN), CHROME);
+  await run("INSERT INTO tr_skool_members (member_id, name, email, status, ltv_cents, updated_at, joined_from, location) VALUES ('dec6b', 'Dec6 B', 'dec6b@gmail.com', 'active', 7900, 'x', 'direct:', 'katy (united states)')");
+  await run("INSERT INTO tr_sales (id, source, kind, amount, currency, email, at, created_at) VALUES ('skool:dec6b:join:1', 'skool', 'join', 79, 'USD', 'dec6b@gmail.com', ?, 'x')", iso(now - 17 * MIN));
+
+  // 1) /track (trackerData): 2 sales total, both email match on gravity, ZERO on free or macframes, ZERO estimated.
+  const t = await trackerData(db, now);
+  assert.equal(t.sales.length, 2);
+  assert.equal(t.revenue, 378);
+  assert.deepEqual(t.sales.map((s) => [s.slug, s.how]), [['gravity', 'email'], ['gravity', 'email']]);
+  assert.deepEqual([t.rows.find((r) => r.slug === 'gravity').sales, t.rows.find((r) => r.slug === 'gravity').estimated], [2, 0]);
+  assert.deepEqual([t.rows.find((r) => r.slug === 'free').sales, t.rows.find((r) => r.slug === 'free').estimated], [0, 0]);
+  assert.deepEqual([t.rows.find((r) => r.slug === 'macframes').sales, t.rows.find((r) => r.slug === 'macframes').estimated], [0, 0]);
+
+  // 2) /track2 home, platforms, piece, sales, recentSales: credit gravity ONCE each as email/high, zero estimated, zero free/macframes.
+  const home = (await trackApi(db, '/home?range=30d')).body;
+  assert.equal(home.totals.joins, 2);
+  assert.equal(home.totals.revenue, 378);
+  assert.equal(home.sales_check.equal, true);
+  assert.deepEqual(home.sales_check.matched, { sales: 2, revenue: 378 });
+  assert.deepEqual(home.sales_check.unmatched, { sales: 0, revenue: 0 });
+  assert.deepEqual(home.unmatched, []);
+  const ytTile = home.platforms.find((x) => x.code === 'yt');
+  assert.deepEqual([ytTile.joins, ytTile.revenue], [2, 378]);
+
+  const plat = (await trackApi(db, '/platforms/yt?range=30d')).body;
+  assert.deepEqual([plat.kpis.joins, plat.kpis.revenue], [2, 378]);
+  assert.equal(plat.pieces.find((p) => p.id === P).joins, 2);
+  assert.equal(plat.pieces.find((p) => p.id === P).revenue, 378);
+  assert.equal(plat.pieces.find((p) => p.id === Pfree).joins, 0);
+  assert.equal(plat.pieces.find((p) => p.id === Pmac).joins, 0);
+  assert.deepEqual(plat.sales_check.tile, { sales: 2, revenue: 378 });
+  assert.deepEqual(plat.sales_check.pieces, { sales: 2, revenue: 378 });
+  assert.deepEqual(plat.sales_check.unmatched, { sales: 0, revenue: 0 });
+
+  const piece = (await trackApi(db, `/pieces/${P}?range=30d`)).body;
+  assert.deepEqual([piece.funnel.joins, piece.funnel.revenue], [2, 378]);
+  assert.equal(piece.sales.length, 2);
+  for (const s of piece.sales) {
+    assert.deepEqual([s.method, s.confidence, s.estimated], ['email', 'high', undefined]);
+  }
+
+  const salesView = (await trackApi(db, '/sales?platform=youtube&range=30d')).body;
+  assert.equal(salesView.pieces.length, 1);
+  assert.equal(salesView.pieces[0].id, P);
+  assert.equal(salesView.pieces[0].sales.length, 2);
+  assert.equal(salesView.unmatched.length, 0);
+  for (const s of salesView.pieces[0].sales) {
+    assert.deepEqual([s.method, s.confidence, s.estimated], ['email', 'high', undefined]);
+  }
+
+  const rec = (await trackApi(db, '/sales/recent?range=30d')).body;
+  assert.equal(rec.sales.length, 2);
+  for (const s of rec.sales) {
+    assert.equal(s.piece?.id, P);
+    assert.equal(s.confidence, 'high');
+    assert.equal(s.match, 'tracked click (same email)');
+    assert.equal(s.estimated, undefined);
+    assert.equal(s.email, undefined, 'no PII leaked in recentSales JSON');
+  }
+
+  // Zero D1 rewrites: historical tr_sales rows stay untouched.
+  const raw = (await db.prepare('SELECT id, matched_piece FROM tr_sales ORDER BY id').all()).results;
+  assert.deepEqual(raw, [{ id: 'skool:dec6a:join:1', matched_piece: null }, { id: 'skool:dec6b:join:1', matched_piece: null }]);
+
+  // 3) collectSkool Zapier sync also runs matchSale for new Zapier-first joins.
+  await run("INSERT INTO skool_leads (slug, email, at, last_at, email_check, v) VALUES ('waitlist', 'zapfirst@gmail.com', ?, ?, 'valid', 'gravity')", iso(now - 10 * MIN), iso(now - 10 * MIN));
+  await run("INSERT INTO skool_sales (id, email, name, at, created_at, amount) VALUES ('z-first', 'zapfirst@gmail.com', 'Zap First', ?, ?, 199)", iso(now - 5 * MIN), iso(now - 5 * MIN));
+  const emptyRoster = async () => new Response(`<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { users: [], total: 0 } } })}</script></html>`);
+  await collectSkool({ DB: db, SKOOL_AUTH_TOKEN: 'tok' }, { fetchFn: emptyRoster, nowMs: now });
+  const zapRow = await db.prepare("SELECT matched_piece FROM tr_sales WHERE id = 'skool:zap:z-first'").first();
+  assert.equal(zapRow?.matched_piece, P, 'Zapier-first join credited to gravity immediately');
 });

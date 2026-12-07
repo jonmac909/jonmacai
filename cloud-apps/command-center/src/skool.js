@@ -449,7 +449,7 @@ export async function trackerData(db, nowMs = Date.now()) {
     let slug = x.slug;
     if (GENERIC_LEADS.has(slug)) {
       const v = low(x.v);
-      slug = v && !GENERIC_LEADS.has(v) && known.has(v) ? v : (!v ? await ipLeadSlug(x) : null);
+      slug = v && !GENERIC_LEADS.has(v) ? (known.has(v) ? v : null) : await ipLeadSlug(x);
       if (!slug) continue; // never credit a sale to /free or /waitlist
     } else if (!known.has(slug)) {
       continue;

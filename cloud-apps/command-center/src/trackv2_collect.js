@@ -380,7 +380,12 @@ export async function collectSkool(env, { fetchFn = globalThis.fetch, nowMs = Da
       const have = z.email && await db.prepare("SELECT 1 FROM tr_sales WHERE source = 'skool' AND kind = 'join' AND email = ? AND ABS(julianday(at) - julianday(?)) < 3").bind(z.email, z.at).first();
       if (have) continue;
       const r = await recordSale(db, { id: `skool:zap:${z.id}`, source: 'skool', kind: 'join', amount: z.amount, email: z.email, at: z.at }, nowMs);
-      if (r.added) { counts.joins++; if (r.flagged) counts.no_source++; }
+      if (r.added) {
+        counts.joins++;
+        let miss = r.flagged;
+        if (miss && z.email && left(db) > 30) miss = !(await matchSale(db, `skool:zap:${z.id}`).catch(() => null))?.piece_id;
+        if (miss) counts.no_source++;
+      }
     }
     zap = true;
   }

@@ -178,13 +178,74 @@ const rangeOut = (rg) => ({ range: rg.range, from: rg.from, to: rg.to, tz: TZ })
 // buyer's city, then country, in 24 h (no location: global most YouTube clicks), else fall back to the geo rule. Non-YT
 // joins credit the last click from city, then country, on their platform; never a click from another country (src/skool.js lastClicks).
 async function looseSales(db, rg) {
-  const read = (loc) => db.prepare(`SELECT s.source, s.kind, s.amount, s.at, m.joined_from${loc} FROM tr_sales s
+  const read = (loc) => db.prepare(`SELECT s.source, s.kind, s.amount, s.at, s.email, m.joined_from${loc} FROM tr_sales s
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
     WHERE (s.matched_piece IS NULL OR NOT s.${CREDITED}) AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(rg.fromUtc, rg.toUtc).all();
   const rows = (await read(', m.location').catch(() => read(''))).results; // location: migration 0059
   return looseOf(db, rows);
 }
-// rows: unmatched tr_sales rows (source, kind, amount, at, joined_from, location), in order; one looseSales row each.
+// Read-time email match for historical unmatched sales (t_fd5b06227d564a45): when a non-hidden skool_leads row matches
+// sale.email within 30 days before sale.at, credit its video directly (high confidence, never /free or /waitlist).
+async function applyLeadMatches(db, candidates) {
+  const emails = [...new Set(candidates.map((c) => c.email))];
+  if (!emails.length) return;
+  try {
+    const read = (cols) => db.prepare(`SELECT ${cols} FROM skool_leads WHERE lower(email) IN (SELECT value FROM json_each(?)) ORDER BY at DESC LIMIT 5000`)
+      .bind(JSON.stringify(emails)).all();
+    let rows;
+    try { rows = (await read('slug, email, at, ip, ua, v')).results || []; }
+    catch { rows = (await read('slug, email, at, ip, ua')).results || []; }
+    const visible = rows.filter((r) => !hiddenLead(r));
+    if (!visible.length) return;
+    const byEmail = new Map();
+    for (const r of visible) {
+      const em = low(r.email);
+      if (!em) continue;
+      if (!byEmail.has(em)) byEmail.set(em, []);
+      byEmail.get(em).push(r);
+    }
+    const pending = [];
+    for (const { x, email } of candidates) {
+      const saleMs = Date.parse(x.at);
+      if (!Number.isFinite(saleMs)) continue;
+      const fromMs = saleMs - WINDOW_DAYS * 864e5;
+      const mine = (byEmail.get(email) || []).filter((r) => { const t = Date.parse(r.at); return Number.isFinite(t) && t <= saleMs && t >= fromMs; });
+      if (mine.length) pending.push({ x, fromMs, mine });
+    }
+    if (!pending.length) return;
+    const links = await linkStats(db);
+    const codeOf = new Map(links.filter((l) => l.code && !GENERIC_LEADS.has(l.slug)).map((l) => [l.slug, l.code]));
+    if (!codeOf.size) return;
+    let F = null;
+    for (const { x, fromMs, mine } of pending) {
+      for (const r of mine) {
+        let slug = null;
+        if (GENERIC_LEADS.has(r.slug)) {
+          const v = low(r.v);
+          if (v && !GENERIC_LEADS.has(v)) {
+            if (codeOf.has(v)) slug = v;
+          } else if (r.ip) {
+            const leadMs = Date.parse(r.at);
+            if (Number.isFinite(leadMs)) {
+              F ??= await clickFilter(db, 'skool_clicks', 'k');
+              const minAt = iso(Math.max(leadMs - ESTIMATE_HOURS * 3600e3, fromMs));
+              try {
+                const cs = (await db.prepare(`SELECT k.slug FROM skool_clicks k WHERE k.ip = ? AND k.at >= ? AND k.at <= ? AND ${F.clause} ORDER BY k.at DESC LIMIT 20`)
+                  .bind(r.ip, minAt, r.at, ...F.params).all()).results || [];
+                const hit = cs.find((c) => !GENERIC_LEADS.has(c.slug) && codeOf.has(c.slug));
+                if (hit) slug = hit.slug;
+              } catch { /* older schema without ip */ }
+            }
+          }
+        } else if (codeOf.has(r.slug)) {
+          slug = r.slug;
+        }
+        if (slug) { x.by = 'email'; x.code = codeOf.get(slug); x.slug = slug; break; }
+      }
+    }
+  } catch { /* skool_leads absent in minimal schemas */ }
+}
+// rows: unmatched tr_sales rows (source, kind, amount, at, email?, joined_from, location), in order; one looseSales row each.
 async function looseOf(db, rows) {
   const out = rows.map((r) => {
     const src = joinedFrom(r.joined_from);
@@ -193,7 +254,13 @@ async function looseOf(db, rows) {
     if (r.kind === 'renewal') Object.assign(x, { code: null, renewal: true }); // no platform, no piece: "Renewal, no source"
     return x;
   });
-  const timed = out.filter((x) => x.at && !x.renewal); // renewals get no 24 h last-click guess
+  const emailCandidates = [];
+  for (let i = 0; i < out.length; i++) {
+    const x = out[i], em = low(rows[i].email);
+    if (x.at && !x.renewal && x.kind !== 'cancel' && em) emailCandidates.push({ x, email: em });
+  }
+  if (emailCandidates.length) await applyLeadMatches(db, emailCandidates);
+  const timed = out.filter((x) => x.at && !x.renewal && x.by !== 'email'); // renewals and email-matched sales get no 24 h last-click guess
   const loc = new Map(out.map((x, i) => [x, rows[i].location])); // Skool's location stays off the rows (no buyer detail in JSON)
   const hits = await lastClicks(db, timed.map((x) => ({ at: x.at, location: loc.get(x), code: x.code })));
   timed.forEach((x, i) => {
@@ -260,7 +327,7 @@ export const RECENT_MAX = 200;
 // A sale's stored click: a tr_clicks row, or a word-link click (matchSale: matched_click = -skool_clicks.id). {CLICK},
 // {VID} and {EMAIL} in sql; before migration 0059 (no skool_clicks.visitor_id) the old tr_clicks-only join.
 async function withClick(db, sql, args) {
-  const leadEmail = `COALESCE(v.email, CASE WHEN s.matched_piece IS NOT NULL AND s.email IS NOT NULL AND v.ig_handle IS NULL AND (s.matched_click IS NULL OR (s.matched_click < 0 AND v.visitor_id IS NULL))`
+  const leadEmail = `COALESCE(v.email, CASE WHEN s.matched_piece IS NOT NULL AND s.email IS NOT NULL AND (s.ig_handle IS NULL OR v.ig_handle IS NULL OR lower(v.ig_handle) <> lower(s.ig_handle)) AND (s.matched_click IS NULL OR s.matched_click < 0)`
     + ` AND EXISTS (SELECT 1 FROM skool_leads l WHERE lower(l.email) = lower(s.email) AND l.at <= s.at AND l.at >= strftime('%Y-%m-%dT%H:%M:%fZ', s.at, '-${WINDOW_DAYS} days')) THEN lower(s.email) END)`;
   const run = (join, vid, email) => db.prepare(sql.replace('{CLICK}', join).replace('{VID}', vid).replace('{EMAIL}', email)).bind(...args).all();
   try {
@@ -299,7 +366,7 @@ export async function recentSales(db, rg, limit = 50) {
       out.piece = { id: p.id, platform: p.platform, title: pieceTitle(p) };
       out.confidence = METHODS[x.method].confidence;
       out.method = x.method;
-      out.match = howText(x.method, x.code);
+      out.match = x.method === 'email' ? 'tracked click (same email)' : howText(x.method, x.code);
       if (METHODS[x.method].estimated) out.estimated = true;
       return out;
     }
@@ -722,7 +789,7 @@ async function wordClicks(db, from, sale, keys) {
       .bind(from, sale.at, ...keys, ...F.params).all()).results || [];
     if (!rows.length) return [];
     const own = await slugOwners(db, new Set(rows.map((r) => r.slug)));
-    return rows.filter((r) => own.has(r.slug)).map((r) => ({ id: -r.id, at: r.at, piece_id: own.get(r.slug), visitor_id: r.visitor_id, email: r.email, ig_handle: r.ig_handle }));
+    return rows.filter((r) => !GENERIC_LEADS.has(r.slug) && own.has(r.slug)).map((r) => ({ id: -r.id, at: r.at, piece_id: own.get(r.slug), visitor_id: r.visitor_id, email: r.email, ig_handle: r.ig_handle }));
   } catch { return []; }
 }
 
@@ -761,7 +828,7 @@ async function leadClicks(db, from, sale) {
           const hit = cs.find((c) => c.slug === v) || null;
           slugs.add(v);
           cands.push({ lead: r, slug: v, hit });
-        } else if (!v) {
+        } else {
           const cs = (await ipClicksFor(r)).filter((c) => !GENERIC_LEADS.has(c.slug));
           for (const c of cs) slugs.add(c.slug);
           if (cs.length) cands.push({ lead: r, slug: null, hits: cs });
