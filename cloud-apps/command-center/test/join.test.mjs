@@ -73,3 +73,151 @@ test('/join rejects unknown paths and non-GET; join is reserved', async () => {
   assert.equal((await call('/dashboard/join/index.html')).status, 404);
   assert.ok(RESERVED.has('join'));
 });
+
+// /join/bridge and /join/confirm (t_76e0d387ea5b4529): clones of the EcomDegree bridge and confirm pages.
+// What is wrong with a page: missing noindex, a third-party script or iframe, or any ecomdegree.com link or asset.
+export function pageProblems(html, css = '') {
+  const out = [];
+  if (!/<meta name="robots" content="noindex, nofollow">/i.test(html)) out.push('no noindex meta');
+  if (/<script[^>]+src=/i.test(html)) out.push('third-party script');
+  if (/<iframe/i.test(html)) out.push('iframe');
+  if (/ecomdegree\.com/i.test(html + css)) out.push('ecomdegree.com in page');
+  if (/\son[a-z]+\s*=/i.test(html)) out.push('inline event handler');
+  if (/@import/i.test(html + css)) out.push('css @import');
+  if (/href\s*=\s*["']#["']/i.test(html)) out.push('dead href="#" link (jumps to top)');
+  if (/<a\b[^>]*>[^<]*support@ecomdegreeuniversity\.com/i.test(html)) out.push('support email is a link');
+  for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/gi)) if (/https?:|\/\/|fetch\(|XMLHttpRequest|sendBeacon/i.test(m[1])) out.push('inline script reaches out');
+  for (const u of [...assetUrls(html), ...assetUrls(css)]) {
+    if (!(u === '#' || u === '#checkout' || u.startsWith('/join/'))) out.push(`link or asset outside /join: ${u}`);
+  }
+  return out;
+}
+
+for (const page of ['bridge', 'confirm']) {
+  test(`/join/${page} is served with noindex, with or without ?t=, and uses only its own assets`, async () => {
+    for (const p of [`/join/${page}`, `/join/${page}/`, `/join/${page}/index.html`, `/join/${page}?utm_source=x`, `/join/${page}?t=45d62034-d76b-4579-b33c-c1ef82614165`]) {
+      const r = await call(p);
+      assert.equal(r.status, 200, `${p}: expected 200, got ${r.status}`);
+      assert.equal(r.headers.get('X-Robots-Tag'), 'noindex, nofollow', `${p}: X-Robots-Tag`);
+      assert.match(r.headers.get('Content-Type') || '', /text\/html/);
+    }
+    const html = await (await call(`/join/${page}`)).text();
+    const css = await (await call('/join/join.css')).text();
+    assert.deepEqual(pageProblems(html, css), []);
+    assert.match(html, /<!-- SECTION: /, 'SECTION comments');
+    assert.doesNotMatch(html, /<form[^>]+action="(?!#)/i, 'no form posts anywhere');
+    const own = [...new Set(assetUrls(html).filter((u) => u.startsWith('/join/')))];
+    assert.ok(own.length >= 3, 'page uses its self-hosted assets');
+    for (const u of own) assert.equal((await call(u)).status, 200, `${u} is served`);
+  });
+}
+
+test('/join/bridge shows the checkout as a picture only, and its "No thanks" link goes to /join/confirm', async () => {
+  const html = await (await call('/join/bridge')).text();
+  assert.match(html, /bridge-checkout-desktop\.webp/);
+  assert.match(html, /bridge-checkout-phone\.webp/);
+  assert.match(html, /href="\/join\/confirm"/);
+  assert.match(html, /data-cd="d"/, 'countdown wired');
+});
+
+test('planted faults: an ecomdegree.com link or asset, or a missing noindex, are caught', async () => {
+  const html = await (await call('/join/confirm')).text();
+  assert.deepEqual(pageProblems(html), []);
+  const planted = [
+    html.replace('</body>', '<img src="https://join.ecomdegree.com/bridge/box.webp"></body>'),
+    html.replace('</body>', '<a href="https://go.ecomdegree.com/z57y4c">x</a></body>'),
+    html.replace('</body>', '<p>https://go.ecomdegree.com/z57y4c</p></body>'),
+    html.replace('<meta name="robots" content="noindex, nofollow">', ''),
+    html.replace('</body>', '<script src="https://connect.facebook.net/en_US/fbevents.js"></script></body>'),
+    html.replace('</body>', '<iframe src="https://embedded.fanbasis.io/session/x"></iframe></body>'),
+    html.replace('</body>', '<button onclick="location.href=1">x</button></body>'),
+    html.replace('</body>', '<style>@import "https://fonts.example/x.css";</style></body>'),
+    html.replace('</body>', '<script>fetch("https://t.hyros.com/v1")</script></body>'),
+  ];
+  for (const [i, bad] of planted.entries()) assert.notDeepEqual(pageProblems(bad), [], `planted fault ${i} not caught`);
+  assert.notDeepEqual(pageProblems(html, '.x{background:url(https://join.ecomdegree.com/a.webp)}'), [], 'css fault not caught');
+});
+
+test('/join/bridge and /join/confirm reject unknown paths and non-GET', async () => {
+  for (const bad of ['/join/bridgex', '/join/bridge/x', '/join/confirm/index.htm', '/join/confirm/..%2f..%2flogin.html', '/join/upsell', '/join/bridge/bridge']) {
+    assert.equal((await call(bad)).status, 404, bad);
+  }
+  assert.equal((await call('/join/bridge', 'POST')).status, 405);
+  assert.equal((await call('/join/confirm', 'POST')).status, 405);
+});
+
+// Fix after QC (t_76e0d387ea5b4529): phone sticky "Get it" bar must slide in mid-page like the original,
+// placeholder links must be truly inert (no href="#" jump to top), and the support email must be plain text.
+export function stickyProblems(html) {
+  const out = [];
+  if (!/<div[^>]*data-sticky[^>]*class="[^"]*md:hidden[^"]*translate-y-full/.test(html)) out.push('sticky bar markup');
+  if (!/<a class="edu-cta[^"]*" href="#checkout" tabindex="-1">Get it<\/a>/.test(html)) out.push('Get it link');
+  const js = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join('\n');
+  for (const need of ["querySelector('[data-sticky]')", "getElementById('bridge-hero')", "getElementById('checkout')", "addEventListener('scroll'", '.12*h', '.88*h', "'translate-y-0'", "'aria-hidden'"]) {
+    if (!js.includes(need)) out.push(`sticky script missing ${need}`);
+  }
+  if (!/id="bridge-hero"/.test(html) || !/id="checkout"/.test(html)) out.push('hero or checkout anchor missing');
+  return out;
+}
+
+test('/join/bridge phone sticky "Get it" bar has its scroll trigger, like the original', async () => {
+  const html = await (await call('/join/bridge')).text();
+  assert.deepEqual(stickyProblems(html), []);
+  const js = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join('');
+  assert.notDeepEqual(stickyProblems(html.replace(/<script>\(function\(\)\{var bar=[\s\S]*?<\/script>/, '')), [], 'stripping the sticky script is caught');
+  assert.notDeepEqual(stickyProblems(html.replace(' data-sticky=""', '')), [], 'stripping the sticky hook is caught');
+  assert.ok(js.includes('bar'), 'sticky script present');
+});
+
+for (const page of ['bridge', 'confirm']) {
+  test(`/join/${page} has no dead href="#" links and the support email is plain text`, async () => {
+    const html = await (await call(`/join/${page}`)).text();
+    assert.doesNotMatch(html, /href\s*=\s*["']#["']/i);
+    assert.match(html, /<span class="text-edu-smoke\/80 transition hover:text-edu-ink">support@ecomdegreeuniversity\.com<\/span>/);
+    assert.ok((html.match(/<a (?![^>]*href=)[^>]*>/g) || []).length >= 10, 'placeholder links kept, with no href so they do nothing');
+    assert.deepEqual(pageProblems(html), []);
+    assert.notDeepEqual(pageProblems(html.replace('<a class="text-edu-smoke/80 transition hover:text-edu-ink">', '<a class="text-edu-smoke/80 transition hover:text-edu-ink" href="#">')), [], 'planted href="#" is caught');
+    assert.notDeepEqual(pageProblems(html.replace(/<span (class="[^"]*")>(support@ecomdegreeuniversity\.com)<\/span>/, '<a $1 href="/join/">$2</a>')), [], 'support email wrapped in a link is caught');
+  });
+}
+
+// Runs the real sticky-bar script against a tiny fake page and checks when the bar shows,
+// using the original's rule: hero scrolled past (bottom <= 12% of the screen) and the order box not on screen.
+function runSticky(html, heroBottom, ckTop, ckBottom, vh = 844) {
+  const js = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).find((s) => s.includes('data-sticky'));
+  assert.ok(js, 'sticky script found');
+  const cls = new Set(['pointer-events-none', 'translate-y-full', 'opacity-0']);
+  const attrs = { 'aria-hidden': 'true' };
+  const cta = { tab: '-1', setAttribute(k, v) { this.tab = v; }, removeAttribute() { this.tab = null; } };
+  const bar = {
+    classList: { toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)) },
+    setAttribute: (k, v) => { attrs[k] = v; },
+    querySelector: () => cta,
+  };
+  const box = { hero: { bottom: heroBottom }, ck: { top: ckTop, bottom: ckBottom } };
+  const document = {
+    querySelector: (s) => (s === '[data-sticky]' ? bar : null),
+    getElementById: (id) => ({ getBoundingClientRect: () => (id === 'bridge-hero' ? box.hero : id === 'checkout' ? box.ck : null) }),
+  };
+  const handlers = {};
+  const window = { innerHeight: vh, addEventListener: (k, f) => { handlers[k] = f; } };
+  new Function('window', 'document', js)(window, document);
+  assert.ok(handlers.scroll && handlers.resize, 'listens to scroll and resize');
+  const shown = cls.has('translate-y-0') && cls.has('opacity-100') && !cls.has('translate-y-full') && !cls.has('pointer-events-none');
+  const hidden = !cls.has('translate-y-0') && cls.has('translate-y-full') && cls.has('opacity-0') && cls.has('pointer-events-none');
+  assert.ok(shown !== hidden, 'bar is cleanly shown or hidden');
+  assert.equal(attrs['aria-hidden'], shown ? 'false' : 'true');
+  assert.equal(cta.tab, shown ? null : '-1');
+  return shown;
+}
+
+test('/join/bridge sticky bar shows mid-page and hides at the top and over the order box', async () => {
+  const html = await (await call('/join/bridge')).text();
+  assert.equal(runSticky(html, 900, 4600, 6200), false, 'top of page: hidden');
+  assert.equal(runSticky(html, -700, 3100, 4700), true, 'mid-page, hero gone, order box below: shown');
+  assert.equal(runSticky(html, -3000, 600, 2200), false, 'order box on screen: hidden');
+  assert.equal(runSticky(html, -6000, -2600, -1000), true, 'past the order box: shown');
+  const inverted = html.replace('var show=!(n.bottom>.12*h)', 'var show=(n.bottom>.12*h)');
+  assert.notEqual(inverted, html);
+  assert.equal(runSticky(inverted, 900, 4600, 6200), true, 'planted inverted rule is caught');
+});
