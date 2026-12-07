@@ -7,6 +7,7 @@
 import { checkEmail } from './skoolcheck.js';
 import { esc, shell, emailForm, SKOOL_URL, PAGE_HEAD, NO_STORE } from './site.js';
 import { hubPage, freeCookie, cleanNext } from './guides.js';
+import { readVid } from './trackv2.js';
 
 const MAX_BODY = 2048; // bytes: one email field, a hidden v and the honeypot fit easily
 const MAX_PER_10_MIN = 600; // per list: backstop that stops a script from filling the table; high, since the guides open only after a sign-up
@@ -159,8 +160,10 @@ async function signup(request, env, list) {
   const res = await checkEmail(typed);
   if (!res.ok) return formPage(list, { v, error: res.message, typed, next }, 400);
   if (!env.DB) return new Response('Sign-up is down, try again soon', { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  let savedAt;
   try {
     const now = Date.now();
+    savedAt = iso(now);
     const ip = (request.headers.get('CF-Connecting-IP') || '').slice(0, 64) || null;
     const busy = { v, error: 'Lots of sign-ups right now. Try again in a few minutes.', typed, next };
     if (ip) {
@@ -173,10 +176,19 @@ async function signup(request, env, list) {
     // at and v stay from the first sign-up; a repeat only moves last_at and the email check, like /s/<slug>.
     await env.DB.prepare(`INSERT INTO skool_leads (slug, email, at, email_check, last_at, ip, ua, v) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(slug, email) DO UPDATE SET last_at = excluded.last_at, email_check = excluded.email_check, v = COALESCE(skool_leads.v, excluded.v)`)
-      .bind(list, res.email, iso(now), res.check, iso(now), ip, ua, v).run();
+      .bind(list, res.email, savedAt, res.check, savedAt, ip, ua, v).run();
   } catch {
     console.error('signup save failed', list); // never the email
     return formPage(list, { v, error: 'Something went wrong. Please try again.', typed, next }, 500);
+  }
+  // Tie the visitor's jm_vid cookie (when already present) to their email so Track v2 matchSale matches their prior click.
+  const vid = readVid(request);
+  if (vid) {
+    try {
+      await env.DB.prepare(`INSERT INTO tr_visitors (visitor_id, email, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(visitor_id) DO UPDATE SET email = COALESCE(excluded.email, email), updated_at = excluded.updated_at`)
+        .bind(vid, res.email, savedAt).run();
+    } catch { /* tr_visitors absent in older schemas; never fail sign-up or log email */ }
   }
   const cookie = await freeCookie(env);
   if (list === 'free') return backTo(next, v, cookie);

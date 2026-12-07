@@ -73,7 +73,7 @@ const notFound = () => new Response('<!doctype html><meta charset="utf-8"><meta 
   + '<p style="font-family:system-ui,sans-serif;margin:3em auto;max-width:30em">This link is not active. <a href="https://jonmac.ai/">Go to jonmac.ai</a></p>',
   { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8', ...NO_STORE } });
 
-function readVid(request) {
+export function readVid(request) {
   const m = /(?:^|;\s*)jm_vid=([^;]*)/.exec(request.headers.get('Cookie') || '');
   return m && VID_RE.test(m[1]) ? m[1] : null;
 }

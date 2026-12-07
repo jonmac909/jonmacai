@@ -4,11 +4,11 @@ import { readSession } from './auth.js';
 import { explainSales, matchedBy, loosePiece, looseMethod, howText, METHODS, CONFIDENCE } from './trackv2_match.js';
 import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, RESOURCE_LINKS, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
-import { linkStats, linkClicksByHour, lastClicks, parseLocation, statsResetAt, OLD_SOCIAL, SOCIAL } from './skool.js';
+import { linkStats, linkClicksByHour, lastClicks, parseLocation, statsResetAt, OLD_SOCIAL, SOCIAL, ESTIMATE_HOURS } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
 import { skoolMembers } from './mrr.js';
 import { skoolCash, skoolCashflowFor } from './skoolcash.js';
-import { clickFilter, clickAudit } from './trackfilter.js';
+import { clickFilter, clickAudit, hiddenLead } from './trackfilter.js';
 import { mrrView } from './mrr.js';
 import { isPlaceholder } from './shortlinks.js';
 import { TOPIC_LABELS } from './trackv2_collect.js';
@@ -257,20 +257,22 @@ export const localTime = (at) => {
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 };
 export const RECENT_MAX = 200;
-// A sale's stored click: a tr_clicks row, or a word-link click (matchSale: matched_click = -skool_clicks.id). {CLICK} and
-// {VID} in sql; before migration 0059 (no skool_clicks.visitor_id) the old tr_clicks-only join.
+// A sale's stored click: a tr_clicks row, or a word-link click (matchSale: matched_click = -skool_clicks.id). {CLICK},
+// {VID} and {EMAIL} in sql; before migration 0059 (no skool_clicks.visitor_id) the old tr_clicks-only join.
 async function withClick(db, sql, args) {
-  const run = (join, vid) => db.prepare(sql.replace('{CLICK}', join).replace('{VID}', vid)).bind(...args).all();
+  const leadEmail = `COALESCE(v.email, CASE WHEN s.matched_piece IS NOT NULL AND s.email IS NOT NULL AND v.ig_handle IS NULL AND (s.matched_click IS NULL OR (s.matched_click < 0 AND v.visitor_id IS NULL))`
+    + ` AND EXISTS (SELECT 1 FROM skool_leads l WHERE lower(l.email) = lower(s.email) AND l.at <= s.at AND l.at >= strftime('%Y-%m-%dT%H:%M:%fZ', s.at, '-${WINDOW_DAYS} days')) THEN lower(s.email) END)`;
+  const run = (join, vid, email) => db.prepare(sql.replace('{CLICK}', join).replace('{VID}', vid).replace('{EMAIL}', email)).bind(...args).all();
   try {
-    return (await run('LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN skool_clicks k ON s.matched_click < 0 AND k.id = -s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = COALESCE(c.visitor_id, k.visitor_id)', 'COALESCE(c.visitor_id, k.visitor_id)')).results || [];
+    return (await run('LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN skool_clicks k ON s.matched_click < 0 AND k.id = -s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = COALESCE(c.visitor_id, k.visitor_id)', 'COALESCE(c.visitor_id, k.visitor_id)', leadEmail)).results || [];
   } catch {
-    return (await run('LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id', 'c.visitor_id')).results || [];
+    return (await run('LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id', 'c.visitor_id', 'v.email')).results || [];
   }
 }
 export async function recentSales(db, rg, limit = 50) {
   const n = Math.min(RECENT_MAX, Math.max(1, Number(limit) | 0 || 50));
   const q = (loc) => withClick(db, `SELECT s.source, s.kind, s.amount, s.currency, s.at, s.visitor_id, s.email, s.ig_handle, s.matched_piece, p.platform, p.external_id, p.title,
-      {VID} click_vid, v.email click_email, v.ig_handle click_ig, m.joined_from${loc}
+      {VID} click_vid, {EMAIL} click_email, v.ig_handle click_ig, m.joined_from${loc}
     FROM tr_sales s LEFT JOIN tr_pieces p ON p.id = s.matched_piece {CLICK}
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
     WHERE s.at >= ? AND s.at < ? ORDER BY s.at DESC, s.id LIMIT ?`, [rg.fromUtc, rg.toUtc, n]);
@@ -361,7 +363,7 @@ async function salesExplained(db, code, rg, pre = {}) {
   const links = pre.links || (await linkStats(db, rg.fromUtc, rg.toUtc)).filter((l) => l.code === code);
   const own = pre.own || await linkOwners(db, all, links);
   const loose = pre.loose || await looseSales(db, rg);
-  const matched = await withClick(db, `SELECT s.kind, s.amount, s.at, s.matched_piece, s.visitor_id, s.email, s.ig_handle, {VID} click_vid, v.email click_email, v.ig_handle click_ig
+  const matched = await withClick(db, `SELECT s.kind, s.amount, s.at, s.matched_piece, s.visitor_id, s.email, s.ig_handle, {VID} click_vid, {EMAIL} click_email, v.ig_handle click_ig
     FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece {CLICK}
     WHERE p.platform = ? AND s.at >= ? AND s.at < ? AND s.${CREDITED} LIMIT 20000`, [code, rg.fromUtc, rg.toUtc]);
   return { all, ...explainSales({ code, pieceIds: all.map((p) => p.id), own, matched, loose }) };
@@ -697,6 +699,19 @@ async function removeCompetitor(db, id) {
 
 const low = (s) => (s == null ? null : String(s).trim().toLowerCase().replace(/^@/, '') || null);
 
+const GENERIC_LEADS = new Set(['free', 'waitlist']);
+async function slugOwners(db, slugs) {
+  if (!slugs.size) return new Map();
+  const links = (await linkStats(db)).filter((l) => l.code && slugs.has(l.slug));
+  if (!links.length) return new Map();
+  const pieces = (await db.prepare('SELECT * FROM tr_pieces').all()).results || [];
+  const own = new Map();
+  for (const code of new Set(links.map((l) => l.code))) {
+    for (const [slug, id] of await linkOwners(db, pieces.filter((p) => p.platform === code), links.filter((l) => l.code === code))) own.set(slug, id);
+  }
+  return own;
+}
+
 // The buyer's word-link clicks (jonmac.ai/<word>: skool_clicks.visitor_id, migration 0059) as attributeSale clicks: same keys
 // as matchSale, slug -> piece by linkOwners (as claimLoose), id = -skool_clicks.id. Before 0059 (no column): none, old behaviour.
 async function wordClicks(db, from, sale, keys) {
@@ -706,27 +721,94 @@ async function wordClicks(db, from, sale, keys) {
       WHERE k.visitor_id IS NOT NULL AND k.at >= ? AND k.at <= ? AND (k.visitor_id = ? OR (v.email IS NOT NULL AND v.email = ?) OR (v.ig_handle IS NOT NULL AND v.ig_handle = ?)) AND ${F.clause}`)
       .bind(from, sale.at, ...keys, ...F.params).all()).results || [];
     if (!rows.length) return [];
-    const links = (await linkStats(db)).filter((l) => l.code && rows.some((r) => r.slug === l.slug));
-    const pieces = (await db.prepare('SELECT * FROM tr_pieces').all()).results || [];
-    const own = new Map();
-    for (const code of new Set(links.map((l) => l.code))) {
-      for (const [slug, id] of await linkOwners(db, pieces.filter((p) => p.platform === code), links.filter((l) => l.code === code))) own.set(slug, id);
-    }
+    const own = await slugOwners(db, new Set(rows.map((r) => r.slug)));
     return rows.filter((r) => own.has(r.slug)).map((r) => ({ id: -r.id, at: r.at, piece_id: own.get(r.slug), visitor_id: r.visitor_id, email: r.email, ig_handle: r.ig_handle }));
   } catch { return []; }
 }
 
-// Credit one tr_sales row with its last tracked click (attributeSale): clicks (tr_clicks and word-link skool_clicks) by the
-// sale's visitor id, or by any visitor known (tr_visitors) to have that email or IG handle, within 30 days before the sale.
+// Non-hidden skool_leads rows matching sale.email within 30 days before sale.at (e.g. /free or /waitlist opt-ins before
+// signup.js wrote tr_visitors, or when the visitor had no jm_vid cookie). Generic slugs resolve via v, else a prior
+// non-generic click from the same IP within 24 h; never credited to 'free' or 'waitlist'.
+async function leadClicks(db, from, sale) {
+  const email = low(sale.email);
+  if (!email) return [];
+  try {
+    const read = (cols) => db.prepare(`SELECT ${cols} FROM skool_leads WHERE lower(email) = ? AND at >= ? AND at <= ? ORDER BY at DESC LIMIT 50`)
+      .bind(email, from, sale.at).all();
+    let rows;
+    try { rows = (await read('id, slug, email, at, ip, ua, v')).results || []; }
+    catch { rows = (await read('id, slug, email, at, ip, ua')).results || []; }
+    const visible = rows.filter((r) => !hiddenLead(r));
+    if (!visible.length) return [];
+    const fromMs = Date.parse(from);
+    let F = null;
+    const ipClicksFor = async (lead) => {
+      if (!lead.ip) return [];
+      const leadMs = Date.parse(lead.at);
+      if (!Number.isFinite(leadMs)) return [];
+      F ??= await clickFilter(db, 'skool_clicks', 'k');
+      const minAt = iso(Number.isFinite(fromMs) ? Math.max(leadMs - ESTIMATE_HOURS * 3600e3, fromMs) : leadMs - ESTIMATE_HOURS * 3600e3);
+      return (await db.prepare(`SELECT k.id, k.slug, k.at FROM skool_clicks k WHERE k.ip = ? AND k.at >= ? AND k.at <= ? AND ${F.clause} ORDER BY k.at DESC LIMIT 20`)
+        .bind(lead.ip, minAt, lead.at, ...F.params).all()).results || [];
+    };
+    const cands = [];
+    const slugs = new Set();
+    for (const r of visible) {
+      if (GENERIC_LEADS.has(r.slug)) {
+        const v = low(r.v);
+        if (v && !GENERIC_LEADS.has(v)) {
+          const cs = await ipClicksFor(r);
+          const hit = cs.find((c) => c.slug === v) || null;
+          slugs.add(v);
+          cands.push({ lead: r, slug: v, hit });
+        } else if (!v) {
+          const cs = (await ipClicksFor(r)).filter((c) => !GENERIC_LEADS.has(c.slug));
+          for (const c of cs) slugs.add(c.slug);
+          if (cs.length) cands.push({ lead: r, slug: null, hits: cs });
+        }
+      } else {
+        const cs = await ipClicksFor(r);
+        const hit = cs.find((c) => c.slug === r.slug) || null;
+        slugs.add(r.slug);
+        cands.push({ lead: r, slug: r.slug, hit });
+      }
+    }
+    if (!slugs.size) return [];
+    const own = await slugOwners(db, slugs);
+    const out = [];
+    for (const c of cands) {
+      if (c.slug) {
+        if (!own.has(c.slug)) continue;
+        out.push({ id: c.hit ? -c.hit.id : null, at: c.hit?.at || c.lead.at, piece_id: own.get(c.slug), visitor_id: null, email, ig_handle: null });
+      } else {
+        const hit = c.hits.find((x) => own.has(x.slug));
+        if (!hit) continue;
+        out.push({ id: -hit.id, at: hit.at, piece_id: own.get(hit.slug), visitor_id: null, email, ig_handle: null });
+      }
+    }
+    return out;
+  } catch { return []; }
+}
+
+// Credit one tr_sales row with its last tracked click (attributeSale): clicks (tr_clicks, word-link skool_clicks and
+// email-captured skool_leads) by the sale's visitor id, or by any visitor known (tr_visitors) to have that email or IG
+// handle, within 30 days before the sale.
 export async function matchSale(db, saleId, { words = true } = {}) {
   const sale = await db.prepare('SELECT * FROM tr_sales WHERE id = ?').bind(saleId).first();
   if (!sale) return null;
   const saleMs = Date.parse(sale.at);
+  const from = iso(saleMs - WINDOW_DAYS * 864e5);
   const F = await clickFilter(db, 'tr_clicks', 'c'); // a team or own-tool click never claims a sale
   const clicks = (await db.prepare(`SELECT c.id, c.at, c.piece_id, c.visitor_id, v.email, v.ig_handle FROM tr_clicks c LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
     WHERE c.at >= ? AND c.at <= ? AND (c.visitor_id = ? OR (v.email IS NOT NULL AND v.email = ?) OR (v.ig_handle IS NOT NULL AND v.ig_handle = ?)) AND ${F.clause}`)
-    .bind(iso(saleMs - WINDOW_DAYS * 864e5), sale.at, sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '', ...F.params).all()).results;
-  if (words) clicks.push(...await wordClicks(db, iso(saleMs - WINDOW_DAYS * 864e5), sale, [sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '']));
+    .bind(from, sale.at, sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '', ...F.params).all()).results;
+  if (words) {
+    clicks.push(...await wordClicks(db, from, sale, [sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '']));
+    for (const l of await leadClicks(db, from, sale)) {
+      const covered = clicks.some((c) => c.piece_id === l.piece_id && c.id != null && c.at <= l.at && Date.parse(l.at) - Date.parse(c.at) <= ESTIMATE_HOURS * 3600e3);
+      if (!covered) clicks.push(l);
+    }
+  }
   const hit = attributeSale({ at: sale.at, visitor_id: sale.visitor_id, email: sale.email, ig_handle: sale.ig_handle }, clicks);
   await db.prepare('UPDATE tr_sales SET matched_piece = ?, matched_click = ? WHERE id = ?').bind(hit.piece_id, hit.click_id, saleId).run();
   return hit;
