@@ -2,6 +2,7 @@
 // /v/<code> counts the click and forwards to the landing page stored in D1, never to anything in the request.
 import { YOUTUBE_CHANNELS, pacific, stamp, withYoutube } from './channels.js';
 import { trackChannels } from './youtube.js';
+import { isBotUA } from './trackfilter.js';
 
 // The switch for tracked links: groups whose videos carry none in their descriptions yet. Their link and clicks
 // columns stay blank and the link list skips them; put a group in to switch it off. Home Guide Press is on (2026-11-05).
@@ -40,8 +41,8 @@ export async function trackRedirect(request, env, ctx) {
     console.error('trackRedirect', err);
     return plain(503);
   }
-  // /v/<code>?qc=1 is our own check: it forwards but isn't a viewer's click.
-  if (request.method === 'GET' && !new URL(request.url).searchParams.has('qc')) {
+  // /v/<code>?qc=1 is our own check, and bot UAs (Googlebot, Google-Safety, etc.) are crawlers: forward without counting.
+  if (request.method === 'GET' && !new URL(request.url).searchParams.has('qc') && !isBotUA(request.headers.get('User-Agent'))) {
     ctx.waitUntil(env.DB.prepare('UPDATE yt_links SET clicks = clicks + 1 WHERE code = ?').bind(code).run().catch((err) => console.error('track click', err)));
   }
   return new Response(null, { status: 302, headers: { Location: to.href, 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } });

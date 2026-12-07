@@ -10,7 +10,9 @@ export const TEAM_IPS = [
 
 // Headless browsers, scripts, crawlers and link-preview fetchers. web_look.py runs headless Chromium ("HeadlessChrome").
 // Our own agents and tools too (t_track-click-audit): node, wrangler, web_look, OpenBot, Claude, Deno, PowerShell, Go.
-export const BOT_UA_RE = /\bnode\b|wrangler|web[_-]?look|openbot|claude|deno\/|powershell|windowspowershell|headless|playwright|puppeteer|selenium|phantomjs|lighthouse|python|requests|aiohttp|httpx|curl|wget|node-fetch|undici|axios|okhttp|go-http|java\/|libwww|\bbot\b|bot\/|adsbot|telegrambot|crawl|spider|slurp|preview|facebookexternalhit|embedly|whatsapp|slack|vkshare|quora link/i;
+// Named crawlers/fetchers (t_fd5b06227d564a45): Googlebot variants (Googlebot-Image/1.0), Google-Safety, GoogleOther,
+// Mediatoolkitbot, and common search/AI/social bots (never broad "bot" substrings: CUBOT phones are real people).
+export const BOT_UA_RE = /\bnode\b|wrangler|web[_-]?look|openbot|claude|deno\/|powershell|windowspowershell|headless|playwright|puppeteer|selenium|phantomjs|lighthouse|python|requests|aiohttp|httpx|curl|wget|node-fetch|undici|axios|okhttp|go-http|java\/|libwww|\bbot\b|bot\/|adsbot|telegrambot|googlebot|google-safety|googleother|google-read-aloud|google-inspectiontool|mediapartners-google|storebot-google|apis-google|mediatoolkitbot|bingbot|applebot|yandexbot|duckduckbot|petalbot|bytespider|ahrefsbot|semrushbot|mj12bot|dotbot|gptbot|claudebot|oai-searchbot|perplexitybot|ccbot|twitterbot|linkedinbot|discordbot|pinterestbot|facebot|slackbot|crawl|spider|slurp|preview|facebookexternalhit|embedly|whatsapp|slack|vkshare|quora link/i;
 export const isBotUA = (ua) => BOT_UA_RE.test(String(ua || '')); // every script and headless browser above names itself
 
 // Test sign-ups: "test" as a whole word in the local part (test, test123, test.x, jon+test, x.test) or the domain

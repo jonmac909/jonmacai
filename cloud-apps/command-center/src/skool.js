@@ -295,7 +295,11 @@ async function clickWindow(db, F, testSlugs, oldestAt, newestAt) {
   const read = (cols) => db.prepare(`SELECT ${cols} FROM skool_clicks WHERE at >= ? AND at <= ? AND ${F.clause} ORDER BY at DESC LIMIT 50000`)
     .bind(iso(Date.parse(oldestAt) - ESTIMATE_HOURS * 3600e3), newestAt, ...F.params).all();
   let rows;
-  try { rows = (await read('slug, at, country, city, referrer')).results || []; } catch { rows = (await read('slug, at, country, referrer')).results || []; } // city: migration 0059
+  try { rows = (await read('slug, at, country, city, referrer, ip')).results || []; }
+  catch {
+    try { rows = (await read('slug, at, country, referrer, ip')).results || []; }
+    catch { rows = (await read('slug, at, country, referrer')).results || []; }
+  }
   return rows.filter((c) => !testSlugs.has(c.slug));
 }
 
@@ -391,6 +395,13 @@ export async function lastClicks(db, sales) {
 }
 export async function lastClickCodes(db, ats) { return (await lastClicks(db, ats)).map((c) => c?.code || null); }
 
+const GENERIC_LEADS = new Set(['free', 'waitlist']);
+// Read skool_leads with column v (migration 0058), falling back when older test schemas lack v.
+async function readLeads(db, where = '', args = []) {
+  const q = (cols) => db.prepare(`SELECT ${cols} FROM skool_leads ${where} ORDER BY at DESC LIMIT 50000`).bind(...args).all();
+  return q('slug, email, at, ip, ua, v').catch(() => q('slug, email, at, ip, ua'));
+}
+
 export async function trackerData(db, nowMs = Date.now()) {
   const today = ymdOf(nowMs); // 7d / 30d start at Vancouver midnight, same window as Track's top row (parseRange)
   const d7 = iso(dayStartUtc(addDays(today, -6))), d30 = iso(dayStartUtc(addDays(today, -29)));
@@ -400,30 +411,60 @@ export async function trackerData(db, nowMs = Date.now()) {
     db.prepare(`SELECT slug, COUNT(*) AS total, SUM(at >= ?) AS d7, SUM(at >= ?) AS d30 FROM skool_clicks WHERE at >= ? AND ${F.clause} GROUP BY slug`).bind(d7, d30, from, ...F.params).all(),
     db.prepare('SELECT id, email, name, at, amount FROM skool_sales WHERE at >= ? ORDER BY at DESC LIMIT 2000').bind(from).all(),
     db.prepare('SELECT email, answer FROM skool_answers').all(),
-    db.prepare('SELECT slug, email, at, ip, ua FROM skool_leads ORDER BY at DESC LIMIT 50000').all(),
+    readLeads(db),
     trackerLinks(db),
   ]);
   const zap = zapSales.results || [];
   const sales = { results: [...zap, ...(await rosterSales(db, from, zap))].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)) };
   const known = new Set(L.map((l) => l.slug)); // test-link leads are skipped: a real buyer's sale falls to a real link or 'not tied'
+  const low = (s) => String(s || '').trim().toLowerCase();
   const C = new Map((clicks.results || []).map((c) => [c.slug, c]));
-  const A = new Map((answers.results || []).map((x) => [x.email, x.answer]));
+  const A = new Map((answers.results || []).map((x) => [low(x.email), x.answer]));
+  // The clicks any estimate or IP-fallback lead could use, read once (newest first): from 24 h before the oldest sale to the newest sale.
+  const S = (sales.results || []).filter((s) => !isTestEmail(s.email));
+  const win = S.length ? await clickWindow(db, F, testSlugs, S[S.length - 1].at, S[0].at) : [];
+  const saleEmails = new Set(S.map((s) => low(s.email)).filter(Boolean));
+  const oldestSaleAt = S.length ? S[S.length - 1].at : null;
+  const ipLeadSlug = async (lead) => {
+    if (!lead.ip) return null;
+    const t = Date.parse(lead.at);
+    if (!Number.isFinite(t)) return null;
+    const fromAt = iso(t - ESTIMATE_HOURS * 3600e3);
+    const hit = win.find((c) => c.ip && c.ip === lead.ip && c.at <= lead.at && c.at >= fromAt && known.has(c.slug) && !GENERIC_LEADS.has(c.slug));
+    if (hit) return hit.slug;
+    if (oldestSaleAt && lead.at < oldestSaleAt && saleEmails.has(low(lead.email))) {
+      try {
+        const rows = (await db.prepare(`SELECT slug FROM skool_clicks WHERE ip = ? AND at >= ? AND at <= ? AND ${F.clause} ORDER BY at DESC LIMIT 20`)
+          .bind(lead.ip, fromAt, lead.at, ...F.params).all()).results || [];
+        const c = rows.find((r) => known.has(r.slug) && !GENERIC_LEADS.has(r.slug));
+        if (c) return c.slug;
+      } catch { /* older schema without ip */ }
+    }
+    return null;
+  };
   const byEmail = new Map(); // email -> its leads, newest first
   const captured = new Map(); // slug -> emails captured
   for (const x of leads.results || []) {
-    if (!known.has(x.slug) || hiddenLead(x)) continue;
-    if (x.at >= from) captured.set(x.slug, (captured.get(x.slug) || 0) + 1); // every lead still matches its sale; only the count is cut
-    if (!byEmail.has(x.email)) byEmail.set(x.email, []);
-    byEmail.get(x.email).push(x);
+    if (hiddenLead(x)) continue;
+    let slug = x.slug;
+    if (GENERIC_LEADS.has(slug)) {
+      const v = low(x.v);
+      slug = v && !GENERIC_LEADS.has(v) ? (known.has(v) ? v : null) : await ipLeadSlug(x);
+      if (!slug) continue; // never credit a sale to /free or /waitlist
+    } else if (!known.has(slug)) {
+      continue;
+    }
+    if (x.at >= from) captured.set(slug, (captured.get(slug) || 0) + 1); // every lead still matches its sale; only the count is cut
+    const em = low(x.email);
+    if (!byEmail.has(em)) byEmail.set(em, []);
+    byEmail.get(em).push(slug === x.slug ? x : { ...x, slug });
   }
-  // The clicks any estimate could use, read once (newest first): from 24 h before the oldest sale to the newest sale.
-  const S = (sales.results || []).filter((s) => !isTestEmail(s.email));
-  const win = S.length ? await clickWindow(db, F, testSlugs, S[S.length - 1].at, S[0].at) : [];
   const codeMap = new Map(L.map((l) => [l.slug, GROUP_CODE[platformOf(l)] || null]));
   const codeOf = (slug) => codeMap.get(slug) || null;
   const list = S.map((s) => {
-    const answer = s.email ? A.get(s.email) ?? null : null;
-    const lead = s.email ? (byEmail.get(s.email) || []).find((x) => x.at <= s.at && !testSlugs.has(x.slug)) : null; // newest email captured before the sale
+    const em = low(s.email);
+    const answer = em ? A.get(em) ?? null : null;
+    const lead = em ? (byEmail.get(em) || []).find((x) => x.at <= s.at && !testSlugs.has(x.slug)) : null; // newest email captured before the sale
     let slug = lead ? lead.slug : answer ? matchAnswer(answer, L) : null;
     let how = lead ? 'email' : slug ? 'answer' : 'none';
     const src = joinedFrom(s.joined_from);
@@ -456,11 +497,17 @@ export async function linkStats(db, fromUtc = '', toUtc = '9999') {
   const [{ L }, clicks, leads] = await Promise.all([
     trackerLinks(db),
     db.prepare(`SELECT slug, COUNT(*) AS n FROM skool_clicks WHERE at >= ? AND at < ? AND ${F.clause} GROUP BY slug`).bind(from, toUtc, ...F.params).all(),
-    db.prepare('SELECT slug, email, at, ip, ua FROM skool_leads WHERE at >= ? AND at < ? LIMIT 50000').bind(from, toUtc).all(),
+    readLeads(db, 'WHERE at >= ? AND at < ?', [from, toUtc]),
   ]);
+  const known = new Set(L.map((l) => l.slug));
   const C = new Map((clicks.results || []).map((c) => [c.slug, c.n]));
   const E = new Map();
-  for (const x of leads.results || []) if (!hiddenLead(x)) E.set(x.slug, (E.get(x.slug) || 0) + 1);
+  for (const x of leads.results || []) {
+    if (hiddenLead(x)) continue;
+    const v = String(x.v || '').trim().toLowerCase();
+    const slug = GENERIC_LEADS.has(x.slug) ? (v && !GENERIC_LEADS.has(v) && known.has(v) ? v : null) : x.slug;
+    if (slug) E.set(slug, (E.get(slug) || 0) + 1);
+  }
   return L.map((l) => {
     const group = platformOf(l);
     return { slug: l.slug, title: l.title, youtube_url: l.youtube_url, group, code: GROUP_CODE[group] || null, clicks: C.get(l.slug) || 0, leads: E.get(l.slug) || 0 };
