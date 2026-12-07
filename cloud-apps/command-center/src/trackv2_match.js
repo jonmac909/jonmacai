@@ -12,6 +12,9 @@ export const METHODS = {
   email: { confidence: 'high', how: "A visitor with the buyer's email clicked this piece's tracked link in the 30 days before" },
   ig: { confidence: 'high', how: "A visitor with the buyer's IG handle clicked this piece's tracked link in the 30 days before" },
   stored: { confidence: 'medium', how: "Matched to this piece's tracked link; the click's details are no longer on file" },
+  yt_most_city: { confidence: 'medium', estimated: true, how: "Estimated: Skool says joined from YouTube, and this piece's short link had the most YouTube clicks from the buyer's city (Skool location) in the 24 h before" },
+  yt_most_country: { confidence: 'medium', estimated: true, how: "Estimated: Skool says joined from YouTube, and this piece's short link had the most YouTube clicks from the buyer's country (Skool location) in the 24 h before" },
+  yt_most: { confidence: 'medium', estimated: true, how: "Estimated: Skool says joined from YouTube, and this piece's short link had the most YouTube clicks (by anyone) in the 24 h before" },
   joined_geo_city: { confidence: 'medium', how: "Skool says joined from {platform}, and this piece's short link was the last one clicked from the buyer's city (Skool location) in the 24 h before" },
   joined_geo_country: { confidence: 'medium', how: "Skool says joined from {platform}, and this piece's short link was the last one clicked from the buyer's country (Skool location) in the 24 h before" },
   joined_click: { confidence: 'medium', how: "Skool says joined from {platform}, and this piece's short link was the last one clicked (by anyone) in the 24 h before" },
@@ -36,12 +39,12 @@ export function matchedBy(s) {
 // The one rule for a sale no stored click claims (a looseSales row): the piece that owns the link of its 24 h last click,
 // on the platform the sale counts on (own = linkOwners of that platform). Used by the platform view, recent sales and Home.
 export const loosePiece = (x, own) => (x.slug ? own.get(x.slug) ?? null : null);
-export const looseMethod = (x) => (x.by === 'click' ? 'click' : x.click?.geo ? `joined_geo_${x.click.geo}` : 'joined_click');
+export const looseMethod = (x) => (x.by === 'click' ? 'click' : x.click?.rule === 'yt_most' ? (x.click.geo ? `yt_most_${x.click.geo}` : 'yt_most') : x.click?.geo ? `joined_geo_${x.click.geo}` : 'joined_click');
 export const howText = (method, code) => METHODS[method].how.replace('{platform}', label(code));
 
 const row = (x, method, code, extra = {}) => ({
   at: x.at, amount: x.kind === 'cancel' ? 0 : r2(Number(x.amount ?? x.amt) || 0), kind: x.kind, product: PRODUCT[x.kind] || x.kind,
-  method, confidence: METHODS[method].confidence, how: howText(method, code), ...extra,
+  method, confidence: METHODS[method].confidence, how: howText(method, code), ...(METHODS[method].estimated ? { estimated: true } : {}), ...extra,
 });
 
 // Why a sale counted on the platform tile reached no piece.

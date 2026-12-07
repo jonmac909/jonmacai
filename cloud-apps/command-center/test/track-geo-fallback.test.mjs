@@ -66,10 +66,10 @@ test('parseLocation: Skool "city (country)" to a city key and ISO2', () => {
 test('Geo fallback: same city, then same country, never another country; no location = global last click', async () => {
   const { env, db, P } = await seed();
   const by = async (id) => (await call(env, `/pieces/${id}?range=30d`)).body.sales.map((s) => [s.amount, s.method, s.confidence]);
-  assert.deepEqual(await by(P.openbot), [[11, 'joined_geo_city', 'medium'], [17, 'joined_click', 'medium']], 'Galina -> openbot (IL), not the later CA click');
+  assert.deepEqual(await by(P.openbot), [[11, 'yt_most_city', 'medium'], [17, 'yt_most', 'medium']], 'Galina -> openbot (IL), not the later CA click');
   assert.deepEqual(await by(P.claudeediting), []);
-  assert.deepEqual(await by(P.gravity), [[12, 'joined_geo_city', 'medium']], 'Iain -> gravity (ZA), not the later US click');
-  assert.deepEqual(await by(P.neon), [[13, 'joined_geo_country', 'medium']], 'Haifa join -> the IL click with no city');
+  assert.deepEqual(await by(P.gravity), [[12, 'yt_most_city', 'medium']], 'Iain -> gravity (ZA), not the later US click');
+  assert.deepEqual(await by(P.neon), [[13, 'yt_most_country', 'medium']], 'Haifa join -> the IL click with no city');
   const plat = await call(env, '/platforms/yt?range=30d');
   const un = plat.body.unmatched.map((u) => [u.amount, u.reason]).sort();
   assert.deepEqual(un.map((u) => u[0]), [14, 15, 16], 'PK, GB, IE joins stay unmatched');

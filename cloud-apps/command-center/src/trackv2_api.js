@@ -174,8 +174,9 @@ const rangeOut = (rg) => ({ range: rg.range, from: rg.from, to: rg.to, tz: TZ })
 // sale takes the platform of the link /track's 24 h last-click estimate credits (src/skool.js lastClickCodes). Skool's
 // platform always wins when it names one. slug = that estimate's link, kept only when its platform is the sale's, so a
 // piece that owns the link (linkOwners) can show the sale on its row (t_b186ff189c6741d1, 11-30; sales rows never change).
-// Geo (Jon 12-06): a Skool join with a location credits the last click from its city, then its country, on its platform;
-// never a click from another country (src/skool.js lastClicks). No location: the global last click, as before.
+// Geo + YouTube most-clicks (t_2180120c61c247af, Jon 12-06): YouTube joins credit the most-clicked YouTube link in the
+// buyer's city, then country, in 24 h (no location: global most YouTube clicks), else fall back to the geo rule. Non-YT
+// joins credit the last click from city, then country, on their platform; never a click from another country (src/skool.js lastClicks).
 async function looseSales(db, rg) {
   const read = (loc) => db.prepare(`SELECT s.source, s.kind, s.amount, s.at, m.joined_from${loc} FROM tr_sales s
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
@@ -268,11 +269,12 @@ async function withClick(db, sql, args) {
 }
 export async function recentSales(db, rg, limit = 50) {
   const n = Math.min(RECENT_MAX, Math.max(1, Number(limit) | 0 || 50));
-  const rows = await withClick(db, `SELECT s.source, s.kind, s.amount, s.currency, s.at, s.visitor_id, s.email, s.ig_handle, s.matched_piece, p.platform, p.external_id, p.title,
-      {VID} click_vid, v.email click_email, v.ig_handle click_ig, m.joined_from
+  const q = (loc) => withClick(db, `SELECT s.source, s.kind, s.amount, s.currency, s.at, s.visitor_id, s.email, s.ig_handle, s.matched_piece, p.platform, p.external_id, p.title,
+      {VID} click_vid, v.email click_email, v.ig_handle click_ig, m.joined_from${loc}
     FROM tr_sales s LEFT JOIN tr_pieces p ON p.id = s.matched_piece {CLICK}
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
     WHERE s.at >= ? AND s.at < ? ORDER BY s.at DESC, s.id LIMIT ?`, [rg.fromUtc, rg.toUtc, n]);
+  const rows = await q(', m.location').catch(() => q('')); // location: migration 0059; never copied to JSON output
   for (const r of rows) if (r.kind === 'renewal') r.matched_piece = null; // read-time only: a renewal never sits on a piece
   const free = rows.filter((r) => r.matched_piece == null);
   const loose = await looseOf(db, free);
@@ -296,6 +298,7 @@ export async function recentSales(db, rg, limit = 50) {
       out.confidence = METHODS[x.method].confidence;
       out.method = x.method;
       out.match = howText(x.method, x.code);
+      if (METHODS[x.method].estimated) out.estimated = true;
       return out;
     }
     out.unmatched = unmatchedLabel({ source: r.source, said, kind: r.kind });

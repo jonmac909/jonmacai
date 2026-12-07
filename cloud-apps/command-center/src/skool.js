@@ -295,7 +295,7 @@ async function clickWindow(db, F, testSlugs, oldestAt, newestAt) {
   const read = (cols) => db.prepare(`SELECT ${cols} FROM skool_clicks WHERE at >= ? AND at <= ? AND ${F.clause} ORDER BY at DESC LIMIT 50000`)
     .bind(iso(Date.parse(oldestAt) - ESTIMATE_HOURS * 3600e3), newestAt, ...F.params).all();
   let rows;
-  try { rows = (await read('slug, at, country, city')).results || []; } catch { rows = (await read('slug, at, country')).results || []; } // city: migration 0059
+  try { rows = (await read('slug, at, country, city, referrer')).results || []; } catch { rows = (await read('slug, at, country, referrer')).results || []; } // city: migration 0059
   return rows.filter((c) => !testSlugs.has(c.slug));
 }
 
@@ -326,22 +326,55 @@ export function parseLocation(loc) {
   const cc = countryCode(m ? m[2] : loc);
   return { city: m && cc ? geoKey(m[1]) || null : null, cc };
 }
+// A YouTube-referred click: the browser came from youtube.com / youtu.be, or the link is a YouTube link (the YouTube app sends no referrer).
+const YT_REF = /(^|\.|\/)(youtube\.com|youtu\.be)(\/|$)/i;
+export const isYtClick = (c, codeOf = () => null) => YT_REF.test(String(c.referrer || '')) || codeOf(c.slug) === 'yt';
+// Among YouTube clicks in the 24 h before `at`, the link with the most clicks; a tie goes to the link clicked most recently.
+// `win` is newest first (t_2180120c61c247af, Jon 2026-12-04). An estimate.
+export function mostYtClickIn(win, at, codeOf = () => null) {
+  const from = iso(Date.parse(at) - ESTIMATE_HOURS * 3600e3);
+  const n = new Map(); // slug -> { slug, n, last }; first click seen per slug is its newest when win is newest first
+  for (const c of win) {
+    if (c.at > at || c.at < from || !isYtClick(c, codeOf)) continue;
+    const x = n.get(c.slug);
+    if (x) { x.n++; if (c.at > x.last) x.last = c.at; }
+    else n.set(c.slug, { slug: c.slug, n: 1, last: c.at });
+  }
+  let best = null;
+  for (const x of n.values()) if (!best || x.n > best.n || (x.n === best.n && x.last > best.last)) best = x;
+  return best;
+}
 // The click the estimate credits for a sale at `at`. want = { city, cc, code } from the sale (parseLocation + Skool's platform).
-// Known country: same city + platform, then same country + platform, then the newest click from that country (its
-// platform may differ, so the sale stays unmatched with a reason); never a click from another country. No country: the
-// global newest click, as before. geo = 'city' | 'country' | null says which tier found it.
+// YouTube sales (want.code === 'yt'): among YouTube clicks in the buyer's country (city first) in 24 h, credit the most-clicked
+// link (tie -> most recent); else fall back to the geo rule. Known country: never a click from another country.
+// Non-YouTube sales: same city + platform, then same country + platform, then the newest click from that country; no country =
+// global newest click. geo = 'city' | 'country' | null says which tier found it; rule = 'yt_most' | null.
 const lastClickIn = (win, at, want = {}, codeOf = () => null) => {
   const from = iso(Date.parse(at) - ESTIMATE_HOURS * 3600e3);
   const inWin = (c) => c.at <= at && c.at >= from;
-  if (!want.cc) { const c = win.find(inWin); return c ? { ...c, geo: null } : null; }
+  if (want.code === 'yt') {
+    if (want.cc) {
+      const near = win.filter((c) => inWin(c) && c.country === want.cc);
+      const city = want.city ? mostYtClickIn(near.filter((c) => geoKey(c.city) === want.city), at, codeOf) : null;
+      if (city) return { ...city, geo: 'city', rule: 'yt_most' };
+      const country = mostYtClickIn(near, at, codeOf);
+      if (country) return { ...country, geo: 'country', rule: 'yt_most' };
+      return near[0] ? { ...near[0], geo: 'country', rule: null } : null;
+    }
+    const m = mostYtClickIn(win, at, codeOf);
+    if (m) return { ...m, geo: null, rule: 'yt_most' };
+    const c = win.find(inWin);
+    return c ? { ...c, geo: null, rule: null } : null;
+  }
+  if (!want.cc) { const c = win.find(inWin); return c ? { ...c, geo: null, rule: null } : null; }
   const near = win.filter((c) => inWin(c) && c.country === want.cc);
   const plat = (c) => !want.code || codeOf(c.slug) === want.code;
   const city = want.city ? near.find((c) => plat(c) && geoKey(c.city) === want.city) : null;
-  if (city) return { ...city, geo: 'city' };
+  if (city) return { ...city, geo: 'city', rule: null };
   const c = near.find(plat) || near[0];
-  return c ? { ...c, geo: 'country' } : null;
+  return c ? { ...c, geo: 'country', rule: null } : null;
 };
-// For each sale: the link /track's estimate would credit, { slug, code, geo } (code = its /track group's tr_platforms code),
+// For each sale: the link /track's estimate would credit, { slug, code, geo, rule, n } (code = its /track group's tr_platforms code),
 // or null. sales: sale times, or { at, location, code } (location: Skool's "city (country)", code: Skool's platform).
 export async function lastClicks(db, sales) {
   if (!sales.length) return [];
@@ -353,7 +386,7 @@ export async function lastClicks(db, sales) {
   const codeOf = (slug) => code.get(slug) || null;
   return S.map((s) => {
     const c = lastClickIn(win, s.at, { ...parseLocation(s.location), code: s.code || null }, codeOf);
-    return c ? { slug: c.slug, code: codeOf(c.slug), geo: c.geo } : null;
+    return c ? { slug: c.slug, code: codeOf(c.slug), geo: c.geo, rule: c.rule || null, n: c.n ?? null } : null;
   });
 }
 export async function lastClickCodes(db, ats) { return (await lastClicks(db, ats)).map((c) => c?.code || null); }
@@ -386,16 +419,18 @@ export async function trackerData(db, nowMs = Date.now()) {
   // The clicks any estimate could use, read once (newest first): from 24 h before the oldest sale to the newest sale.
   const S = (sales.results || []).filter((s) => !isTestEmail(s.email));
   const win = S.length ? await clickWindow(db, F, testSlugs, S[S.length - 1].at, S[0].at) : [];
+  const codeMap = new Map(L.map((l) => [l.slug, GROUP_CODE[platformOf(l)] || null]));
+  const codeOf = (slug) => codeMap.get(slug) || null;
   const list = S.map((s) => {
     const answer = s.email ? A.get(s.email) ?? null : null;
     const lead = s.email ? (byEmail.get(s.email) || []).find((x) => x.at <= s.at && !testSlugs.has(x.slug)) : null; // newest email captured before the sale
     let slug = lead ? lead.slug : answer ? matchAnswer(answer, L) : null;
     let how = lead ? 'email' : slug ? 'answer' : 'none';
-    if (!slug) {
-      const last = lastClickIn(win, s.at, parseLocation(s.location));
-      if (last) { slug = last.slug; how = 'estimate'; }
-    }
     const src = joinedFrom(s.joined_from);
+    if (!slug) {
+      const pick = lastClickIn(win, s.at, { ...parseLocation(s.location), code: src?.code || null }, codeOf);
+      if (pick) { slug = pick.slug; how = 'estimate'; }
+    }
     if (!slug && src) how = 'source'; // no link match: Skool's "Joined from" names the site (an estimate, never a video)
     const paid = Number(s.amount) > 0 ? Number(s.amount) : null; // NULL or 0: no real amount, so the plan price is shown as an estimate
     return { at: s.at, name: s.name, slug, how, answer, amount: paid, ...(paid == null && { amount_est: SKOOL_PLAN_USD.standard, estimated: true }),
