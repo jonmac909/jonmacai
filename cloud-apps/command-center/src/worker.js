@@ -30,7 +30,8 @@ const REVIEWER_VAULT = '/reviewer-vault';
 const JOIN = '/join';
 const JOIN_FILE = /^\/(join\.css|fonts\/[\w.-]+\.woff2|img\/[\w.-]+\.(?:webp|svg))$/;
 // Its two follow-on pages (t_76e0d387ea5b4529): /join/bridge and /join/confirm, clones of the EcomDegree bridge and confirm pages.
-const JOIN_PAGE = /^\/(bridge|confirm)(?:\/|\/index\.html)?$/;
+// t_9001841635d14e24 adds /join/booking and /join/booked/elevation, clones of the EcomDegree booking and booked pages.
+const JOIN_PAGE = /^\/(bridge|confirm|booking|booked\/elevation)(?:\/|\/index\.html)?$/;
 // /join/v2 (t_b49e6ea3e1074312): the Dec 9 version, its own copy in public/join/v2; /join (v1) stays as it is.
 const JOIN_V2_FILE = /^\/v2\/(join\.css|fonts\/[\w.-]+\.woff2|img\/[\w.-]+\.(?:webp|svg))$/;
 const REVIEWER_VAULT_FILE = /^\/files\/(gemini-4-neon-5-jobs-kit\.zip|token-saver-multimodel-setup\.zip|smb-retainer-pricing-calculator\.html)$/;
