@@ -73,3 +73,73 @@ test('/join rejects unknown paths and non-GET; join is reserved', async () => {
   assert.equal((await call('/dashboard/join/index.html')).status, 404);
   assert.ok(RESERVED.has('join'));
 });
+
+// /join/bridge and /join/confirm (t_76e0d387ea5b4529): clones of the EcomDegree bridge and confirm pages.
+// What is wrong with a page: missing noindex, a third-party script or iframe, or any ecomdegree.com link or asset.
+export function pageProblems(html, css = '') {
+  const out = [];
+  if (!/<meta name="robots" content="noindex, nofollow">/i.test(html)) out.push('no noindex meta');
+  if (/<script[^>]+src=/i.test(html)) out.push('third-party script');
+  if (/<iframe/i.test(html)) out.push('iframe');
+  if (/ecomdegree\.com/i.test(html + css)) out.push('ecomdegree.com in page');
+  if (/\son[a-z]+\s*=/i.test(html)) out.push('inline event handler');
+  if (/@import/i.test(html + css)) out.push('css @import');
+  for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/gi)) if (/https?:|\/\/|fetch\(|XMLHttpRequest|sendBeacon/i.test(m[1])) out.push('inline script reaches out');
+  for (const u of [...assetUrls(html), ...assetUrls(css)]) {
+    if (!(u === '#' || u === '#checkout' || u.startsWith('/join/'))) out.push(`link or asset outside /join: ${u}`);
+  }
+  return out;
+}
+
+for (const page of ['bridge', 'confirm']) {
+  test(`/join/${page} is served with noindex, with or without ?t=, and uses only its own assets`, async () => {
+    for (const p of [`/join/${page}`, `/join/${page}/`, `/join/${page}/index.html`, `/join/${page}?utm_source=x`, `/join/${page}?t=45d62034-d76b-4579-b33c-c1ef82614165`]) {
+      const r = await call(p);
+      assert.equal(r.status, 200, `${p}: expected 200, got ${r.status}`);
+      assert.equal(r.headers.get('X-Robots-Tag'), 'noindex, nofollow', `${p}: X-Robots-Tag`);
+      assert.match(r.headers.get('Content-Type') || '', /text\/html/);
+    }
+    const html = await (await call(`/join/${page}`)).text();
+    const css = await (await call('/join/join.css')).text();
+    assert.deepEqual(pageProblems(html, css), []);
+    assert.match(html, /<!-- SECTION: /, 'SECTION comments');
+    assert.doesNotMatch(html, /<form[^>]+action="(?!#)/i, 'no form posts anywhere');
+    const own = [...new Set(assetUrls(html).filter((u) => u.startsWith('/join/')))];
+    assert.ok(own.length >= 3, 'page uses its self-hosted assets');
+    for (const u of own) assert.equal((await call(u)).status, 200, `${u} is served`);
+  });
+}
+
+test('/join/bridge shows the checkout as a picture only, and its "No thanks" link goes to /join/confirm', async () => {
+  const html = await (await call('/join/bridge')).text();
+  assert.match(html, /bridge-checkout-desktop\.webp/);
+  assert.match(html, /bridge-checkout-phone\.webp/);
+  assert.match(html, /href="\/join\/confirm"/);
+  assert.match(html, /data-cd="d"/, 'countdown wired');
+});
+
+test('planted faults: an ecomdegree.com link or asset, or a missing noindex, are caught', async () => {
+  const html = await (await call('/join/confirm')).text();
+  assert.deepEqual(pageProblems(html), []);
+  const planted = [
+    html.replace('</body>', '<img src="https://join.ecomdegree.com/bridge/box.webp"></body>'),
+    html.replace('href="#"', 'href="https://go.ecomdegree.com/z57y4c"'),
+    html.replace('</body>', '<p>https://go.ecomdegree.com/z57y4c</p></body>'),
+    html.replace('<meta name="robots" content="noindex, nofollow">', ''),
+    html.replace('</body>', '<script src="https://connect.facebook.net/en_US/fbevents.js"></script></body>'),
+    html.replace('</body>', '<iframe src="https://embedded.fanbasis.io/session/x"></iframe></body>'),
+    html.replace('</body>', '<button onclick="location.href=1">x</button></body>'),
+    html.replace('</body>', '<style>@import "https://fonts.example/x.css";</style></body>'),
+    html.replace('</body>', '<script>fetch("https://t.hyros.com/v1")</script></body>'),
+  ];
+  for (const [i, bad] of planted.entries()) assert.notDeepEqual(pageProblems(bad), [], `planted fault ${i} not caught`);
+  assert.notDeepEqual(pageProblems(html, '.x{background:url(https://join.ecomdegree.com/a.webp)}'), [], 'css fault not caught');
+});
+
+test('/join/bridge and /join/confirm reject unknown paths and non-GET', async () => {
+  for (const bad of ['/join/bridgex', '/join/bridge/x', '/join/confirm/index.htm', '/join/confirm/..%2f..%2flogin.html', '/join/upsell', '/join/bridge/bridge']) {
+    assert.equal((await call(bad)).status, 404, bad);
+  }
+  assert.equal((await call('/join/bridge', 'POST')).status, 405);
+  assert.equal((await call('/join/confirm', 'POST')).status, 405);
+});
