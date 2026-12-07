@@ -12,6 +12,8 @@ export const METHODS = {
   email: { confidence: 'high', how: "A visitor with the buyer's email clicked this piece's tracked link in the 30 days before" },
   ig: { confidence: 'high', how: "A visitor with the buyer's IG handle clicked this piece's tracked link in the 30 days before" },
   stored: { confidence: 'medium', how: "Matched to this piece's tracked link; the click's details are no longer on file" },
+  joined_geo_city: { confidence: 'medium', how: "Skool says joined from {platform}, and this piece's short link was the last one clicked from the buyer's city (Skool location) in the 24 h before" },
+  joined_geo_country: { confidence: 'medium', how: "Skool says joined from {platform}, and this piece's short link was the last one clicked from the buyer's country (Skool location) in the 24 h before" },
   joined_click: { confidence: 'medium', how: "Skool says joined from {platform}, and this piece's short link was the last one clicked (by anyone) in the 24 h before" },
   click: { confidence: 'low', how: "Skool names no platform; this piece's short link was the last one clicked (by anyone) in the 24 h before" },
 };
@@ -21,6 +23,7 @@ const PRODUCT = { join: 'Skool membership', renewal: 'Skool renewal', upsell: 'C
 const low = (s) => String(s || '').trim().toLowerCase().replace(/^@/, '');
 const r2 = (n) => Math.round(n * 100) / 100;
 const label = (code) => PLATFORM_LABEL[code] || code;
+const countryName = (cc) => { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(cc); } catch { return cc; } };
 
 // Which key matchSale used, from the stored click: its visitor id, else the email or IG handle tr_visitors ties to it.
 export function matchedBy(s) {
@@ -33,7 +36,7 @@ export function matchedBy(s) {
 // The one rule for a sale no stored click claims (a looseSales row): the piece that owns the link of its 24 h last click,
 // on the platform the sale counts on (own = linkOwners of that platform). Used by the platform view, recent sales and Home.
 export const loosePiece = (x, own) => (x.slug ? own.get(x.slug) ?? null : null);
-export const looseMethod = (x) => (x.by === 'click' ? 'click' : 'joined_click');
+export const looseMethod = (x) => (x.by === 'click' ? 'click' : x.click?.geo ? `joined_geo_${x.click.geo}` : 'joined_click');
 export const howText = (method, code) => METHODS[method].how.replace('{platform}', label(code));
 
 const row = (x, method, code, extra = {}) => ({
@@ -45,8 +48,9 @@ const row = (x, method, code, extra = {}) => ({
 function reason(x, code, own) {
   const said = x.by === 'click' ? 'Skool names no platform' : `Skool says joined from ${label(code)}`;
   const c = x.click;
-  if (!c) return `${said}. No short link was clicked in the 24 h before.`;
-  if (c.code !== code) return `${said}. The last short link clicked in the 24 h before was ${c.code ? `a ${label(c.code)}` : 'a non-platform'} link (jonmac.ai/${c.slug}).`;
+  const where = x.cc ? ` from ${countryName(x.cc)}` : ''; // geo estimate: only clicks from the buyer's country count
+  if (!c) return `${said}. No short link was clicked${where} in the 24 h before.`;
+  if (c.code !== code) return `${said}. The last short link clicked${where} in the 24 h before was ${c.code ? `a ${label(c.code)}` : 'a non-platform'} link (jonmac.ai/${c.slug}).`;
   if (!own.has(c.slug)) return `${said}. The last short link clicked in the 24 h before (jonmac.ai/${c.slug}) is not tied to any piece.`;
   return `${said}. Not tied to a piece.`;
 }

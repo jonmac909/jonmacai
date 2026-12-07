@@ -8,13 +8,15 @@ import { reviewProxy } from './videoreview.js';
 import { reviewHook } from './reviewhook.js';
 import { trackRedirect } from './track.js';
 import { agenthqRedirect, chatRedirect, goRedirect, hqRedirect, resourcesRedirect, threadsRedirect } from './trackv2.js';
-import { addonsPage, resourcesPage, viralGuidePage } from './resources.js';
+import { addonsPage, viralGuidePage } from './resources.js';
+import { hubPage, guideRoute } from './guides.js';
 import { skoolRedirect, skoolHome, handleTracker, isBuiltIn } from './skool.js';
 import { syncOnNewVersion, SOCIAL_SLUGS, shortWords } from './skoolroutes.js';
 import { runSequence, SEQ_CRON } from './skoolseq.js';
 import { FILE_PREFIX, serveProofFile, uploadProofFile } from './prooffiles.js';
 import { MONITOR, handleMonitor } from './monitor.js';
 import { handleTwilioAnswer, ROUTE as TWILIO_ANSWER } from './twilioanswer.js';
+import { signupRoute, SIGNUP_PATHS } from './signup.js';
 
 export { CallRelay } from './call.js';
 export { GpuMonitor } from './monitor.js';
@@ -24,6 +26,9 @@ const D2 = '/dashboard-2';
 const D3 = '/dash';
 const JACQ = '/jacq';
 const REVIEWER_VAULT = '/reviewer-vault';
+// Unlisted /join page (t_a12b9d05b25d43c4): static clone in public/join, noindex; only its own css, fonts and images.
+const JOIN = '/join';
+const JOIN_FILE = /^\/(join\.css|fonts\/[\w.-]+\.woff2|img\/[\w.-]+\.(?:webp|svg))$/;
 const REVIEWER_VAULT_FILE = /^\/files\/(gemini-4-neon-5-jobs-kit\.zip|token-saver-multimodel-setup\.zip|smb-retainer-pricing-calculator\.html)$/;
 
 async function asset(request, env, assetPath) {
@@ -94,13 +99,16 @@ export default {
     if (url.pathname === '/chat') return chatRedirect(request, env, ctx); // WhatsApp chat (Skool DMs), tracked; every other path under the chat* route (/chatgpt) is the main site's
     if (url.pathname === '/threads') return threadsRedirect(request, env, ctx); // Threads bio (@jonmacofficial), tracked; every other path under the threads* route is the main site's
     // Free guides page and its one-link-per-account /r/<code> (t_4aa9d1b07c5c4708); other paths under them go to the main site below.
-    if (url.pathname === '/resources' || url.pathname === '/resources/') return resourcesPage(request);
-    if (url.pathname === '/resources/viral' || url.pathname === '/resources/viral/') return viralGuidePage(request);
-    if (url.pathname === '/resources/addons' || url.pathname === '/resources/addons/') return addonsPage(request); // ADDONS reel (remake-2)
+    if (url.pathname === '/resources' || url.pathname === '/resources/') return hubPage(request, env); // same hub as /free (t_8595ac15ec2d46bf), keeps ?src=
+    if (url.pathname === '/resources/viral' || url.pathname === '/resources/viral/') return viralGuidePage(request, env);
+    if (url.pathname === '/resources/addons' || url.pathname === '/resources/addons/') return addonsPage(request, env); // ADDONS reel (remake-2)
     if (url.pathname.startsWith('/r/')) { const r = await resourcesRedirect(request, env, ctx); if (r) return r; }
+    { const g = await guideRoute(request, env); if (g) return g; } // /free/<slug> guide pages; /resources/<slug> moves there
     // Skool short links and the /track page (src/skool.js).
     if (url.pathname.startsWith('/s/')) return skoolRedirect(request, env, ctx);
     if (url.pathname === '/skool' || url.pathname === '/skool/') return skoolHome(request, env, ctx); // jonmac.ai/skool -> AI Income Lab
+    // Video description pages /free, /waitlist, /sponsor (t_fdf764ab90b54efd, src/signup.js); other paths under their wildcard routes go to the main site below.
+    { const page = await signupRoute(request, env); if (page) return page; }
     // Unlisted Reviewer Bonus Vault (Jon 2026-11-27): static page + 3 allowlisted downloads, X-Robots-Tag noindex.
     if (url.pathname === REVIEWER_VAULT || url.pathname.startsWith(`${REVIEWER_VAULT}/`)) {
       if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -109,6 +117,15 @@ export default {
       const sub = assetTarget(url.pathname.slice(REVIEWER_VAULT.length) || '/');
       if (sub === '/' || sub === '/index.html') return asset(request, env, `${REVIEWER_VAULT}/index.html`);
       if (REVIEWER_VAULT_FILE.test(sub)) return asset(request, env, `${REVIEWER_VAULT}${sub}`);
+      return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
+    }
+    if (url.pathname === JOIN || url.pathname.startsWith(`${JOIN}/`)) {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': 'noindex, nofollow' } });
+      }
+      const sub = assetTarget(url.pathname.slice(JOIN.length) || '/');
+      if (sub === '/' || sub === '/index.html') return asset(request, env, `${JOIN}/index.html`);
+      if (JOIN_FILE.test(sub)) return asset(request, env, `${JOIN}${sub}`);
       return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
     }
     if (url.pathname === '/track' || url.pathname.startsWith('/track/')) return handleTracker(request, env);
@@ -167,7 +184,7 @@ export default {
         if (known || dbDown) return skoolRedirect(request, env, ctx);
       }
       // The built-in routes are wildcards (jonmac.ai/x* so /x?fbclid=1 reaches us); any other path under them is the main site's, unchanged.
-      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'hq', 'agenthq', 'chat', 'threads', 'resources', 'r/', ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
+      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'join', 'hq', 'agenthq', 'chat', 'threads', 'resources', 'r/', ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
         try { return await env.APEX.fetch(request); } catch (err) { console.error('apex pass-through', err.message); return new Response('Bad gateway', { status: 502 }); }
       }
       return new Response('Not found', { status: 404 });
@@ -182,7 +199,7 @@ export default {
     if (url.pathname.startsWith(`${PREFIX}/api/`)) return handleApi(request, env, ctx);
 
     let assetPath = url.pathname.slice(PREFIX.length) || '/';
-    if (/^\/(d[23]|monitor|reviewer-vault)(\/|$)/i.test(assetTarget(assetPath))) return notFound(); // Dashboard 2's and 3's files only behind /dashboard-2 and /dash, the monitor's behind /monitor
+    if (/^\/(d[23]|monitor|reviewer-vault|join)(\/|$)/i.test(assetTarget(assetPath))) return notFound(); // Dashboard 2's and 3's files only behind /dashboard-2 and /dash, the monitor's behind /monitor
     if (assetPath === '/') assetPath = '/index.html';
     if (assetPath === '/call') assetPath = '/call.html';
     if (assetPath === '/privacy') assetPath = '/privacy.html'; // public: Google's consent screen links here

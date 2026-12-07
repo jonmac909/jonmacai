@@ -6,7 +6,9 @@
 //  - One row per email + day (skool_seq_sends primary key) is claimed before sending: no double sends, even with overlapping crons.
 //  - A lead stops getting mail the moment they buy (their email is in skool_sales), unsubscribe, bounce or complain.
 //  - Only leads the email check passed (valid or risky) are enrolled: a kept typo ("suggested") and leads captured before the check existed get nothing.
+//  - /free (guide unlock) and /waitlist sign-ups get the sequence too (Jon, 2026-12-05); their copy names the list, not a video.
 //  - Finished leads and leads given up on are left out of the query, so a long list never crowds out new leads.
+//  - Sends only in the 07:00 hour, Kelowna time (America/Vancouver), and at most one email per lead per local date (Jon, 2026-12-05).
 //  - The test send goes to TEST_TO only.
 import { hmacHex, timingSafeEqualString } from './auth.js';
 import { renderEmail, SEQUENCE_DAYS } from './skoolmail.js';
@@ -17,12 +19,17 @@ export const DEFAULT_FROM = 'Jon Mac <support@viralview.io>'; // the sender doma
 export const DEFAULT_REPLY_TO = 'jon@thejonmac.com';
 export const DEFAULT_BUSINESS = 'Ecomm House Inc.'; // from rules/facts/people.md; override with SKOOL_BUSINESS
 export const ADDRESS_PLACEHOLDER = '[ADDRESS]'; // Jon's mailing address is not in rules/facts; set the SKOOL_ADDRESS var
-export const GAP_MS = 24 * 3600e3; // the next email goes out 24 hours after the last one
+export const SEND_HOUR = 7; // every email goes out at 7am Kelowna time; day N+1 on the first 7am after day N's date
+export const SEND_TZ = 'America/Vancouver'; // never America/Los_Angeles
 export const MAX_AGE_MS = 7 * 864e5; // a lead older than this when the sequence runs is not enrolled: day 0 says "you came over from my video"
 export const MAX_PER_RUN = 8;
 export const SEQ_CRON = '*/15 * * * *'; // must match wrangler.jsonc triggers.crons
 const ORIGIN = 'https://jonmac.ai';
 const iso = (ms) => new Date(ms).toISOString();
+const vanFmt = new Intl.DateTimeFormat('en-CA', { timeZone: SEND_TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' });
+const vanParts = (ms) => Object.fromEntries(vanFmt.formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
+export const vanDate = (ms) => { const p = vanParts(ms); return `${p.year}-${p.month}-${p.day}`; };
+export const vanHour = (ms) => Number(vanParts(ms).hour);
 const NO_STORE = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' };
 
 const sender = (env) => ({
@@ -89,7 +96,8 @@ async function message(env, email, day, title, slug, subjectPrefix = '') {
   };
 }
 
-// ---- the cron job (every 15 minutes) ----
+// ---- the cron job (every 15 minutes; sends only in the 07:00 Vancouver hour) ----
+// The 07:00 run sends; later runs in that hour only pick up overflow past MAX_PER_RUN and retries.
 // Returns what it did so tests and logs can see it; never throws.
 export async function runSequence(env, nowMs = Date.now(), fetchImpl = fetch) {
   const out = { sent: 0, failed: 0, skipped: '' };
@@ -97,6 +105,8 @@ export async function runSequence(env, nowMs = Date.now(), fetchImpl = fetch) {
     if (!env?.DB || !(await seqOn(env.DB))) { out.skipped = 'off'; return out; }
     if (!env.RESEND_API_KEY) { out.skipped = 'no-key'; return out; }
     if (addressIsPlaceholder(env)) { out.skipped = 'no-address'; return out; }
+    if (vanHour(nowMs) !== SEND_HOUR) { out.skipped = 'not-7am'; return out; }
+    const today = vanDate(nowMs);
     const rows = (await env.DB.prepare(`SELECT l.email AS email, MIN(l.at) AS first_at FROM skool_leads l
       WHERE NOT EXISTS (SELECT 1 FROM skool_seq_stops s WHERE s.email = l.email)
         AND NOT EXISTS (SELECT 1 FROM skool_sales b WHERE b.email = l.email)
@@ -121,9 +131,9 @@ export async function runSequence(env, nowMs = Date.now(), fetchImpl = fetch) {
       if (row?.status === 'failed' && row.attempts >= 3) continue; // gave up on this one
       if (day > 0) {
         const prev = mine.get(day - 1);
-        if (prev?.status !== 'sent' || !prev.sent_at || Date.parse(prev.sent_at) + GAP_MS > nowMs) continue; // not due yet (or the last one's outcome is unknown)
+        if (prev?.status !== 'sent' || !prev.sent_at || vanDate(Date.parse(prev.sent_at)) >= today) continue; // not due until a later Vancouver date (or the last one's outcome is unknown)
       } else if (Date.parse(lead.first_at) > nowMs) continue;
-      const first = await env.DB.prepare('SELECT l.slug AS slug, k.title AS title FROM skool_leads l LEFT JOIN skool_links k ON k.slug = l.slug WHERE l.email = ? ORDER BY l.at LIMIT 1').bind(lead.email).first();
+      const first = await env.DB.prepare(`SELECT l.slug AS slug, k.title AS title FROM skool_leads l LEFT JOIN skool_links k ON k.slug = l.slug WHERE l.email = ? ORDER BY l.at LIMIT 1`).bind(lead.email).first();
       // Claim the day. Only one winner: a second cron run or a retry finds the row and does nothing.
       const claim = row
         ? await env.DB.prepare("UPDATE skool_seq_sends SET status = 'sending', attempts = attempts + 1, error = NULL WHERE email = ? AND day = ? AND status = 'failed' AND attempts < 3").bind(lead.email, day).run()

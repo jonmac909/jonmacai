@@ -1,0 +1,69 @@
+{
+  "slug": "neon",
+  "words": ["neon"],
+  "category": "GEMINI",
+  "title": "Gemini 4 Neon 5-Job Playbook: 3D Explainer, Motion Graphics, Homepage, Video Edit and Code Drawing",
+  "description": "I ran Gemini 4 Neon against Claude Opus 5.5 on five real jobs, blind, same prompt, one shot each. Here are the five briefs so you can run the same tests yourself, plus what won and why.",
+  "readMinutes": 7,
+  "tldr": "Neon took three of the five tests, Opus took one, and one was a tie. Neon was faster and cheaper in all five, and overall Opus took more than twice as long and cost close to three times as much. Opus still wins on personality sometimes, like the homepage. Start with Neon in Google AI Studio and run these five briefs on your own work.",
+  "sections": [
+    {
+      "heading": "Know the Gemini 4 lineup first",
+      "body": "So Google names its models after elements, and the order has nothing to do with size, so you kind of just have to learn it:\n- **Carbon:** the big one, your Fable equivalent, for the hardest, longest projects.\n- **Hydrogen:** the fast everyday one, think Sonnet or Haiku.\n- **Neon:** right in the middle, so pretty much your Opus. It's adapted from Carbon, and Google says at its default setting it gets the job done at a 32% lower cost per task than Carbon.\n\nArgon came first, and Google says Neon is the upgrade from Argon. So the lineup you need to know is Hydrogen, Neon and Carbon."
+    },
+    {
+      "heading": "The numbers before you test",
+      "body": "- **Price:** about a quarter cheaper than Opus 5.5 per token, on input and output.\n- **Google's table:** out of nineteen rows, Opus only wins two, Terminal-Bench 4.1 (65.2% vs 65.8%) and FrontierCode 2.0 (46.2% vs 47.3%).\n- **Long context:** GraphWalks is 95.2% for Neon vs 66.8% for Opus, and you get a 1 million token window.\n- **Agentic coding:** CursorBench is 65.4% vs 58.1% for Opus.\n- **Independent index:** Artificial Analysis has Neon at 61 at its highest thinking setting, third overall, Opus 5.5 at 59 and Sol at 57.\n- **Cost per task:** Google says 50 to 80% less than top competing models at default, and still 36% cheaper at its highest setting.\n\nTake company benchmarks with a grain of salt. That's why you run your own tests."
+    },
+    {
+      "heading": "Step 1: Set up a fair blind test",
+      "body": "Here's how I ran it, and it's how I'd run yours:\n- Run each model in its own home setup: Neon in Antigravity, Opus in Claude Code.\n- Both on high effort.\n- The exact same prompt, one shot, no fixes afterwards.\n- Label the results A and B so you don't know which model made which, pick the one you like, then reveal.\n- Write down the time, the cost and the tokens for each one."
+    },
+    {
+      "heading": "Job 1: 3D explainer",
+      "body": "Lots of moving parts and lots of room to get creative. Neon's version put the turbine front and centre with a clear tour. Opus went wide on a whole wind farm with more data, but I had to go looking for the turbine. Slight edge to Neon.\n\n**Result:** Neon took about ten minutes, Opus about thirty five. Neon cost about a quarter of what Opus cost and used fewer tokens.",
+      "code": {
+        "label": "3D explainer brief",
+        "text": "Build an interactive 3D explainer of how a wind turbine turns wind into electricity. Include a cutaway, an x-ray view, an exploded view with all the parts labelled, a wind speed slider, a power curve chart, and a step by step tour of how the energy gets from the wind to the grid."
+      }
+    },
+    {
+      "heading": "Job 2: Motion graphics",
+      "body": "Fifteen seconds to show what the model can do. Neon's version gave every letter its own scene and landed on a really clean final frame, so it felt more like a real studio piece. Close, but Neon.\n\n**Result:** about nine minutes for Neon vs fourteen for Opus, at about half the cost. Opus actually used fewer tokens here, it just cost more per token.",
+      "code": {
+        "label": "Motion graphics brief",
+        "text": "You're a world class motion designer. You've got fifteen seconds, go wild. Make a fifteen second motion graphics piece about the word Spark. No images, no video files, everything drawn in code. It plays on its own and ends on a final frame that holds."
+      }
+    },
+    {
+      "heading": "Job 3: Homepage",
+      "body": "Opus won this one. Its hero had real personality, with a couple of small overlap bugs. Neon's page was clean with nothing overlapping, but it felt more like a template, the classic AI look. I'd rather fix two overlaps than give a page personality.\n\n**Result:** Opus took about sixteen minutes, Neon about six and a half, and Opus cost about twice as much. For a homepage, I think you'd pay that.",
+      "code": {
+        "label": "Homepage brief",
+        "text": "Build a polished, responsive homepage for Tally, an app that splits rent, bills and shared costs between housemates. The page needs a hero, a how it works section, a demo of the app I can actually click through, features, testimonials, pricing, an FAQ and a footer."
+      }
+    },
+    {
+      "heading": "Job 4: Video edit",
+      "body": "I gave both models the first thirty seconds of one of my own videos. Neither had a terminal, so no previews, no renders, they just wrote the files. Opus had a nice layout but left an empty panel on screen a couple of times. Neon never had a dead moment, so Neon won.\n\n**Result:** a dead heat on time, about twelve minutes each. But Opus burned more than three times the tokens and cost almost double. Neon's version had one small error in the main file, but it still played fine.",
+      "code": {
+        "label": "Video edit brief",
+        "text": "Edit this into a finished opener using HyperFrames. Add keyword titles timed to my words, a graphic for each numbered point I list, and punch-ins where they help.\n\n[attach the first 30 seconds of your video]"
+      }
+    },
+    {
+      "heading": "Job 5: Drawing in pure code",
+      "body": "No image generators, no video, just shapes written by hand. It's a really good way to see how well a model understands how something is actually built. Both looked pretty much on par, so I called it a tie.\n\n**Result:** Opus took about forty minutes, Neon about twelve, and Opus cost more than three times as much. On a tie, the edge goes to Neon.",
+      "code": {
+        "label": "Pure code drawing brief",
+        "text": "Build an animated, interactive mechanical music box, all drawn in code. Show the pinned cylinder turning, the steel comb being plucked, the gear train, the governor fan and the spring. Add a speed control, an x-ray view, hover labels, and a short explainer about how it works."
+      }
+    },
+    {
+      "heading": "Step 2: Decide where Neon fits",
+      "body": "So here's my take. Neon is on par with Opus, faster in every test and much cheaper. Opus still wins on personality sometimes.\n\nI'm not moving everything to Google. I use Claude Code every single day. But I'm paying a lot more attention to Google now. If you want to try it, start in **Google AI Studio**, run these five briefs on work you actually do, and compare time, cost and the output side by side."
+    }
+  ],
+  "sourceVideoWord": "neon",
+  "sourceScript": "D:\\AgentTeam\\hyperframes-fork\\packages\\studio\\data\\projects\\gemini-4-neon-is-disgustingly-good-and-cheap\\assets\\script_voice.txt"
+}

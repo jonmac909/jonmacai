@@ -137,6 +137,11 @@ export function skoolLink(slug, day) {
   return u.href;
 }
 
+// Day 0's opening and the footer for the two sign-up lists that are not Skool links.
+export const LIST_COPY = {
+  free: { came: 'grabbed my free AI guides', why: 'to unlock my free AI guides' },
+  waitlist: { came: 'joined the MacFrames early access list', why: 'to join MacFrames early access' },
+};
 const fill = (s, v) => s.replace(/\{\{video\}\}/g, v.video).replace(/\{\{price\}\}/g, PRICE_LINE);
 
 // One email, ready to send: { subject, text, html }. title is the video the lead came from (may be empty).
@@ -146,10 +151,11 @@ export function renderEmail(day, { title = '', slug = '', unsubUrl, business, ad
   const v = { video: (title || 'my video').trim() };
   const link = skoolLink(slug, day);
   const social = SOCIAL_SLUGS.includes(slug) || slug === 'yt'; // bio links: no video to name
-  const paras = e.paras.map((p) => fill(social ? p.replace('from my video "{{video}}"', 'from my profile') : p, v));
+  const list = LIST_COPY[slug]; // /free and /waitlist leads (src/signup.js): no video to name
+  const paras = e.paras.map((p) => fill(list ? p.replace('came over from my video "{{video}}"', list.came) : social ? p.replace('from my video "{{video}}"', 'from my profile') : p, v));
   const ps = e.ps.map((p) => fill(p, v));
   const root = social || SHORT_SLUGS.includes(slug); // built-in links live at the root; other slugs name no path (no /s/ text for the audience)
-  const why = `You're getting this because you entered your email${slug ? ` on jonmac.ai${root ? `/${slug === 'yt' ? 'youtube' : slug}` : ''}` : ''} to get to the AI Income Lab on Skool.`;
+  const why = list ? `You're getting this because you entered your email on jonmac.ai/${slug} ${list.why}.` : `You're getting this because you entered your email${slug ? ` on jonmac.ai${root ? `/${slug === 'yt' ? 'youtube' : slug}` : ''}` : ''} to get to the AI Income Lab on Skool.`;
   const text = [...paras, `${e.cta}: ${link}`, 'Jon', ...ps, '--', `${business}\n${address}`, why, `Unsubscribe in one click: ${unsubUrl}`].join('\n\n');
   const para = (p) => {
     const lines = p.split('\n');

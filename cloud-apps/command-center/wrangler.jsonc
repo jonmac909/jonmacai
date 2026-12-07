@@ -49,7 +49,7 @@
     { "binding": "SELF", "service": "jonmac-command-center" }
   ],
   // Skool slug routes (src/skoolroutes.js): written only here (ROUTES_LIVE "1"), with secret CF_ROUTES_TOKEN (Zone > Workers Routes > Edit, jonmac.ai).
-  "vars": { "CF_ZONE_ID": "8f58dee14f7fc0e66494d6278aec53aa", "ROUTES_LIVE": "1" },
+  "vars": { "CF_ZONE_ID": "8f58dee14f7fc0e66494d6278aec53aa", "ROUTES_LIVE": "1", "SKOOL_ADDRESS": "2475 Dobbin Road, West Kelowna, BC, Canada" },
   "triggers": {
     "crons": ["*/10 * * * *", "*/15 * * * *"]
   },
@@ -99,8 +99,14 @@
     // jonmac.ai/skool -> https://www.skool.com/jonmac/about (AI Income Lab, src/skool.js skoolHome). Wildcard so /skool?utm_source=x reaches us
     // (an exact route skips the worker when there is a query string); any other path under it passes to the main site unchanged.
     { "pattern": "jonmac.ai/skool*", "zone_name": "jonmac.ai" },
+    // Video description pages (t_fdf764ab90b54efd, src/signup.js): wildcards so ?v=<word> reaches us; other paths under them pass to the main site.
+    { "pattern": "jonmac.ai/free*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/waitlist*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/sponsor*", "zone_name": "jonmac.ai" },
     // Unlisted Founding Reviewer Bonus Vault (Jon 2026-11-27): static page + 3 downloads, noindex.
     { "pattern": "jonmac.ai/reviewer-vault*", "zone_name": "jonmac.ai" },
+    // Unlisted /join page (t_a12b9d05b25d43c4): static clone in public/join, noindex.
+    { "pattern": "jonmac.ai/join*", "zone_name": "jonmac.ai" },
     // Skool tracker links at the root (Jon 2026-11-21): one route per slug, the apex site owns every other path
     { "pattern": "jonmac.ai/ai-agents-hacking", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/astra-seedance", "zone_name": "jonmac.ai" },
@@ -123,6 +129,36 @@
     // jonmac.ai/<word>* route by API (re-made after each deploy). Secret LINK_REGISTER_TOKEN = D:\AgentTeam\secrets\link-register.token on GPU1.
     // Registered words are also checked in below (scripts/word-routes.mjs --write, run by deploy.ps1) so a deploy never drops them.
     { "pattern": "jonmac.ai/neon*", "zone_name": "jonmac.ai" },
+
+    { "pattern": "jonmac.ai/axioms*", "zone_name": "jonmac.ai" },
+
+    { "pattern": "jonmac.ai/bill*", "zone_name": "jonmac.ai" },
+
+    { "pattern": "jonmac.ai/chatgpt*", "zone_name": "jonmac.ai" },
+
+    { "pattern": "jonmac.ai/claudes*", "zone_name": "jonmac.ai" },
+
+    { "pattern": "jonmac.ai/flipped*", "zone_name": "jonmac.ai" },
+
+    { "pattern": "jonmac.ai/openais*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/qwen*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/agent*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/briefs*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/deepseek*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/hermes*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/notebook*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/topview*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/verdict*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/footage*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/forever*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/nsa*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/obsidian*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/seo*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/deepswe*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/hand*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/handoff*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/helium*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/should*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/opus*", "zone_name": "jonmac.ai" },
 
     { "pattern": "jonmac.ai/designrepos*", "zone_name": "jonmac.ai" },
@@ -134,6 +170,13 @@
     { "pattern": "jonmac.ai/uncensored*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/animrepos*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/secondbrain*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/textcad*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/grok*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/seoagency*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/motionrepos*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/harness*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/local*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/animate*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/driver*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/repos*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/addons*", "zone_name": "jonmac.ai" },
@@ -198,6 +241,32 @@
       "triggers": { "crons": [] },
       "vars": { "PREVIEW": "1", "CF_ZONE_ID": "8f58dee14f7fc0e66494d6278aec53aa" },
       "services": [{ "binding": "APEX", "service": "elevateapp" }],
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
+      "durable_objects": {
+        "bindings": [
+          { "name": "CALL_RELAY", "class_name": "CallRelay" },
+          { "name": "GPU_MONITOR", "class_name": "GpuMonitor" }
+        ]
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "command_center_preview",
+          "database_id": "cf929245-7de2-4fc6-85bf-e3f02c187e6a"
+        }
+      ],
+      "r2_buckets": [
+        { "binding": "UPLOADS", "bucket_name": "command-center-uploads-preview" }
+      ]
+    },
+    // Per-card preview for the video description pages /free, /waitlist, /sponsor (card t_fdf764ab90b54efd): same bindings as env.preview.
+    "preview-desc-pages": {
+      "name": "jonmac-cc-preview-desc-pages",
+      "workers_dev": true,
+      "preview_urls": false,
+      "routes": [],
+      "triggers": { "crons": [] },
+      "vars": { "PREVIEW": "1" },
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "durable_objects": {
         "bindings": [
