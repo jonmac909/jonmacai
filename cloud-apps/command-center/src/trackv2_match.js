@@ -37,8 +37,8 @@ export function matchedBy(s) {
 }
 
 // The one rule for a sale no stored click claims (a looseSales row): the piece that owns the link of its 24 h last click,
-// on the platform the sale counts on (own = linkOwners of that platform). Used by the platform view, recent sales and Home.
-export const loosePiece = (x, own) => (x.slug ? own.get(x.slug) ?? null : null);
+// on the platform the sale counts on (own = linkOwners of that platform). Cancels never take a 24 h click guess. Used by the platform view, recent sales and Home.
+export const loosePiece = (x, own) => (x.kind === 'cancel' || !x.slug ? null : own.get(x.slug) ?? null);
 export const looseMethod = (x) => (x.by === 'email' ? 'email' : x.by === 'click' ? 'click' : x.click?.rule === 'yt_most' ? (x.click.geo ? `yt_most_${x.click.geo}` : 'yt_most') : x.click?.geo ? `joined_geo_${x.click.geo}` : 'joined_click');
 export const howText = (method, code) => METHODS[method].how.replace('{platform}', label(code));
 
