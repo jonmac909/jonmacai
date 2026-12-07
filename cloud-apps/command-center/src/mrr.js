@@ -80,11 +80,13 @@ export function skoolMrr(members, nowMs) {
   };
 }
 export async function skoolMembers(db) {
-  // Paying members (lifetime value above 0) plus each one's latest recorded first payment, from the roster collector.
-  const r = await db.prepare(`SELECT m.member_id, m.status, m.approved_at, m.cancelled_at, m.removed_at, m.ltv_cents,
-      (SELECT CAST(ROUND(s.amount * 100) AS INTEGER) FROM tr_sales s WHERE s.source = 'skool' AND s.kind = 'join' AND s.amount > 0
-        AND substr(s.id, 1, length('skool:' || m.member_id || ':join:')) = 'skool:' || m.member_id || ':join:' ORDER BY s.at DESC LIMIT 1) AS first_cents
-    FROM tr_skool_members m WHERE m.ltv_cents > 0`).all();
+  // Paying members (lifetime value above 0) plus each one's latest recorded first payment (first_cents) and that join
+  // row's id (first_id), from the roster collector. One lookup per member: the join row is found once and joined.
+  const r = await db.prepare(`SELECT m.member_id, m.status, m.approved_at, m.cancelled_at, m.removed_at, m.ltv_cents, m.joined_from,
+      CAST(ROUND(f.amount * 100) AS INTEGER) AS first_cents, f.id AS first_id
+    FROM tr_skool_members m LEFT JOIN tr_sales f ON f.id = (SELECT s.id FROM tr_sales s WHERE s.source = 'skool' AND s.kind = 'join' AND s.amount > 0
+        AND substr(s.id, 1, length('skool:' || m.member_id || ':join:')) = 'skool:' || m.member_id || ':join:' ORDER BY s.at DESC, s.id DESC LIMIT 1)
+    WHERE m.ltv_cents > 0`).all();
   return r.results || [];
 }
 
