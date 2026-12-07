@@ -57,6 +57,12 @@ export function scanV2(html, css, robotsHeader) {
     if (/<script[^>]+src=|<iframe|<form[^>]*\baction="(?!#")|googletagmanager|gtag\(|fbq\(|connect\.facebook|hyros|clarity\.ms|humblytics|callix|stape\.io|thumbmark/i.test(text)) problems.push(`${name} has a third-party script, iframe, form action or tracker`);
   }
   for (const u of assetUrls(html + css)) if (u !== '#' && !u.startsWith('/join/v2/')) problems.push(`foreign url ${u}`);
+  // Only two inline scripts: the ?v=a|b switch and the countdown. Anything more could beacon or navigate.
+  const scripts = html.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi) || [];
+  if (scripts.length !== 2) problems.push(`${scripts.length} script blocks, expected 2`);
+  if (scripts.some((s) => /fetch\(|XMLHttpRequest|sendBeacon|new Image|location\s*=|location\.(?:href|assign|replace)|https?:\/\//i.test(s))) problems.push('an inline script reaches out or navigates');
+  const handlers = (html.match(/\son[a-z]+\s*=\s*["'][^"']*["']/gi) || []).filter((h) => !/^\sonsubmit="return false"$/.test(h));
+  if (handlers.length) problems.push(`inline handlers ${handlers.join(' ')}`);
   return problems;
 }
 
@@ -102,6 +108,9 @@ test('planted faults make the /join/v2 scan fail', async () => {
     'form posting somewhere': [html.replace('action="#"', 'action="/api/lead"'), css, h],
     'noindex meta removed': [html.replace('<meta name="robots" content="noindex, nofollow">', ''), css, h],
     'noindex header removed': [html, css, null],
+    'inline beacon script': [html.replace('</body>', '<script>new Image().src="/x?"+document.cookie</script></body>'), css, h],
+    'beacon inside an existing script': [html.replace("Date.parse('2026-12-10T01:00:00Z');", "Date.parse('2026-12-10T01:00:00Z');fetch('/collect');"), css, h],
+    'button navigates': [html.replace('<button type="button"', '<button type="button" onclick="location.href=\'/checkout\'"'), css, h],
   };
   for (const [name, args] of Object.entries(planted)) {
     assert.ok(args[0] !== html || args[1] !== css || args[2] !== h, `${name}: the plant changed something`);
