@@ -103,3 +103,45 @@ test('root short links (Jon 2026-11-21): jonmac.ai/<slug> works like /s/<slug>; 
   const add = await go(e, '/track/api/links', { method: 'POST', jon: true, body: { slug: 'root-two', title: 'Two' } });
   assert.equal((await add.json()).url, 'https://jonmac.ai/root-two');
 });
+
+// t_1b340e25405e4960: Zapier's real "New Paid Member" posts were never landing. Planted: a form-encoded post with
+// Zapier-style labels, a raw body with no JSON Content-Type, and the join answer riding on the sale.
+test('Zapier sale posts land: form-encoded, raw text body, Zapier labels, join answer saved', async () => {
+  const e = env();
+  const post = (path, bodyText, type) => worker.fetch(new Request(`https://jonmac.ai${path}`, { method: 'POST', headers: { 'X-Track-Token': TOKEN, ...(type ? { 'Content-Type': type } : {}) }, body: bodyText }), e, { waitUntil() {} });
+  const form = new URLSearchParams({ 'Email': 'Zap@Gmail.com', 'First Name': 'Zed', 'Last Name': 'Ap', 'Amount Paid': '$49.00', 'Which video sent you?': 'the seedance ugc one' });
+  assert.equal((await post('/track/api/sale', form.toString(), 'application/x-www-form-urlencoded; charset=utf-8')).status, 200);
+  const r1 = await e.DB.prepare("SELECT * FROM skool_sales WHERE email = 'zap@gmail.com'").first();
+  assert.equal(r1.name, 'Zed Ap');
+  assert.equal(r1.amount, 49);
+  assert.equal((await e.DB.prepare("SELECT answer FROM skool_answers WHERE email = 'zap@gmail.com'").first()).answer, 'the seedance ugc one');
+  assert.equal((await post('/track/api/sale', JSON.stringify({ member_email: 'raw@gmail.com', transaction_id: 'tx9', price: '29' }), 'text/plain')).status, 200);
+  assert.equal((await e.DB.prepare("SELECT amount FROM skool_sales WHERE id = 'tx9'").first()).amount, 29);
+  assert.equal((await post('/track/api/answer', 'email=ans%40gmail.com&Answer%201=Claude%20video', '')).status, 200);
+  assert.equal((await e.DB.prepare("SELECT answer FROM skool_answers WHERE email = 'ans@gmail.com'").first()).answer, 'Claude video');
+  const bearer = await worker.fetch(new Request('https://jonmac.ai/track/api/sale', { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' }, body: '{"email":"b@gmail.com"}' }), e, { waitUntil() {} });
+  assert.equal(bearer.status, 200);
+});
+
+// Review of PR 411: multipart posts must land (main read formData), "answered_at" must never become the answer,
+// and an Authorization header without "Bearer " is refused.
+const zsend = (e) => (path, init) => worker.fetch(new Request(`https://jonmac.ai${path}`, { method: 'POST', ...init }), e, { waitUntil() {} });
+test('Zapier intake: multipart form-data sale lands', async () => {
+  const e = env(); const send = zsend(e);
+  const fd = new FormData(); fd.append('email', 'multi@gmail.com'); fd.append('transaction_id', 'mp1'); fd.append('amount', '19');
+  assert.equal((await send('/track/api/sale', { headers: { 'X-Track-Token': TOKEN }, body: fd })).status, 200);
+  assert.equal((await e.DB.prepare("SELECT amount FROM skool_sales WHERE id = 'mp1'").first()).amount, 19);
+});
+test('Zapier intake: timestamp keys like answered_at are never saved as the join answer', async () => {
+  const e = env(); const send = zsend(e);
+  const H = { 'X-Track-Token': TOKEN, 'Content-Type': 'application/json' };
+  await send('/track/api/answer', { headers: H, body: JSON.stringify({ email: 'ts@gmail.com', answer: 'the claude video' }) });
+  await send('/track/api/sale', { headers: H, body: JSON.stringify({ email: 'ts@gmail.com', transaction_id: 'ts1', answered_at: '2026-12-04T10:00:00Z', 'Answer Date': '2026-12-04' }) });
+  assert.equal((await e.DB.prepare("SELECT answer FROM skool_answers WHERE email = 'ts@gmail.com'").first()).answer, 'the claude video');
+  await send('/track/api/sale', { headers: H, body: JSON.stringify({ email: 'q@gmail.com', transaction_id: 'q1', answer_2: 'seedance one', video_answered_at: '2026-12-04' }) });
+  assert.equal((await e.DB.prepare("SELECT answer FROM skool_answers WHERE email = 'q@gmail.com'").first()).answer, 'seedance one');
+});
+test('Zapier intake: Authorization header needs the Bearer prefix', async () => {
+  const e = env(); const send = zsend(e);
+  assert.equal((await send('/track/api/sale', { headers: { Authorization: TOKEN, 'Content-Type': 'application/json' }, body: '{"email":"nb@gmail.com"}' })).status, 401);
+});

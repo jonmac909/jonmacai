@@ -169,36 +169,57 @@ ${suggestion ? `<input type="hidden" name="suggest" value="${esc(suggestion)}"><
   return new Response(html, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', ...NO_STORE } });
 }
 
+// Zapier sends JSON, form-encoded, or a raw body with no or a text/plain Content-Type (t_1b340e25405e4960): read all three.
 async function body(request) {
-  const type = request.headers.get('Content-Type') || '';
-  if (type.includes('application/json')) return (await request.json().catch(() => null)) || {};
-  if (type.includes('form')) return Object.fromEntries(await request.formData().catch(() => new FormData()));
-  return {};
+  if (/multipart\/form-data/i.test(request.headers.get('Content-Type') || '')) { // Zapier's "Form" payload type
+    const f = await request.formData().catch(() => null);
+    return f ? Object.fromEntries([...f].filter(([, v]) => typeof v === 'string')) : {};
+  }
+  const text = await request.text().catch(() => '');
+  let b = null;
+  if (/^\s*\{/.test(text)) { try { b = JSON.parse(text); } catch { b = null; } }
+  if (!b || typeof b !== 'object' || Array.isArray(b)) b = Object.fromEntries(new URLSearchParams(text));
+  return b;
 }
-const field = (b, ...names) => { for (const n of names) if (b[n] != null && String(b[n]).trim()) return String(b[n]).trim(); return ''; };
+// Field names as Zapier labels them vary ("Email", "member_email", "Answer 1"): match on lower-case letters and digits only.
+const key = (k) => String(k).toLowerCase().replace(/[^a-z0-9]/g, '');
+const field = (b, ...names) => {
+  const want = names.map(key);
+  for (const n of want) for (const [k, v] of Object.entries(b)) if (key(k) === n && v != null && typeof v !== 'object' && String(v).trim()) return String(v).trim();
+  return '';
+};
+// A join-question answer: a named answer field ("answer", "answer_2", "Answer 1"), else a field named by the question itself
+// ("Which video sent you?"). Never a timestamp: "answered_at" or a date value is not the answer.
+const DATE_KEY = /(date|time|stamp|created|updated|answeredat|at$)/;
+const DATE_VAL = /^\d{4}-\d{2}-\d{2}([t ]\d|$)|^\d{9,13}$/i;
+const answerKey = (k) => /^(answers?\d*|questionanswers?|membershipanswers?)$/.test(k) || (/video/.test(k) && !DATE_KEY.test(k));
+const answerOf = (b) => field(b, 'answer', 'answers', 'answer1', 'membership_answer', 'membership_answers', 'question_answer', 'which_video_sent_you')
+  || Object.entries(b).filter(([k, v]) => answerKey(key(k)) && v != null && typeof v !== 'object' && String(v).trim() && !DATE_VAL.test(String(v).trim())).map(([, v]) => String(v).trim()).join(' | ');
 function when(s, nowMs) {
   const t = s ? Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T23:59:59Z` : s) : NaN; // a bare date means the end of that day
   return iso(Number.isFinite(t) && t <= nowMs + 3600e3 ? t : nowMs);
 }
 
-// POST /track/api/sale and /track/api/answer from Zapier. Token in the X-Track-Token header only.
+// POST /track/api/sale and /track/api/answer from Zapier. Token in the X-Track-Token header or Authorization: Bearer <token> (the prefix is required) only.
 async function zapIntake(request, env, kind, nowMs) {
-  const given = request.headers.get('X-Track-Token') || ''; // header only: a token in the URL ends up in logs
+  const given = request.headers.get('X-Track-Token') || (/^Bearer\s+(\S+)\s*$/i.exec(request.headers.get('Authorization') || '') || [])[1]; // header only: a token in the URL ends up in logs
   if (!env.SKOOL_ZAP_TOKEN || !given || !timingSafeEqualString(given, env.SKOOL_ZAP_TOKEN)) return json({ error: 'Bad token' }, 401);
   const b = await body(request);
-  const email = field(b, 'email', 'subscription_email', 'Email').toLowerCase().slice(0, 200);
-  const at = when(field(b, 'date', 'created_at', 'Date'), nowMs);
+  const email = field(b, 'email', 'member_email', 'subscription_email', 'email_address', 'user_email', 'customer_email').toLowerCase().slice(0, 200);
+  const at = when(field(b, 'date', 'created_at', 'joined_at', 'approved_at', 'paid_at'), nowMs);
+  const answer = answerOf(b).slice(0, 500);
+  const saveAnswer = () => env.DB.prepare('INSERT INTO skool_answers (email, answer, at) VALUES (?, ?, ?) ON CONFLICT(email) DO UPDATE SET answer = excluded.answer, at = excluded.at')
+    .bind(email, answer, at).run();
   if (kind === 'answer') {
-    const answer = field(b, 'answer', 'answers', 'Answer').slice(0, 500);
     if (!email || !answer) return json({ error: 'email and answer are required' }, 400);
-    await env.DB.prepare('INSERT INTO skool_answers (email, answer, at) VALUES (?, ?, ?) ON CONFLICT(email) DO UPDATE SET answer = excluded.answer, at = excluded.at')
-      .bind(email, answer, at).run();
+    await saveAnswer();
     return json({ ok: true });
   }
-  const name = [field(b, 'first_name', 'First Name'), field(b, 'last_name', 'Last Name')].filter(Boolean).join(' ') || field(b, 'name');
-  const id = (field(b, 'transaction_id', 'id', 'Transaction ID') || (email && `${email}|${at.slice(0, 10)}`)).slice(0, 200);
+  const name = [field(b, 'first_name', 'firstname'), field(b, 'last_name', 'lastname')].filter(Boolean).join(' ') || field(b, 'name', 'full_name', 'member_name');
+  const id = (field(b, 'transaction_id', 'id', 'member_id', 'payment_id') || (email && `${email}|${at.slice(0, 10)}`)).slice(0, 200);
   if (!id) return json({ error: 'transaction_id or email is required' }, 400);
-  const amt = Number(String(field(b, 'amount', 'price', 'Amount')).replace(/[^0-9.]/g, ''));
+  if (email && answer) await saveAnswer(); // a New Paid Member zap that carries the join answer credits the video too
+  const amt = Number(String(field(b, 'amount', 'price', 'amount_paid', 'plan_price', 'total')).replace(/[^0-9.]/g, ''));
   await env.DB.prepare('INSERT OR IGNORE INTO skool_sales (id, email, name, at, created_at, amount) VALUES (?, ?, ?, ?, ?, ?)')
     .bind(id, email || null, name.slice(0, 120) || null, at, iso(nowMs), Number.isFinite(amt) && amt > 0 && amt < 1e6 ? amt : null).run();
   return json({ ok: true, id });
