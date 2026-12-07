@@ -11,7 +11,10 @@ import { sqliteD1 } from './sqlited1.mjs';
 import { skoolCash, missingSkoolRenewals, skoolPayments, skoolFirstCents, lumpedJoinIds } from '../src/skoolcash.js';
 import { skoolMembers } from '../src/mrr.js';
 import { addDays, parseRange, recentSales, ymdOf } from '../src/trackv2_api.js';
-import { collectSkool, quickSkool, skoolSales } from '../src/trackv2_collect.js';
+import { collectSkool, meter, quickSkool, RESERVE, skoolSales } from '../src/trackv2_collect.js';
+
+// Tests that call the API pin the clock (the Worker reads Date.now()), so month arithmetic gives the same dates every day.
+const PIN = Date.parse('2026-12-07T20:00:00Z');
 
 const BOT = `ccb_${'developer'.padEnd(43, 'x')}`;
 const SECRET = 'test-session-secret-32-bytes-ok!';
@@ -47,9 +50,10 @@ const rawUser = (n, { approved, ltv = 900, status = 'active', cancelled = null, 
   },
 });
 
-test('planted: 6 pre-backfill renewals ($54 gap vs Skool cash) appear in /home, /sales/recent and /insights with zero DB rewrite', async () => {
+test('planted: 6 pre-backfill renewals ($54 gap vs Skool cash) appear in /home, /sales/recent and /insights with zero DB rewrite', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: PIN });
   const { db, env } = await setup();
-  // Anchor to today so range=30d works on any date, matching the exact 14 joins + 5 recorded + 6 missing ($54) live shape.
+  // Clock pinned to 2026-12-07, matching the exact 14 joins + 5 recorded + 6 missing ($54) live shape.
   const nowMs = Date.now();
   const today = ymdOf(nowMs);
   const d = (offsetDays, h = 18) => `${addDays(today, offsetDays)}T${String(h).padStart(2, '0')}:00:00.000Z`;
@@ -229,7 +233,7 @@ test('planted: skoolSales backfills recent renewals for first-seen old/multi-cyc
   ]);
 });
 
-test('planted: quickSkool scans past page 1 when >30 paid members exist and stops once free members appear', async () => {
+test('planted: quickSkool scans past page 1 when >30 paid members exist and stops at a page with no paying member', async () => {
   const { db, env } = await setup();
   const nowMs = Date.parse('2026-12-07T14:10:00Z');
   // Seed member #31 (on page 2) with ltv=900 so we can detect its renewal to 1800.
@@ -238,11 +242,12 @@ test('planted: quickSkool scans past page 1 when >30 paid members exist and stop
   const p1Paid = Array.from({ length: 30 }, (_, i) => rawUser(i + 1, { approved: '2026-12-01T10:00:00Z', ltv: 900 }));
   const p2 = [
     rawUser(31, { approved: '2026-11-07T10:00:00Z', ltv: 1800 }), // renewed on page 2!
-    rawUser(32, { approved: '2025-12-01T10:00:00Z', ltv: 0 }),    // free member -> stops after page 2
+    rawUser(32, { approved: '2025-12-01T10:00:00Z', ltv: 0 }),    // free member, but the page also has a paying one
   ];
   const f = rosterPages({ 'active:1': p1Paid, 'active:2': p2, 'active:3': [rawUser(33, { approved: '2025-01-01T00:00:00Z', ltv: 0 })] }, 90);
   const res = await quickSkool(env, { fetchFn: f, nowMs, force: true });
-  assert.deepEqual(f.calls, [['active', 1], ['active', 2]], 'reads page 2 because page 1 ended on a paid member, stops before page 3');
+  // The roster is not sorted by plan, so a free member inside a page does not stop the scan; a page with none paying does.
+  assert.deepEqual(f.calls, [['active', 1], ['active', 2], ['active', 3]], 'reads page 3 because page 2 still had a paying member, stops after page 3');
   assert.equal(res.renewals, 1);
   const row = await db.prepare("SELECT id, amount FROM tr_sales WHERE id = 'skool:m31:renewal:1800'").first();
   assert.deepEqual(row, { id: 'skool:m31:renewal:1800', amount: 9 });
@@ -304,7 +309,8 @@ test('planted: skoolPayments reads a lumped $9-plan join row (old first-sight co
   assert.equal(at('2026-09-25T12:00:00Z') > 0, true);
 });
 
-test('planted: lumped join row on a piece reads as $9 everywhere, so Track equals Skool cash in 30d, 90d and all time', async () => {
+test('planted: lumped join row on a piece reads as $9 everywhere, so Track equals Skool cash in 30d, 90d and all time', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: PIN });
   const { db, env } = await setup();
   const nowMs = Date.now();
   const today = ymdOf(nowMs);
@@ -343,4 +349,31 @@ test('planted: lumped join row on a piece reads as $9 everywhere, so Track equal
   // Read-side only: stored rows unchanged.
   assert.deepEqual(await db.prepare('SELECT COUNT(*) n, SUM(amount) a FROM tr_sales').first(), before);
   assert.equal((await db.prepare("SELECT amount FROM tr_sales WHERE id LIKE 'skool:lumpedA:join:%'").first()).amount, 27);
+});
+
+test('planted: self-heal never stores renewals guessed from a lumped join row, and writes a backlog bigger than the budget over several ticks', async () => {
+  const { db, env } = await setup();
+  const nowMs = Date.parse('2026-12-07T14:10:00Z');
+  const ins = (id, approved, ltv) => db.prepare("INSERT INTO tr_skool_members (member_id, name, status, approved_at, ltv_cents, updated_at, joined_from) VALUES (?, ?, 'active', ?, ?, '2026-12-06T00:00:00Z', 'direct:')").bind(id, id, approved, ltv).run();
+  // 5 old $9 members with no rows: 3 renewals each inside 90 days (Sep, Oct, Nov) = 15 to backfill.
+  for (let i = 1; i <= 5; i++) await ins(`old${i}`, '2026-06-09T05:19:43Z', 5400);
+  // A member whose $27 join row is a lumped total: the read side shows 2 renewals, the self-heal must not store them.
+  await ins('lumpy', '2026-09-25T12:00:00Z', 2700);
+  await db.prepare("INSERT INTO tr_sales (id, source, kind, amount, currency, at, created_at) VALUES ('skool:lumpy:join:1', 'skool', 'join', 27, 'USD', '2026-09-25T12:00:00Z', '2026-11-30T00:00:00Z')").run();
+  const f = rosterPages({ 'active:1': [], 'cancelling:1': [], 'churned:1': [] }, 0);
+  let cursor = null, done = false, ticks = 0, total = 0, partial = false;
+  while (!done && ticks < 10) {
+    const r = await collectSkool({ ...env, DB: meter(db, RESERVE + 12) }, { fetchFn: f, nowMs, pages: 1, cursor, fresh: !cursor });
+    ticks++; total += r.counts.renewals; done = r.done; cursor = r.cursor;
+    if (!r.done && r.counts.renewals > 0) partial = true;
+  }
+  assert.equal(done, true, 'finishes within 10 ticks');
+  assert.ok(partial && ticks > 1, 'the backlog did not fit one tick and was written in parts');
+  assert.equal(total, 15);
+  const rows = (await db.prepare("SELECT id FROM tr_sales WHERE kind = 'renewal'").all()).results.map((r) => r.id);
+  assert.equal(rows.length, 15);
+  assert.equal(rows.filter((id) => id.startsWith('skool:lumpy:')).length, 0, 'no stored renewal for the lumped member');
+  // The read side still shows the lumped member's 2 renewals.
+  const miss = missingSkoolRenewals(await skoolMembers(db), [], null, nowMs + 1, nowMs).filter((r) => r.member_id === 'lumpy');
+  assert.equal(miss.length, 2);
 });

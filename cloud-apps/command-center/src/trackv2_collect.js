@@ -5,7 +5,7 @@
 // Each tick spends at most QUERY_BUDGET D1 queries; every collector saves a cursor, so the next tick carries on
 // where the last one stopped until the day is complete. The first day is the 90-day backfill and makes the /go links.
 import { joinedFromRaw } from './skoolsource.js';
-import { cashflowUrl, parseCashflow, CASHFLOW_FIELDS, missingSkoolRenewals, skoolPayments } from './skoolcash.js';
+import { cashflowUrl, parseCashflow, CASHFLOW_FIELDS, missingSkoolRenewals, skoolFirstCents, skoolPayments } from './skoolcash.js';
 import { skoolMembers } from './mrr.js';
 import { clickFilter } from './trackfilter.js';
 import { attributeSale, createLink, igHandle, PLATFORM_LABEL, platformCode, safeTarget, upsertPiece, WINDOW_DAYS } from './trackv2.js';
@@ -468,16 +468,20 @@ export async function collectSkool(env, { fetchFn = globalThis.fetch, nowMs = Da
     zap = true;
   }
   // Append-only self-heal for any unrecorded Skool renewals within BACKFILL_DAYS (INSERT OR IGNORE; existing rows never change).
+  // Members whose join row is read as a lumped total (skoolFirstCents) are left to the read side: that reading is a guess
+  // that can change as months pass, so it is never stored. A backlog bigger than the budget is written over several ticks.
   if (!ren) {
     if (left(db) < 3) return { counts, cursor: save(), done: false };
-    const members = await skoolMembers(db).catch(() => []);
+    const members = (await skoolMembers(db).catch(() => []))
+      .filter((m) => !(Number(m.first_cents) > 0) || skoolFirstCents(m, nowMs) === Math.round(Number(m.first_cents)));
     const recorded = (await db.prepare("SELECT id, at, amount FROM tr_sales WHERE source = 'skool' AND kind = 'renewal'").all()).results || [];
     const missing = missingSkoolRenewals(members, recorded, nowMs - BACKFILL_DAYS * 864e5, nowMs + 1, nowMs);
-    if (missing.length > left(db)) return { counts, cursor: save(), done: false };
-    if (missing.length) {
-      const done = await db.batch(missing.map((s) => saleStmt(db, s, { piece_id: null, click_id: null, flagged: true }, nowMs)));
+    const part = missing.slice(0, Math.max(0, left(db)));
+    if (part.length) {
+      const done = await db.batch(part.map((s) => saleStmt(db, s, { piece_id: null, click_id: null, flagged: true }, nowMs)));
       for (const r of done) if (r?.meta?.changes === 1) { counts.renewals++; counts.no_source++; }
     }
+    if (part.length < missing.length) return { counts, cursor: save(), done: false };
     ren = true;
   }
   return { counts, cursor: save(), done: true };
@@ -490,7 +494,7 @@ export async function collectSkool(env, { fetchFn = globalThis.fetch, nowMs = Da
 export const SKOOL_QUICK = 'skool_quick';
 export const QUICK_EVERY_MS = 9 * 60e3; // under the 10-minute tick: runs every tick
 const QUICK_BUDGET = 100; // feed 100 + social 100 + quick 100 + daily 400 + reconcile (a few) stays far under D1 1000
-const QUICK_MAX_PAGES = 5; // covers up to 150 active paying members every 10 min; stops as soon as free members start
+const QUICK_MAX_PAGES = 5; // up to 150 active members every 10 min; stops at a page with no paying member (order is not by plan)
 export async function quickSkool(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), force = false } = {}) {
   const token = String(env?.SKOOL_AUTH_TOKEN || '').trim();
   if (!env?.DB || !token) return null;
@@ -510,7 +514,7 @@ export async function quickSkool(env, { fetchFn = globalThis.fetch, nowMs = Date
       for (const r of w.fresh) seen.add(r.member_id);
       counts.members += w.fresh.length;
       pages++;
-      if (!res.rows.length || p * 30 >= res.total || !res.rows.at(-1)?.ltv_cents) break;
+      if (!res.rows.length || p * 30 >= res.total || !res.rows.some((r) => r.ltv_cents > 0)) break;
     }
     const pg = pages <= 1 ? 'page 1' : `pages 1..${pages}`;
     await setCollector(env.DB, SKOOL_QUICK, { status: 'live', ok: true, items: counts.members, reason: `${pg} every 10 min: ${counts.joins} new joins, ${counts.renewals} renewals, ${counts.cancels} cancels`, cursor: counts }, nowMs);
