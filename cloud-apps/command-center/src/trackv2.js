@@ -77,6 +77,37 @@ function readVid(request) {
   const m = /(?:^|;\s*)jm_vid=([^;]*)/.exec(request.headers.get('Cookie') || '');
   return m && VID_RE.test(m[1]) ? m[1] : null;
 }
+// The visitor's jm_vid (1 year, all of .jonmac.ai): the one they have, else a new one set on these response headers.
+export function visitorCookie(request, headers) {
+  let vid = readVid(request);
+  if (!vid) {
+    vid = crypto.randomUUID().replace(/-/g, '');
+    headers.append('Set-Cookie', `${VID_COOKIE}=${vid}; Max-Age=${YEAR_S}; Domain=.jonmac.ai; Path=/; Secure; HttpOnly; SameSite=Lax`);
+  }
+  return vid;
+}
+export const cfCity = (request) => (typeof request.cf?.city === 'string' && request.cf.city.trim() ? request.cf.city.trim().slice(0, 100) : null);
+
+// An IG handle from a handle, @handle or instagram.com link (apps/openreply/lib/skool/roster.ts parseRosterUser). null = not one.
+export function igHandle(link) {
+  const m = String(link || '').trim().match(/^(?:https?:\/\/)?(?:www\.)?(?:instagram\.com\/)?@?([A-Za-z0-9._]{1,30})\/?(?:[?#].*)?$/i);
+  return m && !/^(www\.)?instagram\.com$/i.test(m[1]) ? m[1].toLowerCase() : null; // bare instagram.com is no handle
+}
+
+// One click row; before migration 0059 (no visitor_id/city column yet) the same row without the new columns.
+export function insertClick(db, table, row, added = ['visitor_id', 'city']) {
+  const put = (cols) => db.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...cols.map((k) => row[k] ?? null)).run();
+  return put(Object.keys(row)).catch(() => put(Object.keys(row).filter((k) => !added.includes(k))));
+}
+
+// ?ig=<handle> on a word link or /go/ link: tie the visitor to that IG handle. A plain upsert, no re-match of old sales.
+export function saveIg(db, request, vid) {
+  const raw = new URL(request.url).searchParams.get('ig');
+  const h = raw ? igHandle(raw) : null;
+  if (!h || !VID_RE.test(vid || '')) return null;
+  return db.prepare(`INSERT INTO tr_visitors (visitor_id, ig_handle, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT (visitor_id) DO UPDATE SET ig_handle = excluded.ig_handle, updated_at = excluded.updated_at`).bind(vid, h, iso()).run();
+}
 
 // GET /go/<platform>-<id>: 302 to the piece's stored target with UTM tags, one click row unless it is a bot or ?qc=1.
 export async function goRedirect(request, env, ctx) {
@@ -165,11 +196,7 @@ async function pieceRedirect(request, env, ctx, piece, utm, location = null) {
     to.searchParams.set('utm_campaign', String(piece.id));
   }
   const headers = new Headers({ Location: to.href, ...NO_STORE });
-  let vid = readVid(request);
-  if (!vid) {
-    vid = crypto.randomUUID().replace(/-/g, '');
-    headers.append('Set-Cookie', `${VID_COOKIE}=${vid}; Max-Age=${YEAR_S}; Domain=.jonmac.ai; Path=/; Secure; HttpOnly; SameSite=Lax`);
-  }
+  const vid = visitorCookie(request, headers);
   const ua = request.headers.get('User-Agent') || '';
   if (request.method === 'GET' && !url.searchParams.has('qc') && !isBotUA(ua)) {
     let ref = null;
@@ -177,8 +204,12 @@ async function pieceRedirect(request, env, ctx, piece, utm, location = null) {
     const country = typeof request.cf?.country === 'string' ? request.cf.country.slice(0, 2) : null;
     // ip, ua and team (jm_team cookie) let /track hide team and own-tool clicks at read time (src/trackfilter.js clickFilter).
     const ip = (request.headers.get('CF-Connecting-IP') || '').slice(0, 64) || null;
-    ctx.waitUntil(env.DB.prepare('INSERT INTO tr_clicks (at, piece_id, platform, referrer, visitor_id, country, ip, ua, team) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(iso(), piece.id, piece.platform, ref, vid, country, ip, ua.slice(0, 300) || null, hasTeamCookie(request) ? 1 : null).run().catch((err) => console.error('go click', err)));
+    try { // logging never blocks the redirect, even if D1 throws at once
+      ctx.waitUntil(insertClick(env.DB, 'tr_clicks', { at: iso(), piece_id: piece.id, platform: piece.platform, referrer: ref, visitor_id: vid, country, ip, ua: ua.slice(0, 300) || null,
+        team: hasTeamCookie(request) ? 1 : null, city: cfCity(request) }, ['city']).catch((err) => console.error('go click', err)));
+      const ig = saveIg(env.DB, request, vid);
+      if (ig) ctx.waitUntil(ig.catch((err) => console.error('go ig', err)));
+    } catch (err) { console.error('go click', err); }
   }
   return new Response(null, { status: 302, headers });
 }

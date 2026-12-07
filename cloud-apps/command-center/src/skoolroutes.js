@@ -28,7 +28,7 @@ export const SHORT_PLATFORMS = { '': ['youtube', 'YouTube'], x: ['x', 'X'], li: 
 // Plus a word's Instagram link for one account's comment DM (t_79df0d2d752b40cc), e.g. jonmac.ai/vaultigdaily = @jonmacdaily:
 // same Skool tags as <word>ig, its own Track row (POST /track/api/words ties it, also for a word already registered).
 export const IG_ACCOUNT_SUFFIXES = { igreels: 'Instagram @jonmacreels', igdaily: 'Instagram @jonmacdaily', igai: 'Instagram @jonmac.ai' };
-export const WORD_IG_ACCOUNTS = { designrepos: ['igreels'], vault: ['igdaily'], videorepos: ['igai'], uncensored: ['igdaily'], animrepos: ['igreels'], secondbrain: ['igdaily'] };
+export const WORD_IG_ACCOUNTS = { designrepos: ['igreels'], vault: ['igdaily'], videorepos: ['igai'], uncensored: ['igdaily'], animrepos: ['igreels'], secondbrain: ['igdaily'], textcad: ['igdaily'], motionrepos: ['igai'], animate: ['igreels'] };
 export const suffixesOf = (word) => ({ ...SHORT_PLATFORMS, ...Object.fromEntries((WORD_IG_ACCOUNTS[word] || []).map((s) => [s, ['instagram', IG_ACCOUNT_SUFFIXES[s]]])) });
 // slug -> { word, platform, title (for /track), video (the video's own title, for the emails) }
 export const variantsOf = (words) => Object.fromEntries(Object.entries(words).flatMap(([word, s]) =>
@@ -66,7 +66,7 @@ export async function shortWords(request, env) {
 export const wordPattern = (word) => `${HOST}/${word}*`; // a word's wildcard route, like jonmac.ai/neon*
 export const SHORT_SLUGS = Object.keys(SHORT_VARIANTS);
 export const BUILT_IN_SLUGS = [...SOCIAL_SLUGS, ...SHORT_SLUGS]; // wildcard routes in wrangler.jsonc, never a slug route
-export const RESERVED = new Set(['dashboard', 'dashboard-2', 'dash', 'jacq', 'scripts', 'v', 's', 'track', 'go', 'monitor', 'twilio', 'api', 'www', 'skool', 'reviewer-vault', 'hq', 'agenthq', 'chat', 'threads', 'resources', 'r', ...BUILT_IN_SLUGS]);
+export const RESERVED = new Set(['dashboard', 'dashboard-2', 'dash', 'jacq', 'scripts', 'v', 's', 'track', 'go', 'monitor', 'twilio', 'api', 'www', 'skool', 'reviewer-vault', 'join', 'hq', 'agenthq', 'chat', 'threads', 'resources', 'r', ...BUILT_IN_SLUGS]);
 // Other workers' routes on the zone (GET /zones/{zone}/workers/routes, 2026-11-21). Used when the live list can't be read,
 // and always alongside it, so a slug is never let through just because the API was down.
 export const OTHER_ROUTES = [

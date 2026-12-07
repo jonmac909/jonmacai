@@ -4,7 +4,7 @@ import { readSession } from './auth.js';
 import { explainSales, matchedBy, loosePiece, looseMethod, howText, METHODS, CONFIDENCE } from './trackv2_match.js';
 import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, RESOURCE_LINKS, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
-import { linkStats, linkClicksByHour, lastClicks, statsResetAt, OLD_SOCIAL, SOCIAL } from './skool.js';
+import { linkStats, linkClicksByHour, lastClicks, parseLocation, statsResetAt, OLD_SOCIAL, SOCIAL } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
 import { skoolMembers } from './mrr.js';
 import { skoolCash, skoolCashflowFor } from './skoolcash.js';
@@ -22,6 +22,10 @@ const FORMATS = ['long', 'short', 'carousel', 'post'];
 const RANGES = { '7d': 7, '30d': 30, '90d': 90 };
 const SORTS = ['revenue', 'clicks', 'views', 'ctr', 'avd', 'joins', 'upsells', 'rpm', 'posted_at', 'title'];
 const PAID = "('join', 'renewal', 'upsell')";
+// Renewals never take a piece's credit (Dec 6 insights): Skool's renewal source is the member's old join, and the 24 h
+// last click is anyone's. Read time only: a renewal is "Renewal, no source", whatever tr_sales stores (rows never change).
+const CREDITED = "kind <> 'renewal'"; // SQL: the sale may sit on a piece
+const NO_SOURCE_RENEWAL = 'Renewal, no source';
 const HEAD = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: HEAD });
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
@@ -99,7 +103,7 @@ async function pieceMetrics(db, rg, pieceId = null) {
   const F = await clickFilter(db, 'tr_clicks'); // team, own tools, bots and sweeps are not counted (src/trackfilter.js)
   const clicks = await db.prepare(`SELECT piece_id, COUNT(*) n FROM tr_clicks WHERE at >= ? AND at < ?${one} AND ${F.clause} GROUP BY piece_id`).bind(...args([rg.fromUtc, rg.toUtc]), ...F.params).all();
   const sales = await db.prepare(`SELECT matched_piece piece_id, kind, COUNT(*) n, SUM(CASE WHEN kind IN ${PAID} THEN COALESCE(amount, 0) ELSE 0 END) amt
-    FROM tr_sales WHERE at >= ? AND at < ? AND matched_piece IS NOT NULL${pieceId == null ? '' : ' AND matched_piece = ?'} GROUP BY matched_piece, kind`).bind(...args([rg.fromUtc, rg.toUtc])).all();
+    FROM tr_sales WHERE at >= ? AND at < ? AND matched_piece IS NOT NULL AND ${CREDITED}${pieceId == null ? '' : ' AND matched_piece = ?'} GROUP BY matched_piece, kind`).bind(...args([rg.fromUtc, rg.toUtc])).all();
   const out = new Map();
   const get = (id) => { if (!out.has(id)) out.set(id, blank()); return out.get(id); };
   // View coverage. Lifetime sources (YouTube/TikTok public counts) put everything before the first read on the posted day,
@@ -141,7 +145,7 @@ async function series(db, from, to, by, pieceId = null) {
     WHERE c.at >= ? AND c.at < ?${one} AND ${F.clause} GROUP BY 1, 2`).bind(...a([fromUtc, toUtc]), ...F.params).all();
   for (const r of c.results) cell(r.k, hourDay(r.h)).clicks += r.n;
   const s = await db.prepare(`SELECT ${key} k, substr(s.at, 1, 13) h, s.kind, COUNT(*) n, SUM(CASE WHEN s.kind IN ${PAID} THEN COALESCE(s.amount, 0) ELSE 0 END) amt
-    FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece WHERE s.at >= ? AND s.at < ?${one} GROUP BY 1, 2, 3`).bind(...a([fromUtc, toUtc])).all();
+    FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece WHERE s.at >= ? AND s.at < ? AND s.${CREDITED}${one} GROUP BY 1, 2, 3`).bind(...a([fromUtc, toUtc])).all();
   for (const r of s.results) {
     const x = cell(r.k, hourDay(r.h));
     if (r.kind === 'join') x.joins += r.n;
@@ -170,20 +174,27 @@ const rangeOut = (rg) => ({ range: rg.range, from: rg.from, to: rg.to, tz: TZ })
 // sale takes the platform of the link /track's 24 h last-click estimate credits (src/skool.js lastClickCodes). Skool's
 // platform always wins when it names one. slug = that estimate's link, kept only when its platform is the sale's, so a
 // piece that owns the link (linkOwners) can show the sale on its row (t_b186ff189c6741d1, 11-30; sales rows never change).
+// Geo (Jon 12-06): a Skool join with a location credits the last click from its city, then its country, on its platform;
+// never a click from another country (src/skool.js lastClicks). No location: the global last click, as before.
 async function looseSales(db, rg) {
-  const rows = (await db.prepare(`SELECT s.source, s.kind, s.amount, s.at, m.joined_from FROM tr_sales s
+  const read = (loc) => db.prepare(`SELECT s.source, s.kind, s.amount, s.at, m.joined_from${loc} FROM tr_sales s
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
-    WHERE s.matched_piece IS NULL AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(rg.fromUtc, rg.toUtc).all()).results;
+    WHERE (s.matched_piece IS NULL OR NOT s.${CREDITED}) AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(rg.fromUtc, rg.toUtc).all();
+  const rows = (await read(', m.location').catch(() => read(''))).results; // location: migration 0059
   return looseOf(db, rows);
 }
-// rows: unmatched tr_sales rows (source, kind, amount, at, joined_from), in order; one looseSales row each.
+// rows: unmatched tr_sales rows (source, kind, amount, at, joined_from, location), in order; one looseSales row each.
 async function looseOf(db, rows) {
   const out = rows.map((r) => {
     const src = joinedFrom(r.joined_from);
-    return { code: src?.code || null, known: !!src, said: src?.label || null, source: r.source, at: r.at, kind: r.kind, amt: r.kind === 'cancel' ? 0 : Number(r.amount) || 0 };
+    const x = { code: src?.code || null, known: !!src, said: src?.label || null, source: r.source, at: r.at, kind: r.kind, amt: r.kind === 'cancel' ? 0 : Number(r.amount) || 0,
+      cc: parseLocation(r.location).cc };
+    if (r.kind === 'renewal') Object.assign(x, { code: null, renewal: true }); // no platform, no piece: "Renewal, no source"
+    return x;
   });
-  const timed = out.filter((x) => x.at);
-  const hits = await lastClicks(db, timed.map((x) => x.at));
+  const timed = out.filter((x) => x.at && !x.renewal); // renewals get no 24 h last-click guess
+  const loc = new Map(out.map((x, i) => [x, rows[i].location])); // Skool's location stays off the rows (no buyer detail in JSON)
+  const hits = await lastClicks(db, timed.map((x) => ({ at: x.at, location: loc.get(x), code: x.code })));
   timed.forEach((x, i) => {
     const c = hits[i];
     if (c) x.click = c; // kept for the how-matched view (src/trackv2_match.js)
@@ -222,7 +233,7 @@ function unmatchedOf(loose) {
 // Unmatched bucket (owner: "all sales must be tracked 100%"): every sale no piece claims, one row per Skool "Joined from",
 // so matched + these rows = the totals. sales = paid sales (joins, renewals, upsells); cancels are not sales.
 const SOURCE_NAME = { skool: 'Skool', commas: 'Commas' };
-export const unmatchedLabel = (x) => (x.source === 'skool' || !x.source ? `Unmatched (Skool says ${x.said || 'nothing'})` : `Unmatched (${SOURCE_NAME[x.source] || x.source})`);
+export const unmatchedLabel = (x) => (x.kind === 'renewal' ? NO_SOURCE_RENEWAL : x.source === 'skool' || !x.source ? `Unmatched (Skool says ${x.said || 'nothing'})` : `Unmatched (${SOURCE_NAME[x.source] || x.source})`);
 export function unmatchedBuckets(loose) {
   const by = new Map();
   for (const x of loose) {
@@ -245,13 +256,24 @@ export const localTime = (at) => {
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 };
 export const RECENT_MAX = 200;
+// A sale's stored click: a tr_clicks row, or a word-link click (matchSale: matched_click = -skool_clicks.id). {CLICK} and
+// {VID} in sql; before migration 0059 (no skool_clicks.visitor_id) the old tr_clicks-only join.
+async function withClick(db, sql, args) {
+  const run = (join, vid) => db.prepare(sql.replace('{CLICK}', join).replace('{VID}', vid)).bind(...args).all();
+  try {
+    return (await run('LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN skool_clicks k ON s.matched_click < 0 AND k.id = -s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = COALESCE(c.visitor_id, k.visitor_id)', 'COALESCE(c.visitor_id, k.visitor_id)')).results || [];
+  } catch {
+    return (await run('LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id', 'c.visitor_id')).results || [];
+  }
+}
 export async function recentSales(db, rg, limit = 50) {
   const n = Math.min(RECENT_MAX, Math.max(1, Number(limit) | 0 || 50));
-  const rows = (await db.prepare(`SELECT s.source, s.kind, s.amount, s.currency, s.at, s.visitor_id, s.email, s.ig_handle, s.matched_piece, p.platform, p.external_id, p.title,
-      c.visitor_id click_vid, v.email click_email, v.ig_handle click_ig, m.joined_from
-    FROM tr_sales s LEFT JOIN tr_pieces p ON p.id = s.matched_piece LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
+  const rows = await withClick(db, `SELECT s.source, s.kind, s.amount, s.currency, s.at, s.visitor_id, s.email, s.ig_handle, s.matched_piece, p.platform, p.external_id, p.title,
+      {VID} click_vid, v.email click_email, v.ig_handle click_ig, m.joined_from
+    FROM tr_sales s LEFT JOIN tr_pieces p ON p.id = s.matched_piece {CLICK}
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
-    WHERE s.at >= ? AND s.at < ? ORDER BY s.at DESC, s.id LIMIT ?`).bind(rg.fromUtc, rg.toUtc, n).all()).results || [];
+    WHERE s.at >= ? AND s.at < ? ORDER BY s.at DESC, s.id LIMIT ?`, [rg.fromUtc, rg.toUtc, n]);
+  for (const r of rows) if (r.kind === 'renewal') r.matched_piece = null; // read-time only: a renewal never sits on a piece
   const free = rows.filter((r) => r.matched_piece == null);
   const loose = await looseOf(db, free);
   const byId = await claimLoose(db, loose);
@@ -276,7 +298,8 @@ export async function recentSales(db, rg, limit = 50) {
       out.match = howText(x.method, x.code);
       return out;
     }
-    out.unmatched = unmatchedLabel({ source: r.source, said });
+    out.unmatched = unmatchedLabel({ source: r.source, said, kind: r.kind });
+    if (r.kind === 'renewal') out.match = NO_SOURCE_RENEWAL.toLowerCase();
     return out;
   });
   return { ok: true, ...rangeOut(rg), tz: TZ, sales, limit: n };
@@ -335,9 +358,9 @@ async function salesExplained(db, code, rg, pre = {}) {
   const links = pre.links || (await linkStats(db, rg.fromUtc, rg.toUtc)).filter((l) => l.code === code);
   const own = pre.own || await linkOwners(db, all, links);
   const loose = pre.loose || await looseSales(db, rg);
-  const matched = (await db.prepare(`SELECT s.kind, s.amount, s.at, s.matched_piece, s.visitor_id, s.email, s.ig_handle, c.visitor_id click_vid, v.email click_email, v.ig_handle click_ig
-    FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
-    WHERE p.platform = ? AND s.at >= ? AND s.at < ? LIMIT 20000`).bind(code, rg.fromUtc, rg.toUtc).all()).results;
+  const matched = await withClick(db, `SELECT s.kind, s.amount, s.at, s.matched_piece, s.visitor_id, s.email, s.ig_handle, {VID} click_vid, v.email click_email, v.ig_handle click_ig
+    FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece {CLICK}
+    WHERE p.platform = ? AND s.at >= ? AND s.at < ? AND s.${CREDITED} LIMIT 20000`, [code, rg.fromUtc, rg.toUtc]);
   return { all, ...explainSales({ code, pieceIds: all.map((p) => p.id), own, matched, loose }) };
 }
 async function salesView(db, sp, rg) {
@@ -671,9 +694,28 @@ async function removeCompetitor(db, id) {
 
 const low = (s) => (s == null ? null : String(s).trim().toLowerCase().replace(/^@/, '') || null);
 
-// Credit one tr_sales row with its last tracked click (attributeSale): clicks by the sale's visitor id, or by any
-// visitor known (tr_visitors) to have that email or IG handle, within 30 days before the sale.
-export async function matchSale(db, saleId) {
+// The buyer's word-link clicks (jonmac.ai/<word>: skool_clicks.visitor_id, migration 0059) as attributeSale clicks: same keys
+// as matchSale, slug -> piece by linkOwners (as claimLoose), id = -skool_clicks.id. Before 0059 (no column): none, old behaviour.
+async function wordClicks(db, from, sale, keys) {
+  try {
+    const F = await clickFilter(db, 'skool_clicks', 'k');
+    const rows = (await db.prepare(`SELECT k.id, k.at, k.slug, k.visitor_id, v.email, v.ig_handle FROM skool_clicks k LEFT JOIN tr_visitors v ON v.visitor_id = k.visitor_id
+      WHERE k.visitor_id IS NOT NULL AND k.at >= ? AND k.at <= ? AND (k.visitor_id = ? OR (v.email IS NOT NULL AND v.email = ?) OR (v.ig_handle IS NOT NULL AND v.ig_handle = ?)) AND ${F.clause}`)
+      .bind(from, sale.at, ...keys, ...F.params).all()).results || [];
+    if (!rows.length) return [];
+    const links = (await linkStats(db)).filter((l) => l.code && rows.some((r) => r.slug === l.slug));
+    const pieces = (await db.prepare('SELECT * FROM tr_pieces').all()).results || [];
+    const own = new Map();
+    for (const code of new Set(links.map((l) => l.code))) {
+      for (const [slug, id] of await linkOwners(db, pieces.filter((p) => p.platform === code), links.filter((l) => l.code === code))) own.set(slug, id);
+    }
+    return rows.filter((r) => own.has(r.slug)).map((r) => ({ id: -r.id, at: r.at, piece_id: own.get(r.slug), visitor_id: r.visitor_id, email: r.email, ig_handle: r.ig_handle }));
+  } catch { return []; }
+}
+
+// Credit one tr_sales row with its last tracked click (attributeSale): clicks (tr_clicks and word-link skool_clicks) by the
+// sale's visitor id, or by any visitor known (tr_visitors) to have that email or IG handle, within 30 days before the sale.
+export async function matchSale(db, saleId, { words = true } = {}) {
   const sale = await db.prepare('SELECT * FROM tr_sales WHERE id = ?').bind(saleId).first();
   if (!sale) return null;
   const saleMs = Date.parse(sale.at);
@@ -681,6 +723,7 @@ export async function matchSale(db, saleId) {
   const clicks = (await db.prepare(`SELECT c.id, c.at, c.piece_id, c.visitor_id, v.email, v.ig_handle FROM tr_clicks c LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
     WHERE c.at >= ? AND c.at <= ? AND (c.visitor_id = ? OR (v.email IS NOT NULL AND v.email = ?) OR (v.ig_handle IS NOT NULL AND v.ig_handle = ?)) AND ${F.clause}`)
     .bind(iso(saleMs - WINDOW_DAYS * 864e5), sale.at, sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '', ...F.params).all()).results;
+  if (words) clicks.push(...await wordClicks(db, iso(saleMs - WINDOW_DAYS * 864e5), sale, [sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '']));
   const hit = attributeSale({ at: sale.at, visitor_id: sale.visitor_id, email: sale.email, ig_handle: sale.ig_handle }, clicks);
   await db.prepare('UPDATE tr_sales SET matched_piece = ?, matched_click = ? WHERE id = ?').bind(hit.piece_id, hit.click_id, saleId).run();
   return hit;
@@ -701,7 +744,8 @@ export async function linkVisitor(db, { visitor_id: vid, email, ig_handle: ig },
   const open = (await db.prepare(`SELECT id FROM tr_sales WHERE matched_piece IS NULL AND (visitor_id = ? OR (email IS NOT NULL AND lower(email) = ?) OR (ig_handle IS NOT NULL AND lower(ig_handle) = ?)) LIMIT 50`)
     .bind(v, e || '', h || '').all()).results;
   let rematched = 0;
-  for (const s of open) if ((await matchSale(db, s.id))?.piece_id) rematched += 1;
+  // words: false: word-link clicks only credit new joins (roster sync), never re-credit an older unmatched sale (Jon 2026-12-06).
+  for (const s of open) if ((await matchSale(db, s.id, { words: false }))?.piece_id) rematched += 1;
   return { ok: true, visitor_id: v, rematched };
 }
 

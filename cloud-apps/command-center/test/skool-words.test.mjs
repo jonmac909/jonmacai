@@ -1,6 +1,7 @@
 // One-word video links from data (src/skoolwords.js): POST /track/api/words with the LINK_REGISTER_TOKEN bearer token
 // registers a word in D1, gives its six links and its wildcard route; collisions are refused; neon is unchanged.
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { trackerData } from '../src/skool.js';
@@ -76,8 +77,8 @@ test('collisions and bad input are refused with one plain line', async () => {
     ['neon', 409, /already/], // existing word
     ['astra', 409, /already the word/], // existing word, other title
     ['astrax', 409, /overlaps/], // a variant of an existing word / prefix overlap
-    ['ast', 409, /overlaps/], // prefix of an existing word
-    ['neonlights', 409, /overlaps/], // existing word is its prefix
+    ['neonig', 409, /overlaps/], // neon + ig, the Instagram link of an existing word
+    ['astraigai', 409, /overlaps/], // astra + igai, an account link of an existing word
     ['igfun', 409, /social link/], // social prefix
     ['youtubers', 409, /social link/],
     ['team', 409, /another app/], // another worker's route
@@ -171,8 +172,8 @@ test("a word's own Instagram account link (vault -> vaultigdaily) forwards like 
   assert.equal(un.status, 302);
   assert.deepEqual(Object.fromEntries(new URL(un.headers.get('Location')).searchParams), { utm_source: 'instagram', utm_medium: 'video', utm_campaign: 'uncensored' });
   for (const slug of ['uncensoredigreels', 'uncensoredigai']) assert.equal((await go(e, `/${slug}`, { auth: null })).status, 404, slug);
-  // animrepos gets @jonmacreels (igreels), secondbrain gets @jonmacdaily (igdaily); their other account links stay 404.
-  for (const [word, sfx, no] of [['animrepos', 'igreels', ['igdaily', 'igai']], ['secondbrain', 'igdaily', ['igreels', 'igai']]]) {
+  // animrepos gets @jonmacreels (igreels), secondbrain and textcad get @jonmacdaily (igdaily); their other account links stay 404.
+  for (const [word, sfx, no] of [['animrepos', 'igreels', ['igdaily', 'igai']], ['secondbrain', 'igdaily', ['igreels', 'igai']], ['textcad', 'igdaily', ['igreels', 'igai']], ['motionrepos', 'igai', ['igreels', 'igdaily']]]) {
     assert.equal((await reg(e, { word, title: word })).status, 201);
     assert.equal(await tied(word + sfx), 1);
     const x = await go(e, `/${word}${sfx}`, { auth: null });
@@ -203,4 +204,70 @@ test('an empty or missing skool_words table leaves neon working', async () => {
   assert.equal(await clicks(e, 'neonx'), 1);
   // The first register makes the table again.
   assert.equal((await reg(e, { word: 'astra', title: 'A' })).status, 201);
+});
+
+test('a word may start with another word when none of their links match (motionrepos next to motion)', async () => {
+  const e = env({ APEX: apex([]) });
+  assert.equal((await reg(e, { word: 'neonlights', title: 'Neon lights' })).status, 201);
+  assert.equal((await reg(e, { word: 'ast', title: 'Ast' })).status, 201);
+  assert.equal((await reg(e, { word: 'astra', title: 'Astra' })).status, 201);
+  for (const [path, campaign] of [['/neonlights', 'neonlights'], ['/neonlightsfb', 'neonlights'], ['/neon', 'neon'], ['/neonfb', 'neon'], ['/ast', 'ast'], ['/astra', 'astra']]) {
+    const r = await go(e, path, { auth: null });
+    assert.equal(r.status, 302, path);
+    assert.equal(new URL(r.headers.get('Location')).searchParams.get('utm_campaign'), campaign, path);
+  }
+});
+
+test('harness (remake-20) and local (remake-18): register, each link 302s to Skool with its own campaign, and wrangler.jsonc keeps their routes', async () => {
+  const e = env({ APEX: apex([]) });
+  assert.equal((await reg(e, { word: 'harness', title: 'This Free GitHub Repo Gives Your AI Agent 261 Skills' })).status, 201);
+  assert.equal((await reg(e, { word: 'local', title: 'Anthropic Quietly Created a New Job' })).status, 201);
+  for (const w of ['harness', 'local']) {
+    for (const [sfx, source] of [['', 'youtube'], ['ig', 'instagram'], ['tt', 'tiktok'], ['fb', 'facebook']]) {
+      const r = await go(e, `/${w}${sfx}`, { auth: null });
+      assert.equal(r.status, 302, w + sfx);
+      const u = new URL(r.headers.get('Location'));
+      assert.equal(u.hostname, 'www.skool.com', w + sfx);
+      assert.equal(u.searchParams.get('utm_campaign'), w, w + sfx);
+      assert.equal(u.searchParams.get('utm_source'), source, w + sfx);
+    }
+  }
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  for (const w of ['harness', 'local']) assert.ok(cfg.includes(`"jonmac.ai/${w}*"`), `wrangler.jsonc route for ${w}`);
+});
+
+test('animate (remake-17, @jonmacreels): registers next to animrepos, links 302 to Skool with campaign animate, igreels only, and wrangler.jsonc keeps its route', async () => {
+  const e = env({ APEX: apex([]) });
+  assert.equal((await reg(e, { word: 'animrepos', title: 'animrepos' })).status, 201);
+  assert.equal((await reg(e, { word: 'animate', title: 'I Reverse Engineered Zack D Films' })).status, 201);
+  for (const [sfx, source] of [['', 'youtube'], ['igreels', 'instagram'], ['tt', 'tiktok'], ['fb', 'facebook']]) {
+    const r = await go(e, `/animate${sfx}`, { auth: null });
+    assert.equal(r.status, 302, 'animate' + sfx);
+    const u = new URL(r.headers.get('Location'));
+    assert.equal(u.hostname, 'www.skool.com', 'animate' + sfx);
+    assert.equal(u.searchParams.get('utm_campaign'), 'animate', 'animate' + sfx);
+    assert.equal(u.searchParams.get('utm_source'), source, 'animate' + sfx);
+  }
+  for (const s of ['igdaily', 'igai']) assert.equal((await go(e, `/animate${s}`, { auth: null })).status, 404, 'animate' + s);
+  const ar = new URL((await go(e, '/animreposigreels', { auth: null })).headers.get('Location'));
+  assert.equal(ar.searchParams.get('utm_campaign'), 'animrepos');
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.ok(cfg.includes('"jonmac.ai/animate*"'), 'wrangler.jsonc route for animate');
+});
+
+test('handoff (remake-15, @jonmacbiz ig): registers next to hand, links 302 to Skool with campaign handoff, hand links unchanged, and wrangler.jsonc keeps its route', async () => {
+  const e = env({ APEX: apex([]) });
+  assert.equal((await reg(e, { word: 'hand', title: 'hand' })).status, 201);
+  assert.equal((await reg(e, { word: 'handoff', title: "Claude Code Gets Dumber the Longer You Go. Here's the Fix." })).status, 201);
+  for (const [w, sfx, source] of [['handoff', '', 'youtube'], ['handoff', 'ig', 'instagram'], ['handoff', 'tt', 'tiktok'], ['handoff', 'fb', 'facebook'], ['hand', '', 'youtube'], ['hand', 'ig', 'instagram'], ['hand', 'tt', 'tiktok'], ['hand', 'fb', 'facebook']]) {
+    const r = await go(e, `/${w}${sfx}`, { auth: null });
+    assert.equal(r.status, 302, w + sfx);
+    const u = new URL(r.headers.get('Location'));
+    assert.equal(u.hostname, 'www.skool.com', w + sfx);
+    assert.equal(u.searchParams.get('utm_campaign'), w, w + sfx);
+    assert.equal(u.searchParams.get('utm_source'), source, w + sfx);
+  }
+  for (const s of ['igreels', 'igdaily', 'igai']) assert.equal((await go(e, `/handoff${s}`, { auth: null })).status, 404, 'handoff' + s);
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.ok(cfg.includes('"jonmac.ai/handoff*"'), 'wrangler.jsonc route for handoff');
 });

@@ -105,6 +105,8 @@
     { "pattern": "jonmac.ai/sponsor*", "zone_name": "jonmac.ai" },
     // Unlisted Founding Reviewer Bonus Vault (Jon 2026-11-27): static page + 3 downloads, noindex.
     { "pattern": "jonmac.ai/reviewer-vault*", "zone_name": "jonmac.ai" },
+    // Unlisted /join page (t_a12b9d05b25d43c4): static clone in public/join, noindex.
+    { "pattern": "jonmac.ai/join*", "zone_name": "jonmac.ai" },
     // Skool tracker links at the root (Jon 2026-11-21): one route per slug, the apex site owns every other path
     { "pattern": "jonmac.ai/ai-agents-hacking", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/astra-seedance", "zone_name": "jonmac.ai" },
@@ -127,8 +129,34 @@
     // jonmac.ai/<word>* route by API (re-made after each deploy). Secret LINK_REGISTER_TOKEN = D:\AgentTeam\secrets\link-register.token on GPU1.
     // Registered words are also checked in below (scripts/word-routes.mjs --write, run by deploy.ps1) so a deploy never drops them.
     { "pattern": "jonmac.ai/neon*", "zone_name": "jonmac.ai" },
+
+    { "pattern": "jonmac.ai/axioms*", "zone_name": "jonmac.ai" },
+
+    { "pattern": "jonmac.ai/bill*", "zone_name": "jonmac.ai" },
+
+    { "pattern": "jonmac.ai/chatgpt*", "zone_name": "jonmac.ai" },
+
+    { "pattern": "jonmac.ai/claudes*", "zone_name": "jonmac.ai" },
+
+    { "pattern": "jonmac.ai/flipped*", "zone_name": "jonmac.ai" },
+
+    { "pattern": "jonmac.ai/openais*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/qwen*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/agent*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/briefs*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/deepseek*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/hermes*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/notebook*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/topview*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/verdict*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/footage*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/forever*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/nsa*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/obsidian*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/seo*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/deepswe*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/hand*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/handoff*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/helium*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/should*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/opus*", "zone_name": "jonmac.ai" },
@@ -142,6 +170,13 @@
     { "pattern": "jonmac.ai/uncensored*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/animrepos*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/secondbrain*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/textcad*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/grok*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/seoagency*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/motionrepos*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/harness*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/local*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/animate*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/driver*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/repos*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/addons*", "zone_name": "jonmac.ai" },
