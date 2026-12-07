@@ -31,6 +31,8 @@ const JOIN = '/join';
 const JOIN_FILE = /^\/(join\.css|fonts\/[\w.-]+\.woff2|img\/[\w.-]+\.(?:webp|svg))$/;
 // Its two follow-on pages (t_76e0d387ea5b4529): /join/bridge and /join/confirm, clones of the EcomDegree bridge and confirm pages.
 const JOIN_PAGE = /^\/(bridge|confirm)(?:\/|\/index\.html)?$/;
+// /join/v2 (t_b49e6ea3e1074312): the Dec 9 version, its own copy in public/join/v2; /join (v1) stays as it is.
+const JOIN_V2_FILE = /^\/v2\/(join\.css|fonts\/[\w.-]+\.woff2|img\/[\w.-]+\.(?:webp|svg))$/;
 const REVIEWER_VAULT_FILE = /^\/files\/(gemini-4-neon-5-jobs-kit\.zip|token-saver-multimodel-setup\.zip|smb-retainer-pricing-calculator\.html)$/;
 
 async function asset(request, env, assetPath) {
@@ -130,6 +132,8 @@ export default {
       const page = JOIN_PAGE.exec(sub);
       if (page) return asset(request, env, `${JOIN}/${page[1]}/index.html`);
       if (JOIN_FILE.test(sub)) return asset(request, env, `${JOIN}${sub}`);
+      if (sub === '/v2' || sub === '/v2/' || sub === '/v2/index.html') return asset(request, env, `${JOIN}/v2/index.html`);
+      if (JOIN_V2_FILE.test(sub)) return asset(request, env, `${JOIN}${sub}`);
       return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
     }
     if (url.pathname === '/track' || url.pathname.startsWith('/track/')) return handleTracker(request, env);
