@@ -93,31 +93,79 @@ const PIECE_SQL = `INSERT INTO tr_pieces (platform, external_id, title, url, thu
   ON CONFLICT (platform, external_id) DO UPDATE SET title = COALESCE(excluded.title, title), url = COALESCE(excluded.url, url),
     thumbnail = COALESCE(excluded.thumbnail, thumbnail), posted_at = COALESCE(excluded.posted_at, posted_at),
     format = COALESCE(excluded.format, format), account = COALESCE(excluded.account, account), updated_at = excluded.updated_at`;
+const PIECE_FIELDS = ['title', 'url', 'thumbnail', 'posted_at', 'format', 'account'];
 export const piecesCost = (n) => 2 * n + 4 + Math.ceil(n / 50);
 
 // ensurePiece for many at once, in batches: Map "<platform> <external_id>" -> { id, made }. At most 50 a call.
-export async function ensurePieces(db, list, nowMs = Date.now()) {
+// skipUnchanged: read existing rows first and skip unchanged tr_pieces upserts (saves query budget on large daily runs).
+export async function ensurePieces(db, list, nowMs = Date.now(), { skipUnchanged = false } = {}) {
   const now = iso(nowMs);
-  const items = list.map((p) => ({ ...p, platform: platformCode(p.platform), external_id: String(p.external_id || '').trim().slice(0, 200) }))
-    .filter((p) => p.platform && p.external_id);
+  const items = list.map((p) => ({
+    platform: platformCode(p.platform), external_id: String(p.external_id || '').trim().slice(0, 200),
+    title: p.title ?? null, url: p.url ? (safeTarget(p.url) || null) : null,
+    thumbnail: p.thumbnail ? (safeTarget(p.thumbnail) || null) : null,
+    posted_at: p.posted_at ?? null, format: p.format ?? null, account: p.account || null,
+  })).filter((p) => p.platform && p.external_id);
   const out = new Map();
   if (!items.length) return out;
-  const platforms = [...new Set(items.map((p) => p.platform))];
-  await db.batch([
-    ...platforms.map((code) => db.prepare('INSERT OR IGNORE INTO tr_platforms (code, name, created_at) VALUES (?, ?, ?)').bind(code, PLATFORM_LABEL[code] || code, now)),
-    ...items.map((p) => db.prepare(PIECE_SQL).bind(p.platform, p.external_id, p.title ?? null, p.url ? (safeTarget(p.url) || null) : null,
-      p.thumbnail ? (safeTarget(p.thumbnail) || null) : null, p.posted_at ?? null, p.format ?? null, p.account || null, now, now)),
-  ]);
-  const found = [];
-  for (const code of platforms) {
-    for (const part of chunks(items.filter((p) => p.platform === code).map((p) => p.external_id), 50)) {
-      found.push(...((await db.prepare(`SELECT id, platform, external_id, short_code FROM tr_pieces WHERE platform = ? AND external_id IN (${marks(part.length)})`)
-        .bind(code, ...part).all()).results || []));
+  let found;
+  if (skipUnchanged) {
+    const byKey = new Map();
+    for (const p of items) {
+      const k = `${p.platform} ${p.external_id}`;
+      const prev = byKey.get(k);
+      byKey.set(k, prev ? { platform: p.platform, external_id: p.external_id, ...Object.fromEntries(PIECE_FIELDS.map((f) => [f, p[f] ?? prev[f]])) } : p);
+    }
+    const unique = [...byKey.values()];
+    const existing = new Map();
+    for (const code of [...new Set(unique.map((p) => p.platform))]) {
+      for (const part of chunks(unique.filter((p) => p.platform === code).map((p) => p.external_id), 50)) {
+        for (const r of (await db.prepare(`SELECT id, platform, external_id, short_code, title, url, thumbnail, posted_at, format, account FROM tr_pieces WHERE platform = ? AND external_id IN (${marks(part.length)})`)
+          .bind(code, ...part).all()).results || []) {
+          existing.set(`${r.platform} ${r.external_id}`, r);
+        }
+      }
+    }
+    const dirty = unique.filter((p) => {
+      const r = existing.get(`${p.platform} ${p.external_id}`);
+      return !r || PIECE_FIELDS.some((f) => p[f] != null && p[f] !== r[f]);
+    });
+    if (dirty.length) {
+      const dirtyPlats = [...new Set(dirty.map((p) => p.platform))];
+      await db.batch([
+        ...dirtyPlats.map((code) => db.prepare('INSERT OR IGNORE INTO tr_platforms (code, name, created_at) VALUES (?, ?, ?)').bind(code, PLATFORM_LABEL[code] || code, now)),
+        ...dirty.map((p) => db.prepare(PIECE_SQL).bind(p.platform, p.external_id, p.title, p.url, p.thumbnail, p.posted_at, p.format, p.account, now, now)),
+      ]);
+      const missing = dirty.filter((p) => !existing.has(`${p.platform} ${p.external_id}`));
+      for (const code of [...new Set(missing.map((p) => p.platform))]) {
+        for (const part of chunks(missing.filter((p) => p.platform === code).map((p) => p.external_id), 50)) {
+          for (const r of (await db.prepare(`SELECT id, platform, external_id, short_code FROM tr_pieces WHERE platform = ? AND external_id IN (${marks(part.length)})`)
+            .bind(code, ...part).all()).results || []) {
+            existing.set(`${r.platform} ${r.external_id}`, r);
+          }
+        }
+      }
+    }
+    found = [...existing.values()];
+  } else {
+    const platforms = [...new Set(items.map((p) => p.platform))];
+    await db.batch([
+      ...platforms.map((code) => db.prepare('INSERT OR IGNORE INTO tr_platforms (code, name, created_at) VALUES (?, ?, ?)').bind(code, PLATFORM_LABEL[code] || code, now)),
+      ...items.map((p) => db.prepare(PIECE_SQL).bind(p.platform, p.external_id, p.title, p.url, p.thumbnail, p.posted_at, p.format, p.account, now, now)),
+    ]);
+    found = [];
+    for (const code of platforms) {
+      for (const part of chunks(items.filter((p) => p.platform === code).map((p) => p.external_id), 50)) {
+        found.push(...((await db.prepare(`SELECT id, platform, external_id, short_code FROM tr_pieces WHERE platform = ? AND external_id IN (${marks(part.length)})`)
+          .bind(code, ...part).all()).results || []));
+      }
     }
   }
   const fresh = found.filter((r) => !r.short_code);
-  await db.batch(fresh.map((r) => db.prepare('UPDATE tr_pieces SET short_code = ?, target_url = ?, updated_at = ? WHERE id = ? AND short_code IS NULL')
-    .bind(`${r.platform}-${r.id}`, LINK_TARGET, now, r.id)));
+  if (fresh.length) {
+    await db.batch(fresh.map((r) => db.prepare('UPDATE tr_pieces SET short_code = ?, target_url = ?, updated_at = ? WHERE id = ? AND short_code IS NULL')
+      .bind(`${r.platform}-${r.id}`, LINK_TARGET, now, r.id)));
+  }
   for (const r of found) out.set(`${r.platform} ${r.external_id}`, { id: r.id, made: !r.short_code });
   return out;
 }
@@ -621,8 +669,8 @@ export function zernioPiece(p, pl = (p.platforms || [])[0] || {}) {
 }
 
 // Pieces and today's lifetime rows for a list of { piece, total, metrics }; returns how many were stored.
-async function storeLifetime(db, list, today, nowMs, counts) {
-  const made = await ensurePieces(db, list.map((x) => x.piece), nowMs);
+async function storeLifetime(db, list, today, nowMs, counts, opts = {}) {
+  const made = await ensurePieces(db, list.map((x) => x.piece), nowMs, opts);
   const rows = [];
   for (const x of list) {
     const p = made.get(`${platformCode(x.piece.platform)} ${String(x.piece.external_id).trim()}`);
@@ -634,7 +682,9 @@ async function storeLifetime(db, list, today, nowMs, counts) {
   counts.rows += rows.length;
 }
 const lifetimeCost = (n) => piecesCost(n) + n + 1 + Math.ceil(n / 90);
-const fitting = (db, max) => { let n = Math.min(max, 50); while (n > 0 && lifetimeCost(n) > left(db)) n--; return n; };
+// Worst-case cost for storeLifetime(..., { skipUnchanged: true }) across `plats` platforms, including 2 daily rows on first read.
+const zernioCost = (n, plats = 2) => 4 * n + 3 * Math.min(n, plats) + 2 * Math.ceil(n / 50) + 2 * Math.ceil(n / 90);
+const fitting = (db, max, plats = 2) => { let n = Math.min(max, 50); while (n > 0 && zernioCost(n, plats) > left(db)) n--; return n; };
 
 // The social accounts with no Zernio connection: their cards say "No posts tracked" and Insights gives this reason.
 // No public counts without a sign-in exist for them (X, Threads, LinkedIn and Facebook post views are owner-only).
@@ -669,10 +719,11 @@ export async function collectZernio(env, { fetchFn = globalThis.fetch, nowMs = D
       .filter((x) => x.piece.platform && x.piece.external_id && x.piece.platform !== 'yt'); // YouTube comes from Google itself
     if (Math.ceil(posts.length / 30) + 8 > left(env.DB)) return { counts, note, cursor: { page, off }, done: false };
     await ontoKnown(env.DB, posts);
+    const plats = Math.max(1, new Set(posts.map((x) => x.piece.platform)).size);
     while (off < posts.length) {
-      const n = fitting(env.DB, posts.length - off);
+      const n = fitting(env.DB, posts.length - off, plats);
       if (!n) return { counts, note, cursor: { page, off }, done: false };
-      await storeLifetime(env.DB, posts.slice(off, off + n), today, nowMs, counts);
+      await storeLifetime(env.DB, posts.slice(off, off + n), today, nowMs, counts, { skipUnchanged: true });
       off += n;
     }
     if (!j.pagination || page >= (j.pagination.pages || 1)) break;
@@ -982,9 +1033,11 @@ export async function collectSkoolCashflow(env, { fetchFn = globalThis.fetch, no
 // No key exists for these yet: listed so the page shows them as blocked with the reason.
 const KEYLESS = { meta: ['META_ACCESS_TOKEN', 'no Meta token (Facebook; Instagram comes through Zernio)'] };
 
+// Daily views and cashflow run before the 40-page Skool roster sweep so member backfills never starve 07:00 AM views
+// (page-1 Skool joins/cancels already run every 10 minutes in quickSkool).
 export const COLLECTORS = {
-  skool: collectSkool, skool_cashflow: collectSkoolCashflow, youtube: collectYouTube, youtube_public: collectYouTubePublic, zernio: collectZernio, tiktok_public: collectTikTokPublic,
-  commas: collectCommas,
+  skool_cashflow: collectSkoolCashflow, youtube: collectYouTube, youtube_public: collectYouTubePublic, zernio: collectZernio, tiktok_public: collectTikTokPublic,
+  commas: collectCommas, skool: collectSkool,
 };
 
 // tr_collectors.cursor: { day, done, fails, days, state }. An older bare Skool cursor { tab, page } is kept as its state.
@@ -1015,7 +1068,7 @@ export async function runCollectors(env, { fetchFn = globalThis.fetch, nowMs = D
       const r = await fn(menv, { fetchFn, nowMs, days: runDays, cursor: c.state ?? null, fresh });
       const done = r.done !== false;
       if (!done) complete = false;
-      await setCollector(db, name, { status: 'live', reason: r.note || null, error: r.error || null, ok: !r.error, items: r.counts?.pieces ?? r.counts?.members ?? null,
+      await setCollector(db, name, { status: 'live', reason: r.note || null, error: r.error || null, ok: !r.error && done, items: r.counts?.pieces ?? r.counts?.members ?? null,
         cursor: { ...base, done, state: r.cursor ?? null } }, nowMs);
       out[name] = { status: 'live', ...(done ? {} : { more: true }), ...r.counts, ...(r.error ? { error: r.error } : {}) };
     } catch (err) {
