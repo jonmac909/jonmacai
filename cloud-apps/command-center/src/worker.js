@@ -34,6 +34,10 @@ const JOIN_FILE = /^\/(join\.css|fonts\/[\w.-]+\.woff2|img\/[\w.-]+\.(?:webp|svg
 const JOIN_PAGE = /^\/(bridge|confirm|booking|booked\/elevation)(?:\/|\/index\.html)?$/;
 // /join/v2 (t_b49e6ea3e1074312): the Dec 9 version, its own copy in public/join/v2; /join (v1) stays as it is.
 const JOIN_V2_FILE = /^\/v2\/(join\.css|fonts\/[\w.-]+\.woff2|img\/[\w.-]+\.(?:webp|svg))$/;
+// Unlisted /vca page (t_8b251a89b3fe46f2): clone of the One Peak Creative VCA sales page in public/vca, noindex;
+// only its own css, script and the assets under /vca/a/ (images, fonts, short clips, its two HLS videos).
+const VCA = '/vca';
+const VCA_FILE = /^\/(vca\.css|vca\.js|a\/(?:[\w-]+\/){0,3}[\w.-]+\.(?:jpe?g|png|webp|mp4|ts|m3u8|woff2|css|js))$/;
 const REVIEWER_VAULT_FILE = /^\/files\/(gemini-4-neon-5-jobs-kit\.zip|token-saver-multimodel-setup\.zip|smb-retainer-pricing-calculator\.html)$/;
 
 async function asset(request, env, assetPath) {
@@ -44,6 +48,46 @@ async function asset(request, env, assetPath) {
   headers.set('X-Robots-Tag', 'noindex, nofollow');
   if (/\.(html|js|css)$/.test(assetPath)) headers.set('Cache-Control', 'no-cache');
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+// Video files of /vca: its mp4 clips and every HLS file (playlists and segments), all under 2 MB each.
+const VCA_MEDIA_TYPE = { mp4: 'video/mp4', m3u8: 'application/vnd.apple.mpegurl', ts: 'video/mp2t' };
+// Fetched from the assets binding uncompressed: compressed playlists break native HLS players (Safari, Chromium), which
+// ask for byte ranges and cannot decode a range of a gzip or brotli body.
+async function mediaAsset(request, env, assetPath) {
+  const headers = new Headers(request.headers);
+  headers.set('Accept-Encoding', 'identity');
+  headers.delete('Range');
+  return byteRange(request, await asset(new Request(request, { headers }), env, assetPath), VCA_MEDIA_TYPE[assetPath.split('.').pop()]);
+}
+
+// Safari plays video only when the server answers byte ranges (206). The assets binding answers a Range with the whole
+// file, so /vca's video files are sliced here. One range only; anything else gets the whole file. Never compressed:
+// no Content-Encoding, and no-transform keeps the edge from compressing it on the way out.
+async function byteRange(request, response, type) {
+  const headers = new Headers(response.headers);
+  headers.set('Accept-Ranges', 'bytes');
+  headers.delete('Content-Encoding');
+  const cache = headers.get('Cache-Control');
+  if (!/no-transform/i.test(cache || '')) headers.set('Cache-Control', cache ? `${cache}, no-transform` : 'no-transform');
+  if (type && response.ok) headers.set('Content-Type', type);
+  const m = /^bytes=(\d*)-(\d*)$/.exec((request.headers.get('Range') || '').trim());
+  // HEAD: the binding sends no body to slice, so a HEAD only learns that ranges are accepted.
+  if (request.method !== 'GET' || response.status !== 200) return new Response(response.body, { status: response.status, headers });
+  const body = new Uint8Array(await response.arrayBuffer());
+  headers.set('Content-Length', String(body.length));
+  if (!m || (m[1] === '' && m[2] === '')) return new Response(body, { status: 200, headers });
+  const size = body.length;
+  const start = m[1] === '' ? Math.max(0, size - Number(m[2])) : Number(m[1]);
+  const end = m[1] === '' || m[2] === '' ? size - 1 : Math.min(Number(m[2]), size - 1);
+  if (start >= size || start > end) {
+    headers.set('Content-Range', `bytes */${size}`);
+    headers.delete('Content-Length');
+    return new Response(null, { status: 416, headers });
+  }
+  headers.set('Content-Range', `bytes ${start}-${end}/${size}`);
+  headers.set('Content-Length', String(end - start + 1));
+  return new Response(body.slice(start, end + 1), { status: 206, headers });
 }
 
 const notFound = () => new Response('Not found', { status: 404 });
@@ -137,6 +181,15 @@ export default {
       if (JOIN_V2_FILE.test(sub)) return asset(request, env, `${JOIN}${sub}`);
       return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
     }
+    if (url.pathname === VCA || url.pathname.startsWith(`${VCA}/`)) {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': 'noindex, nofollow' } });
+      }
+      const sub = assetTarget(url.pathname.slice(VCA.length) || '/');
+      if (sub === '/' || sub === '/index.html') return asset(request, env, `${VCA}/index.html`);
+      if (VCA_FILE.test(sub)) return /\.(mp4|m3u8|ts)$/.test(sub) ? mediaAsset(request, env, `${VCA}${sub}`) : asset(request, env, `${VCA}${sub}`);
+      return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
+    }
     if (url.pathname === '/track' || url.pathname.startsWith('/track/')) return handleTracker(request, env);
     // Dashboard 2 (docs/dashboard-2.md): its own pages under public/d2; data comes from /dashboard/api/d2.
     if (url.pathname === D2) {
@@ -193,7 +246,7 @@ export default {
         if (known || dbDown) return skoolRedirect(request, env, ctx);
       }
       // The built-in routes are wildcards (jonmac.ai/x* so /x?fbclid=1 reaches us); any other path under them is the main site's, unchanged.
-      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'join', 'hq', 'agenthq', 'chat', 'threads', 'resources', 'r/', ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
+      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'join', 'vca', 'hq', 'agenthq', 'chat', 'threads', 'resources', 'r/', ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
         try { return await env.APEX.fetch(request); } catch (err) { console.error('apex pass-through', err.message); return new Response('Bad gateway', { status: 502 }); }
       }
       return new Response('Not found', { status: 404 });
@@ -208,7 +261,7 @@ export default {
     if (url.pathname.startsWith(`${PREFIX}/api/`)) return handleApi(request, env, ctx);
 
     let assetPath = url.pathname.slice(PREFIX.length) || '/';
-    if (/^\/(d[23]|monitor|reviewer-vault|join)(\/|$)/i.test(assetTarget(assetPath))) return notFound(); // Dashboard 2's and 3's files only behind /dashboard-2 and /dash, the monitor's behind /monitor
+    if (/^\/(d[23]|monitor|reviewer-vault|join|vca)(\/|$)/i.test(assetTarget(assetPath))) return notFound(); // Dashboard 2's and 3's files only behind /dashboard-2 and /dash, the monitor's behind /monitor
     if (assetPath === '/') assetPath = '/index.html';
     if (assetPath === '/call') assetPath = '/call.html';
     if (assetPath === '/privacy') assetPath = '/privacy.html'; // public: Google's consent screen links here
