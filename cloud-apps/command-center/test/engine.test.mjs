@@ -358,7 +358,8 @@ test('g. served /engine pages show the webinar date placeholder until Jon sets o
   // Served pages: no date picked yet (card t_51596096fe1444e6 QC note), so the placeholder shows and no real-looking date does.
   const expected = WEBINAR_START ? fmt(WEBINAR_START) : DATE_PLACEHOLDER;
   assert.equal(webinarDate(), expected);
-  const MONTH_DAY = /\b(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}\b/;
+  // Any real-looking date or time: month names (long or short) with a day, weekday names, digit dates, clock times.
+  const MONTH_DAY = /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.? \d{1,2}\b|\b(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}:\d{2}\s?(?:AM|PM|am|pm)\b/;
   for (const [name, path] of Object.entries(PAGES)) {
     const r = await call(path);
     assert.equal(r.status, 200, `${path}: ${r.status}`);
@@ -369,6 +370,7 @@ test('g. served /engine pages show the webinar date placeholder until Jon sets o
     if (source.includes('{{WEBINAR_ISO}}')) assert.ok(html.includes(`data-start="${WEBINAR_START}"`), `${path}: countdown start is the configured start`);
     if (!WEBINAR_START) assert.ok(!MONTH_DAY.test(html.replace(/<[^>]*>/g, ' ')), `${path}: no real-looking date while none is set`);
     if (name === 'index') assert.ok(html.includes(expected), '/engine shows the date (or its placeholder)');
+    if (name === 'index' && WEBINAR_START) assert.match(html, /\bPT\b/, '/engine shows the time zone once a date is set');
   }
 });
 

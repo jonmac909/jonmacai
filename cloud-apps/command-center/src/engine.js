@@ -1,4 +1,4 @@
-﻿// Unlisted webinar funnel at jonmac.ai/engine (card t_51596096fe1444e6). Static pages in public/engine, noindex everywhere.
+// Unlisted webinar funnel at jonmac.ai/engine (card t_51596096fe1444e6). Static pages in public/engine, noindex everywhere.
 // GET pages: /engine, /engine/bridge, /engine/confirm, /engine/watch, /engine/apply, /engine/applied; their own css, js, fonts, images.
 // POST /engine: webinar registration -> engine_registrations. POST /engine/apply: application -> engine_applications.
 // Never touches skool_leads (src/skoolseq.js emails those rows) and sends nothing anywhere: D:\AgentTeam\tools\engine_apps.py reads the rows.
