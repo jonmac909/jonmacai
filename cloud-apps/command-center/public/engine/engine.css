@@ -289,7 +289,7 @@ html[data-v=b] .reg .close{display:none}
 .todo p{margin-top:.5rem;font-size:.92rem;color:var(--muted)}
 
 /* collage background for apply / applied (pure CSS tiles, no photos) */
-.collage{position:relative;isolation:isolate;padding-bottom:2rem}
+.collage{position:relative;isolation:isolate;overflow:hidden;padding-bottom:2rem} /* clip: the 36rem backdrop must not paint over the next section on short pages */
 .collage::before{content:"";position:absolute;inset:0 0 auto 0;height:36rem;z-index:-2;
   background:
    linear-gradient(180deg,rgba(255,255,255,.25),rgba(242,247,255,.85) 70%,#fff),
