@@ -5,7 +5,7 @@
 // A bad registration goes back to /engine?err=1#register (303); a bad application gets the apply page again (400) with the errors listed
 // where the page has the <!--ENGINE_ERRORS--> marker.
 
-export const WEBINAR_START = '2026-12-17T10:00:00-08:00'; // [JON: pick the webinar date]
+export const WEBINAR_START = '2026-12-17T10:00:00-07:00'; // [JON: pick the webinar date]
 
 const BASE = '/engine';
 const PAGE = /^\/(bridge|confirm|watch|apply|applied)(?:\/|\/index\.html)?$/;
