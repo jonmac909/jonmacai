@@ -16,6 +16,7 @@ import { joinedFrom, GROUP_CODE } from './skoolsource.js';
 import { ymdOf, addDays, dayStartUtc } from './trackv2_api.js';
 import { pieceForward, visitorCookie, cfCity, insertClick, saveIg } from './trackv2.js';
 import { ensureTracked } from './shortlinks.js';
+import { fuzzyAnswer, answerNorm, surveyVideoAnswer, videoKeys } from './trackv2_match.js';
 
 // Every Skool landing page sends people to the about page, not the email opt-in (Jon 2026-11-25): a GET counts the click and forwards.
 export const SKOOL = 'https://www.skool.com/jonmac/about';
@@ -228,7 +229,8 @@ async function zapIntake(request, env, kind, nowMs) {
   return json({ ok: true, id });
 }
 
-// The link an answer names: its slug, its YouTube video ID, or its title.
+// The link an answer names: its jonmac.ai link, its YouTube video ID, the whole answer being its link word, one video's
+// full title, else the fuzzy title/topic/link-word score (src/trackv2_match.js fuzzyAnswer: one clear winner or none).
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 export function matchAnswer(answer, links) {
   const a = norm(answer);
@@ -236,13 +238,13 @@ export function matchAnswer(answer, links) {
   const raw = String(answer).toLowerCase();
   for (const l of links) {
     const id = YT_RE.exec(l.youtube_url || '')?.[4];
-    if (new RegExp(`(/s|jonmac\\.ai)/${l.slug}(?![a-z0-9-])`).test(raw) || (id && String(answer).includes(id)) || (l.slug.length >= 6 && !isSocial(l.slug) && ` ${a} `.includes(` ${norm(l.slug)} `))) return l.slug; // short slugs like "ai" match too much
+    if (new RegExp(`(/s|jonmac\\.ai)/${l.slug}(?![a-z0-9-])`).test(raw) || (id && String(answer).includes(id))) return l.slug;
   }
-  for (const l of links) {
-    const t = norm(l.title);
-    if (t && (a.includes(t) || (a.length >= 12 && t.includes(a)))) return l.slug;
-  }
-  return null;
+  const word = links.find((l) => !isSocial(l.slug) && norm(l.slug) === answerNorm(answer)); // "breakdown", "claudes"
+  if (word) return word.slug;
+  const titled = links.filter((l) => { const t = norm(l.title); return t && !isSocial(l.slug) && (!l.platform || l.platform === 'youtube') && (a.includes(t) || (a.length >= 12 && t.includes(a))); });
+  if (titled.length && new Set(titled.map(videoKeys(titled))).size === 1) return titled[0].slug; // one video (two links may name it)
+  return fuzzyAnswer(answer, links, { isSocial });
 }
 
 // "Reset stats" (Jon, 2026-11-17): nothing is deleted. The time of the latest reset is one row in skool_settings; /track counts
@@ -420,6 +422,11 @@ export async function trackerData(db, nowMs = Date.now()) {
   const low = (s) => String(s || '').trim().toLowerCase();
   const C = new Map((clicks.results || []).map((c) => [c.slug, c]));
   const A = new Map((answers.results || []).map((x) => [low(x.email), x.answer]));
+  // Skool's own join survey (Q3 "Which video or topic brought you here?"), read by the members collector: a Zapier answer wins.
+  try {
+    const q = "SELECT email, survey_json FROM tr_skool_members WHERE email IS NOT NULL AND (survey_json LIKE '%video%' OR survey_json LIKE '%topic%' OR survey_json LIKE '%brought you%' OR survey_json LIKE '%link word%')";
+    for (const m of (await db.prepare(q).all()).results || []) { const v = surveyVideoAnswer(m.survey_json); if (v && !A.has(low(m.email))) A.set(low(m.email), v); }
+  } catch { /* tr_skool_members missing (before migration 0040) */ }
   // The clicks any estimate or IP-fallback lead could use, read once (newest first): from 24 h before the oldest sale to the newest sale.
   const S = (sales.results || []).filter((s) => !isTestEmail(s.email));
   const win = S.length ? await clickWindow(db, F, testSlugs, S[S.length - 1].at, S[0].at) : [];
@@ -648,7 +655,7 @@ export async function handleTracker(request, env) {
   if (p === '/track/unsub' && ['GET', 'POST'].includes(request.method)) return handleUnsub(request, env, nowMs);
   if (p === '/track/api/resend' && request.method === 'POST') return handleResendWebhook(request, env, nowMs);
   // Bots register one-word video links with the LINK_REGISTER_TOKEN bearer token (src/skoolwords.js), no session.
-  if (p === '/track/api/words') return wordsApi(request, env, nowMs);
+  if (p === '/track/api/words' || p.startsWith('/track/api/words/')) return wordsApi(request, env, nowMs);
   const signedIn = await readSession(request, env);
   const html = (body) => new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow' } });
   // The pages are chosen by path, whatever the method: signed out always goes to the sign-in, and only GET and HEAD read them.

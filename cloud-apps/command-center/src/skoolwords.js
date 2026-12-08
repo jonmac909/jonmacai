@@ -5,7 +5,7 @@
 // Secret LINK_REGISTER_TOKEN (D:\AgentTeam\secrets\link-register.token on GPU1); unset = the endpoint refuses (503).
 import { timingSafeEqualString } from './auth.js';
 import { YT_RE } from './skool.js';
-import { ensureTracked } from './shortlinks.js';
+import { ensureTracked, PLACEHOLDER } from './shortlinks.js';
 import { GROUP_CODE } from './skoolsource.js';
 import {
   WORD_RE, SHORT_LINKS, suffixesOf, SOCIAL_SLUGS, SHORT_PLATFORMS, IG_ACCOUNT_SUFFIXES, OTHER_ROUTES, HOST, SCRIPT,
@@ -54,6 +54,67 @@ export async function wordRefusal(env, word, words, routes) {
   return null;
 }
 
+// Tie a word to its uploaded video (t_9b49ff6678c14243). Words are often registered before the upload, so jonmac.ai/<word>
+// is first tied to a "link:<word>" placeholder piece. Once the YouTube URL is known: skool_words.youtube_url is set (only
+// while empty) and the word's tr_slug_pieces row moves from the placeholder to the video's tr_pieces row. Idempotent: a
+// second call changes nothing. The placeholder piece is kept, and where the word redirects never changes (Skool, not YouTube).
+// Video not collected yet: { status: 'pending' }, and the next collector tick (repointWords) moves it.
+const ytVideoId = (u) => YT_RE.exec(String(u || '').trim())?.[4] || '';
+export async function attachVideo(db, word, url, nowMs = Date.now()) {
+  const vid = ytVideoId(url);
+  if (!vid) return { ok: false, status: 400, error: 'YouTube URL must be a youtube.com or youtu.be video link' };
+  let row = null;
+  try { row = await db.prepare('SELECT word, youtube_url FROM skool_words WHERE word = ?').bind(word).first(); } catch { /* no table yet */ }
+  if (!row) return { ok: false, status: 404, error: `"${word}" is not a registered word` };
+  const had = ytVideoId(row.youtube_url);
+  if (had && had !== vid) return { ok: false, status: 409, error: `"${word}" is already linked to video ${had}` };
+  if (row.youtube_url && !had) return { ok: false, status: 409, error: `"${word}" has a link that is not a YouTube video; not changed` };
+  // Refuse before writing anything when the word already counts on another real video (e.g. a migration-seeded tie).
+  const cur = await db.prepare('SELECT p.external_id FROM tr_slug_pieces s LEFT JOIN tr_pieces p ON p.id = s.piece_id WHERE s.slug = ?').bind(word).first();
+  if (cur?.external_id && !String(cur.external_id).startsWith(PLACEHOLDER) && cur.external_id !== vid) return { ok: false, status: 409, error: `jonmac.ai/${word} already counts on another video (${cur.external_id}); not moved` };
+  let changed = false;
+  if (!had) {
+    changed = !!(await db.prepare("UPDATE skool_words SET youtube_url = ? WHERE word = ? AND (youtube_url IS NULL OR youtube_url = '')").bind(String(url).trim(), word).run()).meta?.changes;
+    if (!changed) { // a parallel call won: go on only if it saved this same video
+      const won = ytVideoId((await db.prepare('SELECT youtube_url FROM skool_words WHERE word = ?').bind(word).first())?.youtube_url);
+      if (won !== vid) return { ok: false, status: 409, error: `"${word}" is already linked to video ${won || 'another link'}` };
+    }
+  }
+  const tied = await repoint(db, word, vid, nowMs);
+  if (tied.error) return { ok: false, status: 409, error: tied.error, youtube_url: String(url).trim() };
+  return { ok: true, word, youtube_url: had ? row.youtube_url : String(url).trim(), ...tied, changed: changed || tied.moved };
+}
+// Move jonmac.ai/<word> from its placeholder (or no piece) to the video's piece. Never moves it off another real piece.
+async function repoint(db, word, vid, nowMs) {
+  const piece = await db.prepare("SELECT id, title FROM tr_pieces WHERE platform = 'yt' AND external_id = ?").bind(vid).first();
+  if (!piece) return { status: 'pending', video_id: vid, moved: false, note: 'Video not in Track yet; the next collector run ties it' };
+  const cur = await db.prepare('SELECT s.piece_id, p.external_id FROM tr_slug_pieces s LEFT JOIN tr_pieces p ON p.id = s.piece_id WHERE s.slug = ?').bind(word).first();
+  const done = (moved) => ({ status: 'attached', video_id: vid, piece_id: piece.id, video_title: piece.title, moved });
+  if (cur?.piece_id === piece.id) return done(false);
+  if (!cur) {
+    await db.prepare('INSERT OR IGNORE INTO tr_slug_pieces (slug, piece_id, created_at) VALUES (?, ?, ?)').bind(word, piece.id, new Date(nowMs).toISOString()).run();
+  } else if (cur.external_id == null || String(cur.external_id).startsWith(PLACEHOLDER)) {
+    await db.prepare('UPDATE tr_slug_pieces SET piece_id = ? WHERE slug = ? AND piece_id = ?').bind(piece.id, word, cur.piece_id).run();
+  } else {
+    return { error: `jonmac.ai/${word} already counts on another video (${cur.external_id}); not moved` };
+  }
+  const now = await db.prepare('SELECT piece_id FROM tr_slug_pieces WHERE slug = ?').bind(word).first();
+  return now?.piece_id === piece.id ? done(true) : { error: `jonmac.ai/${word} changed while it was being tied; try again` };
+}
+// Collector tick: every word with a video URL still on a placeholder (or no piece) moves once the video is collected.
+export async function repointWords(db, nowMs = Date.now()) {
+  const rows = (await db.prepare(`SELECT w.word, w.youtube_url FROM skool_words w LEFT JOIN tr_slug_pieces s ON s.slug = w.word
+    LEFT JOIN tr_pieces p ON p.id = s.piece_id WHERE w.youtube_url IS NOT NULL AND w.youtube_url != '' AND (s.slug IS NULL OR p.id IS NULL OR p.external_id LIKE '${PLACEHOLDER}%')`).all()).results || [];
+  const out = { attached: [], pending: [], refused: [] };
+  for (const r of rows) {
+    const vid = ytVideoId(r.youtube_url);
+    if (!vid) continue;
+    const t = await repoint(db, r.word, vid, nowMs);
+    (t.error ? out.refused : t.status === 'pending' ? out.pending : out.attached).push(r.word);
+  }
+  return out;
+}
+
 function authFail(request, env) {
   if (!env.LINK_REGISTER_TOKEN) return no('Link registration is switched off (LINK_REGISTER_TOKEN not set)', 503);
   const m = /^Bearer\s+(\S+)$/i.exec(request.headers.get('Authorization') || '');
@@ -65,6 +126,15 @@ export async function wordsApi(request, env, nowMs = Date.now()) {
   const fail = authFail(request, env);
   if (fail) return fail;
   if (!env.DB) return no('Database missing', 503);
+  const one = /^\/track\/api\/words\/([^/]+)$/.exec(new URL(request.url).pathname);
+  if (one) { // PATCH /track/api/words/<word> {"youtube_url"}: tie the word to its uploaded video
+    if (request.method !== 'PATCH') return no('Method not allowed', 405);
+    const b = await request.json().catch(() => null);
+    const word = one[1].trim().toLowerCase();
+    if (!WORD_RE.test(word)) return no('Word: 2 to 31 lower-case letters or numbers, starting with a letter, no dashes', 400);
+    const r = await attachVideo(env.DB, word, b?.youtube_url, nowMs);
+    return r.ok ? json(r) : no(r.error, r.status);
+  }
   if (request.method === 'GET') {
     const words = await loadWords(env.DB);
     let made = {};
@@ -86,7 +156,11 @@ export async function wordsApi(request, env, nowMs = Date.now()) {
     if (words[word].title !== title) return no(`"${word}" is already the word for "${words[word].title}"`, 409);
     // Same word again: tie any link added since it was registered (e.g. <word>igreels) to its Track piece.
     try { await trackWord(env.DB, word, title, words[word].youtube_url, nowMs); } catch (err) { return no(`jonmac.ai/${word} links could not all be tied to a Track piece (${err.message})`, err.status || 500); }
-    return json({ ok: true, word, created: false, links: videoLinks(word, words) });
+    // A video URL for a word made before the upload: tie the word to that video (idempotent).
+    let video = yt ? await attachVideo(env.DB, word, yt, nowMs) : null;
+    if (video && !video.ok && video.status !== 404) return no(video.error, video.status);
+    if (video && !video.ok) video = null; // a built-in word (code seed, no skool_words row): nothing to tie
+    return json({ ok: true, word, created: false, links: videoLinks(word, words), ...(video ? { video } : {}) });
   }
   const routes = await listRoutes(env);
   const why = await wordRefusal(env, word, words, routes);
