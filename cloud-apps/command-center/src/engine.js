@@ -3,7 +3,8 @@
 // POST /engine: webinar registration -> engine_registrations. POST /engine/apply: application -> engine_applications.
 // Never touches skool_leads (src/skoolseq.js emails those rows) and sends nothing anywhere: D:\AgentTeam\tools\engine_apps.py reads the rows.
 // A bad registration goes back to /engine?err=1#register (303); a bad application gets the apply page again (400) with the errors listed
-// where the page has the <!--ENGINE_ERRORS--> marker.
+// where the page has the <!--ENGINE_ERRORS--> marker and every answer filled back in (escaped; never the honeypot).
+// The browser rules in public/engine (pattern attributes) match EMAIL_RE, PHONE_RE and okWebsite, so the browser stops what we would reject.
 
 export const WEBINAR_START = '2026-12-17T10:00:00-07:00'; // [JON: pick the webinar date]
 
@@ -20,8 +21,11 @@ export const REVENUE = ['under_10k', '10k_30k', '30k_100k', '100k_300k', '300k_p
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]{2,}$/i;
-const PHONE_RE = /^[\d+\s\-()]+$/;
-const V_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+// WhatsApp: 6-40 characters, an optional leading +, then digits, dots, spaces, dashes or brackets, with at least 6 digits.
+const PHONE_RE = /^(?=.{6,40}$)(?=(?:\D*\d){6})\+?[\d.\s()-]+$/;
+// Website answers that mean "I don't have one": treated as empty.
+const BLANKISH = /^(?:n\/?a|none|no|-+)$/i;
+const V_RE = /^[a-z0-9][a-z0-9-]{0,39}$/; // same rule in public/engine/engine.js (copies ?v= into the registration form)
 const DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#]\S*)?$/i;
 
 // The asset a path could reach: decoded, with repeated slashes and dot segments folded (same as worker.js).
@@ -122,15 +126,16 @@ export function validateApplication(fields = {}) {
   const errors = {};
   const c = {};
   for (const k of Object.keys(LIMITS)) c[k] = clean(fields[k], MULTI.has(k));
+  if (BLANKISH.test(c.website)) c.website = '';
   c.email = c.email.toLowerCase();
   for (const k of REQUIRED) if (!c[k]) errors[k] = `${LABELS[k]} is required.`;
   for (const [k, max] of Object.entries(LIMITS)) if (!errors[k] && c[k].length > max) errors[k] = `${LABELS[k]} is too long (max ${max} characters).`;
   if (!errors.email && !EMAIL_RE.test(c.email)) errors.email = `"${c.email}" is not a valid email address.`;
-  if (!errors.whatsapp && (c.whatsapp.length < 6 || !PHONE_RE.test(c.whatsapp))) errors.whatsapp = 'WhatsApp number: 6 to 40 characters, digits, +, spaces, dashes or brackets only.';
-  if (!errors.website && c.website && !okWebsite(c.website)) errors.website = `"${c.website}" is not a website address (use https://... or yourdomain.com).`;
+  if (!errors.whatsapp && !PHONE_RE.test(c.whatsapp)) errors.whatsapp = 'WhatsApp number: 6 to 40 characters with at least 6 digits; digits, a leading +, spaces, dots, dashes or brackets only.';
+  if (!errors.website && c.website && !okWebsite(c.website)) errors.website = `"${c.website}" is not a website address (use https://... or yourdomain.com, or leave it blank).`;
   if (!errors.revenue && !REVENUE.includes(c.revenue)) errors.revenue = `"${c.revenue}" is not one of the revenue options.`;
   const ok = Object.keys(errors).length === 0;
-  const out = { ...c, website: c.website || null, content_links: c.content_links || null, test: String(fields.test || '') === '1' || isTestEmail(c.email) ? 1 : 0 };
+  const out = { ...c, website: c.website || null, content_links: c.content_links || null, test: isTestEmail(c.email) ? 1 : 0 }; // a posted test=1 alone is ignored
   return { ok, errors, clean: ok ? out : null };
 }
 
@@ -144,7 +149,7 @@ export function validateRegistration(fields = {}) {
   else if (first_name.length > 80) errors.first_name = 'First name is too long.';
   if (!email) errors.email = 'Email is required.';
   else if (email.length > 200 || !EMAIL_RE.test(email)) errors.email = 'Email is not valid.';
-  if (whatsapp && (whatsapp.length > 40 || !PHONE_RE.test(whatsapp))) errors.whatsapp = 'WhatsApp number is not valid.';
+  if (whatsapp && !PHONE_RE.test(whatsapp)) errors.whatsapp = 'WhatsApp number is not valid.';
   const v = clean(fields.v).toLowerCase();
   const ok = Object.keys(errors).length === 0;
   return { ok, errors, clean: ok ? { first_name, email, whatsapp: whatsapp || null, v: V_RE.test(v) ? v : null, test: isTestEmail(email) ? 1 : 0 } : null };
@@ -163,9 +168,13 @@ async function register(request, env) {
     const now = Date.now();
     const at = new Date(now).toISOString();
     const ip = clientIp(request);
+    // Rate guard (review finding 4, accepted as-is): read the count, then insert, without a lock, so a burst of parallel POSTs can
+    // slip a few past the limit, and visitors sharing one IP (office, event wifi) over the limit get the normal next page but no row.
+    // The log line carries the IP and its count (never the email) so we can see how often that happens.
     if (ip) {
       const mine = await env.DB.prepare('SELECT COUNT(*) AS n FROM engine_registrations WHERE ip = ? AND last_at >= ?').bind(ip, new Date(now - 600e3).toISOString()).first();
-      if ((mine?.n || 0) >= MAX_REG_PER_IP_10_MIN) { console.log('engine register: ip over limit, not stored'); return bridge(r.first_name); }
+      const n = Number(mine?.n || 0);
+      if (n >= MAX_REG_PER_IP_10_MIN) { console.log(`engine register: ip over limit, not stored ip=${ip} count=${n} limit=${MAX_REG_PER_IP_10_MIN}`); return bridge(r.first_name); }
     }
     // One row per email: a repeat only moves last_at (and fills a WhatsApp number left empty the first time).
     await env.DB.prepare(`INSERT INTO engine_registrations (first_name, email, whatsapp, v, ip, ua, test, created_at, last_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -183,10 +192,34 @@ function errorsBlock(errors) {
   return `<div class="engine-errors" role="alert"><ul>${items}</ul></div>`;
 }
 
-// The apply page again with the problems listed at the marker (or right after <body> if a page lacks it).
-async function applyErrorPage(request, env, errors, status) {
+// The submitted answers put back into the apply form: value="" on inputs, text inside textareas, `selected` on the revenue option.
+// Only the fields in LIMITS (never the nickname honeypot); everything esc()'d. A field with an error also gets aria-invalid.
+export function refillApply(html, fields = {}, errors = {}) {
+  const val = (k) => clean(fields[k], MULTI.has(k));
+  const bad = (k) => (errors[k] ? ' aria-invalid="true"' : '');
+  return html
+    .replace(/<input\b(?:[^>"]|"[^"]*")*>/gi, (tag) => { // quoted attributes may hold '>' (pattern="...")
+      const k = (/\bname="([\w-]+)"/.exec(tag) || [])[1];
+      if (!k || !(k in LIMITS) || MULTI.has(k)) return tag;
+      return tag.replace(/\s+value="[^"]*"/i, '').replace(/\s*\/?>$/, ` value="${esc(val(k))}"${bad(k)}>`);
+    })
+    .replace(/(<textarea\b[^>]*\bname="([\w-]+)"[^>]*)>[\s\S]*?<\/textarea>/gi, (all, open, k) => (k in LIMITS && MULTI.has(k) ? `${open}${bad(k)}>${esc(val(k))}</textarea>` : all))
+    .replace(/(<select\b[^>]*\bname="revenue"[^>]*)>([\s\S]*?)<\/select>/i, (all, open, opts) => {
+      const chosen = val('revenue');
+      const body = opts.replace(/<option\b([^>]*)>/gi, (o, attrs) => {
+        const a = attrs.replace(/\s+selected(?:="[^"]*")?/i, '');
+        const v = (/\bvalue="([^"]*)"/.exec(a) || [])[1];
+        return v && v === chosen && REVENUE.includes(v) ? `<option${a} selected>` : `<option${a}>`;
+      });
+      return `${open}${bad('revenue')}>${body}</select>`;
+    });
+}
+
+// The apply page again with the problems listed at the marker (or right after <body> if a page lacks it), answers filled back in.
+async function applyErrorPage(request, env, errors, status, fields = {}) {
   const block = errorsBlock(errors);
-  const html = await pageHtml(request, env, 'apply');
+  const raw = await pageHtml(request, env, 'apply');
+  const html = raw === null ? null : refillApply(raw, fields, errors);
   let out;
   if (html === null) out = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><title>Apply</title></head><body>${block}<p><a href="${BASE}/apply">Back to the application</a></p></body></html>`;
   else if (html.includes(ERRORS_MARKER)) out = html.split(ERRORS_MARKER).join(block);
@@ -200,22 +233,24 @@ async function apply(request, env) {
   const applied = (name) => seeOther(`${BASE}/applied?n=${encodeURIComponent(firstWord(name).slice(0, 60))}`);
   if (clean(b.nickname)) return applied(clean(b.name)); // honeypot: looks like success, stores nothing
   const res = validateApplication(b);
-  if (!res.ok) return applyErrorPage(request, env, res.errors, 400);
-  if (!env.DB) return applyErrorPage(request, env, { _: 'Applications are down for a moment. Please try again soon.' }, 503);
+  if (!res.ok) return applyErrorPage(request, env, res.errors, 400, b);
+  if (!env.DB) return applyErrorPage(request, env, { _: 'Applications are down for a moment. Please try again soon.' }, 503, b);
   const a = res.clean;
   try {
     const now = Date.now();
     const ip = clientIp(request);
+    // Rate guard: same trade-off as in register() (finding 4, accepted); the log has the IP and its count, never the email.
     if (ip) {
       const mine = await env.DB.prepare('SELECT COUNT(*) AS n FROM engine_applications WHERE ip = ? AND created_at >= ?').bind(ip, new Date(now - 600e3).toISOString()).first();
-      if ((mine?.n || 0) >= MAX_PER_IP_10_MIN) { console.log('engine apply: ip over limit, not stored'); return applied(a.name); }
+      const n = Number(mine?.n || 0);
+      if (n >= MAX_PER_IP_10_MIN) { console.log(`engine apply: ip over limit, not stored ip=${ip} count=${n} limit=${MAX_PER_IP_10_MIN}`); return applied(a.name); }
     }
     await env.DB.prepare(`INSERT INTO engine_applications (name, email, whatsapp, business, website, revenue, content_links, want, why_now, ip, ua, test, status, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)`)
       .bind(a.name, a.email, a.whatsapp, a.business, a.website, a.revenue, a.content_links, a.want, a.why_now, ip, clientUa(request), a.test, new Date(now).toISOString()).run();
   } catch (err) {
     console.error('engine apply save failed', err?.message); // never the form contents
-    return applyErrorPage(request, env, { _: 'Something went wrong saving your application. Please try again.' }, 500);
+    return applyErrorPage(request, env, { _: 'Something went wrong saving your application. Please try again.' }, 500, b);
   }
   return applied(a.name);
 }

@@ -16,6 +16,12 @@
   ready(function () {
     document.querySelectorAll('[data-name]').forEach(function (el) { el.textContent = name; });
 
+    // Registration source: ?v= goes into the form's hidden v input, only when it fits the server's rule (V_RE in src/engine.js).
+    var src = (v || '').trim().toLowerCase();
+    if (/^[a-z0-9][a-z0-9-]{0,39}$/.test(src)) {
+      document.querySelectorAll('input[name="v"]').forEach(function (el) { el.value = src; });
+    }
+
     // Carry ?n= forward on links marked data-keep-n.
     if (raw) {
       document.querySelectorAll('a[data-keep-n]').forEach(function (a) {

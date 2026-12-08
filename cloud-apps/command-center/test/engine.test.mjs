@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import worker from '../src/worker.js';
-import { engineRoute, validateApplication, webinarDate, WEBINAR_START, ERRORS_MARKER, REVENUE } from '../src/engine.js';
+import { engineRoute, validateApplication, validateRegistration, webinarDate, WEBINAR_START, ERRORS_MARKER, REVENUE } from '../src/engine.js';
+import vm from 'node:vm';
 import { RESERVED } from '../src/skoolroutes.js';
 import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
@@ -244,7 +245,7 @@ test('d. a full valid application is stored with the test flag and goes to /engi
   await call('/engine/apply', { method: 'POST', body: validApp({ email: 'real@person.co', test: '1' }), db });
   await call('/engine/apply', { method: 'POST', body: validApp({ email: 'real2@person.co', website: '' }), db, headers: { 'CF-Connecting-IP': '203.0.113.8' } });
   const all = appRows(db);
-  assert.deepEqual(all.map((x) => x.test), [1, 1, 0], 'hidden test=1 marks a test row; a real email without it is not');
+  assert.deepEqual(all.map((x) => x.test), [1, 0, 0], 'only @example.com marks a test row; a posted test=1 alone does not');
   assert.equal(all[2].website, null);
   assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM skool_leads").get().n, 0, 'nothing in skool_leads');
 });
@@ -262,10 +263,10 @@ test('d. honeypot, oversize body, bad revenue, bad website and XSS', async () =>
   for (const rev of REVENUE) assert.equal(validateApplication(validApp({ revenue: rev })).ok, true, rev);
   const badRev = await call('/engine/apply', { method: 'POST', body: validApp({ revenue: 'lots' }), db });
   assert.equal(badRev.status, 400);
-  for (const [w, ok] of [['https://doe.co/a?b=1', true], ['http://doe.co', true], ['doe.co', true], ['shop.doe.co.uk/page', true], ['javascript:alert(1)', false], ['ftp://doe.co', false], ['not a site', false], ['https://', false]]) {
+  for (const [w, ok] of [['n/a', true], ['N/A', true], ['none', true], ['-', true], ['@myhandle', false], ['https://doe.co/a?b=1', true], ['http://doe.co', true], ['doe.co', true], ['shop.doe.co.uk/page', true], ['javascript:alert(1)', false], ['ftp://doe.co', false], ['not a site', false], ['https://', false]]) {
     assert.equal(validateApplication(validApp({ website: w })).ok, ok, `website ${w}`);
   }
-  for (const [p, ok] of [['+1 604 555 0100', true], ['12345', false], ['604-555-0100 ext', false], ['(604)5550100', true], ['1'.repeat(41), false]]) {
+  for (const [p, ok] of [['+1 604 555 0100', true], ['+1.604.555.0100', true], ['+-----.', false], ['1+2345678', false], ['++1 604 555 0100', false], ['12345', false], ['604-555-0100 ext', false], ['(604)5550100', true], ['1'.repeat(41), false]]) {
     assert.equal(validateApplication(validApp({ whatsapp: p })).ok, ok, `whatsapp ${p}`);
   }
   for (const [f, n] of [['name', 121], ['email', 201], ['business', 201], ['website', 301], ['content_links', 2001], ['want', 2001], ['why_now', 2001]]) {
@@ -346,9 +347,12 @@ test('f. registration: valid goes to the bridge with a row; honeypot stores noth
 });
 
 test('g. served /engine pages have the webinar date filled in (Pacific time)', async () => {
-  // tzdata 2026e has America/Vancouver on UTC-7 all year from Nov 2026 (BC permanent daylight time), so the hour of a winter
-  // date depends on the runtime's tz data: check the shape there, the exact text on a summer date (UTC-7 either way).
-  assert.match(webinarDate('2026-12-17T10:00:00-08:00'), /^Thursday, December 17, 1[01]:00 AM PT$/);
+  // Expected text built independently from Intl (America/Vancouver) for WEBINAR_START, so a wrong format fails; plus an exact summer
+  // date (UTC-7 under any tzdata). The winter hour follows the runtime's tzdata (2026e+ keeps BC on UTC-7 all year, see review item 6).
+  const tz = { timeZone: 'America/Vancouver' };
+  const start = new Date(WEBINAR_START);
+  const expected = `${start.toLocaleDateString('en-US', { ...tz, weekday: 'long', month: 'long', day: 'numeric' })}, ${start.toLocaleTimeString('en-US', { ...tz, hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\s+/g, ' ')} PT`;
+  assert.equal(webinarDate(), expected);
   assert.equal(webinarDate('2026-07-02T18:30:00Z'), 'Thursday, July 2, 11:30 AM PT');
   assert.ok(!isNaN(Date.parse(WEBINAR_START)));
   const date = webinarDate();
@@ -358,9 +362,9 @@ test('g. served /engine pages have the webinar date filled in (Pacific time)', a
     const html = await r.text();
     assert.ok(!html.includes('{{WEBINAR_'), `${path}: no placeholder left`);
     const source = readFileSync(pageFile(name), 'utf8');
-    if (source.includes('{{WEBINAR_DATE}}')) assert.ok(html.includes(date), `${path}: shows ${date}`);
+    if (source.includes('{{WEBINAR_DATE}}')) assert.ok(html.includes(expected), `${path}: shows ${expected}`);
     if (source.includes('{{WEBINAR_ISO}}')) assert.ok(html.includes(WEBINAR_START), `${path}: has the ISO start`);
-    if (name === 'index') assert.ok(html.includes(date) && /\bPT\b/.test(html), '/engine shows the date in PT');
+    if (name === 'index') assert.ok(html.includes(expected) && html.includes(date) && /\bPT\b/.test(html), '/engine shows the date in PT');
   }
 });
 
@@ -372,4 +376,161 @@ test('h. /join and /join/v2 still served; engine is reserved', async () => {
   }
   assert.ok(RESERVED.has('engine'), 'engine in RESERVED');
   assert.ok(RESERVED.has('join'));
+});
+
+// i. Refill after a rejected application, browser/server rule agreement, D1 failures, registration rate limit, ?v= source.
+const tagOf = (html, re) => (html.match(re) || [''])[0];
+const inputTag = (html, name) => tagOf(html, new RegExp(`<input\\b(?:[^>"]|"[^"]*")*?\\bname="${name}"(?:[^>"]|"[^"]*")*>`)); // quoted attributes may hold '>'
+const attr = (tag, name) => { const m = new RegExp(`\\b${name}="([^"]*)"`).exec(tag); return m ? m[1] : null; };
+const unescape = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+test('i. a 400 application comes back with every answer filled in (escaped), the error shown, the honeypot empty', async () => {
+  const db = sqliteD1();
+  const xss = '<script>alert(1)</script>';
+  const body = validApp({ name: `Jane "Q" O'Doe ${xss}`, email: 'a@b', business: 'Doe & Co <b>', website: 'doestudio.com/"><img src=x onerror=alert(1)>',
+    revenue: '100k_300k', content_links: 'https://youtube.com/@jane', want: `${xss}\nsecond line`, why_now: 'Because </textarea><script>alert(2)</script>', nickname: '   ' });
+  const r = await call('/engine/apply', { method: 'POST', body, db });
+  assert.equal(r.status, 400);
+  assert.equal(r.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+  const html = await r.text();
+  assert.equal(appRows(db).length, 0);
+  assert.ok(!html.includes('<script>alert'), 'no raw script anywhere');
+  assert.ok(!html.includes('<img src=x'), 'no raw img payload');
+  assert.match(html, /<li>&quot;a@b&quot; is not a valid email address\.<\/li>/, 'email error shown');
+  assert.match(html, /is not a website address/, 'website error shown');
+  for (const k of ['name', 'email', 'whatsapp', 'business', 'website']) {
+    const tag = inputTag(html, k);
+    assert.equal(unescape(attr(tag, 'value') ?? 'MISSING'), body[k].trim(), `${k} refilled`);
+  }
+  assert.match(inputTag(html, 'email'), /aria-invalid="true"/, 'rejected field marked');
+  assert.doesNotMatch(inputTag(html, 'name'), /aria-invalid/, 'good field not marked');
+  for (const k of ['content_links', 'want', 'why_now']) {
+    const m = new RegExp(`<textarea\\b[^>]*\\bname="${k}"[^>]*>([\\s\\S]*?)</textarea>`).exec(html);
+    assert.ok(m, `${k} textarea present`);
+    assert.equal(unescape(m[1]), body[k], `${k} refilled`);
+  }
+  assert.ok(html.includes('&lt;/textarea&gt;&lt;script&gt;'), 'textarea breakout escaped');
+  assert.ok(html.includes('Jane &quot;Q&quot; O&#39;Doe &lt;script&gt;'), 'name escaped in value=""');
+  const opts = [...html.matchAll(/<option\b[^>]*>/g)].map((m) => m[0]);
+  assert.deepEqual(opts.filter((o) => /\bselected\b/.test(o)), ['<option value="100k_300k" selected>'], 'only the chosen revenue selected');
+  assert.doesNotMatch(inputTag(html, 'nickname'), /\bvalue=/, 'honeypot never refilled');
+  // a forged revenue never ends up selected, and the honeypot stays empty even when a value was posted with a 400 elsewhere
+  const r2 = await call('/engine/apply', { method: 'POST', body: validApp({ revenue: '" selected onfocus="x', email: 'bad' }), db });
+  const h2 = await r2.text();
+  assert.equal([...h2.matchAll(/<option\b[^>]*\bselected\b/g)].length, 0);
+  assert.ok(!h2.includes('onfocus="x'));
+});
+
+test('i. browser patterns on the forms match the server rules', async () => {
+  const pageInput = inputTag;
+  const re = (tag) => { const p = attr(tag, 'pattern'); assert.ok(p, `pattern on ${tag.slice(0, 60)}`); return new RegExp(`^(?:${unescape(p)})$`, 'v'); };
+  const apply = readFileSync(pageFile('apply'), 'utf8');
+  const index = readFileSync(pageFile('index'), 'utf8');
+  const cases = {
+    email: ['jane@example.com', 'a@b', 'a@b.c', 'A.B+c@Sub.Doe.co.uk', 'a b@doe.co', 'a@-doe.co', 'a@doe-.co', 'a"b@doe.co', 'a\\b@doe.co', 'a,b@doe.co','a@doe.c0m', '@doe.co'],
+    whatsapp: ['+1 604 555 0100', '+1.604.555.0100', '(604)5550100', '12345', '123456', '+-----.', '1+2345678', '604-555-0100 ext', '1'.repeat(41), '+44 (20) 7946-0000'],
+    website: ['doestudio.com', 'n/a', 'N/A', 'none', 'NA', '-', '--', 'https://doe.co/a?b=1', 'HTTP://Doe.co', 'shop.doe.co.uk/page', '@myhandle', 'not a site', 'ftp://doe.co', 'https://', 'doe', 'doe.co/a b', 'javascript:alert(1)'],
+  };
+  for (const [field, list] of Object.entries(cases)) {
+    const rx = re(pageInput(apply, field));
+    for (const value of list) {
+      const server = validateApplication(validApp({ [field]: value })).ok;
+      assert.equal(rx.test(value), server, `apply ${field} ${JSON.stringify(value)}: browser ${rx.test(value)} vs server ${server}`);
+    }
+  }
+  for (const field of ['email', 'whatsapp']) {
+    const rx = re(pageInput(index, field));
+    for (const value of cases[field]) {
+      const server = validateRegistration({ first_name: 'A', email: 'a@person.co', [field]: value }).ok;
+      assert.equal(rx.test(value), server, `register ${field} ${JSON.stringify(value)}`);
+    }
+  }
+  // a blank-like website is stored as empty
+  const db = sqliteD1();
+  assert.equal((await call('/engine/apply', { method: 'POST', body: validApp({ website: 'n/a', whatsapp: '+1.604.555.0100' }), db })).status, 303);
+  assert.deepEqual([appRows(db)[0].website, appRows(db)[0].whatsapp], [null, '+1.604.555.0100']);
+});
+
+function brokenDb(where) {
+  const err = new Error('D1_ERROR: boom at secret/path.js:12');
+  if (where === 'prepare') return { prepare() { throw err; } };
+  const st = { bind() { return st; }, async first() { return { n: 0 }; }, async run() { throw err; }, async all() { throw err; } };
+  return { prepare: () => st };
+}
+
+test('i. D1 failure (prepare throws or run rejects): 500, console.error, no error text in the body, still noindex, apply answers kept', async () => {
+  const real = console.error;
+  for (const where of ['prepare', 'run']) {
+    const logged = [];
+    console.error = (...a) => logged.push(a.map(String).join(' '));
+    let reg, app;
+    try {
+      reg = await call('/engine', { method: 'POST', body: { first_name: 'Ann', email: 'ann@person.co' }, db: brokenDb(where) });
+      app = await call('/engine/apply', { method: 'POST', body: validApp({ email: 'jane@person.co', want: 'Keep <this> answer' }), db: brokenDb(where) });
+    } finally { console.error = real; }
+    for (const [name, r] of [['register', reg], ['apply', app]]) {
+      assert.equal(r.status, 500, `${where} ${name}: ${r.status}`);
+      assert.equal(r.headers.get('X-Robots-Tag'), 'noindex, nofollow', `${where} ${name}: X-Robots-Tag`);
+      assert.equal(r.headers.get('Cache-Control'), 'no-store');
+      const text = await r.text();
+      assert.doesNotMatch(text, /Error:|D1_ERROR|boom|secret\/path|\bat\s+\S+:\d+/, `${where} ${name}: no error or stack in body`);
+      if (name === 'apply') {
+        assert.match(text, ROBOTS_META, 'apply 500 page has the robots meta');
+        assert.match(text, /Something went wrong saving your application/);
+        assert.ok(text.includes('value="jane@person.co"') && text.includes('>Keep &lt;this&gt; answer</textarea>'), 'answers kept on the 500 page');
+      }
+    }
+    assert.ok(logged.some((l) => /engine register save failed/.test(l)), `${where}: register console.error`);
+    assert.ok(logged.some((l) => /engine apply save failed/.test(l)), `${where}: apply console.error`);
+    assert.ok(!logged.some((l) => /ann@person\.co|jane@person\.co/.test(l)), 'no email in the error log');
+  }
+});
+
+test('i. registration rate limit: ten from one IP in 10 minutes are stored, the eleventh looks fine but is not (count logged, no email)', async () => {
+  const db = sqliteD1();
+  const real = console.log;
+  const logged = [];
+  console.log = (...a) => logged.push(a.map(String).join(' '));
+  try {
+    for (let i = 0; i < 11; i++) {
+      const r = await call('/engine', { method: 'POST', body: { first_name: `P${i}`, email: `p${i}@person.co` }, db, headers: { 'CF-Connecting-IP': '198.51.100.9' } });
+      assert.equal(r.status, 303, `registration ${i + 1}`);
+      assert.match(r.headers.get('Location'), /^\/engine\/bridge\?n=P\d+$/);
+      assert.equal(regRows(db).length, Math.min(i + 1, 10), `after ${i + 1}`);
+    }
+    assert.equal((await call('/engine', { method: 'POST', body: { first_name: 'Q', email: 'q@person.co' }, db, headers: { 'CF-Connecting-IP': '198.51.100.10' } })).status, 303);
+  } finally { console.log = real; }
+  assert.equal(regRows(db).length, 11, 'another IP still stored');
+  const over = logged.filter((l) => /engine register: ip over limit/.test(l));
+  assert.equal(over.length, 1);
+  assert.match(over[0], /ip=198\.51\.100\.9 count=10\b/);
+  assert.ok(!logged.some((l) => /@person\.co/.test(l)), 'no email logged');
+});
+
+test('i. registration source: the /engine form has a hidden v input, engine.js fills it from ?v=, the server stores it', async () => {
+  const r = await call('/engine?v=yt-dec');
+  const html = await r.text();
+  const form = (/<form\b[^>]*id="register-form"[\s\S]*?<\/form>/.exec(html) || [''])[0];
+  assert.match(form, /<input type="hidden" name="v"[^>]*>/, 'hidden v input in the registration form');
+  const js = readFileSync(join(ENGINE_DIR, 'engine.js'), 'utf8');
+  const runJs = (search) => {
+    const input = { value: '' };
+    const document = { readyState: 'complete', documentElement: { setAttribute() {} }, getElementById: () => null, addEventListener() {},
+      querySelectorAll: (sel) => (sel === 'input[name="v"]' ? [input] : []) };
+    vm.runInNewContext(js, { document, location: { search, href: `https://jonmac.ai/engine${search}`, origin: 'https://jonmac.ai' }, URLSearchParams, URL, navigator: {}, setTimeout, setInterval() {} });
+    return input.value;
+  };
+  assert.equal(runJs('?v=YT-dec'), 'yt-dec');
+  assert.equal(runJs('?v=a'), 'a');
+  assert.equal(runJs('?v=%3Cx%3E'), '', 'bad v not copied');
+  assert.equal(runJs('?v=-x'), '');
+  assert.equal(runJs(''), '');
+  const db = sqliteD1();
+  const fields = Object.fromEntries([...form.matchAll(/<input\b(?:[^>"]|"[^"]*")*?\bname="(\w+)"(?:[^>"]|"[^"]*")*>/g)].map((m) => [m[1], '']));
+  assert.ok('v' in fields && 'first_name' in fields);
+  const post = await call('/engine', { method: 'POST', body: { ...fields, first_name: 'Vee', email: 'vee@person.co', v: runJs('?v=yt-dec') }, db });
+  assert.equal(post.status, 303);
+  assert.equal(regRows(db)[0].v, 'yt-dec');
+  await call('/engine', { method: 'POST', body: { first_name: 'Bad', email: 'bad@person.co', v: '<x>' }, db });
+  assert.equal(regRows(db)[1].v, null, 'invalid v stored as NULL');
 });
