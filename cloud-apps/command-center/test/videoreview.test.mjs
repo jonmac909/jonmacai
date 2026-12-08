@@ -111,7 +111,11 @@ test('only Jon\'s dashboard session reaches the review Worker; it goes as a revi
   // Signed out: pages go to the dashboard sign-in, everything else is 401. A bot token is not a session.
   const page = await hit(env, 'GET', `/dashboard/review/${SLUG}`, { jon: false });
   assert.deepEqual([page.status, page.headers.get('location')], [302, 'https://jonmac.ai/dashboard/']);
-  for (const path of ['/dashboard/review/media/x/video.mp4', `/dashboard/api/review/${SLUG}/comments`, '/dashboard/api/review/videos']) {
+  for (const path of ['/dashboard/review/compare', '/dashboard/review/compare/google-free-ai-agent', '/dashboard/review/compare/google-free-ai-agent?add=x']) {
+    const res = await hit(env, 'GET', path, { jon: false });
+    assert.deepEqual([res.status, res.headers.get('location')], [302, 'https://jonmac.ai/dashboard/'], path);
+  }
+  for (const path of ['/dashboard/review/media/x/video.mp4', '/dashboard/review/media/x/compare.mp4',`/dashboard/api/review/${SLUG}/comments`, '/dashboard/api/review/videos']) {
     assert.equal((await hit(env, 'GET', path, { jon: false })).status, 401, path);
     assert.equal((await hit(env, 'GET', path, { jon: false, headers: { Authorization: `Bearer ${TOK['video-editor']}` } })).status, 401, `${path} with a bot token`);
     assert.equal((await hit(env, 'GET', path, { jon: false, headers: { Authorization: `Bearer ${REVIEW_TOKEN}` } })).status, 401, `${path} with the review token`);
@@ -130,6 +134,8 @@ test('only Jon\'s dashboard session reaches the review Worker; it goes as a revi
   assert.deepEqual([m.path, m.headers.range, m.headers.authorization, m.headers['x-review-via'], m.headers.cookie], [
     '/review/media/topview-2-v2/video.mp4', 'bytes=0-1', `Bearer ${REVIEW_TOKEN}`, 'dashboard', undefined]);
   assert.equal(p.path, `/review/${SLUG}`);
+  await hit(env, 'GET', '/dashboard/review/compare/google-free-ai-agent?add=x');
+  assert.equal(review.seen.at(-1).path, '/review/compare/google-free-ai-agent', 'a signed-in compare page goes to the review Worker');
   assert.equal((await hit(env, 'POST', `/dashboard/api/review/${SLUG}/comments`, { headers: { 'Content-Length': String(7 * 1024 * 1024) }, body: { t: 1 } })).status, 413);
 
   const unwired = await setup({ token: '' });

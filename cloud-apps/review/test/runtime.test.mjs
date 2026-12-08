@@ -755,3 +755,46 @@ test("missing secrets fail closed", async () => {
     await bare.mf.dispose();
   }
 });
+
+test("a 6-character passcode is enough: the portal serves and the passcode signs in", async () => {
+  const passcode = "a1b2c3";
+  const six = await startRuntime({ bindings: { ...SECRETS, REVIEW_PASSCODE: passcode } });
+  const sixFetch = (path, init = {}) => six.mf.dispatchFetch(`${six.url}${path}`, { redirect: "manual", ...init });
+  try {
+    const list = await sixFetch("/review");
+    assert.equal(list.status, 303, "signed out goes to the passcode page, not 503");
+    assert.equal(list.headers.get("location"), "/review/login?next=%2Freview");
+    await list.arrayBuffer();
+    const gate = await sixFetch("/review/login?next=%2Freview");
+    assert.equal(gate.status, 200);
+    assert.match(await gate.text(), /name="passcode"/);
+    const login = await sixFetch("/review/login", { method: "POST", body: new URLSearchParams({ passcode, next: "/review" }) });
+    assert.equal(login.status, 303);
+    assert.equal(login.headers.get("location"), "/review");
+    assert.ok(login.headers.getSetCookie().some((c) => c.startsWith("review_session=")), "review_session cookie set");
+    await login.arrayBuffer();
+  } finally {
+    await six.mf.dispose();
+  }
+});
+
+test("a 5-character passcode or a 7-character share key, session secret or API token still fails closed", async () => {
+  for (const [name, value] of [
+    ["REVIEW_PASSCODE", "a1b2c"],
+    ["REVIEW_SHARE_KEY", "k".repeat(7)],
+    ["REVIEW_SESSION_SECRET", "s".repeat(7)],
+    ["REVIEW_API_TOKEN", "t".repeat(7)],
+  ]) {
+    const short = await startRuntime({ bindings: { ...SECRETS, [name]: value } });
+    try {
+      const page = await short.mf.dispatchFetch(`${short.url}/review`, { redirect: "manual" });
+      assert.equal(page.status, 503, `${name} page`);
+      await page.arrayBuffer();
+      const api = await short.mf.dispatchFetch(`${short.url}/api/review/videos`, { headers: agent });
+      assert.equal(api.status, 503, `${name} api`);
+      await api.arrayBuffer();
+    } finally {
+      await short.mf.dispose();
+    }
+  }
+});

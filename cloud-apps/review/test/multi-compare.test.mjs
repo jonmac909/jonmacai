@@ -230,13 +230,53 @@ describe("multi-compare worker routes", () => {
       assert.equal(body, "", "redirect response leaks zero content");
       assert.ok(!body.includes(OPUS_V3) && !body.includes("video.mp4"));
     }
+  });
 
-    // Dashboard cookie must NOT redirect /review/compare* to /dashboard/review/...
-    const withDashCookie = await fetchApp("/review/compare/google-free-ai-agent", {
-      headers: { Cookie: "__Host-cc_session=present" },
-    });
-    assert.equal(withDashCookie.status, 302);
-    assert.match(withDashCookie.headers.get("location"), /^\/review\/login\?next=/);
+  const dashboardCookie = { Cookie: "__Host-cc_session=present" };
+
+  test("signed out with the dashboard cookie, the multi-compare page opens in the dashboard with its safe query", async () => {
+    const pair = `v=${OPUS_V3}%2C${GEMINI_V3}`;
+    for (const [path, location] of [
+      ["/review/compare/google-free-ai-agent", "/dashboard/review/compare/google-free-ai-agent"],
+      [`/review/compare/google-free-ai-agent?add=${OPUS_V1}`, `/dashboard/review/compare/google-free-ai-agent?add=${OPUS_V1}`],
+      [`/review/compare?v=${OPUS_V3},${GEMINI_V3}`, `/dashboard/review/compare?${pair}`],
+      [`/review/compare/google-free-ai-agent?k=${SECRETS.REVIEW_SHARE_KEY}`, "/dashboard/review/compare/google-free-ai-agent"],
+      [`/review/compare?v=${OPUS_V3},${GEMINI_V3}&k=${SECRETS.REVIEW_SHARE_KEY}`, `/dashboard/review/compare?${pair}`],
+    ]) {
+      const res = await fetchApp(path, { headers: dashboardCookie });
+      assert.equal(res.status, 303, path);
+      assert.equal(res.headers.get("location"), location, path);
+      assert.ok(!res.headers.get("location").includes(SECRETS.REVIEW_SHARE_KEY), `${path}: share key dropped`);
+      assert.equal(await res.text(), "", "the redirect leaks nothing");
+    }
+  });
+
+  test("signed out with the dashboard cookie, an unsafe compare address falls back to /dashboard/review", async () => {
+    for (const path of [
+      "/review/compare/google-free-ai-agent?evil=1",
+      "/review/compare?next=https://evil.example/",
+      "/review/compare?v=//evil.example",
+      "/review/compare//evil.example",
+      "/review/compare/google-free-ai-agent?title=%5Cevil.example",
+      "/review/compare/%5Cevil.example",
+    ]) {
+      const res = await fetchApp(path, { headers: dashboardCookie });
+      assert.equal(res.status, 303, path);
+      const location = res.headers.get("location");
+      const resolved = new URL(location, runtime.url);
+      assert.equal(resolved.origin, new URL(runtime.url).origin, `${path}: stays on this site`);
+      assert.ok(resolved.pathname.startsWith("/dashboard/review"), `${path}: stays in /dashboard/review`);
+      assert.equal(location, "/dashboard/review", path);
+      await res.arrayBuffer();
+    }
+  });
+
+  test("signed out with the dashboard cookie, group and per-video compare pages still go to the passcode page", async () => {
+    for (const path of ["/review/g/x", `/review/${OPUS_V3}/compare`]) {
+      const res = await fetchApp(path, { headers: dashboardCookie });
+      assert.match(res.headers.get("location"), /^\/review\/login\?next=/, path);
+      await res.arrayBuffer();
+    }
   });
 
   test("login POST preserves compare query next and rejects open redirects", async () => {
