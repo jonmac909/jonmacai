@@ -13,6 +13,7 @@ import { pacific } from './channels.js';
 import { addDays, dayStartUtc, matchSale } from './trackv2_api.js';
 import { accessToken, getJson } from './youtube.js';
 import { discoverSocial } from './trackv2_social.js';
+import { repointWords } from './skoolwords.js';
 
 export const BACKFILL_DAYS = 90;
 export const DAILY_DAYS = 3; // YouTube Analytics lags 1 to 3 days: the last 3 days are rewritten each run
@@ -987,6 +988,8 @@ export async function runTick(env, opts = {}) {
   let reconcile = null;
   try { reconcile = await reconcileSkool(env, opts); } catch (err) { console.error('skool reconcile', err?.message || err); }
   const daily = await runDaily(env, opts);
+  // A word whose video URL came before the collector saw the video: tie it now (src/skoolwords.js, t_9b49ff6678c14243).
+  try { const w = await repointWords(env.DB, opts.nowMs); if (w.attached.length) console.log('words tied to videos', w.attached.join(' ')); } catch (err) { console.error('word repoint', err?.message || err); }
   return daily || feed || social || skool || reconcile ? { ...(daily || {}), complete: daily ? daily.complete : null, feed, social, skool, reconcile } : null;
 }
 
