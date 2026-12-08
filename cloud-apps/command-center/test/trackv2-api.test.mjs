@@ -174,13 +174,13 @@ test('GET /home: totals, per-platform tiles and a 7-day trend', async () => {
   const r = await call(env, '/home', { auth: 'bot' });
   assert.equal(r.status, 200);
   assert.equal(r.body.range, '7d');
-  assert.deepEqual(r.body.totals, { views: 2700, clicks: 3, leads: 0, joins: 2, upsells: 1, upsell_revenue: 200, renewals: 0, renewal_revenue: 0, revenue: 300, no_source: 1 }); // a sale no piece claims still counts (t_ba3f6a651f894329)
+  assert.deepEqual(r.body.totals, { views: 2700, clicks: 3, unique_clicks: 3, leads: 0, joins: 2, upsells: 1, upsell_revenue: 200, renewals: 0, renewal_revenue: 0, revenue: 300, no_source: 1 }); // a sale no piece claims still counts (t_ba3f6a651f894329)
   const yt = r.body.platforms.find((p) => p.code === 'yt');
   assert.equal(yt.pieces, 2);
   assert.equal(yt.views, 2500);
   assert.equal(yt.trend.length, 7);
   assert.equal(yt.trend.at(-1).date, today);
-  assert.deepEqual(yt.trend.find((d) => d.date === addDays(today, -2)), { date: addDays(today, -2), views: 1000, clicks: 1, joins: 0, upsells: 0, revenue: 0 });
+  assert.deepEqual(yt.trend.find((d) => d.date === addDays(today, -2)), { date: addDays(today, -2), views: 1000, clicks: 1, unique_clicks: 1, joins: 0, upsells: 0, revenue: 0 });
   assert.equal(yt.trend.find((d) => d.date === addDays(today, -1)).revenue, 250);
   assert.ok(!r.body.platforms.some((p) => p.code === 'tt'), 'platforms with no pieces get no tile');
   const all = await call(env, '/home?range=all');

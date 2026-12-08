@@ -11,7 +11,7 @@ import { leadsData, leadsCsv, leadsPage, emailsPage, nav, BASE_CSS, FILTERS } fr
 import { SLUG_RE, SHORT_VARIANTS, listRoutes, slugRefusal, ensureSlugRoute, loadWords, variantsOf, shortWords } from './skoolroutes.js';
 import { wordsApi } from './skoolwords.js';
 import { SORT_CSS, SORT_JS } from './tablesort.js';
-import { isBotUA, isTestEmail, hiddenLead, clickFilter, isTestLink, hasTeamCookie } from './trackfilter.js';
+import { isBotUA, isTestEmail, hiddenLead, clickFilter, isTestLink, hasTeamCookie, isPrefetch, edgeCols, uniqueCols, uniqueClicks, countBy } from './trackfilter.js';
 import { joinedFrom, GROUP_CODE } from './skoolsource.js';
 import { ymdOf, addDays, dayStartUtc } from './trackv2_api.js';
 import { pieceForward, visitorCookie, cfCity, insertClick, saveIg } from './trackv2.js';
@@ -124,13 +124,13 @@ export async function skoolRedirect(request, env, ctx) {
   }
   const res = forward(to); // ?ig= is never forwarded: `to` carries the utm tags only
   const vid = visitorCookie(request, res.headers); // the same 1-year jm_vid as /go/, so a Skool join can be matched to its own click
-  if (request.method === 'GET' && !url.searchParams.has('qc') && !isBotUA(ua)) { // as /go: team-IP clicks are stored, never counted (clickFilter, Jon 2026-11-26)
+  if (request.method === 'GET' && !url.searchParams.has('qc') && !isBotUA(ua) && !isPrefetch(request)) { // as /go: team-IP clicks are stored, never counted (clickFilter, Jon 2026-11-26); a prefetch is no click
     let ref = null;
     try { const r = new URL(request.headers.get('Referer') || ''); ref = (r.host + r.pathname).slice(0, 200); } catch { /* none */ }
     const country = typeof request.cf?.country === 'string' ? request.cf.country.slice(0, 2) : null;
     try { // logging never blocks the redirect, even if D1 throws at once
       ctx.waitUntil(insertClick(env.DB, 'skool_clicks', { slug, at: iso(Date.now()), referrer: ref, country, ip, ua, team: hasTeamCookie(request) ? 1 : null,
-        visitor_id: vid, city: cfCity(request) }).catch((err) => console.error('skool click', err)));
+        visitor_id: vid, city: cfCity(request), ...edgeCols(request) }).catch((err) => console.error('skool click', err)));
       const ig = saveIg(env.DB, request, vid);
       if (ig) ctx.waitUntil(ig.catch((err) => console.error('skool ig', err)));
     } catch (err) { console.error('skool click', err); }
@@ -501,13 +501,17 @@ export async function linkStats(db, fromUtc = '', toUtc = '9999') {
   const since = await statsResetAt(db);
   const from = since && since > fromUtc ? since : fromUtc;
   const F = await clickFilter(db);
-  const [{ L }, clicks, leads] = await Promise.all([
+  const [{ L }, clicks, leads, kept] = await Promise.all([
     trackerLinks(db),
     db.prepare(`SELECT slug, COUNT(*) AS n FROM skool_clicks WHERE at >= ? AND at < ? AND ${F.clause} GROUP BY slug`).bind(from, toUtc, ...F.params).all(),
     readLeads(db, 'WHERE at >= ? AND at < ?', [from, toUtc]),
+    db.prepare(`SELECT slug AS link, ${uniqueCols()} FROM skool_clicks WHERE at >= ? AND at < ? AND ${F.clause}`).bind(from, toUtc, ...F.params).all(),
   ]);
   const known = new Set(L.map((l) => l.slug));
   const C = new Map((clicks.results || []).map((c) => [c.slug, c.n]));
+  const units = uniqueClicks(kept.results || []); // Unique Human Clicks: one per person per link per Vancouver day (src/trackfilter.js)
+  const U = countBy(units, (u) => u.link), UD = new Map();
+  for (const u of units) { const d = UD.get(u.link) || UD.set(u.link, {}).get(u.link); d[u.day] = (d[u.day] || 0) + 1; }
   const E = new Map();
   for (const x of leads.results || []) {
     if (hiddenLead(x)) continue;
@@ -517,7 +521,8 @@ export async function linkStats(db, fromUtc = '', toUtc = '9999') {
   }
   return L.map((l) => {
     const group = platformOf(l);
-    return { slug: l.slug, title: l.title, youtube_url: l.youtube_url, group, code: GROUP_CODE[group] || null, clicks: C.get(l.slug) || 0, leads: E.get(l.slug) || 0 };
+    return { slug: l.slug, title: l.title, youtube_url: l.youtube_url, group, code: GROUP_CODE[group] || null, clicks: C.get(l.slug) || 0,
+      unique_clicks: U.get(l.slug) || 0, unique_by_day: UD.get(l.slug) || {}, leads: E.get(l.slug) || 0 };
   });
 }
 
