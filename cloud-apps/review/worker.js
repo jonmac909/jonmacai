@@ -4,8 +4,9 @@
 // jonmac.ai/dashboard/review serves these same pages under the dashboard sign-in (see caller()).
 // DASHBOARD (service binding to the dashboard Worker, same REVIEW_API_TOKEN) posts Jon's Approve and Submit changes to the
 // video's card and reads which versions QC passed (cloud-apps/command-center/src/reviewhook.js).
-import { INK, openVideos, renderCompare, renderGate, renderGroup, renderIndex, renderVideo, sanitizeSourceHtml, stem } from "./pages.js";
+import { INK, openVideos, renderCompare, renderGate, renderGroup, renderIndex, renderMultiCompare, renderVideo, sanitizeSourceHtml, stem } from "./pages.js";
 import { buildFixBrief, normalizeChanges } from "./public/compare-core.js";
+import { parseCsvTokens, resolveCompareRequest, sanitizeCompareNext } from "./public/multi-compare-core.js";
 
 export const STATUSES = ["needs_review", "changes_requested", "approved"];
 const SECRETS = ["REVIEW_SHARE_KEY", "REVIEW_PASSCODE", "REVIEW_SESSION_SECRET", "REVIEW_API_TOKEN"];
@@ -15,7 +16,7 @@ const DASHBOARD_COOKIE = "__Host-cc_session"; // cloud-apps/command-center/src/a
 const SESSION_DAYS = 30;
 const LINK_DAYS = 30;
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$/;
-const RESERVED = new Set(["login", "media", "api", "submissions", "videos", "jon-list", "g", "groups"]);
+const RESERVED = new Set(["login", "media", "api", "submissions", "videos", "jon-list", "g", "groups", "compare"]);
 const KINDS = { changes: "changes_requested", approve: "approved" };
 const TOOLS = ["pen", "arrow", "box"];
 // Voice notes as MediaRecorder makes them (iPhone Safari mp4/AAC, Chrome webm/Opus, Firefox ogg/Opus),
@@ -433,16 +434,21 @@ async function streamMedia(request, env, key, type) {
   return new Response(object.body, { status: range ? 206 : 200, headers });
 }
 
-const safeNext = (value) => /^\/review(\/(g\/)?[a-z0-9-]{1,80}|\/[a-z0-9-]{1,80}\/compare)?$/.test(value || "") ? value : "/review";
-const redirect = (location, headers = {}) =>
-  new Response(null, { status: 303, headers: { Location: location, "Cache-Control": "no-store", ...headers } });
+export function safeNext(value) {
+  if (typeof value !== "string" || !value || value.length > 1024) return "/review";
+  const compareNext = sanitizeCompareNext(value);
+  if (compareNext) return compareNext;
+  return /^\/review(\/(g\/)?[a-z0-9-]{1,80}|\/[a-z0-9-]{1,80}\/compare)?$/.test(value) ? value : "/review";
+}
+const redirect = (location, headers = {}, status = 303) =>
+  new Response(null, { status, headers: { Location: location, "Cache-Control": "no-store", ...headers } });
 
 // Signed-out visitors always land on the passcode page, with or without a share key; a missing
 // or wrong key never 404s. A valid key is remembered in a cookie (30 days) once they sign in.
-function loginRedirect(path, key) {
+function loginRedirect(path, key, status = 303) {
   const query = new URLSearchParams({ next: safeNext(path) });
   if (key) query.set("k", key);
-  return redirect(`/review/login?${query}`);
+  return redirect(`/review/login?${query}`, {}, status);
 }
 
 async function login(request, env, url) {
@@ -482,19 +488,33 @@ async function pages(request, env, url) {
   }
 
   const group = /^\/review\/g\/([^/]+)$/.exec(path);
-  const compare = /^\/review\/([^/]+)\/compare$/.exec(path);
-  const slug = path === "/review" || group ? null : compare ? compare[1] : path.slice("/review/".length);
+  const multiCompare = path === "/review/compare" ? { preset: null }
+    : /^\/review\/compare\/([^/]+)$/.exec(path) ? { preset: path.slice("/review/compare/".length) }
+    : null;
+  const compare = multiCompare ? null : /^\/review\/([^/]+)\/compare$/.exec(path);
+  const slug = path === "/review" || group || multiCompare ? null : compare ? compare[1] : path.slice("/review/".length);
+  const compareTarget = () => {
+    const params = new URLSearchParams(url.searchParams);
+    params.delete("k");
+    const qs = params.toString();
+    return qs ? `${path}?${qs}` : path;
+  };
   if (!who.reviewer) {
     // The dashboard sign-in opens these same pages with no passcode, so QC bots never meet the passcode box, where
     // OpenBot can freeze them on a person-waiting card. Presence is enough: the dashboard Worker checks the session,
     // and it strips this cookie when it calls us, so this cannot loop.
     // The dashboard proxy serves single pages only, so a group or compare page always goes to the passcode page.
-    if (!group && !compare && cookies(request)[DASHBOARD_COOKIE]) return redirect(`/dashboard${safeNext(path)}`);
+    if (!group && !compare && !multiCompare && cookies(request)[DASHBOARD_COOKIE]) return redirect(`/dashboard${safeNext(path)}`);
+    if (multiCompare) return loginRedirect(compareTarget(), url.searchParams.get("k"), 302);
     return loginRedirect(path, url.searchParams.get("k"));
   }
   if (slug !== null && !validSlug(slug)) return notFound();
-  // Signed in: drop the share key from the address bar.
-  if (url.searchParams.has("k")) return redirect(who.prefix + path);
+  // Signed in: drop the share key from the address bar (preserving safe compare query params).
+  if (url.searchParams.has("k")) {
+    const clean = multiCompare ? safeNext(compareTarget()) : path;
+    return redirect(who.prefix + clean);
+  }
+  if (multiCompare) return multiComparePage(env, multiCompare.preset, url, who.prefix);
   if (group) return groupPage(env, group[1], who.prefix);
 
   const index = async () => {
@@ -519,6 +539,90 @@ async function pages(request, env, url) {
   if (!seen(slug) && page.status === "needs_review") page.status = "qc_only";
   return html(renderVideo(page, versions.filter((v) => v.slug === slug || seen(v.slug)), channel?.name || row.channel, submissions,
     who.prefix, { qcOnly: !seen(slug), qcUnknown: visible === null, nav: inGroup && groupNav(inGroup, slug) }));
+}
+
+// Standalone multi-video compare (/review/compare?v=... and /review/compare/<preset>).
+function compareVideoItem(row, slug, labelOverride, prefix) {
+  if (!row) {
+    return {
+      slug,
+      label: labelOverride || slug,
+      title: null,
+      version: null,
+      channel: null,
+      status: null,
+      exists: false,
+      reason: validSlug(slug) ? "Not published yet" : "Invalid video slug",
+      video_url: null,
+      review_url: null,
+      duration: null,
+      video_w: null,
+      video_h: null,
+    };
+  }
+  const hasVideo = Boolean(row.video_key);
+  return {
+    slug: row.slug,
+    label: labelOverride || row.title || row.slug,
+    title: row.title,
+    version: row.version,
+    channel: row.channel,
+    status: row.status,
+    exists: hasVideo,
+    reason: hasVideo ? null : "Video file missing",
+    video_url: hasVideo ? `${prefix}/review/media/${row.slug}/video.mp4?v=${mediaTag(row.video_key)}` : null,
+    review_url: `${prefix}/review/${row.slug}`,
+    duration: row.duration,
+    video_w: row.video_w || null,
+    video_h: row.video_h || null,
+  };
+}
+
+async function fetchCompareRows(env, slugs) {
+  const valid = [...new Set(slugs.filter(validSlug))];
+  if (!valid.length) return new Map();
+  const { results } = await env.DB.prepare(
+    "SELECT slug, channel, video, version, title, status, video_key, duration, video_w, video_h, created_at FROM videos WHERE slug IN (SELECT value FROM json_each(?))",
+  ).bind(JSON.stringify(valid)).all();
+  return new Map(results.map((r) => [r.slug, r]));
+}
+
+async function multiComparePage(env, presetName, url, prefix) {
+  if (presetName !== null && !SLUG.test(presetName)) return notFound();
+  const resolved = resolveCompareRequest({ presetName, searchParams: url.searchParams });
+  if (resolved.unknownPreset) {
+    return html(renderMultiCompare({
+      notFoundPreset: presetName,
+      title: "Unknown compare preset",
+      preset: null,
+      presetName: null,
+      videos: [],
+      candidates: [],
+    }, prefix), 404);
+  }
+  const allSlugs = [
+    ...resolved.entries.map((e) => e.slug),
+    ...resolved.pool.map((c) => c.slug),
+  ];
+  const bySlug = await fetchCompareRows(env, allSlugs);
+  const videos = resolved.entries.map((e) => compareVideoItem(bySlug.get(e.slug), e.slug, e.label, prefix));
+  const candidates = resolved.pool.map((c) => compareVideoItem(bySlug.get(c.slug), c.slug, c.label, prefix));
+  return html(renderMultiCompare({
+    title: resolved.title,
+    preset: resolved.preset,
+    presetName: resolved.presetName,
+    videos,
+    candidates,
+  }, prefix));
+}
+
+// GET /api/review/compare/lookup?slugs=a,b (reviewer session or agent token): live existence & media URLs for drawer adds.
+async function compareLookupApi(request, env, url, prefix, rest) {
+  if (rest.length !== 1 || rest[0] !== "lookup") return fail(404, "not_found");
+  if (request.method !== "GET") return fail(405, "method_not_allowed");
+  const slugs = parseCsvTokens(url.searchParams.get("slugs")).map((s) => s.toLowerCase()).slice(0, 8);
+  const bySlug = await fetchCompareRows(env, slugs);
+  return json({ videos: slugs.map((slug) => compareVideoItem(bySlug.get(slug), slug, "", prefix)) });
 }
 
 // /review/<slug>/compare?a=<slug>&b=<slug>: two versions of the video side by side (the ones Jon may see, as on the video
@@ -710,6 +814,7 @@ async function api(request, env, url) {
     return routerApi(request, env, url, parts.slice(1));
   }
   if (parts[0] === "groups") return groupApi(request, env, agent, parts.slice(1));
+  if (parts[0] === "compare") return compareLookupApi(request, env, url, who.prefix, parts.slice(1));
   const [slug, resource, id, action, extra] = parts;
   if (!validSlug(slug) || extra !== undefined) return fail(404, "not_found");
 
@@ -1167,7 +1272,7 @@ async function publishApi(request, env, url, slug, resource, uploadId, action) {
 
 async function asset(request, env, url) {
   const name = url.pathname.slice("/review/_/".length);
-  if (!["app.js", "group.js", "compare.js", "compare-core.js", "app.css", "geist.woff2"].includes(name)) return notFound();
+  if (!["app.js", "group.js", "compare.js", "compare-core.js", "multi-compare.js", "multi-compare-core.js", "multi-compare.css", "app.css", "geist.woff2"].includes(name)) return notFound();
   const response = await env.ASSETS.fetch(new Request(new URL(`/${name}`, url), { method: request.method }));
   const headers = new Headers(response.headers);
   headers.set("Cache-Control", "no-cache");

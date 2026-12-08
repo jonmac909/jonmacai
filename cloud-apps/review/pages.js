@@ -65,7 +65,7 @@ export const arOf = (w, h) => {
 const frameStyle = (w, h) => ` style="--ar:${arOf(w, h)}"${Number(w) > 0 && Number(h) > 0 ? ' data-known="1"' : ""}`;
 
 // `prefix` is "" on jonmac.ai/review and "/dashboard" when the dashboard serves the same pages.
-const layout = (title, body, { script = false, prefix = "", module = false } = {}) => `<!doctype html>
+const layout = (title, body, { script = false, prefix = "", module = false, extraCss = "", bodyClass = "" } = {}) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -75,8 +75,8 @@ const layout = (title, body, { script = false, prefix = "", module = false } = {
 <title>${escapeHtml(title)}</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="${prefix}/review/_/app.css">
-${script ? `<script src="${prefix}/review/_/${script === true ? "app.js" : script}"${module ? ' type="module"' : " defer"}></script>\n` : ""}</head>
-<body>
+${extraCss ? `<link rel="stylesheet" href="${prefix}/review/_/${extraCss}">\n` : ""}${script ? `<script src="${prefix}/review/_/${script === true ? "app.js" : script}"${module ? ' type="module"' : " defer"}></script>\n` : ""}</head>
+<body${bodyClass ? ` class="${escapeHtml(bodyClass)}"` : ""}>
 ${body}
 </body>
 </html>`;
@@ -325,7 +325,7 @@ export function renderVideo(video, versions, channelName, submissions = [], pref
 // published), timed comments on either player and "Send as fix brief", which is the page's own Submit changes for that version.
 // page: {title, slug, versions: [{slug, version, video_url, duration, video_w, video_h, changes}], a, b}
 export function renderCompare(page, channelName, prefix = "") {
-  const data = JSON.stringify({ ...page, base: `${prefix}/review`, api: `${prefix}/api/review` }).replace(/</g, "\u003c");
+  const data = JSON.stringify({ ...page, base: `${prefix}/review`, api: `${prefix}/api/review` }).replace(/</g, "\\u003c");
   const options = (pick) => page.versions.map((v) =>
     `<option value="${escapeHtml(v.slug)}"${v.slug === pick ? " selected" : ""}>${escapeHtml(v.version)}</option>`).join("");
   const side = (key, pick) => {
@@ -378,4 +378,125 @@ export function renderCompare(page, channelName, prefix = "") {
   </div>
   <script type="application/json" id="compare-data">${data}</script>
 </main>`, { script: "compare.js", prefix, module: true });
+}
+
+
+// Standalone synchronized side-by-side multi-video comparison (/review/compare and /review/compare/<preset>).
+// Dark studio UI, 2-up or 2x2 grid, unified transport, solo audio switcher, and collapsible version drawer.
+export function renderMultiCompare(page, prefix = "") {
+  const videos = Array.isArray(page.videos) ? page.videos : [];
+  const firstPlayable = videos.findIndex((v) => v.exists && v.video_url);
+  const payload = JSON.stringify({
+    title: page.title || "Side-by-side compare",
+    preset: page.preset || null,
+    presetName: page.presetName || null,
+    notFoundPreset: page.notFoundPreset || null,
+    basePath: `${prefix}/review`,
+    apiBase: `${prefix}/api/review`,
+    videos,
+    candidates: Array.isArray(page.candidates) ? page.candidates : [],
+  }).replace(/</g, "\\u003c");
+
+  const cards = videos.map((v, index) => {
+    const playable = Boolean(v.exists && v.video_url);
+    const isSolo = playable && index === firstPlayable;
+    const label = v.label || v.title || v.slug;
+    const ar = Number(v.video_w) > 0 && Number(v.video_h) > 0 ? ` style="--ar:${arOf(v.video_w, v.video_h)}"` : "";
+    const stageInner = playable
+      ? `<video playsinline webkit-playsinline preload="metadata"${isSolo ? "" : " muted"} src="${escapeHtml(v.video_url)}#t=0.001" aria-label="${escapeHtml(label)}"></video>`
+      : `<div class="mc-missing"><strong>${escapeHtml(v.reason || "Not published yet")}</strong><code>${escapeHtml(v.slug)}</code></div>`;
+    const reviewLink = playable && v.review_url
+      ? `<a class="mc-review-link" href="${escapeHtml(v.review_url)}" target="_blank" rel="noopener noreferrer">Review &amp; comment ↗</a>`
+      : "";
+    return `<article class="mc-card${isSolo ? " is-audio-solo" : ""}" data-index="${index}" data-slug="${escapeHtml(v.slug)}">
+      <header class="mc-card-head">
+        <div class="mc-card-id">
+          <span class="mc-slot-num">${index + 1}</span>
+          <span class="mc-card-title" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
+        </div>
+        <span class="mc-sync-badge" data-state="${playable ? (isSolo ? "master" : "synced") : "unavailable"}">${playable ? (isSolo ? "Master" : "Ready") : "Unavailable"}</span>
+      </header>
+      <div class="mc-stage"${ar}>${stageInner}</div>
+      <footer class="mc-card-foot">
+        <div class="mc-card-controls">
+          <button type="button" class="mc-btn mc-audio-btn${isSolo ? " mc-audio-active" : ""}" aria-pressed="${isSolo ? "true" : "false"}"${playable ? "" : " disabled"}>${isSolo ? `Audio ON · ${index + 1}` : `Audio · ${index + 1}`}</button>
+          <button type="button" class="mc-btn mc-fs-btn"${playable ? "" : " disabled"}>Fullscreen</button>
+        </div>
+        ${reviewLink}
+      </footer>
+    </article>`;
+  }).join("\n    ");
+
+  const emptyBlock = !videos.length ? `<div class="mc-empty">
+      <strong>${page.notFoundPreset ? `Preset "${escapeHtml(page.notFoundPreset)}" was not found.` : "No videos selected yet."}</strong>
+      <p class="muted">Open Versions above to pick or paste 2 to 4 review slugs.</p>
+    </div>` : "";
+
+  const speeds = [0.5, 1, 1.25, 1.5, 2].map((r) =>
+    `<button type="button" class="mc-btn" data-speed="${r}" aria-pressed="${r === 1 ? "true" : "false"}">${r}x</button>`
+  ).join("");
+
+  const title = page.title || "Side-by-side compare";
+  return layout(`${title} · Compare`, `<main class="mc-shell">
+  <header class="mc-header">
+    <div class="mc-title-wrap">
+      <a class="mc-back" href="${prefix}/review">← All reviews</a>
+      <h1 class="mc-title">${escapeHtml(title)}</h1>
+      <span class="mc-count-pill" id="mc-count">${videos.length} video${videos.length === 1 ? "" : "s"}</span>
+    </div>
+    <div class="mc-header-actions">
+      <button type="button" class="mc-btn" id="mc-drawer-toggle" aria-expanded="false" aria-controls="mc-drawer">Versions</button>
+      <button type="button" class="mc-btn" id="mc-copy-link">Copy link</button>
+    </div>
+  </header>
+
+  <section class="mc-drawer" id="mc-drawer" aria-label="Manage compared versions" hidden>
+    <div class="mc-drawer-section">
+      <h2 class="mc-drawer-label">Preset versions (1-click toggle)</h2>
+      <div class="mc-preset-chips" id="mc-preset-chips"></div>
+    </div>
+    <div class="mc-drawer-section">
+      <h2 class="mc-drawer-label">Active order (up to 4)</h2>
+      <div class="mc-slot-list" id="mc-slot-list"></div>
+    </div>
+    <div class="mc-drawer-section">
+      <h2 class="mc-drawer-label">Add any published review slug</h2>
+      <form class="mc-add-form" id="mc-add-form" novalidate>
+        <input id="mc-add-slug" type="text" placeholder="Slug or /review/<slug> URL" autocomplete="off" aria-label="Review slug">
+        <input id="mc-add-label" type="text" maxlength="80" placeholder="Custom label (optional)" autocomplete="off" aria-label="Custom label">
+        <button type="submit" class="mc-btn mc-primary">Add</button>
+      </form>
+      <p class="mc-drawer-msg" id="mc-drawer-msg" role="status"></p>
+    </div>
+  </section>
+
+  <section class="mc-grid" id="mc-grid" data-count="${videos.length}" data-resyncs="0" aria-label="Synchronized video comparison">
+    ${cards || emptyBlock}
+  </section>
+
+  <section class="mc-transport" id="mc-transport" aria-label="Master playback controls">
+    <div class="mc-transport-main">
+      <button type="button" class="mc-btn mc-primary" id="mc-play" aria-pressed="false"${firstPlayable < 0 ? " disabled" : ""}>Play together</button>
+      <div class="mc-jump-group" aria-label="Seek jumps">
+        <button type="button" class="mc-btn" id="mc-back-5" data-jump="-5">-5s</button>
+        <button type="button" class="mc-btn" id="mc-back-1" data-jump="-1">-1s</button>
+        <button type="button" class="mc-btn" id="mc-fwd-1" data-jump="1">+1s</button>
+        <button type="button" class="mc-btn" id="mc-fwd-5" data-jump="5">+5s</button>
+      </div>
+      <div class="mc-scrub-wrap">
+        <input type="range" id="mc-scrub" min="0" max="1" step="0.05" value="0" aria-label="Master timeline scrubber">
+        <span class="mc-time" id="mc-time">00:00 / 00:00</span>
+      </div>
+    </div>
+    <div class="mc-transport-sub">
+      <div class="mc-speed-group" role="group" aria-label="Playback speed">${speeds}</div>
+      <button type="button" class="mc-btn" id="mc-mute-all" aria-pressed="false">Mute all (M)</button>
+      <div class="mc-transport-meta">
+        <span class="mc-status" id="mc-status" role="status">Ready</span>
+        <span class="mc-shortcuts">Space play · ←/→ ±5s · 1–4 solo audio · M mute</span>
+      </div>
+    </div>
+  </section>
+  <script type="application/json" id="mc-data">${payload}</script>
+</main>`, { script: "multi-compare.js", prefix, module: true, extraCss: "multi-compare.css", bodyClass: "mc-body" });
 }
