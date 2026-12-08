@@ -1034,7 +1034,7 @@ export async function ingestPublic(env, body, { nowMs = Date.now() } = {}) {
 
 // ---- Studio metrics (t_084b33d2b8324c0c): per YouTube video, its "since published" numbers as of a Vancouver day --------
 // ctr and avp are percent 0-100 (4.7 = 4.7%), avd and duration_sec seconds. Stored in tr_daily.studio_* (piece_id, date) and
-// tr_pieces.duration_sec (migration 0060). Upsert: the same body twice leaves the same rows. A video_id with no Track piece is
+// tr_pieces.duration_sec (migration 0061). Upsert: the same body twice leaves the same rows. A video_id with no Track piece is
 // skipped and listed; a piece is never made from metrics.
 export const STUDIO_MAX = 100;
 const STUDIO_BUDGET = 300; // 100 rows + 100 durations + lookups, its own cap next to the pieces' 400 (D1: 1000 a request)

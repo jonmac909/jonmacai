@@ -128,8 +128,8 @@ async function pieceMetrics(db, rg, pieceId = null, nowMs = Date.now()) {
     SELECT c.piece_id, c.f, (SELECT MIN(u.date) FROM tr_daily u WHERE u.piece_id = c.piece_id AND u.views IS NOT NULL AND u.date > c.f) k, (SELECT posted_at FROM tr_pieces p WHERE p.id = c.piece_id) pa FROM c`).bind(...args([])).all();
   const covOf = new Map(cov.results.map((c) => [c.piece_id, c]));
   for (const d of daily.results) Object.assign(get(d.piece_id), { views: d.v, impressions: d.imp, platform_clicks: d.pc, _ctrw: d.ctrw || 0, _ctrn: d.ctrn || 0, _avdw: d.avdw || 0, _avdn: d.avdn || 0 });
-  // YouTube Studio numbers (migration 0060): each piece's newest "since published" snapshot on or before the range end.
-  // Read before 0060 is applied: no rows, never an error.
+  // YouTube Studio numbers (migration 0061): each piece's newest "since published" snapshot on or before the range end.
+  // Read before 0061 is applied: no rows, never an error.
   const studio = await db.prepare(`SELECT piece_id, date, studio_impressions imp, studio_ctr ctr, studio_avd avd, studio_avp avp FROM (
       SELECT d.*, ROW_NUMBER() OVER (PARTITION BY d.piece_id ORDER BY d.date DESC) rn FROM tr_daily d WHERE d.date <= ?${one.replace('piece_id', 'd.piece_id')}
         AND (d.studio_impressions IS NOT NULL OR d.studio_ctr IS NOT NULL OR d.studio_avd IS NOT NULL OR d.studio_avp IS NOT NULL)) WHERE rn = 1`)
