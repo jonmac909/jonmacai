@@ -246,6 +246,12 @@ class RunSqlTable(unittest.TestCase):
                '"name": "APIError", "code": 7500}}')
         with self.assertRaises(ea.MissingTable):
             self._run(1, out, '')
+        # review minor (engine-minors-1208 round 1): a banner line before the JSON still reads as a missing table
+        with self.assertRaises(ea.MissingTable):
+            self._run(1, 'wrangler 4.160.0 (update available)\n' + out.replace('{"error": ', '{\n"error": ', 1), '')
+        # but a rows array whose text says it never does, even on a failed run
+        with self.assertRaises(RuntimeError):
+            self._run(1, '[\n{"results": [{"id": 1, "want": "{\\"error\\": {\\"text\\": \\"no such table\\"}}"}]}\n]', '')
 
     def test_failed_run_reads_the_error_report_not_row_text(self):
         # a failed run whose stdout is rows (never seen, but possible) does not count as a missing table

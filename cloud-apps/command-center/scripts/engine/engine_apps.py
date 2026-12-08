@@ -54,10 +54,14 @@ def _wrangler_error(out, err):
     """The error text of a failed wrangler run: stderr plus, with --json, the {"error": {"text", "notes"}} object wrangler
     prints on stdout (checked live 2026-12-08: a missing table is reported there, not on stderr). Row text is never read."""
     parts = [err]
-    try:
-        e = json.loads(out[out.find('{'):]).get('error') if out.lstrip().startswith('{') else None
-    except (ValueError, AttributeError):
-        e = None
+    e = None
+    m = re.search(r'(?m)^\{', out)  # a top-level object starts a line (a banner may come first); rows are an array
+    if m:
+        try:
+            obj = json.JSONDecoder().raw_decode(out, m.start())[0]
+            e = obj.get('error') if isinstance(obj, dict) else None
+        except ValueError:
+            e = None
     if isinstance(e, dict):
         parts.append(str(e.get('text') or ''))
         parts.extend(str(n.get('text') or '') for n in (e.get('notes') or []) if isinstance(n, dict))
