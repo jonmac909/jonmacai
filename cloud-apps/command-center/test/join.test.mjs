@@ -221,3 +221,98 @@ test('/join/bridge sticky bar shows mid-page and hides at the top and over the o
   assert.notEqual(inverted, html);
   assert.equal(runSticky(inverted, 900, 4600, 6200), true, 'planted inverted rule is caught');
 });
+
+// /join/booking and /join/booked/elevation (t_9001841635d14e24): clones of the EcomDegree booking and booked pages.
+// The lead form is visual only: no <form> (so Enter cannot submit), no submit button, no booking widget or its scripts.
+const BOOKING_PAGES = ['booking', 'booked/elevation'];
+export function bookingProblems(html, css = '') {
+  const out = pageProblems(html, css);
+  if (/<form\b/i.test(html)) out.push('a <form> (could submit)');
+  if (/type\s*=\s*["']submit["']/i.test(html)) out.push('submit button');
+  if (/<button(?![^>]*type="button")[^>]*>/i.test(html)) out.push('button without type="button"');
+  if (/\baction\s*=/i.test(html)) out.push('form action');
+  if (/calendly|iclosed|leadconnector|gohighlevel|msgsndr|oncehub|typeform|callix|hyros|clarity\.ms|googletagmanager|facebook\.net|doubleclick/i.test(html)) out.push('third-party booking or tracking name');
+  return out;
+}
+
+for (const page of BOOKING_PAGES) {
+  test(`/join/${page} is served with noindex, with or without a trailing slash or query, and is inert`, async () => {
+    for (const p of [`/join/${page}`, `/join/${page}/`, `/join/${page}/index.html`, `/join/${page}?utm_source=x`]) {
+      const r = await call(p);
+      assert.equal(r.status, 200, `${p}: expected 200, got ${r.status}`);
+      assert.equal(r.headers.get('X-Robots-Tag'), 'noindex, nofollow', `${p}: X-Robots-Tag`);
+      assert.match(r.headers.get('Content-Type') || '', /text\/html/);
+    }
+    const html = await (await call(`/join/${page}`)).text();
+    const css = await (await call('/join/join.css')).text();
+    assert.deepEqual(bookingProblems(html, css), []);
+    assert.match(html, /<!-- SECTION: /, 'SECTION comments');
+    assert.match(html, /<span class="text-edu-smoke\/80 transition hover:text-edu-ink">support@ecomdegreeuniversity\.com<\/span>/, 'support email is plain text');
+    assert.ok((html.match(/<a (?![^>]*href=)[^>]*>/g) || []).length >= 10, 'footer placeholder links kept, with no href');
+    assert.match(html, /src="\/join\/img\/live-faces\.webp"/, 'faces background self-hosted');
+    const own = [...new Set(assetUrls(html).filter((u) => u.startsWith('/join/')))];
+    assert.ok(own.length >= 4, 'page uses its self-hosted assets');
+    for (const u of own) assert.equal((await call(u)).status, 200, `${u} is served`);
+  });
+}
+
+test('/join/booking keeps the lead form look (4 fields, consent box, "Book Your Call") with nothing that can send it', async () => {
+  const html = await (await call('/join/booking')).text();
+  for (const ph of ['First Name*', 'Last Name*', 'Email*', 'Phone Number*']) assert.match(html, new RegExp(`placeholder="${ph.replace('*', '\\*')}"`), ph);
+  assert.match(html, /type="checkbox"/);
+  assert.match(html, /<button[^>]*type="button"[^>]*>Book Your Call<\/button>/);
+  assert.match(html, /data-form="visual-only"/);
+  assert.doesNotMatch(html, /<script/i, 'no scripts at all');
+});
+
+test('/join/booked/elevation keeps the "Your call is booked!" confirmation', async () => {
+  const html = await (await call('/join/booked/elevation')).text();
+  assert.match(html, /Your call is booked!/);
+  assert.match(html, /Keep your phone close/);
+  assert.doesNotMatch(html, /<script/i, 'no scripts at all');
+});
+
+test('planted faults on /join/booking: ecomdegree.com, missing noindex, a live booking widget or a sendable form are caught', async () => {
+  const html = await (await call('/join/booking')).text();
+  assert.deepEqual(bookingProblems(html), []);
+  const btn = /<button([^>]*)type="button"([^>]*)>Book Your Call/;
+  assert.match(html, btn);
+  const planted = {
+    'ecomdegree link': html.replace('</body>', '<a href="https://www.ecomdegree.com/terms">x</a></body>'),
+    'ecomdegree text': html.replace('</body>', '<p>join.ecomdegree.com/booking</p></body>'),
+    'ecomdegree asset': html.replace('/join/img/live-faces.webp', 'https://join.ecomdegree.com/live-faces.webp'),
+    'no noindex': html.replace('<meta name="robots" content="noindex, nofollow">', ''),
+    'calendly iframe': html.replace('</body>', '<iframe src="https://calendly.com/x/30min"></iframe></body>'),
+    'iclosed script': html.replace('</body>', '<script src="https://app.iclosed.io/assets/widget.js"></script></body>'),
+    'callix script': html.replace('</body>', '<script>window.callix=1</script></body>'),
+    'form action': html.replace('data-form="visual-only"', 'data-form="visual-only" action="https://api.leadconnectorhq.com/x"'),
+    'real form': html.replace('<div data-form="visual-only">', '<form>'),
+    'submit button': html.replace(btn, '<button$1type="submit"$2>Book Your Call'),
+    'button no type': html.replace(btn, '<button$1$2>Book Your Call'),
+    'onclick': html.replace(btn, '<button$1type="button" onclick="go()"$2>Book Your Call'),
+  };
+  for (const [k, bad] of Object.entries(planted)) {
+    assert.notEqual(bad, html, `${k}: plant applied`);
+    assert.notDeepEqual(bookingProblems(bad), [], `planted fault "${k}" not caught`);
+  }
+});
+
+test('/join/booking and /join/booked/elevation reject unknown paths and non-GET', async () => {
+  for (const bad of ['/join/booked', '/join/booked/', '/join/booked/x', '/join/booking/x', '/join/elevation', '/join/bookingx', '/join/booked/elevationx', '/join/booked/elevation/x', '/join/booked/..%2f..%2flogin.html']) {
+    assert.equal((await call(bad)).status, 404, bad);
+  }
+  assert.equal((await call('/join/booking', 'POST')).status, 405);
+  assert.equal((await call('/join/booked/elevation', 'POST')).status, 405);
+});
+
+// Review nit (t_9001841635d14e24): prove the header check fails when the worker's noindex header is missing.
+test('planted fault: a response without the X-Robots-Tag noindex header is caught', async () => {
+  const noindexHeader = (r) => r.headers.get('X-Robots-Tag') === 'noindex, nofollow';
+  for (const p of ['/join/booking', '/join/booked/elevation']) {
+    const r = await call(p);
+    assert.ok(noindexHeader(r), `${p}: real response has the header`);
+    const stripped = new Response(r.body, r);
+    stripped.headers.delete('X-Robots-Tag');
+    assert.equal(noindexHeader(stripped), false, `${p}: planted missing header is caught`);
+  }
+});
