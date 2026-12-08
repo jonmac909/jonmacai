@@ -74,17 +74,25 @@ export function vcaProblems({ html, css = '', js = '', fonts = '' }) {
     if (/\bsrc=/.test(m[1]) && !/^\s*type="module" src="\/vca\/vca\.js"\s*$/.test(m[1])) out.push(`script from elsewhere: ${m[1].trim()}`);
     if (/fetch\(|XMLHttpRequest|sendBeacon|location\.|window\.open|document\.cookie/.test(m[2])) out.push('inline script reaches out');
   }
-  if (/fetch\(|XMLHttpRequest|sendBeacon|location\.(?:href|assign|replace)\s*[=(]|window\.open\(|document\.cookie/.test(js)) out.push('page script reaches out or navigates');
+  if (/fetch\(|XMLHttpRequest|sendBeacon|location\.(?:href|assign|replace)\s*[=(]|(?:^|[^\w.$])location\s*=|window\.location|window\.open\(|document\.cookie|new Image\b|\.submit\(|\bintegrity\b/.test(js)) out.push('page script reaches out or navigates');
+  return out;
+}
+
+const PAGE_PATHS = ['/vca', '/vca/', '/vca/index.html', '/vca?utm_source=x', '/vca/?fbclid=1'];
+// What is wrong with how the page is served: status, noindex header, content type.
+export async function servedProblems(paths, get) {
+  const out = [];
+  for (const p of paths) {
+    const r = await get(p);
+    if (r.status !== 200) out.push(`${p}: status ${r.status}`);
+    if (r.headers.get('X-Robots-Tag') !== 'noindex, nofollow') out.push(`${p}: no X-Robots-Tag noindex`);
+    if (!/text\/html/.test(r.headers.get('Content-Type') || '')) out.push(`${p}: not html`);
+  }
   return out;
 }
 
 test('/vca is served with noindex, with or without a trailing slash or query, and has nothing wrong with it', async () => {
-  for (const p of ['/vca', '/vca/', '/vca/index.html', '/vca?utm_source=x', '/vca/?fbclid=1']) {
-    const r = await call(p);
-    assert.equal(r.status, 200, `${p}: expected 200, got ${r.status}`);
-    assert.equal(r.headers.get('X-Robots-Tag'), 'noindex, nofollow', `${p}: X-Robots-Tag`);
-    assert.match(r.headers.get('Content-Type') || '', /text\/html/);
-  }
+  assert.deepEqual(await servedProblems(PAGE_PATHS, call), []);
   const pg = await page();
   assert.deepEqual(vcaProblems(pg), []);
   assert.match(pg.html, /<title>The Viral Content Accelerator \| One Peak Creative<\/title>/);
@@ -110,6 +118,8 @@ test('/vca: every own asset the page, css, script and fonts name is served with 
   assert.match(pg.html, /<video class="hero-hls-video" data-hls-src="\/vca\/a\/hls\/1189251890\/master\.m3u8"[^>]*poster="\/vca\/a\/hls\/1189251890\/poster\.jpg"/, 'hero video keeps its poster');
   assert.match(pg.html, /<video id="modal-video" controls[^>]*poster="\/vca\/a\/hls\/1189251890\/poster\.jpg"/, 'play-button video keeps player controls and poster');
   assert.match(pg.js, /\/vca\/a\/hls\.min\.js/, 'hls.js is our copy');
+  assert.doesNotMatch(pg.js, /integrity/, 'no SRI pin on our own copy (a changed line ending would block the videos)');
+  assert.doesNotMatch(await text('/vca/a/hls.min.js'), /sourceMappingURL/, 'no map file to 404 on');
 });
 
 test('/vca: checkout buttons and outside links are kept for their look but have no href; # jumps go to real sections', async () => {
@@ -122,7 +132,7 @@ test('/vca: checkout buttons and outside links are kept for their look but have 
 });
 
 test('/vca rejects unknown paths, traversal and non-GET; other /vca* paths pass to the main site; vca is reserved and routed', async () => {
-  for (const bad of ['/vca/secret.txt', '/vca/index.htm', '/vca/a/x.exe', '/vca/a/1/2/3/4/x.jpg', '/vca/a/..%2f..%2flogin.html', '/vca/../login.html', '/vca/a/hls/..%2f..%2f..%2f..%2flogin.html', '/vca/vca', '/vca/a/']) {
+  for (const bad of ['/vca/secret.txt', '/vca/index.htm', '/vca/a/x.exe', '/vca/a/1/2/3/4/x.jpg', '/vca/a/..%2f..%2flogin.html', '/vca/../login.html', '/vca/a/hls/..%2f..%2f..%2f..%2flogin.html', '/vca/vca', '/vca/a/', '/dashboard/vca/index.html', '/dashboard/vca/a/welcome.mp4', '/dashboard/vca/vca.js']) {
     assert.equal((await call(bad)).status, 404, bad);
   }
   assert.equal((await call('/vca', 'POST')).status, 405);
@@ -146,42 +156,51 @@ test('planted faults on /vca: outside links, trackers, a missing noindex, or any
   const pg = await page();
   assert.deepEqual(vcaProblems(pg), []);
   const { html, js } = pg;
-  const plant = (k, v) => { assert.notEqual(v, html, `${k}: plant applied`); return [k, { ...pg, html: v }]; };
+  const plant = (k, v, want) => { assert.notEqual(v, html, `${k}: plant applied`); return [k, { ...pg, html: v }, want]; };
   const plants = [
-    plant('checkout link', html.replace(/<a\b(?![^>]*\shref=)/, '<a href="https://buy.stripe.com/5kQ5kC59reU335t1RU4gg0J"')),
-    plant('one peak link', html.replace('</body>', '<a href="https://findyourpeak.onepeakcreative.com/contact">x</a></body>')),
-    plant('one peak image', html.replace('/vca/a/hls/1189251890/poster.jpg', 'https://ff-video-public.one-peak-creative.workers.dev/landers/1189251890/poster.jpg')),
-    plant('relative one peak asset', html.replace('/vca/a/betsy-2.jpg', '/ttrcc/betsy 2.jpg').replace('/vca/a/', '//get.onepeakcreative.com/ttrcc/')),
-    plant('no noindex', html.replace('<meta name="robots" content="noindex, nofollow">', '')),
-    plant('pixel script', html.replace('</body>', '<script async src="https://connect.facebook.net/en_US/fbevents.js"></script></body>')),
-    plant('inline tracker', html.replace('</body>', '<script>navigator.sendBeacon("/x")</script></body>')),
-    plant('relative script', html.replace('</body>', '<script src="/_astro/VcaPage.js"></script></body>')),
-    plant('iframe', html.replace('</body>', '<iframe src="/vca/"></iframe></body>')),
-    plant('form', html.replace('</body>', '<form><input></form></body>')),
-    plant('submit', html.replace('</body>', '<button type="submit">Join</button></body>')),
-    plant('onclick', html.replace('</body>', '<button onclick="location.href=1">x</button></body>')),
-    plant('dead #', html.replace('</body>', '<a href="#">x</a></body>')),
-    plant('# to nowhere', html.replace('</body>', '<a href="#checkout-now">x</a></body>')),
-    plant('relative link', html.replace('</body>', '<a href="/checkout">x</a></body>')),
-    ['script beacon', { ...pg, js: js + 'navigator.sendBeacon("https://capi.onepeakcreative.com",1);' }],
-    ['script navigates', { ...pg, js: js + 'window.open("/x");' }],
-    ['script cdn', { ...pg, js: js.replace('/vca/a/hls.min.js', 'https://cdn.jsdelivr.net/npm/hls.js@1.6.16/dist/hls.min.js') }],
-    ['css outside', { ...pg, css: pg.css + '.x{background:url(https://get.onepeakcreative.com/ttrcc/a.png)}' }],
-    ['css import', { ...pg, css: pg.css + '@import "/vca/x.css";' }],
-    ['outside font', { ...pg, fonts: pg.fonts.replace('/vca/a/fonts/', 'https://fonts.gstatic.com/s/') }],
+    plant('checkout link', html.replace(/<a\b(?![^>]*\shref=)/, '<a href="https://buy.stripe.com/5kQ5kC59reU335t1RU4gg0J"'), 'outside URL'),
+    plant('one peak link', html.replace('</body>', '<a href="https://findyourpeak.onepeakcreative.com/contact">x</a></body>'), 'link goes somewhere'),
+    plant('one peak image', html.replace('/vca/a/hls/1189251890/poster.jpg', 'https://ff-video-public.one-peak-creative.workers.dev/landers/1189251890/poster.jpg'), 'outside URL'),
+    plant('protocol-relative asset', html.replace('/vca/a/betsy-2.jpg', '//get.onepeakcreative.com/ttrcc/betsy.jpg'), 'outside URL'),
+    plant('one peak host named in code', html.replace('</body>', '<img data-src="get.onepeakcreative.com/x.png"></body>'), 'outside host or tracker named'),
+    plant('no noindex', html.replace('<meta name="robots" content="noindex, nofollow">', ''), 'no noindex meta'),
+    plant('pixel script', html.replace('</body>', '<script async src="/vca/a/fbevents.js"></script></body>'), 'script from elsewhere'),
+    plant('inline tracker', html.replace('</body>', '<script>navigator.sendBeacon("/x")</script></body>'), 'inline script reaches out'),
+    plant('relative script', html.replace('</body>', '<script src="/_astro/VcaPage.js"></script></body>'), 'script from elsewhere'),
+    plant('iframe', html.replace('</body>', '<iframe src="/vca/"></iframe></body>'), 'iframe'),
+    plant('form', html.replace('</body>', '<form><input></form></body>'), 'a <form>'),
+    plant('submit', html.replace('</body>', '<button type="submit">Join</button></body>'), 'submit button'),
+    plant('form action', html.replace('</body>', '<div action="/x"></div></body>'), 'form action'),
+    plant('onclick', html.replace('</body>', '<button onclick="go(1)">x</button></body>'), 'inline handler'),
+    plant('dead #', html.replace('</body>', '<a href="#">x</a></body>'), 'dead href="#"'),
+    plant('# to nowhere', html.replace('</body>', '<a href="#checkout-now">x</a></body>'), 'link goes somewhere'),
+    plant('relative link', html.replace('</body>', '<a href="/checkout">x</a></body>'), 'link goes somewhere'),
+    plant('outside stylesheet', html.replace('href="/vca/vca.css"', 'href="/css/other.css"'), '<link> to'),
   ];
-  for (const [k, bad] of plants) assert.notDeepEqual(vcaProblems(bad), [], `planted fault "${k}" not caught`);
+  const jsPlant = (k, v, want) => { assert.notEqual(v, js, `${k}: plant applied`); return [k, { ...pg, js: v }, want]; };
+  for (const [k, code] of [['beacon', 'navigator.sendBeacon("/x",1);'], ['fetch', 'fetch("/x");'], ['xhr', 'new XMLHttpRequest();'], ['window.open', 'window.open("/x");'],
+    ['location.href', 'location.href="/x";'], ['bare location', 'let q=1;location="/x";'], ['window.location', 'window.location.reload();'], ['image beacon', 'new Image().src="/x";'],
+    ['cookie', 'document.cookie;'], ['form submit', 'document.forms[0].submit();'], ['SRI pin', 'n.integrity=o;']]) plants.push(jsPlant(`script ${k}`, js + code, 'page script reaches out'));
+  plants.push(jsPlant('script cdn', js.replace('/vca/a/hls.min.js', 'https://cdn.jsdelivr.net/npm/hls.js@1.6.16/dist/hls.min.js'), 'outside URL'));
+  plants.push(['css outside', { ...pg, css: pg.css + '.x{background:url(https://get.onepeakcreative.com/ttrcc/a.png)}' }, 'outside URL']);
+  plants.push(['css import', { ...pg, css: pg.css + '@import "/vca/x.css";' }, 'css @import']);
+  plants.push(['outside font', { ...pg, fonts: pg.fonts.replace('/vca/a/fonts/', 'https://fonts.gstatic.com/s/') }, 'outside URL']);
+  for (const [k, bad, want] of plants) {
+    const got = vcaProblems(bad);
+    assert.ok(got.some((x) => x.startsWith(want)), `planted fault "${k}" not caught by its rule "${want}" (got ${JSON.stringify(got)})`);
+  }
+  assert.ok(plants.length >= 30, `${plants.length} plants`);
 });
 
-test('planted fault: a /vca response without the X-Robots-Tag noindex header is caught', async () => {
-  const noindexHeader = (r) => r.headers.get('X-Robots-Tag') === 'noindex, nofollow';
-  for (const p of ['/vca', '/vca/', '/vca/vca.js', '/vca/a/hls/1189251890/master.m3u8']) {
-    const r = await call(p);
-    assert.ok(noindexHeader(r), `${p}: real response has the header`);
-    const stripped = new Response(r.body, r);
-    stripped.headers.delete('X-Robots-Tag');
-    assert.equal(noindexHeader(stripped), false, `${p}: planted missing header is caught`);
+test('planted faults: the served-page check catches a real /vca response with its noindex header, status or type broken', async () => {
+  assert.deepEqual(await servedProblems(PAGE_PATHS, call), []);
+  const broken = (path, fix) => async (p) => { const r = await call(p); if (p !== path) return r; const b = new Response(r.body, r); fix(b.headers); return b; };
+  for (const p of PAGE_PATHS) {
+    assert.deepEqual(await servedProblems(PAGE_PATHS, broken(p, (h) => h.delete('X-Robots-Tag'))), [`${p}: no X-Robots-Tag noindex`], `${p}: missing header caught`);
+    assert.deepEqual(await servedProblems(PAGE_PATHS, broken(p, (h) => h.set('X-Robots-Tag', 'all'))), [`${p}: no X-Robots-Tag noindex`], `${p}: wrong header caught`);
   }
+  assert.deepEqual(await servedProblems(PAGE_PATHS, broken('/vca', (h) => h.set('Content-Type', 'text/plain'))), ['/vca: not html']);
+  assert.deepEqual(await servedProblems(['/vca/nope'], call), ['/vca/nope: status 404', '/vca/nope: not html']);
 });
 
 // Safari plays mp4 clips only with byte ranges: /vca's mp4s answer a Range with 206 and the right slice.
