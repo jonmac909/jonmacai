@@ -56,7 +56,8 @@ async function byteRange(request, response) {
   const headers = new Headers(response.headers);
   headers.set('Accept-Ranges', 'bytes');
   const m = /^bytes=(\d*)-(\d*)$/.exec((request.headers.get('Range') || '').trim());
-  if (response.status !== 200 || !m || (m[1] === '' && m[2] === '')) return new Response(response.body, { status: response.status, headers });
+  // HEAD: the binding sends no body to slice, so a HEAD only learns that ranges are accepted.
+  if (request.method !== 'GET' || response.status !== 200 || !m || (m[1] === '' && m[2] === '')) return new Response(response.body, { status: response.status, headers });
   const body = new Uint8Array(await response.arrayBuffer());
   const size = body.length;
   const start = m[1] === '' ? Math.max(0, size - Number(m[2])) : Number(m[1]);
@@ -68,7 +69,7 @@ async function byteRange(request, response) {
   }
   headers.set('Content-Range', `bytes ${start}-${end}/${size}`);
   headers.set('Content-Length', String(end - start + 1));
-  return new Response(request.method === 'HEAD' ? null : body.slice(start, end + 1), { status: 206, headers });
+  return new Response(body.slice(start, end + 1), { status: 206, headers });
 }
 
 const notFound = () => new Response('Not found', { status: 404 });

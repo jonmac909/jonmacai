@@ -240,7 +240,7 @@ test('/vca mp4 clips answer byte ranges (206) like the original, whole file with
   assert.equal(past.headers.get('Content-Range'), `bytes */${n}`);
   for (const odd of ['bytes=0-9,20-29', 'items=0-9', 'bytes=-']) assert.equal((await callRange(path, odd)).status, 200, `${odd}: whole file`);
   const head = await callRange(path, 'bytes=0-99', 'HEAD');
-  assert.equal(head.status, 206);
-  assert.equal(head.headers.get('Content-Length'), '100');
+  assert.equal(head.status, 200, 'HEAD is never sliced (the real binding sends it no body)');
+  assert.equal(head.headers.get('Accept-Ranges'), 'bytes');
   assert.equal((await callRange('/vca/a/hls/1189251890/master.m3u8', 'bytes=0-9')).status, 200, 'only mp4s are sliced');
 });
