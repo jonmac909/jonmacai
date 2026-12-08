@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import worker from '../src/worker.js';
-import { engineRoute, validateApplication, validateRegistration, webinarDate, WEBINAR_START, ERRORS_MARKER, REVENUE } from '../src/engine.js';
+import { engineRoute, validateApplication, validateRegistration, webinarDate, WEBINAR_START, DATE_PLACEHOLDER, ERRORS_MARKER, REVENUE } from '../src/engine.js';
 import vm from 'node:vm';
 import { RESERVED } from '../src/skoolroutes.js';
 import { sqliteD1 } from './sqlited1.mjs';
@@ -346,25 +346,29 @@ test('f. registration: valid goes to the bridge with a row; honeypot stores noth
   assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM skool_leads').get().n, 0, 'nothing in skool_leads');
 });
 
-test('g. served /engine pages have the webinar date filled in (Pacific time)', async () => {
-  // Expected text built independently from Intl (America/Vancouver) for WEBINAR_START, so a wrong format fails; plus an exact summer
-  // date (UTC-7 under any tzdata). The winter hour follows the runtime's tzdata (2026e+ keeps BC on UTC-7 all year, see review item 6).
+test('g. served /engine pages show the webinar date placeholder until Jon sets one; a set date renders in Pacific time', async () => {
+  // Formatting: expected text built independently from Intl (America/Vancouver), plus an exact summer date (UTC-7 under any tzdata).
   const tz = { timeZone: 'America/Vancouver' };
-  const start = new Date(WEBINAR_START);
-  const expected = `${start.toLocaleDateString('en-US', { ...tz, weekday: 'long', month: 'long', day: 'numeric' })}, ${start.toLocaleTimeString('en-US', { ...tz, hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\s+/g, ' ')} PT`;
-  assert.equal(webinarDate(), expected);
+  const fmt = (iso) => { const d = new Date(iso); return `${d.toLocaleDateString('en-US', { ...tz, weekday: 'long', month: 'long', day: 'numeric' })}, ${d.toLocaleTimeString('en-US', { ...tz, hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\s+/g, ' ')} PT`; };
+  assert.equal(webinarDate('2026-12-17T10:00:00-07:00'), fmt('2026-12-17T10:00:00-07:00'));
   assert.equal(webinarDate('2026-07-02T18:30:00Z'), 'Thursday, July 2, 11:30 AM PT');
-  assert.ok(!isNaN(Date.parse(WEBINAR_START)));
-  const date = webinarDate();
+  assert.equal(webinarDate(''), DATE_PLACEHOLDER);
+  assert.equal(webinarDate('not a date'), DATE_PLACEHOLDER);
+  assert.equal(DATE_PLACEHOLDER, '[JON: webinar date]');
+  // Served pages: no date picked yet (card t_51596096fe1444e6 QC note), so the placeholder shows and no real-looking date does.
+  const expected = WEBINAR_START ? fmt(WEBINAR_START) : DATE_PLACEHOLDER;
+  assert.equal(webinarDate(), expected);
+  const MONTH_DAY = /\b(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}\b/;
   for (const [name, path] of Object.entries(PAGES)) {
     const r = await call(path);
     assert.equal(r.status, 200, `${path}: ${r.status}`);
     const html = await r.text();
-    assert.ok(!html.includes('{{WEBINAR_'), `${path}: no placeholder left`);
+    assert.ok(!html.includes('{{WEBINAR_'), `${path}: no template marker left`);
     const source = readFileSync(pageFile(name), 'utf8');
     if (source.includes('{{WEBINAR_DATE}}')) assert.ok(html.includes(expected), `${path}: shows ${expected}`);
-    if (source.includes('{{WEBINAR_ISO}}')) assert.ok(html.includes(WEBINAR_START), `${path}: has the ISO start`);
-    if (name === 'index') assert.ok(html.includes(expected) && html.includes(date) && /\bPT\b/.test(html), '/engine shows the date in PT');
+    if (source.includes('{{WEBINAR_ISO}}')) assert.ok(html.includes(`data-start="${WEBINAR_START}"`), `${path}: countdown start is the configured start`);
+    if (!WEBINAR_START) assert.ok(!MONTH_DAY.test(html.replace(/<[^>]*>/g, ' ')), `${path}: no real-looking date while none is set`);
+    if (name === 'index') assert.ok(html.includes(expected), '/engine shows the date (or its placeholder)');
   }
 });
 

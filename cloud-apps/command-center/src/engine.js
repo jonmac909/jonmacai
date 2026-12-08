@@ -1,4 +1,4 @@
-// Unlisted webinar funnel at jonmac.ai/engine (card t_51596096fe1444e6). Static pages in public/engine, noindex everywhere.
+﻿// Unlisted webinar funnel at jonmac.ai/engine (card t_51596096fe1444e6). Static pages in public/engine, noindex everywhere.
 // GET pages: /engine, /engine/bridge, /engine/confirm, /engine/watch, /engine/apply, /engine/applied; their own css, js, fonts, images.
 // POST /engine: webinar registration -> engine_registrations. POST /engine/apply: application -> engine_applications.
 // Never touches skool_leads (src/skoolseq.js emails those rows) and sends nothing anywhere: D:\AgentTeam\tools\engine_apps.py reads the rows.
@@ -6,7 +6,10 @@
 // where the page has the <!--ENGINE_ERRORS--> marker and every answer filled back in (escaped; never the honeypot).
 // The browser rules in public/engine (pattern attributes) match EMAIL_RE, PHONE_RE and okWebsite, so the browser stops what we would reject.
 
-export const WEBINAR_START = '2026-12-17T10:00:00-07:00'; // [JON: pick the webinar date]
+// Empty until Jon picks the date: every page then shows DATE_PLACEHOLDER (visibly a placeholder) and the countdowns stay at 00.
+// Set an ISO time with offset, e.g. '2026-12-17T10:00:00-07:00', to show 'Thursday, December 17, 10:00 AM PT'.
+export const WEBINAR_START = '';
+export const DATE_PLACEHOLDER = '[JON: webinar date]';
 
 const BASE = '/engine';
 const PAGE = /^\/(bridge|confirm|watch|apply|applied)(?:\/|\/index\.html)?$/;
@@ -40,8 +43,9 @@ const notFound = () => plain(404, 'Not found');
 const notAllowed = (allow) => plain(405, 'Method not allowed', { Allow: allow });
 const seeOther = (location) => new Response(null, { status: 303, headers: { Location: location, 'Cache-Control': 'no-store', ...ROBOTS } });
 
-// "Thursday, December 17, 10:00 AM PT", always in Vancouver time.
+// "Thursday, December 17, 10:00 AM PT", always in Vancouver time; DATE_PLACEHOLDER while no date is set.
 export function webinarDate(iso = WEBINAR_START) {
+  if (!iso || isNaN(Date.parse(iso))) return DATE_PLACEHOLDER;
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/Vancouver', weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true,
   }).formatToParts(new Date(iso)).map((p) => [p.type, p.value]));
