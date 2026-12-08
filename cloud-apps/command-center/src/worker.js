@@ -34,6 +34,10 @@ const JOIN_FILE = /^\/(join\.css|fonts\/[\w.-]+\.woff2|img\/[\w.-]+\.(?:webp|svg
 const JOIN_PAGE = /^\/(bridge|confirm|booking|booked\/elevation)(?:\/|\/index\.html)?$/;
 // /join/v2 (t_b49e6ea3e1074312): the Dec 9 version, its own copy in public/join/v2; /join (v1) stays as it is.
 const JOIN_V2_FILE = /^\/v2\/(join\.css|fonts\/[\w.-]+\.woff2|img\/[\w.-]+\.(?:webp|svg))$/;
+// Unlisted /vca page (t_8b251a89b3fe46f2): clone of the One Peak Creative VCA sales page in public/vca, noindex;
+// only its own css, script and the assets under /vca/a/ (images, fonts, short clips, its two HLS videos).
+const VCA = '/vca';
+const VCA_FILE = /^\/(vca\.css|vca\.js|a\/(?:[\w-]+\/){0,3}[\w.-]+\.(?:jpe?g|png|webp|mp4|ts|m3u8|woff2|css|js))$/;
 const REVIEWER_VAULT_FILE = /^\/files\/(gemini-4-neon-5-jobs-kit\.zip|token-saver-multimodel-setup\.zip|smb-retainer-pricing-calculator\.html)$/;
 
 async function asset(request, env, assetPath) {
@@ -137,6 +141,15 @@ export default {
       if (JOIN_V2_FILE.test(sub)) return asset(request, env, `${JOIN}${sub}`);
       return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
     }
+    if (url.pathname === VCA || url.pathname.startsWith(`${VCA}/`)) {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': 'noindex, nofollow' } });
+      }
+      const sub = assetTarget(url.pathname.slice(VCA.length) || '/');
+      if (sub === '/' || sub === '/index.html') return asset(request, env, `${VCA}/index.html`);
+      if (VCA_FILE.test(sub)) return asset(request, env, `${VCA}${sub}`);
+      return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
+    }
     if (url.pathname === '/track' || url.pathname.startsWith('/track/')) return handleTracker(request, env);
     // Dashboard 2 (docs/dashboard-2.md): its own pages under public/d2; data comes from /dashboard/api/d2.
     if (url.pathname === D2) {
@@ -193,7 +206,7 @@ export default {
         if (known || dbDown) return skoolRedirect(request, env, ctx);
       }
       // The built-in routes are wildcards (jonmac.ai/x* so /x?fbclid=1 reaches us); any other path under them is the main site's, unchanged.
-      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'join', 'hq', 'agenthq', 'chat', 'threads', 'resources', 'r/', ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
+      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'join', 'vca', 'hq', 'agenthq', 'chat', 'threads', 'resources', 'r/', ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
         try { return await env.APEX.fetch(request); } catch (err) { console.error('apex pass-through', err.message); return new Response('Bad gateway', { status: 502 }); }
       }
       return new Response('Not found', { status: 404 });
