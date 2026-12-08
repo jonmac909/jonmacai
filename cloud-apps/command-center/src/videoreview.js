@@ -60,7 +60,8 @@ const reviewJson = async (env, origin, path) => {
 export async function reviewProxy(request, env, ctx) {
   const url = new URL(request.url);
   if (!(await readSession(request, env))) {
-    return /^\/dashboard\/review(\/[a-z0-9-]+)?\/?$/.test(url.pathname)
+    // Any review page (list, video, multi-compare with or without a preset) goes to the sign-in; media and API get 401.
+    return /^\/dashboard\/review(\/[a-z0-9-]+|\/compare\/[a-z0-9-]+)?\/?$/.test(url.pathname)
       ? Response.redirect(`${url.origin}/dashboard/`, 302) : json({ error: 'Sign in' }, 401);
   }
   const write = request.method !== 'GET' && request.method !== 'HEAD';

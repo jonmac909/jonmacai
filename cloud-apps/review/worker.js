@@ -10,6 +10,10 @@ import { parseCsvTokens, resolveCompareRequest, sanitizeCompareNext } from "./pu
 
 export const STATUSES = ["needs_review", "changes_requested", "approved"];
 const SECRETS = ["REVIEW_SHARE_KEY", "REVIEW_PASSCODE", "REVIEW_SESSION_SECRET", "REVIEW_API_TOKEN"];
+// Jon types the passcode, so 6 characters is enough (Jon, 2026-12-07); the share key and the signing and API secrets
+// are machine values and stay at 8 or more.
+const MIN_SECRET_LENGTH = { REVIEW_PASSCODE: 6 };
+const secretMissing = (env, name) => !env[name] || env[name].length < (MIN_SECRET_LENGTH[name] ?? 8);
 const SESSION_COOKIE = "review_session";
 const LINK_COOKIE = "review_link";
 const DASHBOARD_COOKIE = "__Host-cc_session"; // cloud-apps/command-center/src/auth.js
@@ -503,8 +507,11 @@ async function pages(request, env, url) {
     // The dashboard sign-in opens these same pages with no passcode, so QC bots never meet the passcode box, where
     // OpenBot can freeze them on a person-waiting card. Presence is enough: the dashboard Worker checks the session,
     // and it strips this cookie when it calls us, so this cannot loop.
-    // The dashboard proxy serves single pages only, so a group or compare page always goes to the passcode page.
-    if (!group && !compare && !multiCompare && cookies(request)[DASHBOARD_COOKIE]) return redirect(`/dashboard${safeNext(path)}`);
+    // Single pages and the multi-compare page (with its safe query) go to the dashboard copy; a group or per-video
+    // compare page always goes to the passcode page. safeNext keeps the target a /review path, never another site.
+    if (!group && !compare && cookies(request)[DASHBOARD_COOKIE]) {
+      return redirect(`/dashboard${safeNext(multiCompare ? compareTarget() : path)}`);
+    }
     if (multiCompare) return loginRedirect(compareTarget(), url.searchParams.get("k"), 302);
     return loginRedirect(path, url.searchParams.get("k"));
   }
@@ -1288,7 +1295,7 @@ async function route(request, env) {
   if (url.pathname.startsWith("/review/_/")) return asset(request, env, url);
   const isApi = url.pathname.startsWith("/api/review/");
   if (!isApi && url.pathname !== "/review" && !url.pathname.startsWith("/review/")) return notFound();
-  if (SECRETS.some((name) => !env[name] || env[name].length < 8)) {
+  if (SECRETS.some((name) => secretMissing(env, name))) {
     return isApi ? fail(503, "not_configured") : new Response("Review portal is not configured.", { status: 503 });
   }
   if (isApi) return api(request, env, url);
