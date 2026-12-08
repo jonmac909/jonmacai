@@ -66,14 +66,15 @@ test('This month / Last month: Vancouver calendar months', () => {
   assert.ok(keys.includes('this_month') && keys.includes('last_month'));
 });
 
-const piece = (over) => ({ id: 1, title: 'A', posted_at: '2026-11-20T12:00:00Z', views: 38506, clicks: 147, joins: 2, revenue: 18, ...over });
-test('Pieces table: CR (clicks / views) right after Clicks, old CR renamed Sales CR', () => {
+const piece = (over) => ({ id: 1, title: 'A', posted_at: '2026-11-20T12:00:00Z', views: 38506, clicks: 147, unique_clicks: 120, joins: 2, revenue: 18, ...over });
+test('Pieces table: Unique Clicks, then Click Rate V->C (clicks / views) right after Total Clicks; Sales CR C->S', () => {
   const html = renderTrack({ main: { ok: true, platform: { code: 'ig', name: 'Instagram' }, kpis: {}, pieces: [piece(), piece({ id: 2, title: 'B', views: 0, clicks: 3 })] } }, { view: 'platform', id: 'ig' });
-  const heads = [...html.matchAll(/data-tksort="([a-z]+)">([^<&]+)/g)].map((m) => m[2]);
-  assert.equal(heads[heads.indexOf('Clicks') + 1], 'CR');
-  assert.ok(heads.includes('Sales CR'));
-  assert.match(html, /<td class="r">147<\/td><td class="r">0\.4%<\/td>/); // 147 / 38,506
-  assert.match(html, /<td class="r">3<\/td><td class="r">n\/a<\/td>/); // no views
+  const heads = [...html.matchAll(/data-tksort="([a-z_]+)">([^<&]+)/g)].map((m) => m[2]);
+  assert.deepEqual(heads.slice(heads.indexOf('Total Clicks'), heads.indexOf('Total Clicks') + 3), ['Total Clicks', 'Unique Clicks', 'Click Rate V→C']);
+  assert.ok(heads.includes('Sales CR C→S'));
+  assert.ok(!heads.includes('CR') && !heads.includes('Sales CR')); // no two columns both called CR
+  assert.match(html, /<td class="r">147<\/td><td class="r">120<\/td><td class="r">0\.4%<\/td>/); // total 147, unique 120, 147 / 38,506
+  assert.match(html, /<td class="r">3<\/td><td class="r">120<\/td><td class="r">n\/a<\/td>/); // no views
   assert.deepEqual(rankPieces([piece(), piece({ id: 2, views: 100, clicks: 50 })], 'vcr', 'desc').map((p) => p.id), [2, 1]);
 });
 

@@ -8,7 +8,7 @@ import { linkStats, linkClicksByHour, lastClicks, parseLocation, statsResetAt, O
 import { joinedFrom } from './skoolsource.js';
 import { skoolMembers } from './mrr.js';
 import { lumpedJoinIds, missingSkoolRenewals, skoolCash, skoolCashflowFor } from './skoolcash.js';
-import { clickFilter, clickAudit, hiddenLead } from './trackfilter.js';
+import { clickFilter, clickAudit, hiddenLead, uniqueCols, uniqueClicks, countBy } from './trackfilter.js';
 import { mrrView } from './mrr.js';
 import { isPlaceholder } from './shortlinks.js';
 import { STALE_MS, TOPIC_LABELS } from './trackv2_collect.js';
@@ -71,7 +71,7 @@ export function parseRange(sp, nowMs = Date.now()) {
 
 // ---- metrics ----
 const r2 = (n) => (n == null ? null : Math.round(n * 100) / 100);
-const blank = () => ({ views: null, views_partial: false, views_since: null, impressions: null, ctr: null, avd: null, platform_clicks: 0, clicks: 0, leads: 0, joins: 0, upsells: 0, upsell_revenue: 0, renewals: 0, renewal_revenue: 0, cancels: 0, revenue: 0, rpm: null, _ctrw: 0, _ctrn: 0, _avdw: 0, _avdn: 0 });
+const blank = () => ({ views: null, views_partial: false, views_since: null, impressions: null, ctr: null, avd: null, platform_clicks: 0, clicks: 0, unique_clicks: 0, leads: 0, joins: 0, upsells: 0, upsell_revenue: 0, renewals: 0, renewal_revenue: 0, cancels: 0, revenue: 0, rpm: null, _ctrw: 0, _ctrn: 0, _avdw: 0, _avdn: 0 });
 function finish(m) {
   // Per-day numbers in the range first (Google login collector); else the piece's newest YouTube Studio snapshot
   // (pieceMetrics _studio). A piece with neither shows impressions, CTR, AVD and AVP as null (empty), never 0.
@@ -91,7 +91,7 @@ function finish(m) {
 }
 function add(into, m) {
   if (m.views_partial) { into.views_partial = true; if (!(into.views_since >= m.views_since)) into.views_since = m.views_since; } // one piece with untracked days makes the sum partial too
-  for (const k of ['views', 'impressions', 'platform_clicks', 'clicks', 'leads', 'joins', 'upsells', 'upsell_revenue', 'renewals', 'renewal_revenue', 'cancels', 'revenue', '_ctrw', '_ctrn', '_avdw', '_avdn']) into[k] += m[k] || 0;
+  for (const k of ['views', 'impressions', 'platform_clicks', 'clicks', 'unique_clicks', 'leads', 'joins', 'upsells', 'upsell_revenue', 'renewals', 'renewal_revenue', 'cancels', 'revenue', '_ctrw', '_ctrn', '_avdw', '_avdn']) into[k] += m[k] || 0;
 }
 // Rev / 1K views only from complete view counts of at least MIN_RPM_VIEWS (5 views and $39 is not $7,800 per 1K).
 const sum0 = () => ({ ...blank(), views: 0, impressions: 0, _sum: true }); // totals/kpis/tiles stay numbers; only piece rows can be null (n/a)
@@ -116,6 +116,7 @@ async function pieceMetrics(db, rg, pieceId = null, nowMs = Date.now()) {
     FROM tr_daily WHERE date >= ? AND date <= ?${one} GROUP BY piece_id`).bind(...args([rg.from || '0000-00-00', rg.to])).all();
   const F = await clickFilter(db, 'tr_clicks'); // team, own tools, bots and sweeps are not counted (src/trackfilter.js)
   const clicks = await db.prepare(`SELECT piece_id, COUNT(*) n FROM tr_clicks WHERE at >= ? AND at < ?${one} AND ${F.clause} GROUP BY piece_id`).bind(...args([rg.fromUtc, rg.toUtc]), ...F.params).all();
+  const kept = await db.prepare(`SELECT piece_id AS link, ${uniqueCols()} FROM tr_clicks WHERE at >= ? AND at < ?${one} AND ${F.clause}`).bind(...args([rg.fromUtc, rg.toUtc]), ...F.params).all();
   const sales = await db.prepare(`SELECT matched_piece piece_id, kind, COUNT(*) n, SUM(CASE WHEN kind IN ${PAID} THEN COALESCE(${AMT()}, 0) ELSE 0 END) amt
     FROM tr_sales WHERE at >= ? AND at < ? AND matched_piece IS NOT NULL AND ${CREDITED}${pieceId == null ? '' : ' AND matched_piece = ?'} GROUP BY matched_piece, kind`).bind(await lumpedJson(db, nowMs), ...args([rg.fromUtc, rg.toUtc])).all();
   const out = new Map();
@@ -144,11 +145,12 @@ async function pieceMetrics(db, rg, pieceId = null, nowMs = Date.now()) {
     if (rg.from && c.k && c.f < rg.from && c.k > (after > rg.from ? after : rg.from)) Object.assign(m, { views_partial: true, views_since: c.k });
   }
   for (const c of clicks.results) get(c.piece_id).clicks = c.n;
+  for (const [id, n] of countBy(uniqueClicks(kept.results || []), (u) => u.link)) get(id).unique_clicks = n; // one per person per piece per day
   for (const s of sales.results) { const m = get(s.piece_id); m[KIND_FIELD[s.kind]] += s.n; m.revenue += s.amt; if (s.kind === 'upsell') m.upsell_revenue += s.amt; if (s.kind === 'renewal') m.renewal_revenue += s.amt; }
   return out;
 }
 
-// Per Vancouver day: { key: { ymd: {views, clicks, joins, upsells, revenue} } }, key = platform code or piece id.
+// Per Vancouver day: { key: { ymd: {views, clicks, unique_clicks, joins, upsells, revenue} } }, key = platform code or piece id.
 async function series(db, from, to, by, pieceId = null, nowMs = Date.now()) {
   const key = by === 'piece' ? 'p.id' : 'p.platform';
   const one = pieceId == null ? '' : ' AND p.id = ?';
@@ -156,7 +158,7 @@ async function series(db, from, to, by, pieceId = null, nowMs = Date.now()) {
   const fromUtc = iso(dayStartUtc(from));
   const toUtc = iso(dayStartUtc(addDays(to, 1)));
   const out = {};
-  const cell = (k, day) => { out[k] ??= {}; return (out[k][day] ??= { views: 0, clicks: 0, joins: 0, upsells: 0, revenue: 0 }); };
+  const cell = (k, day) => { out[k] ??= {}; return (out[k][day] ??= { views: 0, clicks: 0, unique_clicks: 0, joins: 0, upsells: 0, revenue: 0 }); };
   const hourDay = (h) => ymdOf(Date.parse(`${h}:00:00Z`));
   const v = await db.prepare(`SELECT ${key} k, d.date day, SUM(COALESCE(d.views, 0)) n FROM tr_daily d JOIN tr_pieces p ON p.id = d.piece_id
     WHERE d.date >= ? AND d.date <= ?${one} GROUP BY 1, 2`).bind(...a([from, to])).all();
@@ -165,6 +167,9 @@ async function series(db, from, to, by, pieceId = null, nowMs = Date.now()) {
   const c = await db.prepare(`SELECT ${key} k, substr(c.at, 1, 13) h, COUNT(*) n FROM tr_clicks c JOIN tr_pieces p ON p.id = c.piece_id
     WHERE c.at >= ? AND c.at < ?${one} AND ${F.clause} GROUP BY 1, 2`).bind(...a([fromUtc, toUtc]), ...F.params).all();
   for (const r of c.results) cell(r.k, hourDay(r.h)).clicks += r.n;
+  const kept = await db.prepare(`SELECT ${key} g, c.piece_id link, ${uniqueCols('c')} FROM tr_clicks c JOIN tr_pieces p ON p.id = c.piece_id
+    WHERE c.at >= ? AND c.at < ?${one} AND ${F.clause}`).bind(...a([fromUtc, toUtc]), ...F.params).all();
+  for (const u of uniqueClicks(kept.results || [])) cell(u.g, u.day).unique_clicks += 1;
   const s = await db.prepare(`SELECT ${key} k, substr(s.at, 1, 13) h, s.kind, COUNT(*) n, SUM(CASE WHEN s.kind IN ${PAID} THEN COALESCE(${AMT('s.')}, 0) ELSE 0 END) amt
     FROM tr_sales s JOIN tr_pieces p ON p.id = s.matched_piece WHERE s.at >= ? AND s.at < ? AND s.${CREDITED}${one} GROUP BY 1, 2, 3`).bind(await lumpedJson(db, nowMs), ...a([fromUtc, toUtc])).all();
   for (const r of s.results) {
@@ -176,7 +181,7 @@ async function series(db, from, to, by, pieceId = null, nowMs = Date.now()) {
   return out;
 }
 function days(from, to) { const list = []; for (let d = from; d <= to && list.length < 3700; d = addDays(d, 1)) list.push(d); return list; }
-const fill = (byDay, list) => list.map((date) => ({ date, ...(byDay?.[date] || { views: 0, clicks: 0, joins: 0, upsells: 0, revenue: 0 }), revenue: r2(byDay?.[date]?.revenue || 0) }));
+const fill = (byDay, list) => list.map((date) => ({ date, ...(byDay?.[date] || { views: 0, clicks: 0, unique_clicks: 0, joins: 0, upsells: 0, revenue: 0 }), revenue: r2(byDay?.[date]?.revenue || 0) }));
 
 const parseTags = (t) => { try { const o = JSON.parse(t || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } };
 const linkOf = (origin, p) => (p.short_code ? { code: p.short_code, url: `${origin}/go/${p.short_code}`, target: p.target_url } : null);
@@ -432,7 +437,7 @@ export function linksOfPiece(p, links) {
   const id = ytId(p.url), t = normTitle(p.title);
   return links.filter((l) => l.code === p.platform && ((id && ytId(l.youtube_url) === id) || (t && normTitle(l.title) === t) || (p.platform === 'ig' && namesLink(p.title, l.slug))));
 }
-const addLinks = (m, ls) => { for (const l of ls) { m.clicks += l.clicks; m.leads += l.leads; } };
+const addLinks = (m, ls) => { for (const l of ls) { m.clicks += l.clicks; m.unique_clicks += l.unique_clicks || 0; m.leads += l.leads; } };
 // slug -> piece id over one platform's pieces (all of them, so filters never move a link): a tr_slug_pieces row
 // (migration 0045) wins, else the first piece linksOfPiece matches, else a tie to a piece named after the link
 // (src/shortlinks.js, migration 0050), so a real post that names the link later still takes it. links = that platform's linkStats rows.
@@ -510,7 +515,7 @@ async function resourceClicks(db, per) {
   const out = [];
   for (const [code, l] of Object.entries(RESOURCE_LINKS)) {
     const p = await db.prepare('SELECT id FROM tr_pieces WHERE platform = ? AND external_id = ?').bind(l.platform, l.external_id).first().catch(() => null);
-    out.push({ code, label: l.label, path: `/r/${code}`, clicks: p ? per.get(p.id)?.clicks || 0 : null });
+    out.push({ code, label: l.label, path: `/r/${code}`, clicks: p ? per.get(p.id)?.clicks || 0 : null, unique_clicks: p ? per.get(p.id)?.unique_clicks || 0 : null });
   }
   return out;
 }
@@ -536,7 +541,7 @@ async function home(db, rg, nowMs) {
   for (const l of links) { addLinks(totals, [l]); addLinks(tileOf(l.code).m, [l]); }
   const wired = await wiredOf(db);
   const reset = await statsResetAt(db); // short-link clicks and leads count only since the /track reset (linkStats)
-  const linkTotals = { count: links.length, clicks: links.reduce((n, l) => n + l.clicks, 0), leads: links.reduce((n, l) => n + l.leads, 0),
+  const linkTotals = { count: links.length, clicks: links.reduce((n, l) => n + l.clicks, 0), unique_clicks: links.reduce((n, l) => n + (l.unique_clicks || 0), 0), leads: links.reduce((n, l) => n + l.leads, 0),
     since: reset && reset > rg.fromUtc ? ymdOf(Date.parse(reset)) : null };
   const today = ymdOf(nowMs);
   const week = days(addDays(today, -6), today);
@@ -546,9 +551,13 @@ async function home(db, rg, nowMs) {
     const k = r.code || 'other';
     const day = ymdOf(Date.parse(`${r.h}:00:00Z`));
     trend[k] ??= {};
-    (trend[k][day] ??= { views: 0, clicks: 0, joins: 0, upsells: 0, revenue: 0 }).clicks += r.n;
+    (trend[k][day] ??= { views: 0, clicks: 0, unique_clicks: 0, joins: 0, upsells: 0, revenue: 0 }).clicks += r.n;
   }
-  const pick = ({ views, views_partial, views_since, clicks, leads, joins, upsells, upsell_revenue, renewals, renewal_revenue, revenue }) => ({ views, ...(views_partial ? { views_partial, views_since } : {}), clicks, leads, joins, upsells, upsell_revenue, renewals, renewal_revenue, revenue });
+  for (const l of await linkStats(db, iso(dayStartUtc(week[0])), iso(dayStartUtc(addDays(today, 1))))) { // and their unique clicks
+    const k = l.code || 'other';
+    for (const [day, n] of Object.entries(l.unique_by_day || {})) { trend[k] ??= {}; (trend[k][day] ??= { views: 0, clicks: 0, unique_clicks: 0, joins: 0, upsells: 0, revenue: 0 }).unique_clicks += n; }
+  }
+  const pick = ({ views, views_partial, views_since, clicks, unique_clicks, leads, joins, upsells, upsell_revenue, renewals, renewal_revenue, revenue }) => ({ views, ...(views_partial ? { views_partial, views_since } : {}), clicks, unique_clicks, leads, joins, upsells, upsell_revenue, renewals, renewal_revenue, revenue });
   const tiles = [...byPlat.values()].filter((t) => t.pieces > 0 || t.m.clicks || t.m.leads || t.m.joins || t.m.revenue).map((t) => ({ code: t.code, name: t.name, pieces: t.pieces, ...pick(finish(t.m)), trend: fill(trend[t.code], week) }));
   // Skool cash (t_4e68c68a24c444f7): payments minus Skool fees in the range, as on Skool's Cashflow page (src/skoolcash.js).
   // Whole calendar months use Skool's own Cashflow rows (with affiliates, migration 0053); other ranges keep the estimate.
@@ -608,7 +617,7 @@ async function platformView(db, code, sp, rg, origin, nowMs = Date.now()) {
     for (const x of loose) if (x.code === code && loosePiece(x, own) == null) addSale(m, x);
     add(kpis, m);
     // IG (t_4b2d210fc3194eb0): what no post owns (bio link, DM links not mapped to a post) is one row, so rows add up to the tile.
-    if (code === 'ig') shared = { title: 'IG shared link (bio/DM), not per post', ...finish(m), links: free.filter((l) => l.clicks || l.leads).map((l) => ({ slug: l.slug, clicks: l.clicks })) };
+    if (code === 'ig') shared = { title: 'IG shared link (bio/DM), not per post', ...finish(m), links: free.filter((l) => l.clicks || l.leads).map((l) => ({ slug: l.slug, clicks: l.clicks, unique_clicks: l.unique_clicks })) };
   }
   const ex = await salesExplained(db, code, rg, { all, links, loose, own }, nowMs);
   const val = (p) => p[sort] ?? (sort === 'title' || sort === 'posted_at' ? '' : -Infinity);
@@ -657,7 +666,7 @@ async function audit(db, rg) {
     clickAudit(db, 'skool_clicks', since && since > rg.fromUtc ? since : rg.fromUtc, rg.toUtc)]);
   const removed = Object.fromEntries(Object.keys(go.removed).map((k) => [k, go.removed[k] + links.removed[k]]));
   return { ok: true, ...rangeOut(rg), total: go.total + links.total, removed, removed_total: go.removed_total + links.removed_total,
-    kept: go.kept + links.kept, by_table: { go, links } };
+    kept: go.kept + links.kept, unique_kept: go.unique_kept + links.unique_kept, by_table: { go, links } };
 }
 
 async function outliers(db, rg) {

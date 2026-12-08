@@ -1,6 +1,6 @@
 // Track v2 (spec t_b186ff189c6741d1): jonmac.ai/go/<platform>-<id> short links, click log with a visitor cookie,
 // piece and link helpers, and last-click sale attribution. Tables: migrations/0040_track_v2.sql.
-import { isBotUA, hasTeamCookie } from './trackfilter.js';
+import { isBotUA, hasTeamCookie, isPrefetch, edgeCols } from './trackfilter.js';
 
 export const TZ = 'America/Vancouver';
 export const VID_COOKIE = 'jm_vid';
@@ -94,10 +94,12 @@ export function igHandle(link) {
   return m && !/^(www\.)?instagram\.com$/i.test(m[1]) ? m[1].toLowerCase() : null; // bare instagram.com is no handle
 }
 
-// One click row; before migration 0059 (no visitor_id/city column yet) the same row without the new columns.
+// One click row; before migration 0060 (no edge columns) the row without them, before 0059 (no visitor_id/city) without those too.
 export function insertClick(db, table, row, added = ['visitor_id', 'city']) {
   const put = (cols) => db.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...cols.map((k) => row[k] ?? null)).run();
-  return put(Object.keys(row)).catch(() => put(Object.keys(row).filter((k) => !added.includes(k))));
+  const edge = ['asn', 'as_org', 'sec_fetch_mode', 'placement'];
+  const keys = Object.keys(row);
+  return put(keys).catch(() => put(keys.filter((k) => !edge.includes(k)))).catch(() => put(keys.filter((k) => !added.includes(k) && !edge.includes(k))));
 }
 
 // ?ig=<handle> on a word link or /go/ link: tie the visitor to that IG handle. A plain upsert, no re-match of old sales.
@@ -198,7 +200,7 @@ async function pieceRedirect(request, env, ctx, piece, utm, location = null) {
   const headers = new Headers({ Location: to.href, ...NO_STORE });
   const vid = visitorCookie(request, headers);
   const ua = request.headers.get('User-Agent') || '';
-  if (request.method === 'GET' && !url.searchParams.has('qc') && !isBotUA(ua)) {
+  if (request.method === 'GET' && !url.searchParams.has('qc') && !isBotUA(ua) && !isPrefetch(request)) {
     let ref = null;
     try { const r = new URL(request.headers.get('Referer') || ''); ref = (r.host + r.pathname).slice(0, 200); } catch { /* none */ }
     const country = typeof request.cf?.country === 'string' ? request.cf.country.slice(0, 2) : null;
@@ -206,7 +208,7 @@ async function pieceRedirect(request, env, ctx, piece, utm, location = null) {
     const ip = (request.headers.get('CF-Connecting-IP') || '').slice(0, 64) || null;
     try { // logging never blocks the redirect, even if D1 throws at once
       ctx.waitUntil(insertClick(env.DB, 'tr_clicks', { at: iso(), piece_id: piece.id, platform: piece.platform, referrer: ref, visitor_id: vid, country, ip, ua: ua.slice(0, 300) || null,
-        team: hasTeamCookie(request) ? 1 : null, city: cfCity(request) }, ['city']).catch((err) => console.error('go click', err)));
+        team: hasTeamCookie(request) ? 1 : null, city: cfCity(request), ...edgeCols(request) }, ['city']).catch((err) => console.error('go click', err)));
       const ig = saveIg(env.DB, request, vid);
       if (ig) ctx.waitUntil(ig.catch((err) => console.error('go ig', err)));
     } catch (err) { console.error('go click', err); }

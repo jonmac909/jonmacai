@@ -65,7 +65,7 @@ test('planted: team IP, team cookie and own-agent clicks are removed by reason, 
 
   const a = (await api(env, '/audit?range=7d')).body;
   assert.equal(a.ok, true);
-  assert.deepEqual(a.removed, { team_ip: 1, team_cookie: 1, bot_ua: 1, team_referrer: 0, sweep: 0 });
+  assert.deepEqual(a.removed, { team_ip: 1, team_cookie: 1, bot_ua: 1, team_referrer: 0, sweep: 0, datacenter: 0, scanner: 0 });
   assert.equal(a.kept, 1);
   assert.equal(a.total, 4);
   assert.equal(sum(a.removed) + a.kept, a.total);
@@ -84,7 +84,7 @@ test('planted: short-link clicks (jonmac.ai/<slug>) follow the same filter and a
   await click(env, '/vid', { ip: '198.51.100.21' }); // outside
   await db.prepare('INSERT INTO skool_clicks (slug, at, ip, ua) VALUES (?, ?, ?, ?)').bind('vid', new Date(Date.now() - 7200e3).toISOString(), TEAM_IP, CHROME).run(); // stored before the IP was listed
   const a = (await api(env, '/audit?range=7d')).body;
-  assert.deepEqual(a.by_table.links.removed, { team_ip: 1, team_cookie: 1, bot_ua: 0, team_referrer: 0, sweep: 0 });
+  assert.deepEqual(a.by_table.links.removed, { team_ip: 1, team_cookie: 1, bot_ua: 0, team_referrer: 0, sweep: 0, datacenter: 0, scanner: 0 });
   assert.equal(a.by_table.links.kept, 1);
   assert.equal(a.total, 3);
   assert.equal(sum(a.removed) + a.kept, a.total);
@@ -128,7 +128,7 @@ test('the Track overview shows the click audit line; nothing when it failed to l
   const { auditLine, renderTrack } = await import('../public/d3/js/track.js');
   const a = { total: 10, removed: { team_ip: 3, team_cookie: 2, bot_ua: 1, team_referrer: 0, sweep: 1 }, removed_total: 7, kept: 3 };
   const line = auditLine(a);
-  assert.ok(line.includes('Click audit: 10 clicks stored, 7 not counted (3 team IP, 2 team browser, 1 bots and our tools, 0 Studio and dashboard, 1 link checks), <b>3</b> counted'), line);
+  assert.ok(line.includes('Click audit: 10 clicks stored, 7 not counted (3 team IP, 2 team browser, 1 bots and our tools, 0 Studio and dashboard, 1 link checks, 0 datacenter networks, 0 publish-time scanners), <b>3</b> counted'), line);
   assert.equal(auditLine({ failed: true }), '');
   assert.doesNotMatch(renderTrack({ main: { ok: true, totals: {}, platforms: [] }, audit: a }, { view: 'home' }), /Click audit/); // hidden on Overview (t_4e68c68a24c444f7), audit kept
   assert.doesNotMatch(renderTrack({ main: { ok: true, totals: { views: 5, views_partial: true, views_since: '2026-11-01' }, platforms: [] } }, { view: 'home' }), /5\*/); // no * on Views total

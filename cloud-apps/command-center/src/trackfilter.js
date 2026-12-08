@@ -17,6 +17,46 @@ export const TEAM_IPS = [
 export const BOT_UA_RE = /qc-check|\bnode\b|wrangler|web[_-]?look|openbot|claude|deno\/|powershell|windowspowershell|headless|playwright|puppeteer|selenium|phantomjs|lighthouse|python|requests|aiohttp|httpx|curl|wget|node-fetch|undici|axios|okhttp|go-http|java\/|libwww|\bbot\b|bot\/|adsbot|telegrambot|googlebot|google-safety|googleother|google-read-aloud|google-inspectiontool|mediapartners-google|storebot-google|apis-google|mediatoolkitbot|bingbot|applebot|yandexbot|duckduckbot|petalbot|bytespider|ahrefsbot|semrushbot|mj12bot|dotbot|gptbot|claudebot|oai-searchbot|perplexitybot|ccbot|twitterbot|linkedinbot|discordbot|pinterestbot|facebot|slackbot|crawl|spider|slurp|preview|facebookexternalhit|embedly|whatsapp|slack|vkshare|quora link/i;
 export const isBotUA = (ua) => BOT_UA_RE.test(String(ua || '')); // every script and headless browser above names itself
 
+// ---- Edge bot rules (t_591fa4f4590c4e60, YouTube tracking audit 2026-12-08) ----
+// Fake or long-dead browser user agents seen on word links: Java AsyncHttpClient (AHC/2.1 from Hetzner), Cobrowsing/2.7
+// (publish-time link scanner), a bare "Mozilla/5.0", Chrome 60-79 on desktop Linux (X11; Android also says "Linux", so it
+// never matches a phone) and iPhone OS 11_0. Stored as usual, never counted (clickFilter, reason bot_ua). Not in BOT_UA_RE,
+// so these rows stay in D1 and show in the click audit. Edit this list and deploy.
+export const FAKE_UA_RES = [/^AHC\//, /^Cobrowsing\//i, /^Mozilla\/5\.0$/, /iPhone OS 11_0/];
+export const isFakeUA = (ua) => {
+  const s = String(ua || '').trim();
+  return FAKE_UA_RES.some((r) => r.test(s)) || (/X11; Linux/.test(s) && !/Android/i.test(s) && /Chrome\/(6[0-9]|7[0-9])\./.test(s));
+};
+// Datacenters (Cloudflare's request.cf.asn / asOrganization, stored per click since migration 0060): a click from a server,
+// never a person on a phone. Hetzner, AWS, Google Cloud, Azure, OVH, DigitalOcean by ASN, plus their names in as_org.
+// Reason "datacenter". Edit this list and deploy.
+export const DATACENTER_ASNS = [24940, 213230, 212317, 16509, 14618, 8987, 396982, 8075, 16276, 35540, 14061, 393406, 394362];
+export const DATACENTER_ORG_RE = /hetzner|amazon|\baws\b|google cloud|microsoft|azure|\bovh|digitalocean/i;
+export const isDatacenter = (asn, org) => DATACENTER_ASNS.includes(Number(asn)) || DATACENTER_ORG_RE.test(String(org || ''));
+// Browser prefetch (Purpose / Sec-Purpose: prefetch, also "prefetch;prerender"): nobody clicked yet. The redirect is served,
+// no click row is stored.
+export const isPrefetch = (request) => /prefetch/i.test(`${request.headers.get('Purpose') || ''} ${request.headers.get('Sec-Purpose') || ''}`);
+// Placement tag ?p= on a word or /go link: where the link sat (Description, Pinned comment, DM, Bio). Stored per click, never
+// forwarded (the redirect is built from scratch, like ?ig=). Any other value is stored as null.
+export const PLACEMENTS = ['desc', 'pin', 'dm', 'bio'];
+export const placementOf = (url) => {
+  const p = String(new URL(url).searchParams.get('p') || '').trim().toLowerCase();
+  return PLACEMENTS.includes(p) ? p : null;
+};
+// The edge columns of one click row (migration 0060).
+export function edgeCols(request) {
+  const cf = request.cf || {};
+  return {
+    asn: Number.isInteger(cf.asn) ? cf.asn : null,
+    as_org: typeof cf.asOrganization === 'string' ? cf.asOrganization.slice(0, 100) : null,
+    sec_fetch_mode: (request.headers.get('Sec-Fetch-Mode') || '').slice(0, 20) || null,
+    placement: placementOf(request.url),
+  };
+}
+// Publish-time link scanners: a click 0 to 10 s after the piece's publish time (tr_pieces.posted_at; a word link through
+// tr_slug_pieces) that did not come from YouTube. Reason "scanner".
+export const SCANNER_SECONDS = 10;
+
 // Bot IPs: AI fetchers that send a normal browser user agent, so BOT_UA_RE cannot see them (t_777602d1a68d4169: a Claude
 // fetch from 160.79.106.150 with "Chrome/128" counted as a real /should click on 2026-12-07). Anthropic's published
 // outbound ranges (docs.anthropic.com/en/api/ip-addresses, read 2026-12-08; ARIN: 160.79.104.0/21 = Anthropic, PBC).
@@ -112,10 +152,13 @@ export function withTeamCookie(request, response) {
 //                 or its IP is a known AI-fetcher range (BOT_IPS)
 //   team_referrer it came from YouTube Studio or the dashboard (old rows with no IP)
 //   sweep         one visitor hit 3+ different links in one 10 s bucket (a link check, never a person)
+//   datacenter    it came from a datacenter network (DATACENTER_ASNS / DATACENTER_ORG_RE; rows from migration 0060 on)
+//   scanner       0 to 10 s after the piece was published, not from YouTube (SCANNER_SECONDS)
+// bot_ua also covers the fake browser user agents (isFakeUA).
 // Link-check sweeps (t_b186ff189c6741d1): one visitor (same ip + ua) hitting 3+ different short links in one 10 s bucket
 // (at = ISO text, first 18 chars) is a team or script sweep, never a person. Grouped per visitor, never across visitors.
 // Old rows with no ip and no ua (before 2026-11-26 capture) have no visitor: only 3+ different links in one 2 s bucket count.
-export const REASONS = ['team_ip', 'team_cookie', 'bot_ua', 'team_referrer', 'sweep'];
+export const REASONS = ['team_ip', 'team_cookie', 'bot_ua', 'team_referrer', 'sweep', 'datacenter', 'scanner'];
 // The click tables and the column that names the link clicked.
 export const CLICK_TABLES = { skool_clicks: 'slug', tr_clicks: 'piece_id' };
 const sweepKey = (a) => `CASE WHEN ${a}ip IS NULL AND ${a}ua IS NULL THEN 'n|' || substr(${a}at, 1, 17) || (CAST(substr(${a}at, 18, 2) AS INTEGER) / 2)`
@@ -126,12 +169,20 @@ export function reasonSql(table = 'skool_clicks', alias = '') {
   const link = CLICK_TABLES[table];
   if (!link) throw new Error(`not a click table: ${table}`);
   const a = alias ? `${alias}.` : '';
+  const o = `${alias || table}.`; // the click row itself, also from inside a sub-select over other tables
+  const fromYt = `(COALESCE(${a}referrer, '') LIKE '%youtube.com%' OR COALESCE(${a}referrer, '') LIKE 'youtu.be%')`;
+  const nearPost = (p) => `${p}.posted_at IS NOT NULL AND (julianday(${o}at) - julianday(${p}.posted_at)) * 86400 BETWEEN 0 AND ${SCANNER_SECONDS}`;
+  const posted = table === 'tr_clicks'
+    ? `EXISTS (SELECT 1 FROM tr_pieces sp_p WHERE sp_p.id = ${o}piece_id AND ${nearPost('sp_p')})`
+    : `EXISTS (SELECT 1 FROM tr_slug_pieces sp_s JOIN tr_pieces sp_p ON sp_p.id = sp_s.piece_id WHERE sp_s.slug = ${o}slug AND ${nearPost('sp_p')})`;
   return {
     team_ip: `(${a}ip IS NOT NULL AND ${a}ip IN (SELECT value FROM json_each(?)))`,
     team_cookie: `COALESCE(${a}team, 0) = 1`,
     bot_ua: `((${a}ua IS NOT NULL AND ${a}ua IN (SELECT value FROM json_each(?))) OR (${a}ip IS NOT NULL AND ${a}ip IN (SELECT value FROM json_each(?))))`,
     team_referrer: `(${a}referrer IS NOT NULL AND (${teamReferrer(a)}))`,
     sweep: `(${sweepKey(a)}) IN (SELECT ${sweepKey('')} FROM ${table} GROUP BY 1 HAVING COUNT(DISTINCT ${link}) >= 3)`,
+    datacenter: `((${a}asn IS NOT NULL AND ${a}asn IN (SELECT value FROM json_each(?))) OR (${a}as_org IS NOT NULL AND ${a}as_org IN (SELECT value FROM json_each(?))))`,
+    scanner: `(NOT ${fromYt} AND ${posted})`,
   };
 }
 
@@ -139,13 +190,17 @@ export function reasonSql(table = 'skool_clicks', alias = '') {
 // found here in JS (CIDR is not SQL) and passed as two JSON lists.
 export async function clickFilter(db, table = 'skool_clicks', alias = '') {
   const R = reasonSql(table, alias);
-  const [ips, uas] = await Promise.all([
+  const [ips, uas, nets] = await Promise.all([
     db.prepare(`SELECT DISTINCT ip FROM ${table} WHERE ip IS NOT NULL`).all(),
     db.prepare(`SELECT DISTINCT ua FROM ${table} WHERE ua IS NOT NULL`).all(),
+    db.prepare(`SELECT DISTINCT asn, as_org FROM ${table} WHERE asn IS NOT NULL OR as_org IS NOT NULL`).all().catch(() => ({ results: [] })), // before migration 0060: no datacenter rows, every other count still works
   ]);
   const ipList = (ips.results || []).map((r) => r.ip);
-  const params = [JSON.stringify(ipList.filter(isTeamIp)), JSON.stringify((uas.results || []).map((r) => r.ua).filter(isBotUA)),
-    JSON.stringify(ipList.filter(isBotIp))]; // bind order = text order: team_ip, bot_ua (user agents, then bot IPs)
+  const netList = nets.results || [];
+  const params = [JSON.stringify(ipList.filter(isTeamIp)), JSON.stringify((uas.results || []).map((r) => r.ua).filter((u) => isBotUA(u) || isFakeUA(u))),
+    JSON.stringify(ipList.filter(isBotIp)), // bind order = text order: team_ip, bot_ua (user agents, then bot IPs), datacenter (ASNs, then org names)
+    JSON.stringify([...new Set(netList.map((r) => r.asn).filter((n) => n != null && isDatacenter(n, null)))]),
+    JSON.stringify([...new Set(netList.map((r) => r.as_org).filter((s) => s != null && isDatacenter(null, s)))])];
   return {
     clause: `NOT (${REASONS.map((k) => R[k]).join(' OR ')})`,
     reason: `CASE ${REASONS.map((k) => `WHEN ${R[k]} THEN '${k}'`).join(' ')} ELSE 'kept' END`,
@@ -163,5 +218,43 @@ export async function clickAudit(db, table, fromUtc = '', toUtc = '9999') {
   let kept = 0;
   for (const r of rows) if (r.r === 'kept') kept += r.n; else removed[r.r] += r.n;
   const out = Object.values(removed).reduce((t, n) => t + n, 0);
-  return { total: kept + out, removed, removed_total: out, kept };
+  const keptRows = (await db.prepare(`SELECT ${CLICK_TABLES[table]} AS link, ${uniqueCols()} FROM ${table} WHERE at >= ? AND at < ? AND ${F.clause}`)
+    .bind(fromUtc, toUtc, ...F.params).all()).results || [];
+  return { total: kept + out, removed, removed_total: out, kept, unique_kept: uniqueClicks(keptRows).length };
 }
+
+// ---- Unique Human Clicks (t_591fa4f4590c4e60) ----
+// One per person per link per Vancouver day, over kept clicks only. The jm_vid cookie is new on almost every click (in-app
+// browsers drop it: 1,013 ids on 1,020 word-link clicks, Dec 1-8), so two clicks on the same link and day are one person
+// when they share the cookie OR the same ip + user agent. Rows with neither are one click each.
+// uniqueCols(alias): the columns uniqueClicks reads; select them with `link` (the slug or piece id) and any group key `g`.
+export const uniqueCols = (alias = '') => {
+  const a = alias ? `${alias}.` : '';
+  return `${a}visitor_id AS vid, CASE WHEN ${a}ip IS NOT NULL AND ${a}ua IS NOT NULL THEN ${a}ip || '|' || substr(${a}ua, 1, 120) END AS ipua, ${a}at AS uat`;
+};
+const VDAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit' });
+export const vancouverDay = (at) => { const t = Date.parse(at); return Number.isFinite(t) ? VDAY.format(t) : String(at || '').slice(0, 10); };
+// rows: { link, vid, ipua, uat, g? }. Returns one { link, day, g } per unique click.
+export function uniqueClicks(rows) {
+  const parent = new Map();
+  const find = (x) => { let r = x; while (parent.get(r) !== r) r = parent.get(r); for (let y = x; y !== r;) { const n = parent.get(y); parent.set(y, r); y = n; } return r; };
+  const node = (x) => { if (!parent.has(x)) parent.set(x, x); return x; };
+  const join = (x, y) => { const a = find(node(x)), b = find(node(y)); if (a !== b) parent.set(a, b); };
+  const keyed = rows.map((r, i) => {
+    const base = `${r.link}\u0001${vancouverDay(r.uat)}`;
+    const me = node(`r\u0001${i}`);
+    if (r.vid) join(me, `${base}\u0001v\u0001${r.vid}`);
+    if (r.ipua) join(me, `${base}\u0001i\u0001${r.ipua}`);
+    return { me, r };
+  });
+  const seen = new Set(), out = [];
+  for (const { me, r } of keyed) {
+    const root = find(me);
+    if (seen.has(root)) continue;
+    seen.add(root);
+    out.push({ link: r.link, day: vancouverDay(r.uat), g: r.g });
+  }
+  return out;
+}
+// Count unique clicks by a key function over uniqueClicks' output: Map(key -> n).
+export const countBy = (units, keyOf) => { const m = new Map(); for (const u of units) { const k = keyOf(u); m.set(k, (m.get(k) || 0) + 1); } return m; };

@@ -149,7 +149,7 @@ test('home: tiles sum to totals via Other / no source; wired flags; short-link n
   assert.equal(other.joins, 2);
   for (const k of ['joins', 'revenue', 'clicks']) assert.equal(b.platforms.reduce((n, p) => n + p[k], 0), b.totals[k], k);
   assert.deepEqual(b.wired, { upsells: false, leads: true });
-  assert.deepEqual(Object.keys(b.links).sort(), ['clicks', 'count', 'leads', 'since']);
+  assert.deepEqual(Object.keys(b.links).sort(), ['clicks', 'count', 'leads', 'since', 'unique_clicks']);
   const ins = (await fetchAs(env, 'GET', `${API_BASE}/track2/insights?range=7d`)).body;
   assert.match(ins.health.lead_capture, /off since 11-25/);
 });
