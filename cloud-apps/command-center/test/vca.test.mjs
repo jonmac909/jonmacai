@@ -183,3 +183,45 @@ test('planted fault: a /vca response without the X-Robots-Tag noindex header is 
     assert.equal(noindexHeader(stripped), false, `${p}: planted missing header is caught`);
   }
 });
+
+// Safari plays mp4 clips only with byte ranges: /vca's mp4s answer a Range with 206 and the right slice.
+async function callRange(path, range, method = 'GET') {
+  return worker.fetch(new Request(`https://jonmac.ai${path}`, { method, headers: range ? { Range: range } : {} }), { DB: sqliteD1(), ASSETS: fakeAssets() }, { waitUntil() {} });
+}
+// What is wrong with a ranged answer, given the whole file.
+export function rangeProblems(r, bytes, whole, want) {
+  const out = [];
+  const [s, e] = want;
+  if (r.status !== 206) out.push(`status ${r.status}`);
+  if (r.headers.get('Content-Range') !== `bytes ${s}-${e}/${whole.length}`) out.push(`Content-Range ${r.headers.get('Content-Range')}`);
+  if (bytes.length !== e - s + 1 || !bytes.every((b, i) => b === whole[s + i])) out.push('wrong bytes');
+  if (r.headers.get('X-Robots-Tag') !== 'noindex, nofollow') out.push('no noindex header');
+  return out;
+}
+
+test('/vca mp4 clips answer byte ranges (206) like the original, whole file without a Range, 416 past the end', async () => {
+  const path = '/vca/a/welcome.mp4';
+  const whole = new Uint8Array(readFileSync(join(PUBLIC, 'vca', 'a', 'welcome.mp4')));
+  const n = whole.length;
+  for (const [range, want] of [['bytes=0-99', [0, 99]], ['bytes=0-1', [0, 1]], [`bytes=${n - 10}-`, [n - 10, n - 1]], ['bytes=-10', [n - 10, n - 1]], [`bytes=100-${n + 500}`, [100, n - 1]]]) {
+    const r = await callRange(path, range);
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    assert.deepEqual(rangeProblems(r, bytes, whole, want), [], range);
+    // planted faults: the whole file, or a slice one byte off, are caught
+    assert.notDeepEqual(rangeProblems(new Response(whole, { status: 200, headers: r.headers }), whole, whole, want), [], `${range}: whole-file answer caught`);
+    assert.notDeepEqual(rangeProblems(r, whole.slice(want[0], want[1]), whole, want), [], `${range}: one byte short caught`);
+    assert.notDeepEqual(rangeProblems(r, bytes.map((b) => b ^ 1), whole, want), [], `${range}: wrong bytes caught`);
+  }
+  const full = await callRange(path, null);
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get('Accept-Ranges'), 'bytes');
+  assert.equal((await full.arrayBuffer()).byteLength, n);
+  const past = await callRange(path, `bytes=${n + 5}-`);
+  assert.equal(past.status, 416);
+  assert.equal(past.headers.get('Content-Range'), `bytes */${n}`);
+  for (const odd of ['bytes=0-9,20-29', 'items=0-9', 'bytes=-']) assert.equal((await callRange(path, odd)).status, 200, `${odd}: whole file`);
+  const head = await callRange(path, 'bytes=0-99', 'HEAD');
+  assert.equal(head.status, 206);
+  assert.equal(head.headers.get('Content-Length'), '100');
+  assert.equal((await callRange('/vca/a/hls/1189251890/master.m3u8', 'bytes=0-9')).status, 200, 'only mp4s are sliced');
+});

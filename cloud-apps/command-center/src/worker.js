@@ -50,6 +50,27 @@ async function asset(request, env, assetPath) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+// Safari plays an mp4 only when the server answers byte ranges (206). The assets binding answers a Range with the whole
+// file, so /vca's short clips (all under 2 MB) are sliced here. One range only; anything else gets the whole file.
+async function byteRange(request, response) {
+  const headers = new Headers(response.headers);
+  headers.set('Accept-Ranges', 'bytes');
+  const m = /^bytes=(\d*)-(\d*)$/.exec((request.headers.get('Range') || '').trim());
+  if (response.status !== 200 || !m || (m[1] === '' && m[2] === '')) return new Response(response.body, { status: response.status, headers });
+  const body = new Uint8Array(await response.arrayBuffer());
+  const size = body.length;
+  const start = m[1] === '' ? Math.max(0, size - Number(m[2])) : Number(m[1]);
+  const end = m[1] === '' || m[2] === '' ? size - 1 : Math.min(Number(m[2]), size - 1);
+  if (start >= size || start > end) {
+    headers.set('Content-Range', `bytes */${size}`);
+    headers.delete('Content-Length');
+    return new Response(null, { status: 416, headers });
+  }
+  headers.set('Content-Range', `bytes ${start}-${end}/${size}`);
+  headers.set('Content-Length', String(end - start + 1));
+  return new Response(request.method === 'HEAD' ? null : body.slice(start, end + 1), { status: 206, headers });
+}
+
 const notFound = () => new Response('Not found', { status: 404 });
 // A dashboard page: signed in gets the page plus the jm_team cookie (its later clicks on our links are never counted
 // on Track, src/trackfilter.js); signed out gets the sign-in page.
@@ -147,7 +168,7 @@ export default {
       }
       const sub = assetTarget(url.pathname.slice(VCA.length) || '/');
       if (sub === '/' || sub === '/index.html') return asset(request, env, `${VCA}/index.html`);
-      if (VCA_FILE.test(sub)) return asset(request, env, `${VCA}${sub}`);
+      if (VCA_FILE.test(sub)) return sub.endsWith('.mp4') ? byteRange(request, await asset(request, env, `${VCA}${sub}`)) : asset(request, env, `${VCA}${sub}`);
       return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
     }
     if (url.pathname === '/track' || url.pathname.startsWith('/track/')) return handleTracker(request, env);
