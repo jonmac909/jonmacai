@@ -3,8 +3,9 @@
 // Stripe or any tracker, and the checkout buttons and outside links go nowhere. Each check is proven by a planted fault.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import worker from '../src/worker.js';
 import { RESERVED } from '../src/skoolroutes.js';
 import { sqliteD1 } from './sqlited1.mjs';
@@ -242,5 +243,87 @@ test('/vca mp4 clips answer byte ranges (206) like the original, whole file with
   const head = await callRange(path, 'bytes=0-99', 'HEAD');
   assert.equal(head.status, 200, 'HEAD is never sliced (the real binding sends it no body)');
   assert.equal(head.headers.get('Accept-Ranges'), 'bytes');
-  assert.equal((await callRange('/vca/a/hls/1189251890/master.m3u8', 'bytes=0-9')).status, 200, 'only mp4s are sliced');
+  assert.equal(head.headers.get('Content-Encoding'), null);
+});
+
+// Native HLS players (Safari, and Chromium when it plays HLS itself) fetch playlists and segments with byte ranges and a
+// gzip/br Accept-Encoding; a compressed playlist made the sales video fail to load. Like the real assets binding, this
+// fake compresses whatever it can when the request accepts gzip, so a worker that passes that through is caught.
+function compressingAssets() {
+  const plain = fakeAssets();
+  return {
+    fetch: async (req) => {
+      const r = await plain.fetch(req);
+      if (r.status !== 200 || !/gzip/.test(req.headers.get('Accept-Encoding') || '')) return r;
+      const headers = new Headers(r.headers);
+      headers.set('Content-Encoding', 'gzip');
+      return new Response(gzipSync(new Uint8Array(await r.arrayBuffer())), { status: 200, headers });
+    },
+  };
+}
+const BROWSER = { 'Accept-Encoding': 'gzip, deflate, br, zstd' };
+async function callMedia(path, range, assets = compressingAssets()) {
+  return worker.fetch(new Request(`https://jonmac.ai${path}`, { headers: { ...BROWSER, ...(range ? { Range: range } : {}) } }), { DB: sqliteD1(), ASSETS: assets }, { waitUntil() {} });
+}
+const MEDIA_TYPE = { mp4: 'video/mp4', m3u8: 'application/vnd.apple.mpegurl', ts: 'video/mp2t' };
+// What is wrong with a video file answer (mp4, HLS playlist or segment): it must never be compressed, must say it takes
+// ranges, keep the edge from compressing it, have the right type and noindex, and answer a Range with 206.
+export function mediaProblems(r, path, ranged) {
+  const out = [];
+  if (r.status !== (ranged ? 206 : 200)) out.push(`status ${r.status}`);
+  if (r.headers.get('Content-Encoding')) out.push(`compressed (${r.headers.get('Content-Encoding')})`);
+  if (r.headers.get('Accept-Ranges') !== 'bytes') out.push('no Accept-Ranges');
+  if (!/no-transform/.test(r.headers.get('Cache-Control') || '')) out.push('edge may compress (no no-transform)');
+  if (r.headers.get('Content-Type') !== MEDIA_TYPE[path.split('.').pop()]) out.push(`type ${r.headers.get('Content-Type')}`);
+  if (r.headers.get('X-Robots-Tag') !== 'noindex, nofollow') out.push('no noindex header');
+  return out;
+}
+
+test('/vca video files (HLS playlists, segments, mp4) are never compressed and answer byte ranges, as native HLS needs', async () => {
+  const paths = [];
+  for (const id of ['1189251890', '1167531714']) {
+    const hls = join(PUBLIC, 'vca', 'a', 'hls', id);
+    paths.push(`/vca/a/hls/${id}/master.m3u8`, `/vca/a/hls/${id}/360p/playlist.m3u8`);
+    const segs = readdirSync(join(hls, '360p')).filter((f) => f.endsWith('.ts'));
+    paths.push(`/vca/a/hls/${id}/360p/${segs[0]}`, `/vca/a/hls/${id}/360p/${segs.at(-1)}`);
+  }
+  paths.push('/vca/a/welcome.mp4');
+  for (const path of paths) {
+    const whole = new Uint8Array(readFileSync(join(PUBLIC, path.replace(/^\//, ''))));
+    const n = whole.length;
+    // what Chromium asked for when the video failed: the whole file, bytes=0- and then the rest from a cached part
+    for (const [range, want] of [[null, null], ['bytes=0-', [0, n - 1]], [`bytes=${n >> 1}-`, [n >> 1, n - 1]], ['bytes=0-9', [0, 9]], ['bytes=-5', [n - 5, n - 1]]]) {
+      const r = await callMedia(path, range);
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      assert.deepEqual(mediaProblems(r, path, !!range), [], `${path} ${range}`);
+      if (range) assert.deepEqual(rangeProblems(r, bytes, whole, want), [], `${path} ${range}`);
+      else assert.ok(bytes.length === n && bytes.every((b, i) => b === whole[i]), `${path}: whole file, uncompressed`);
+    }
+    assert.equal((await callMedia(path, `bytes=${n}-`)).status, 416, `${path}: past the end`);
+  }
+  // planted faults: a gzip answer (what the old worker sent), a 200 to a Range, a wrong type, a missing no-transform
+  // and a missing Accept-Ranges are each caught by the rule meant for them.
+  const path = '/vca/a/hls/1189251890/master.m3u8';
+  const good = await callMedia(path, 'bytes=0-');
+  const planted = (change, ranged = true) => {
+    const h = new Headers(good.headers);
+    change(h);
+    return mediaProblems(new Response('x', { status: ranged === 'whole' ? 200 : 206, headers: h }), path, ranged !== false);
+  };
+  for (const [name, change, rule, ranged] of [
+    ['gzip on a ranged playlist', (h) => h.set('Content-Encoding', 'gzip'), /^compressed/],
+    ['br on a ranged playlist', (h) => h.set('Content-Encoding', 'br'), /^compressed/],
+    ['whole file to a Range', () => {}, /^status 200/, 'whole'],
+    ['wrong type', (h) => h.set('Content-Type', 'text/plain'), /^type/],
+    ['no no-transform', (h) => h.set('Cache-Control', 'public, max-age=0'), /no-transform/],
+    ['no Accept-Ranges', (h) => h.delete('Accept-Ranges'), /Accept-Ranges/],
+  ]) {
+    const out = planted(change, ranged);
+    assert.ok(out.length === 1 && rule.test(out[0]), `${name} caught by its own rule: ${out}`);
+  }
+  // planted fault on the worker side: passing the binding's compressed answer straight through (the old code) is caught
+  const passthrough = await compressingAssets().fetch(new Request(`https://jonmac.ai${path}`, { headers: BROWSER }));
+  const old = new Headers(passthrough.headers);
+  old.set('X-Robots-Tag', 'noindex, nofollow');
+  assert.deepEqual(mediaProblems(new Response(passthrough.body, { status: 200, headers: old }), path, false), ['compressed (gzip)', 'no Accept-Ranges', 'edge may compress (no no-transform)', 'type application/octet-stream']);
 });

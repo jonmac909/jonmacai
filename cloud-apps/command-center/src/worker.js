@@ -50,15 +50,33 @@ async function asset(request, env, assetPath) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-// Safari plays an mp4 only when the server answers byte ranges (206). The assets binding answers a Range with the whole
-// file, so /vca's short clips (all under 2 MB) are sliced here. One range only; anything else gets the whole file.
-async function byteRange(request, response) {
+// Video files of /vca: its mp4 clips and every HLS file (playlists and segments), all under 2 MB each.
+const VCA_MEDIA_TYPE = { mp4: 'video/mp4', m3u8: 'application/vnd.apple.mpegurl', ts: 'video/mp2t' };
+// Fetched from the assets binding uncompressed: compressed playlists break native HLS players (Safari, Chromium), which
+// ask for byte ranges and cannot decode a range of a gzip or brotli body.
+async function mediaAsset(request, env, assetPath) {
+  const headers = new Headers(request.headers);
+  headers.set('Accept-Encoding', 'identity');
+  headers.delete('Range');
+  return byteRange(request, await asset(new Request(request, { headers }), env, assetPath), VCA_MEDIA_TYPE[assetPath.split('.').pop()]);
+}
+
+// Safari plays video only when the server answers byte ranges (206). The assets binding answers a Range with the whole
+// file, so /vca's video files are sliced here. One range only; anything else gets the whole file. Never compressed:
+// no Content-Encoding, and no-transform keeps the edge from compressing it on the way out.
+async function byteRange(request, response, type) {
   const headers = new Headers(response.headers);
   headers.set('Accept-Ranges', 'bytes');
+  headers.delete('Content-Encoding');
+  const cache = headers.get('Cache-Control');
+  if (!/no-transform/i.test(cache || '')) headers.set('Cache-Control', cache ? `${cache}, no-transform` : 'no-transform');
+  if (type && response.ok) headers.set('Content-Type', type);
   const m = /^bytes=(\d*)-(\d*)$/.exec((request.headers.get('Range') || '').trim());
   // HEAD: the binding sends no body to slice, so a HEAD only learns that ranges are accepted.
-  if (request.method !== 'GET' || response.status !== 200 || !m || (m[1] === '' && m[2] === '')) return new Response(response.body, { status: response.status, headers });
+  if (request.method !== 'GET' || response.status !== 200) return new Response(response.body, { status: response.status, headers });
   const body = new Uint8Array(await response.arrayBuffer());
+  headers.set('Content-Length', String(body.length));
+  if (!m || (m[1] === '' && m[2] === '')) return new Response(body, { status: 200, headers });
   const size = body.length;
   const start = m[1] === '' ? Math.max(0, size - Number(m[2])) : Number(m[1]);
   const end = m[1] === '' || m[2] === '' ? size - 1 : Math.min(Number(m[2]), size - 1);
@@ -169,7 +187,7 @@ export default {
       }
       const sub = assetTarget(url.pathname.slice(VCA.length) || '/');
       if (sub === '/' || sub === '/index.html') return asset(request, env, `${VCA}/index.html`);
-      if (VCA_FILE.test(sub)) return sub.endsWith('.mp4') ? byteRange(request, await asset(request, env, `${VCA}${sub}`)) : asset(request, env, `${VCA}${sub}`);
+      if (VCA_FILE.test(sub)) return /\.(mp4|m3u8|ts)$/.test(sub) ? mediaAsset(request, env, `${VCA}${sub}`) : asset(request, env, `${VCA}${sub}`);
       return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
     }
     if (url.pathname === '/track' || url.pathname.startsWith('/track/')) return handleTracker(request, env);
