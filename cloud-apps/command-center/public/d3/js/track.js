@@ -108,7 +108,10 @@ const n0 = (v) => (isNum(v) ? v : Number(v) || 0);
 export const int = (v) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(n0(v));
 export const money = (v) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: n0(v) % 1 ? 2 : 0, maximumFractionDigits: 2 }).format(n0(v));
 export const pct = (v) => (isNum(v) ? `${Math.round(v * 10) / 10}%` : 'n/a');
-export const dur = (s) => (isNum(s) && s >= 0 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : 'n/a');
+// YouTube Studio columns (t_084b33d2b8324c0c): a number when Track has one, else an empty cell, never 0 or n/a.
+export const ytVal = (v, fmt) => (isNum(v) ? fmt(v) : '');
+const ytCells = (p) => [ytVal(p.impressions, int), ytVal(p.ctr, pct), ytVal(p.avd, dur), ytVal(p.avp, pct)].map((v) => `<td class="r">${v}</td>`).join('');
+export const dur = (s) =>(isNum(s) && s >= 0 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : 'n/a');
 // Rev / 1K views: n/a when views are missing, partial (tracking began inside the range) or under 100 (too few to mean anything).
 const MIN_RPM_VIEWS = 100;
 const rpmVal = (rev, views, partial) => (!partial && isNum(views) && views >= MIN_RPM_VIEWS ? n0(rev) / views : null);
@@ -140,7 +143,7 @@ export function rankPieces(rows, sort = '', dir = 'desc') {
     if (k === 'cr') return n0(p.clicks) > 0 ? n0(p.joins) / n0(p.clicks) : -1;
     if (k === 'vcr') return n0(p.views) > 0 ? n0(p.clicks) / n0(p.views) : -1;
     if (k === 'rpm') return rpmVal(p.revenue, p.views, p.views_partial);
-    if (k === 'ctr' || k === 'avd') return isNum(p[k]) ? p[k] : -1;
+    if (k === 'ctr' || k === 'avd' || k === 'avp' || k === 'impressions') return isNum(p[k]) ? p[k] : -1;
     return n0(p[k]);
   };
   const keys = ['revenue', 'clicks', 'views'];
@@ -336,7 +339,7 @@ function platformView(code, body, tk, now) {
 <label>Tag ${sel('tkftag', tk.ftag, [['', 'All tags'], ...tagOpts.map((t) => [tagToken(t), t.key ? `${TAG_LABEL[t.key] || t.key}: ${t.value}` : t.value])])}</label>
 <label>Posted ${sel('tkfposted', tk.fposted, POSTED)}</label>
 <label>Format ${sel('tkfformat', tk.fformat, [['', 'All formats'], ...fmts.map((f) => [f, f[0].toUpperCase() + f.slice(1)])])}</label></div>`;
-  const cols = [['title', 'Piece'], ['posted', 'Posted'], ['', 'Tags'], ['views', 'Views'], ...(yt ? [['ctr', 'CTR'], ['avd', 'AVD']] : []), ['clicks', 'Clicks'], ['vcr', 'CR'], ['joins', 'Sales'], ['cr', 'Sales CR'], ['upsells', 'Upsells'], ['revenue', 'Revenue'], ['rpm', 'Rev / 1K views']];
+  const cols = [['title', 'Piece'], ['posted', 'Posted'], ['', 'Tags'], ['views', 'Views'], ...(yt ? [['impressions', 'Impressions'], ['ctr', 'CTR'], ['avd', 'AVD'], ['avp', 'AVP']] : []), ['clicks', 'Clicks'], ['vcr', 'CR'], ['joins', 'Sales'], ['cr', 'Sales CR'], ['upsells', 'Upsells'], ['revenue', 'Revenue'], ['rpm', 'Rev / 1K views']];
   const th = cols.map(([k, l]) => {
     if (!k) return `<th>${l}</th>`;
     const on = tk.sort === k;
@@ -348,13 +351,13 @@ function platformView(code, body, tk, now) {
     return `<tr data-tkgo="track/piece/${esc(p.id)}">
 <td class="tkpiece">${thumb ? `<img class="tkthumb" src="${esc(thumb)}" alt="" loading="lazy">` : '<span class="tkthumb none"></span>'}<span class="tkt">${esc(p.title || 'Untitled')}</span></td>
 <td class="nowrap">${esc(day(p.posted_at))}</td><td>${tagPills(p.tags)}</td><td class="r">${viewsCell(p)}</td>
-${yt ? `<td class="r">${pct(p.ctr)}</td><td class="r">${dur(p.avd)}</td>` : ''}
+${yt ? ytCells(p) : ''}
 <td class="r">${int(p.clicks)}</td><td class="r">${viewCr(p.clicks, p.views)}</td><td class="r">${int(p.joins)}</td><td class="r">${crPct(p.joins, p.clicks)}</td><td class="r">${upsellsOf(p.upsells, body.wired)}</td><td class="r">${money(p.revenue)}${renewalNote(p)}</td><td class="r">${rpm(p.revenue, p.views, p.views_partial)}</td></tr>`;
   }).join('');
   // IG: clicks and sales no post owns (bio link, unmapped DM links), so piece rows plus this row equal the tile. Unfiltered only.
   const sh = body.shared && !tk.ftag && !tk.fposted && !tk.fformat ? body.shared : null;
   const shRow = sh ? `<tr class="tkshared"><td class="tkpiece"><span class="tkthumb none"></span><span class="tkt">${esc(sh.title)}</span>${arr(sh.links).length ? `<span class="mut"> ${esc(arr(sh.links).map((l) => `${l.slug} ${int(l.clicks)}`).join(', '))}</span>` : ''}</td>
-<td></td><td></td><td class="r"></td>${yt ? '<td></td><td></td>' : ''}<td class="r">${int(sh.clicks)}</td><td class="r"></td><td class="r">${int(sh.joins)}</td><td class="r">${crPct(sh.joins, sh.clicks)}</td><td class="r">${upsellsOf(sh.upsells, body.wired)}</td><td class="r">${money(sh.revenue)}</td><td class="r"></td></tr>` : '';
+<td></td><td></td><td class="r"></td>${yt ? '<td></td><td></td><td></td><td></td>' : ''}<td class="r">${int(sh.clicks)}</td><td class="r"></td><td class="r">${int(sh.joins)}</td><td class="r">${crPct(sh.joins, sh.clicks)}</td><td class="r">${upsellsOf(sh.upsells, body.wired)}</td><td class="r">${money(sh.revenue)}</td><td class="r"></td></tr>` : '';
   const table = shown.length || sh
     ? `<div class="tkwrap"><table class="tktable"><thead><tr>${th}</tr></thead><tbody>${rows}${shRow}</tbody></table></div>`
     : empty(all.length ? 'No pieces match these filters' : 'No data yet');
@@ -368,7 +371,8 @@ function pieceView(body, tk, skool) {
   const plat = codeOf(p.platform);
   const yt = plat === 'yt';
   const link = safeUrl(p.link?.url || body.link?.url || (typeof p.link === 'string' ? p.link : '') || p.short_url || (p.short_code ? `https://jonmac.ai/go/${p.short_code}` : ''));
-  const funnel = [['Views', viewsCell(f)], ...(yt || isNum(f.ctr) ? [['CTR', pct(f.ctr)]] : []), ...(yt || isNum(f.avd) ? [['AVD', dur(f.avd)]] : []), ['Clicks', int(f.clicks)], ['Leads', int(f.leads)], ['Sales', int(f.joins)], ['Sales CR', crPct(f.joins, f.clicks)], ['Upsells', upsellsOf(f.upsells, body.wired)], ['Revenue', money(f.revenue)]];
+  const funnel = [['Views', viewsCell(f)], ...(yt || isNum(f.impressions) ? [['Impressions', ytVal(f.impressions, int)]] : []), ...(yt || isNum(f.ctr) ? [['CTR', ytVal(f.ctr, pct)]] : []),
+    ...(yt || isNum(f.avd) ? [['AVD', ytVal(f.avd, dur)]] : []), ...(yt || isNum(f.avp) ? [['AVP', ytVal(f.avp, pct)]] : []), ['Clicks', int(f.clicks)], ['Leads', int(f.leads)], ['Sales', int(f.joins)], ['Sales CR', crPct(f.joins, f.clicks)], ['Upsells', upsellsOf(f.upsells, body.wired)], ['Revenue', money(f.revenue)]];
   const steps = funnel.map(([l, v]) => `<div class="tkstep"><span class="mut">${l}</span><b>${v}</b></div>`).join('<span class="tkarrow" aria-hidden="true">&#8250;</span>');
   const tags = tk.tags || Object.fromEntries(TAG_KEYS.map((k) => [k, tagsOf(p.tags).find((t) => t.key === k)?.value || '']));
   const tagForm = `<form class="tktagform" data-tktagform="${esc(p.id)}">${TAG_KEYS.map((k) => `<label>${TAG_LABEL[k]} <input name="${k}" data-tktag="${k}" value="${esc(tags[k] || '')}" maxlength="60"></label>`).join('')}<button type="submit" class="btn sm pri">Save tags</button>${tk.msg ? `<span class="mut tkmsg">${esc(tk.msg)}</span>` : ''}</form>`;

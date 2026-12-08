@@ -28,7 +28,7 @@ export const STALE_MS = 2 * 3600e3; // a collector still not done this long afte
 export const TRACK_COLLECT_PATH = '/__internal/track-collect';
 const SKOOL_PAGES_PER_RUN = 40; // a day's Skool page reads: Skool's WAF blocks after ~250 page reads in 10 minutes
 const SKOOL_TABS = ['active', 'cancelling', 'churned'];
-export const YT_CHANNELS = { 'jon-mac': 'Jon Mac', jonmacai: '@JonMacAI' };
+export const YT_CHANNELS = { 'jon-mac': 'Jon Mac', jonmacai: '@JonMacAI', 'jon-mac-creates': 'Jon Mac Creates', 'jon-mac-future': 'Jon Mac Future' };
 const YT_MAX_VIDEOS = 100;
 export const TT_USER = 'jonmacofficial';
 export const ZERNIO = 'https://zernio.com/api/v1';
@@ -650,10 +650,12 @@ async function ytChannel(env, fetchFn, row, days, from, nowMs) {
 }
 
 // Jon Mac main and @JonMacAI, through the read-only Google logins in yt_api. A channel without one is skipped.
+// Jon Mac Creates and Jon Mac Future are not asked for here: their Studio numbers come from the MacFrames Studio sync (ingest metrics).
+export const YT_LOGIN_CHANNELS = ['jon-mac', 'jonmacai'];
 // cursor: { ch, d, days } = channel index, next day to read, and the day count this run started with (90 on the backfill).
 export async function collectYouTube(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), days = DAILY_DAYS, cursor = null, fresh = true } = {}) {
   if (!(env.YT_CLIENT_ID && env.YT_CLIENT_SECRET && env.YT_TOKEN_KEY)) throw new Blocked('YouTube app secrets missing in the Worker');
-  const slugs = Object.keys(YT_CHANNELS);
+  const slugs = YT_LOGIN_CHANNELS;
   const rows = (((await env.DB.prepare(`SELECT channel, channel_id, token FROM yt_api WHERE channel IN (${slugs.map(() => '?').join(', ')})`).bind(...slugs).all()).results) || [])
     .sort((a, b) => slugs.indexOf(a.channel) - slugs.indexOf(b.channel));
   const missing = slugs.filter((s) => !rows.some((r) => r.channel === s)).map((s) => YT_CHANNELS[s]);
@@ -833,7 +835,10 @@ export async function collectTikTokPublic(env, { fetchFn = globalThis.fetch, now
 
 // ---- YouTube public counts, no Google login: each channel's feed (newest 15 videos: views, likes) ----------------
 // Watch time, CTR and per-day views still need Jon's Google Allow (collector youtube); a channel with that login is skipped here.
-export const YT_CHANNEL_IDS = { 'jon-mac': 'UC21BTzNwbWbQF4d22iq950w', jonmacai: 'UCVLKdNuEVq3dxNCU2EMxqOg' };
+// Jon Mac Creates and Jon Mac Future (Doom or Boom) since t_084b33d2b8324c0c; their Track accounts are these slugs, not the
+// persona slugs youtube.js keeps for the same channel ids (theo-creates, giovanni-moretti), so no Google login is used here.
+export const YT_CHANNEL_IDS = { 'jon-mac': 'UC21BTzNwbWbQF4d22iq950w', jonmacai: 'UCVLKdNuEVq3dxNCU2EMxqOg',
+  'jon-mac-creates': 'UCkFjK8d-7lfxqv3QUg8cI5Q', 'jon-mac-future': 'UC-IKqe1B22dw4ki-C_L_Aig' };
 const unxml = (s) => (s == null ? null : String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'));
 export function parseYtFeed(xml) {
   return [...String(xml).matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map(([, e]) => {
@@ -940,7 +945,7 @@ async function feedRun(db, fetchFn, nowMs) {
   }
   const ids = videos.map((v) => v.id);
   // Missing videos first, then the known ones updated longest ago: each run does what fits and the next hour goes on from
-  // there. At most 30 ids (a feed has 15).
+  // there. At most 60 ids (4 feeds of 15).
   const known = ((await db.prepare(`SELECT external_id FROM tr_pieces WHERE platform = 'yt' AND external_id IN (${marks(ids.length)}) ORDER BY updated_at, id`).bind(...ids).all()).results || []).map((r) => r.external_id);
   const fresh = ids.filter((id) => !known.includes(id));
   videos.sort((a, b) => known.indexOf(a.id) - known.indexOf(b.id));
@@ -998,9 +1003,17 @@ export async function runTick(env, opts = {}) {
 // Insert or update only: pieces, their links and today's lifetime row (first read: the lifetime on the posted day).
 // Under jonmac.ai/dash/* so the zone routes it to this Worker (a bare /__internal path never reaches it: 404).
 export const TRACK_INGEST_PATH = '/dash/__internal/track-ingest';
+// Also { metrics: [{ video_id, date?, views?, impressions?, ctr?, avd?, avp?, duration_sec? }], date?, dry_run? } from the
+// MacFrames Studio sync (t_084b33d2b8324c0c; contract: OpenBot/Shared/track-redesign/track-ingest-contract.md). pieces may
+// then be left out. Any bad value rejects the whole body (400, nothing written); dry_run: true validates and answers what
+// would be written, writing nothing.
 export async function ingestPublic(env, body, { nowMs = Date.now() } = {}) {
-  const raw = Array.isArray(body?.pieces) ? body.pieces : null;
+  const hasMetrics = body?.metrics !== undefined;
+  const raw = Array.isArray(body?.pieces) ? body.pieces : hasMetrics && body?.pieces === undefined ? [] : null;
   if (!raw || raw.length > 100) throw new RangeError('pieces must be a list of at most 100');
+  if (body.dry_run !== undefined && typeof body.dry_run !== 'boolean') throw new RangeError('dry_run must be true or false');
+  const dry = body.dry_run === true;
+  const studio = hasMetrics ? studioRows(body.metrics, body.date, nowMs) : null;
   const intOrNull = (x) => (x == null ? null : Number.isInteger(x) && x >= 0 ? x : NaN);
   const list = [];
   for (const p of raw) {
@@ -1011,10 +1024,78 @@ export async function ingestPublic(env, body, { nowMs = Date.now() } = {}) {
     list.push({ piece: { platform: 'yt', external_id: id, account: p.account, title: p.title ? String(p.title).slice(0, 200) : null, url: `https://www.youtube.com/watch?v=${id}`,
       thumbnail: p.thumbnail || null, posted_at: posted, format: ['short', 'long'].includes(p.format) ? p.format : null }, total: m.views, metrics: { likes: m.likes, comments: m.comments } });
   }
+  if (dry) return { dry_run: true, pieces: list.length, ...(studio ? { metrics: await studioWrite(env.DB, studio, nowMs, true) } : {}) };
   const db = meter(env.DB, QUERY_BUDGET);
   const counts = { pieces: 0, links: 0, rows: 0 };
   for (const part of chunks(list, 50)) await storeLifetime(db, part, dayOf(nowMs), nowMs, counts);
+  if (studio) counts.metrics = await studioWrite(meter(env.DB, STUDIO_BUDGET), studio, nowMs, false); // after the pieces: a piece sent in the same body is found
   return counts;
+}
+
+// ---- Studio metrics (t_084b33d2b8324c0c): per YouTube video, its "since published" numbers as of a Vancouver day --------
+// ctr and avp are percent 0-100 (4.7 = 4.7%), avd and duration_sec seconds. Stored in tr_daily.studio_* (piece_id, date) and
+// tr_pieces.duration_sec (migration 0060). Upsert: the same body twice leaves the same rows. A video_id with no Track piece is
+// skipped and listed; a piece is never made from metrics.
+export const STUDIO_MAX = 100;
+const STUDIO_BUDGET = 300; // 100 rows + 100 durations + lookups, its own cap next to the pieces' 400 (D1: 1000 a request)
+const STUDIO_CHECKS = {
+  views: [(v) => Number.isInteger(v) && v >= 0, 'a whole number, 0 or more'],
+  impressions: [(v) => Number.isInteger(v) && v >= 0, 'a whole number, 0 or more'],
+  ctr: [(v) => v >= 0 && v <= 100, 'a percent from 0 to 100'],
+  avd: [(v) => v >= 0 && v <= 86400, 'seconds from 0 to 86400'],
+  avp: [(v) => v >= 0 && v <= 100, 'a percent from 0 to 100'],
+  duration_sec: [(v) => Number.isInteger(v) && v > 0 && v <= 86400, 'whole seconds from 1 to 86400'],
+};
+const STUDIO_COLS = ['views', 'impressions', 'ctr', 'avd', 'avp'];
+const realYmd = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
+export function studioRows(raw, fallbackDate, nowMs = Date.now()) {
+  if (!Array.isArray(raw) || !raw.length || raw.length > STUDIO_MAX) throw new RangeError(`metrics must be a list of 1 to ${STUDIO_MAX}`);
+  const today = dayOf(nowMs);
+  const seen = new Set();
+  return raw.map((r, i) => {
+    const at = `metrics[${i}]`;
+    if (!r || typeof r !== 'object' || Array.isArray(r)) throw new RangeError(`${at} must be an object`);
+    const id = typeof r.video_id === 'string' ? r.video_id : '';
+    if (!/^[\w-]{11}$/.test(id)) throw new RangeError(`${at}.video_id must be an 11-character YouTube video id`);
+    const date = r.date ?? fallbackDate;
+    if (!realYmd(date) || date > today) throw new RangeError(`${at}.date must be YYYY-MM-DD, not after today in America/Vancouver`);
+    if (seen.has(`${id} ${date}`)) throw new RangeError(`${at}: ${id} on ${date} is in the list twice`);
+    seen.add(`${id} ${date}`);
+    const out = { video_id: id, date };
+    let any = false;
+    for (const [k, [ok, rule]] of Object.entries(STUDIO_CHECKS)) {
+      const v = r[k];
+      out[k] = null;
+      if (v == null) continue;
+      if (typeof v !== 'number' || !Number.isFinite(v) || !ok(v)) throw new RangeError(`${at}.${k} must be ${rule}`);
+      out[k] = v; any = true;
+    }
+    if (!any) throw new RangeError(`${at} has no metric (views, impressions, ctr, avd, avp or duration_sec)`);
+    return out;
+  });
+}
+async function studioWrite(db, rows, nowMs, dry) {
+  const ids = [...new Set(rows.map((r) => r.video_id))];
+  const pieceOf = new Map();
+  for (const part of chunks(ids, 50)) {
+    for (const p of (await db.prepare(`SELECT id, external_id FROM tr_pieces WHERE platform = 'yt' AND external_id IN (${marks(part.length)})`).bind(...part).all()).results || []) pieceOf.set(p.external_id, p.id);
+  }
+  const skipped = ids.filter((id) => !pieceOf.has(id));
+  const known = rows.filter((r) => pieceOf.has(r.video_id)).map((r) => ({ ...r, piece_id: pieceOf.get(r.video_id) }));
+  if (dry) return { written: 0, would_write: known, skipped };
+  const now = iso(nowMs);
+  const stmts = [];
+  for (const r of known) {
+    if (STUDIO_COLS.some((k) => r[k] != null)) {
+      stmts.push(db.prepare(`INSERT INTO tr_daily (piece_id, date, studio_views, studio_impressions, studio_ctr, studio_avd, studio_avp, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (piece_id, date) DO UPDATE SET studio_views = COALESCE(excluded.studio_views, studio_views), studio_impressions = COALESCE(excluded.studio_impressions, studio_impressions),
+          studio_ctr = COALESCE(excluded.studio_ctr, studio_ctr), studio_avd = COALESCE(excluded.studio_avd, studio_avd), studio_avp = COALESCE(excluded.studio_avp, studio_avp), updated_at = excluded.updated_at`)
+        .bind(r.piece_id, r.date, r.views, r.impressions, r.ctr, r.avd, r.avp, now));
+    }
+    if (r.duration_sec != null) stmts.push(db.prepare('UPDATE tr_pieces SET duration_sec = ? WHERE id = ?').bind(r.duration_sec, r.piece_id));
+  }
+  for (const part of chunks(stmts, 50)) await db.batch(part);
+  return { written: known.length, skipped };
 }
 
 // ---- Commas (Viral View org, Clone funnel only) ----------------------------------------------------------------

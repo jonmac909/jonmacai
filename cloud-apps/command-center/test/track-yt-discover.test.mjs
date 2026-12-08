@@ -8,12 +8,14 @@ import { signSession, COOKIE } from '../src/auth.js';
 import { discoverYouTube, meter, runTick, ytAutoTags, ytFeedMissing, YT_FEED, FEED_EVERY_MS } from '../src/trackv2_collect.js';
 
 const NOW = Date.parse('2026-11-30T21:00:00Z'); // 13:00 Kelowna
-const AI = 'UCVLKdNuEVq3dxNCU2EMxqOg', MAIN = 'UC21BTzNwbWbQF4d22iq950w';
+const AI = 'UCVLKdNuEVq3dxNCU2EMxqOg', MAIN = 'UC21BTzNwbWbQF4d22iq950w', CREATES = 'UCkFjK8d-7lfxqv3QUg8cI5Q', FUTURE = 'UC-IKqe1B22dw4ki-C_L_Aig';
 const entry = ([id, title, at, views, short]) => `<entry><yt:videoId>${id}</yt:videoId><title>${title}</title><link rel="alternate" href="https://www.youtube.com/${short ? 'shorts/' : 'watch?v='}${id}"/><published>${at}</published><media:group><media:thumbnail url="https://i1.ytimg.com/vi/${id}/hqdefault.jpg"/><media:community><media:starRating count="3" average="5.00"/><media:statistics views="${views}"/></media:community></media:group></entry>`;
 const feed = (list) => `<?xml version="1.0"?><feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">${list.map(entry).join('')}</feed>`;
 const MAIN_VID = ['MAINMAINMA1', 'How I Use Claude Every Day', '2026-11-20T15:00:00+00:00', 77];
+// Jon Mac Creates and Jon Mac Future (t_084b33d2b8324c0c): one video each in every feed these tests serve.
+const OTHER = { [CREATES]: [['CREATESVID1', 'A creates video', '2026-11-21T15:00:00+00:00', 5]], [FUTURE]: [['FUTUREVID01', 'A future video', '2026-11-22T15:00:00+00:00', 6]] };
 const fetchOf = (feeds) => async (url) => {
-  const f = { [MAIN]: [MAIN_VID], ...feeds }[new URL(url).searchParams.get('channel_id')];
+  const f = { [MAIN]: [MAIN_VID], ...OTHER, ...feeds }[new URL(url).searchParams.get('channel_id')];
   return f ? new Response(feed(f)) : new Response('', { status: 404 });
 };
 const NEW = ['U-QdgZM8RaA', 'Google AI Pro vs Ultra: Which One Is Actually Worth It?', '2026-11-30T15:00:00+00:00', 412];
@@ -26,7 +28,7 @@ test('planted: a feed video not in Track is flagged; after discovery runs it is 
   const feeds = { [AI]: [NEW, OLD], [MAIN]: [SHORT] };
   assert.deepEqual(await ytFeedMissing(db, ['U-QdgZM8RaA', 'HH3A8PgYpwU', 'SHORTSHORT1']), ['U-QdgZM8RaA', 'HH3A8PgYpwU', 'SHORTSHORT1']);
   const r = await discoverYouTube({ DB: db }, { fetchFn: fetchOf(feeds), nowMs: NOW });
-  assert.deepEqual(r.added.sort(), ['HH3A8PgYpwU', 'SHORTSHORT1', 'U-QdgZM8RaA']);
+  assert.deepEqual(r.added.sort(), ['CREATESVID1', 'FUTUREVID01', 'HH3A8PgYpwU', 'SHORTSHORT1', 'U-QdgZM8RaA']);
   assert.deepEqual(r.missing, []);
   const p = await db.prepare("SELECT id, account, short_code, target_url, tags, format FROM tr_pieces WHERE external_id = 'U-QdgZM8RaA'").first();
   assert.equal(p.account, 'jonmacai');
@@ -61,10 +63,10 @@ test('a known video updates its views, never a second piece or link, and hand-se
 test('planted: a feed video discovery could not add stays flagged (blocked with its id), then clears on the next run', async () => {
   const db = sqliteD1();
   const r = await discoverYouTube({ DB: db }, { fetchFn: fetchOf({ [AI]: [NEW] }), nowMs: NOW, feedBudget: 40 }); // too small a budget to add it
-  assert.deepEqual(r.missing.sort(), ['MAINMAINMA1', 'U-QdgZM8RaA']);
+  assert.deepEqual(r.missing.sort(), ['CREATESVID1', 'FUTUREVID01', 'MAINMAINMA1', 'U-QdgZM8RaA']);
   let c = await db.prepare('SELECT status, reason FROM tr_collectors WHERE name = ?').bind(YT_FEED).first();
   assert.equal(c.status, 'blocked');
-  assert.match(c.reason, /2 feed video\(s\) missing from Track: .*U-QdgZM8RaA/);
+  assert.match(c.reason, /4 feed video\(s\) missing from Track: .*U-QdgZM8RaA/);
   await discoverYouTube({ DB: db }, { fetchFn: fetchOf({ [AI]: [NEW] }), nowMs: NOW + FEED_EVERY_MS });
   c = await db.prepare('SELECT status, cursor FROM tr_collectors WHERE name = ?').bind(YT_FEED).first();
   assert.equal(c.status, 'live');
@@ -86,7 +88,7 @@ test('the collectors API gives the youtube_feed health field', async () => {
   await discoverYouTube({ DB: db }, { fetchFn: fetchOf({ [AI]: [NEW] }), nowMs: NOW, force: true });
   b = await get();
   assert.deepEqual(b.youtube_feed.missing, []);
-  assert.equal(b.youtube_feed.checked, 2);
+  assert.equal(b.youtube_feed.checked, 4);
 });
 
 test('hourly: the tick runs discovery once an hour, before 07:00 too, and a dead feed is a blocked health row', async () => {
@@ -96,11 +98,11 @@ test('hourly: the tick runs discovery once an hour, before 07:00 too, and a dead
   const early = Date.parse('2026-11-30T12:00:00Z'); // 04:00 Kelowna: no daily run yet
   const out = await runTick({ DB: db }, { fetchFn: f, nowMs: early });
   assert.ok(out?.feed); assert.equal(out.complete, null);
-  assert.equal(calls, 2);
-  assert.equal(await runTick({ DB: db }, { fetchFn: f, nowMs: early + 10 * 60e3 }), null); // 10 minutes later: skipped
-  assert.equal(calls, 2);
-  await runTick({ DB: db }, { fetchFn: f, nowMs: early + FEED_EVERY_MS });
   assert.equal(calls, 4);
+  assert.equal(await runTick({ DB: db }, { fetchFn: f, nowMs: early + 10 * 60e3 }), null); // 10 minutes later: skipped
+  assert.equal(calls, 4);
+  await runTick({ DB: db }, { fetchFn: f, nowMs: early + FEED_EVERY_MS });
+  assert.equal(calls, 8);
   const both = await discoverYouTube({ DB: db }, { fetchFn: async () => { throw new Error('timed out'); }, nowMs: early, force: true });
   assert.match(both.error, /timed out/);
   assert.equal((await db.prepare('SELECT status FROM tr_collectors WHERE name = ?').bind(YT_FEED).first()).status, 'blocked');
@@ -143,13 +145,13 @@ test('after 07:00 one tick runs the feed and the daily collectors; a feed that t
   assert.equal(out2.feed, null); assert.ok('skool' in out2);
 });
 
-test('planted: 30 new feed videos are all in, with views, link and tags, after a few hourly runs, each within its budget', async () => {
+test('planted: 60 new feed videos (4 channels) are all in, with views, link and tags, after a few hourly runs, each within its budget', async () => {
   const db = sqliteD1();
   const many = (p) => Array.from({ length: 15 }, (_, i) => [`${p}VIDEO${String(i).padStart(4, '0')}`, `Claude video ${i}`, '2026-11-20T15:00:00+00:00', 100 + i]);
-  const fetchFn = fetchOf({ [AI]: many('AI'), [MAIN]: many('MN') });
+  const fetchFn = fetchOf({ [AI]: many('AI'), [MAIN]: many('MN'), [CREATES]: many('CR'), [FUTURE]: many('FU') });
   const count = async (sql) => (await rows(db, `SELECT COUNT(*) n FROM tr_pieces p WHERE p.external_id LIKE '__VIDEO%' ${sql}`))[0].n;
   let before = 0, t = 0;
-  for (; before < 30; t++) {
+  for (; before < 60; t++) {
     const m = meter(db, 1e6);
     const r = await discoverYouTube({ DB: m }, { fetchFn, nowMs: NOW + t * FEED_EVERY_MS });
     assert.ok(m.used <= 101, `run ${t + 1}: ${m.used} queries`); // 100, and the read that says it is due
@@ -158,10 +160,10 @@ test('planted: 30 new feed videos are all in, with views, link and tags, after a
     assert.equal(r.added.length, now - before);
     before = now;
   }
-  assert.ok(t <= 4, `${t} runs`);
-  assert.equal(await count("AND short_code IS NOT NULL AND tags <> '{}' AND EXISTS (SELECT 1 FROM tr_daily d WHERE d.piece_id = p.id AND d.views_total >= 100)"), 30);
+  assert.ok(t <= 8, `${t} runs`);
+  assert.equal(await count("AND short_code IS NOT NULL AND tags <> '{}' AND EXISTS (SELECT 1 FROM tr_daily d WHERE d.piece_id = p.id AND d.views_total >= 100)"), 60);
   // All known: every one is read again within a few runs, not only the first in the feed.
   const start = new Date(NOW + t * FEED_EVERY_MS).toISOString();
-  for (let k = 0; k < 3; k++, t++) await discoverYouTube({ DB: db }, { fetchFn, nowMs: NOW + t * FEED_EVERY_MS });
-  assert.equal(await count(`AND updated_at >= '${start}'`), 30);
+  for (let k = 0; k < 4; k++, t++) await discoverYouTube({ DB: db }, { fetchFn, nowMs: NOW + t * FEED_EVERY_MS });
+  assert.equal(await count(`AND updated_at >= '${start}'`), 60);
 });
