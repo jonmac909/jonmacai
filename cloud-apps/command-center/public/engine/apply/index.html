@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Apply for the AI Content Engine</title>
+<meta name="description" content="Apply for the AI Content Engine">
+<link rel="stylesheet" href="/engine/engine.css">
+<script src="/engine/engine.js" defer></script>
+</head>
+<body>
+<div class="collage">
+<header class="top"><div class="wrap wrap-w"><a class="mark" href="/engine" aria-label="AI Content Engine home"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a78ff"/><stop offset="1" stop-color="#1154ff"/></linearGradient></defs><rect x="1" y="1" width="30" height="30" rx="9" fill="url(#lg)"/><path d="M12.5 10.2v11.6c0 .7.8 1.1 1.4.7l8.6-5.8a.85.85 0 0 0 0-1.4l-8.6-5.8c-.6-.4-1.4 0-1.4.7z" fill="#fff"/><path d="M25 3.6l.9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9z" fill="#e0aa3e"/></svg><span>AI Content Engine<small>powered by MacFrames</small></span></a></div></header>
+<section><div class="wrap">
+<h1 class="apply-h1">Apply for the <span class="pill">AI Content Engine</span></h1>
+<div class="card card-l apply-card">
+<div class="dbox dbox-b" style="text-align:left"><div class="box-h"><span class="ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M5 2.5h7l3.5 3.5v11.5H5z"/><path d="M12 2.5V6h3.5M7.5 10h5M7.5 13h5"/></svg></span><p class="small" style="color:var(--navy)">This takes about 3 minutes. Tell me about your business and what you want from video, and I'll tell you honestly if it's a fit.</p></div></div>
+<form class="form" method="post" action="/engine/apply" autocomplete="on">
+<!--ENGINE_ERRORS-->
+<div class="hp" aria-hidden="true"><label for="nickname">Leave this empty</label><input type="text" id="nickname" name="nickname" tabindex="-1" autocomplete="off"></div>
+<div class="field"><label for="name">Your name <span class="req" aria-hidden="true">*</span></label><input id="name" name="name" type="text" maxlength="120" required autocomplete="name" aria-describedby="name-h"><span class="help" id="name-h">First and last name.</span></div><div class="field"><label for="email">Email <span class="req" aria-hidden="true">*</span></label><input id="email" name="email" type="email" maxlength="200" required autocomplete="email" pattern="[^\s@<>\(\)\[\]\\,;:\x22]+@[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?)*\.[A-Za-z]{2,}" title="An email address like name@yourdomain.com"></div><div class="field"><label for="whatsapp">WhatsApp number <span class="req" aria-hidden="true">*</span></label><input id="whatsapp" name="whatsapp" type="tel" maxlength="40" required autocomplete="tel" pattern="(?=.{6,40}$)(?=(?:\D*\d){6})\+?[0-9.\s\(\)\-]+" title="Your number with country code, like +1 604 555 0100: at least 6 digits; a leading +, spaces, dots, dashes and brackets are fine" aria-describedby="whatsapp-h"><span class="help" id="whatsapp-h">Include your country code. This is where I'll reply.</span></div><div class="field"><label for="business">Business name <span class="req" aria-hidden="true">*</span></label><input id="business" name="business" type="text" maxlength="200" required autocomplete="organization"></div><div class="field"><label for="website">Website</label><input id="website" name="website" type="text" maxlength="300" autocomplete="url" pattern="[Nn]\/?[Aa]|[Nn][Oo][Nn][Ee]|[Nn][Oo]|-+|(?:[Hh][Tt][Tt][Pp][Ss]?:\/\/)?(?:[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}(?::[0-9]{1,5})?(?:[\/?#]\S*)?" title="Like yoursite.com or the full web address. No website? Leave it blank." aria-describedby="website-h"><span class="help" id="website-h">If you have one.</span></div><div class="field"><label for="revenue">Monthly revenue <span class="req" aria-hidden="true">*</span></label><select id="revenue" name="revenue" required aria-describedby="revenue-h"><option value="">Choose one</option><option value="under_10k">Under $10k a month</option><option value="10k_30k">$10k to $30k a month</option><option value="30k_100k">$30k to $100k a month</option><option value="100k_300k">$100k to $300k a month</option><option value="300k_plus">$300k+ a month</option></select><span class="help" id="revenue-h">Roughly is fine. This stays between us.</span></div><div class="field"><label for="content_links">Your current content</label><textarea id="content_links" name="content_links" maxlength="2000" aria-describedby="content_links-h"></textarea><span class="help" id="content_links-h">Links to your YouTube, Instagram, TikTok or anything you post. No content yet? Leave it blank, that's fine.</span></div><div class="field"><label for="want">What do you want from video? <span class="req" aria-hidden="true">*</span></label><textarea id="want" name="want" maxlength="2000" required aria-describedby="want-h"></textarea><span class="help" id="want-h">More leads, more trust, a bigger audience? A couple of lines is plenty.</span></div><div class="field"><label for="why_now">Why now? <span class="req" aria-hidden="true">*</span></label><textarea id="why_now" name="why_now" maxlength="2000" required aria-describedby="why_now-h"></textarea><span class="help" id="why_now-h">What made you want to sort this out now?</span></div>
+<button class="btn" type="submit">Send my application</button>
+<p class="under">Jon reads every application and replies on WhatsApp.</p>
+</form>
+</div>
+</div></section>
+</div>
+<footer class="foot"><div class="wrap"><div class="card"><a class="mark" href="/engine" aria-label="AI Content Engine home"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a78ff"/><stop offset="1" stop-color="#1154ff"/></linearGradient></defs><rect x="1" y="1" width="30" height="30" rx="9" fill="url(#lg)"/><path d="M12.5 10.2v11.6c0 .7.8 1.1 1.4.7l8.6-5.8a.85.85 0 0 0 0-1.4l-8.6-5.8c-.6-.4-1.4 0-1.4.7z" fill="#fff"/><path d="M25 3.6l.9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9z" fill="#e0aa3e"/></svg><span>AI Content Engine</span></a><p>&copy; 2026 Jon Mac.</p></div></div></footer>
+</body>
+</html>

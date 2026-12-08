@@ -17,6 +17,7 @@ import { FILE_PREFIX, serveProofFile, uploadProofFile } from './prooffiles.js';
 import { MONITOR, handleMonitor } from './monitor.js';
 import { handleTwilioAnswer, ROUTE as TWILIO_ANSWER } from './twilioanswer.js';
 import { signupRoute, SIGNUP_PATHS } from './signup.js';
+import { engineRoute } from './engine.js';
 
 export { CallRelay } from './call.js';
 export { GpuMonitor } from './monitor.js';
@@ -137,6 +138,8 @@ export default {
       if (JOIN_V2_FILE.test(sub)) return asset(request, env, `${JOIN}${sub}`);
       return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
     }
+    // Unlisted webinar funnel /engine (t_51596096fe1444e6, src/engine.js): static pages in public/engine, registration and application forms, noindex.
+    { const e = await engineRoute(request, env); if (e) return e; }
     if (url.pathname === '/track' || url.pathname.startsWith('/track/')) return handleTracker(request, env);
     // Dashboard 2 (docs/dashboard-2.md): its own pages under public/d2; data comes from /dashboard/api/d2.
     if (url.pathname === D2) {
@@ -193,7 +196,7 @@ export default {
         if (known || dbDown) return skoolRedirect(request, env, ctx);
       }
       // The built-in routes are wildcards (jonmac.ai/x* so /x?fbclid=1 reaches us); any other path under them is the main site's, unchanged.
-      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'join', 'hq', 'agenthq', 'chat', 'threads', 'resources', 'r/', ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
+      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'join', 'engine', 'hq', 'agenthq', 'chat', 'threads', 'resources', 'r/', ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
         try { return await env.APEX.fetch(request); } catch (err) { console.error('apex pass-through', err.message); return new Response('Bad gateway', { status: 502 }); }
       }
       return new Response('Not found', { status: 404 });
@@ -208,7 +211,7 @@ export default {
     if (url.pathname.startsWith(`${PREFIX}/api/`)) return handleApi(request, env, ctx);
 
     let assetPath = url.pathname.slice(PREFIX.length) || '/';
-    if (/^\/(d[23]|monitor|reviewer-vault|join)(\/|$)/i.test(assetTarget(assetPath))) return notFound(); // Dashboard 2's and 3's files only behind /dashboard-2 and /dash, the monitor's behind /monitor
+    if (/^\/(d[23]|monitor|reviewer-vault|join|engine)(\/|$)/i.test(assetTarget(assetPath))) return notFound(); // Dashboard 2's and 3's files only behind /dashboard-2 and /dash, the monitor's behind /monitor
     if (assetPath === '/') assetPath = '/index.html';
     if (assetPath === '/call') assetPath = '/call.html';
     if (assetPath === '/privacy') assetPath = '/privacy.html'; // public: Google's consent screen links here
