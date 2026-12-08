@@ -11,7 +11,7 @@ import { lumpedJoinIds, missingSkoolRenewals, skoolCash, skoolCashflowFor } from
 import { clickFilter, clickAudit, hiddenLead } from './trackfilter.js';
 import { mrrView } from './mrr.js';
 import { isPlaceholder } from './shortlinks.js';
-import { TOPIC_LABELS } from './trackv2_collect.js';
+import { STALE_MS, TOPIC_LABELS } from './trackv2_collect.js';
 
 const DEFAULT_TARGET = 'https://jonmac.ai/skool';
 const MAX_BODY = 16384;
@@ -780,15 +780,25 @@ async function collectors(db) {
     try { m = JSON.parse(c.cursor || 'null')?.missing; } catch { /* bad cursor: unknown */ }
     return { platform: c.name.slice(5), status: c.status, reason: c.reason || null, missing: Array.isArray(m) ? m : null, checked_at: c.last_run_at || null };
   });
+  const newest = Math.max(0, ...rows.map((r) => Date.parse(r.last_run_at) || 0));
   return {
     ok: true, youtube_feed: yt, feeds,
     collectors: rows.map((c) => {
       let done;
-      try { const cur = JSON.parse(c.cursor || 'null'); if (cur && typeof cur.done === 'boolean') done = cur.done; } catch { /* bad cursor */ }
+      let since = null;
+      let daily = false; // a daily-run collector (runCollectors cursor { day, days, done, since }), not reconcile or a feed
+      try { const cur = JSON.parse(c.cursor || 'null'); if (cur && typeof cur.done === 'boolean') { done = cur.done; since = cur.since || null; daily = 'days' in cur; } } catch { /* bad cursor */ }
+      // last_run is the last finished run; an unfinished one says when it started and last moved, so a run in its
+      // first ticks never reads as "in progress since yesterday". Not moved for STALE_MS while other collectors (the
+      // 10-minute Skool check, feeds) kept running: shown as stalled, not in progress.
+      const moved = Date.parse(c.last_run_at);
+      const stalled = daily && done === false && !(newest - moved <= STALE_MS);
+      const why = c.reason || c.last_error || null;
       return {
-        name: c.name, status: c.status, reason: c.reason || c.last_error || null,
+        name: c.name, status: stalled ? 'blocked' : c.status,
+        reason: stalled ? `stalled: not finished, no progress since ${c.last_run_at || 'ever'}${why ? `; before that: ${why}` : ''}` : why,
         last_run: c.last_ok_at || c.last_run_at || null,
-        ...(done === false ? { in_progress: true } : {}),
+        ...(done === false && !stalled ? { in_progress: true, ...(daily ? { in_progress_since: since || c.last_run_at || null, last_tick: c.last_run_at || null } : {}) } : {}),
       };
     }),
   };

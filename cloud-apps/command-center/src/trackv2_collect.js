@@ -23,6 +23,7 @@ export const QUERY_BUDGET = 400; // D1 allows 1000 queries per Worker invocation
 export const RESERVE = 30; // kept back from the budget for the status writes at the end of a tick
 export const MAX_FAILS = 6; // a collector that throws this many ticks in one day is given up until tomorrow
 export const LEASE_MS = 8 * 60e3; // one tick at a time; a tick that died frees the day for the next one
+export const STALE_MS = 2 * 3600e3; // a collector still not done this long after its first tick today is marked failed
 export const TRACK_COLLECT_PATH = '/__internal/track-collect';
 const SKOOL_PAGES_PER_RUN = 40; // a day's Skool page reads: Skool's WAF blocks after ~250 page reads in 10 minutes
 const SKOOL_TABS = ['active', 'cancelling', 'churned'];
@@ -1120,7 +1121,19 @@ export async function runCollectors(env, { fetchFn = globalThis.fetch, nowMs = D
     if (!fresh && c.done) { out[name] = { status: 'done' }; continue; }
     if (left(db) < 5) { complete = false; out[name] = { status: 'waiting' }; continue; }
     const runDays = fresh ? days : c.days || days;
-    const base = { day: today, days: runDays, fails: fresh ? 0 : c.fails | 0 };
+    // since = this day's first tick for the collector (a cursor from before 'since' existed counts from now).
+    const since = !fresh && Number.isFinite(Date.parse(c.since)) ? c.since : iso(nowMs);
+    const base = { day: today, days: runDays, fails: fresh ? 0 : c.fails | 0, since };
+    // Still not finished STALE_MS after it started: recorded as failed and given up until tomorrow (cursor kept),
+    // so the day's run can finish and the next run starts clean instead of showing "in progress" for ever.
+    if (!fresh && nowMs - Date.parse(since) > STALE_MS) {
+      const reason = `failed: not finished ${Math.round(STALE_MS / 3600e3)} h after it started (${since})`;
+      try {
+        await setCollector(db, name, { status: 'blocked', reason, error: reason, cursor: { ...base, done: true, stale: true, state: c.state ?? null } }, nowMs);
+      } catch (e) { if (!(e instanceof OverBudget)) throw e; complete = false; break; }
+      out[name] = { status: 'blocked', reason };
+      continue;
+    }
     try {
       const r = await fn(menv, { fetchFn, nowMs, days: runDays, cursor: c.state ?? null, fresh });
       const done = r.done !== false;
