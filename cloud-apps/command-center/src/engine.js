@@ -209,7 +209,7 @@ export function refillApply(html, fields = {}, errors = {}) {
       if (!k || !(k in LIMITS) || MULTI.has(k)) return tag;
       return tag.replace(/\s+value="[^"]*"/i, '').replace(/\s*\/?>$/, () => ` value="${esc(val(k))}"${bad(k)}>`); // a function, so `$` patterns in an answer stay literal text
     })
-    .replace(/(<textarea\b[^>]*\bname="([\w-]+)"[^>]*)>[\s\S]*?<\/textarea>/gi, (all, open, k) => (k in LIMITS && MULTI.has(k) ? `${open}${bad(k)}>${esc(val(k))}</textarea>` : all))
+    .replace(/(<textarea\b(?:[^>"]|"[^"]*")*?\bname="([\w-]+)"(?:[^>"]|"[^"]*")*)>[\s\S]*?<\/textarea>/gi, (all, open, k) => (k in LIMITS && MULTI.has(k) ? `${open}${bad(k)}>${esc(val(k))}</textarea>` : all))
     .replace(/(<select\b[^>]*\bname="revenue"[^>]*)>([\s\S]*?)<\/select>/i, (all, open, opts) => {
       const chosen = val('revenue');
       const body = opts.replace(/<option\b([^>]*)>/gi, (o, attrs) => {

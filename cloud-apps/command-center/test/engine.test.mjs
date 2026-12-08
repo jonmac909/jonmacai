@@ -569,3 +569,25 @@ test('j. every /engine HTML answer (pages and the 400 apply page) carries the sa
   assert.equal(bad.status, 400);
   assert.match(bad.headers.get('Content-Security-Policy') || '', /script-src 'self'/);
 });
+
+// Round 3 review minors (follow-up helper engine-minors-1208).
+test('i. textarea refill finds the opening tag quote-aware (a ">" inside a quoted attribute)', async () => {
+  const { refillApply } = await import('../src/engine.js');
+  const html = '<form><textarea name="want" placeholder="more > less" rows="3">old</textarea>'
+    + '<textarea data-x="a>b" name="why_now">old</textarea></form>';
+  const out = refillApply(html, { want: 'Fresh <answer>', why_now: 'Now' }, { want: 'needed' });
+  assert.ok(out.includes('<textarea name="want" placeholder="more > less" rows="3" aria-invalid="true">Fresh &lt;answer&gt;</textarea>'), out);
+  assert.ok(out.includes('<textarea data-x="a>b" name="why_now">Now</textarea>'), out);
+  assert.ok(!out.includes('>old<'), 'old text replaced');
+});
+
+test('i. .collage does not clip its children (focus rings, shadows); the backdrop clips itself', () => {
+  const css = readFileSync(join(PUBLIC, 'engine', 'engine.css'), 'utf8');
+  const rule = (sel) => (new RegExp(`(?:^|\\})\\s*${sel.replace(/[.:]/g, '\\$&')}\\{([^}]*)\\}`, 'm').exec(css) || [])[1] || '';
+  assert.ok(rule('.collage'), '.collage rule present');
+  assert.doesNotMatch(rule('.collage'), /overflow\s*:\s*(hidden|clip)/, '.collage must not clip');
+  const pseudo = rule('.collage::before,.collage::after');
+  assert.match(pseudo, /clip-path:inset\(0\)/);
+  assert.match(pseudo, /height:min\(36rem,100%\)/, 'backdrop never taller than the section');
+  assert.doesNotMatch(css, /\.collage::(before|after)\{[^}]*height:36rem/, 'no fixed 36rem height left to override the min()');
+});

@@ -289,14 +289,16 @@ html[data-v=b] .reg .close{display:none}
 .todo p{margin-top:.5rem;font-size:.92rem;color:var(--muted)}
 
 /* collage background for apply / applied (pure CSS tiles, no photos) */
-.collage{position:relative;isolation:isolate;overflow:hidden;padding-bottom:2rem} /* clip: the 36rem backdrop must not paint over the next section on short pages */
-.collage::before{content:"";position:absolute;inset:0 0 auto 0;height:36rem;z-index:-2;
+.collage{position:relative;isolation:isolate;padding-bottom:2rem} /* no overflow clip here: focus rings and shadows inside stay whole */
+/* the backdrop clips itself: never taller than the section (short pages) and its blur cut at its own box */
+.collage::before,.collage::after{height:min(36rem,100%);clip-path:inset(0)}
+.collage::before{content:"";position:absolute;inset:0 0 auto 0;z-index:-2;
   background:
    linear-gradient(180deg,rgba(255,255,255,.25),rgba(242,247,255,.85) 70%,#fff),
    repeating-linear-gradient(90deg,#c9d7f7 0 22%,#e7d3ad 22% 24%,#b5c6ef 24% 47%,#d9e2f7 47% 49%,#a9bdf0 49% 72%,#efdcb8 72% 74%,#c2d1f5 74% 100%),
    #dbe5fb;
   background-size:100% 100%,240px 160px,auto;filter:blur(10px) saturate(.9);opacity:.95}
-.collage::after{content:"";position:absolute;inset:0 0 auto 0;height:36rem;z-index:-1;background:radial-gradient(40rem 22rem at 50% 30%,rgba(255,255,255,.55),transparent 70%)}
+.collage::after{content:"";position:absolute;inset:0 0 auto 0;z-index:-1;background:radial-gradient(40rem 22rem at 50% 30%,rgba(255,255,255,.55),transparent 70%)}
 .apply-card{max-width:34rem;margin:1.4rem auto 0;text-align:left}
 .apply-h1{font-size:2.15rem;text-align:center;margin-top:1.2rem}
 @media (min-width:768px){.apply-h1{font-size:2.6rem}}

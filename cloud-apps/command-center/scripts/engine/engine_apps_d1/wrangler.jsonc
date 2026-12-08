@@ -1,0 +1,9 @@
+// Read-only config for engine_apps.py: lets wrangler resolve the command_center (prod) and command_center_preview D1
+// databases by name without a command-center checkout. Copied from cloud-apps/command-center/wrangler.jsonc. SELECTs only.
+{
+  "name": "engine-apps-readonly",
+  "d1_databases": [
+    { "binding": "DB", "database_name": "command_center", "database_id": "615b0a5a-10b5-42d8-b127-9f4af3198104" },
+    { "binding": "DB_PREVIEW", "database_name": "command_center_preview", "database_id": "cf929245-7de2-4fc6-85bf-e3f02c187e6a" }
+  ]
+}
