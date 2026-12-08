@@ -17,6 +17,12 @@ export const TEAM_IPS = [
 export const BOT_UA_RE = /qc-check|\bnode\b|wrangler|web[_-]?look|openbot|claude|deno\/|powershell|windowspowershell|headless|playwright|puppeteer|selenium|phantomjs|lighthouse|python|requests|aiohttp|httpx|curl|wget|node-fetch|undici|axios|okhttp|go-http|java\/|libwww|\bbot\b|bot\/|adsbot|telegrambot|googlebot|google-safety|googleother|google-read-aloud|google-inspectiontool|mediapartners-google|storebot-google|apis-google|mediatoolkitbot|bingbot|applebot|yandexbot|duckduckbot|petalbot|bytespider|ahrefsbot|semrushbot|mj12bot|dotbot|gptbot|claudebot|oai-searchbot|perplexitybot|ccbot|twitterbot|linkedinbot|discordbot|pinterestbot|facebot|slackbot|crawl|spider|slurp|preview|facebookexternalhit|embedly|whatsapp|slack|vkshare|quora link/i;
 export const isBotUA = (ua) => BOT_UA_RE.test(String(ua || '')); // every script and headless browser above names itself
 
+// Bot IPs: AI fetchers that send a normal browser user agent, so BOT_UA_RE cannot see them (t_777602d1a68d4169: a Claude
+// fetch from 160.79.106.150 with "Chrome/128" counted as a real /should click on 2026-12-07). Anthropic's published
+// outbound ranges (docs.anthropic.com/en/api/ip-addresses, read 2026-12-08; ARIN: 160.79.104.0/21 = Anthropic, PBC).
+// Stored as usual, never counted (clickFilter, reason bot_ua: "bots and our tools"). Edit this list and deploy.
+export const BOT_IPS = ['160.79.104.0/21', '153.61.208.0/20'];
+
 // Test sign-ups: "test" as a whole word in the local part (test, test123, test.x, jon+test, x.test) or the domain
 // (test.io, mail.test), example domains, team domains. testimonials4u@, jon.testerman@, @contestcanada.ca are real.
 const TEAM_DOMAINS = ['thejonmac.com', 'jonmac.ai', 'jonmac.co'];
@@ -79,6 +85,7 @@ export function ipInList(ip, list = TEAM_IPS) {
   return list.map(parseRange).some((r) => r && r.v === p.v && p.n >> r.shift === r.base);
 }
 export const isTeamIp = (ip) => ipInList(ip);
+export const isBotIp = (ip) => ipInList(ip, BOT_IPS);
 
 // A stored lead row is hidden on /track when its email is a test, or (new rows) its IP or user agent is team or bot.
 export const hiddenLead = (x) => isTestEmail(x.email) || (x.ip != null && isTeamIp(x.ip)) || (x.ua != null && isBotUA(x.ua));
@@ -101,7 +108,8 @@ export function withTeamCookie(request, response) {
 // Read time only: rows are never deleted or changed. A click is removed for the first reason it matches, in this order:
 //   team_ip       its IP is in TEAM_IPS (exact or CIDR)
 //   team_cookie   it carried the jm_team cookie (a signed-in dashboard browser)
-//   bot_ua        its user agent is a bot, script, headless browser or one of our own tools (BOT_UA_RE)
+//   bot_ua        its user agent is a bot, script, headless browser or one of our own tools (BOT_UA_RE),
+//                 or its IP is a known AI-fetcher range (BOT_IPS)
 //   team_referrer it came from YouTube Studio or the dashboard (old rows with no IP)
 //   sweep         one visitor hit 3+ different links in one 10 s bucket (a link check, never a person)
 // Link-check sweeps (t_b186ff189c6741d1): one visitor (same ip + ua) hitting 3+ different short links in one 10 s bucket
@@ -121,7 +129,7 @@ export function reasonSql(table = 'skool_clicks', alias = '') {
   return {
     team_ip: `(${a}ip IS NOT NULL AND ${a}ip IN (SELECT value FROM json_each(?)))`,
     team_cookie: `COALESCE(${a}team, 0) = 1`,
-    bot_ua: `(${a}ua IS NOT NULL AND ${a}ua IN (SELECT value FROM json_each(?)))`,
+    bot_ua: `((${a}ua IS NOT NULL AND ${a}ua IN (SELECT value FROM json_each(?))) OR (${a}ip IS NOT NULL AND ${a}ip IN (SELECT value FROM json_each(?))))`,
     team_referrer: `(${a}referrer IS NOT NULL AND (${teamReferrer(a)}))`,
     sweep: `(${sweepKey(a)}) IN (SELECT ${sweepKey('')} FROM ${table} GROUP BY 1 HAVING COUNT(DISTINCT ${link}) >= 3)`,
   };
@@ -135,7 +143,9 @@ export async function clickFilter(db, table = 'skool_clicks', alias = '') {
     db.prepare(`SELECT DISTINCT ip FROM ${table} WHERE ip IS NOT NULL`).all(),
     db.prepare(`SELECT DISTINCT ua FROM ${table} WHERE ua IS NOT NULL`).all(),
   ]);
-  const params = [JSON.stringify((ips.results || []).map((r) => r.ip).filter(isTeamIp)), JSON.stringify((uas.results || []).map((r) => r.ua).filter(isBotUA))];
+  const ipList = (ips.results || []).map((r) => r.ip);
+  const params = [JSON.stringify(ipList.filter(isTeamIp)), JSON.stringify((uas.results || []).map((r) => r.ua).filter(isBotUA)),
+    JSON.stringify(ipList.filter(isBotIp))]; // bind order = text order: team_ip, bot_ua (user agents, then bot IPs)
   return {
     clause: `NOT (${REASONS.map((k) => R[k]).join(' OR ')})`,
     reason: `CASE ${REASONS.map((k) => `WHEN ${R[k]} THEN '${k}'`).join(' ')} ELSE 'kept' END`,
