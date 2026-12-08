@@ -421,6 +421,22 @@ test('i. a 400 application comes back with every answer filled in (escaped), the
   assert.ok(!h2.includes('onfocus="x'));
 });
 
+test('i. $ replacement patterns in answers are refilled literally and never add attributes', async () => {
+  const db = sqliteD1();
+  const pats = ['x$` autofocus onfocus=alert(document.domain) y', "a$' b", 'c$& d', 'e$$ f', '$1 $<n> g'];
+  const body = validApp({ email: '', name: pats[0], whatsapp: '+1 250 555 0100', business: pats[1], website: '', content_links: pats[2], want: pats[3], why_now: pats[4] });
+  const r = await call('/engine/apply', { method: 'POST', body, db });
+  assert.equal(r.status, 400);
+  const html = await r.text();
+  assert.equal(appRows(db).length, 0);
+  assert.ok(!/<input[^>]*(?:autofocus|onfocus)/i.test(html), 'no input gains autofocus/onfocus');
+  for (const k of ['name', 'business']) assert.equal(unescape(attr(inputTag(html, k), 'value') ?? 'MISSING'), body[k].trim(), `${k} round-trips`);
+  for (const k of ['content_links', 'want', 'why_now']) {
+    const m = new RegExp(`<textarea\\b[^>]*\\bname="${k}"[^>]*>([\\s\\S]*?)</textarea>`).exec(html);
+    assert.equal(unescape(m[1]), body[k], `${k} round-trips`);
+  }
+});
+
 test('i. browser patterns on the forms match the server rules', async () => {
   const pageInput = inputTag;
   const re = (tag) => { const p = attr(tag, 'pattern'); assert.ok(p, `pattern on ${tag.slice(0, 60)}`); return new RegExp(`^(?:${unescape(p)})$`, 'v'); };
@@ -533,4 +549,17 @@ test('i. registration source: the /engine form has a hidden v input, engine.js f
   assert.equal(regRows(db)[0].v, 'yt-dec');
   await call('/engine', { method: 'POST', body: { first_name: 'Bad', email: 'bad@person.co', v: '<x>' }, db });
   assert.equal(regRows(db)[1].v, null, 'invalid v stored as NULL');
+});
+
+test('j. every /engine HTML answer (pages and the 400 apply page) carries the same-origin CSP', async () => {
+  for (const p of ['/engine', '/engine/bridge', '/engine/confirm', '/engine/watch', '/engine/apply', '/engine/applied']) {
+    const r = await call(p);
+    assert.equal(r.status, 200, p);
+    const csp = r.headers.get('Content-Security-Policy') || '';
+    assert.match(csp, /script-src 'self'(;|$)/, `${p} script-src self only`);
+    assert.match(csp, /frame-ancestors 'none'/, p);
+  }
+  const bad = await call('/engine/apply', { method: 'POST', body: validApp({ email: 'bad' }), db: sqliteD1() });
+  assert.equal(bad.status, 400);
+  assert.match(bad.headers.get('Content-Security-Policy') || '', /script-src 'self'/);
 });

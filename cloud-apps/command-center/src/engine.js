@@ -12,6 +12,8 @@ const BASE = '/engine';
 const PAGE = /^\/(bridge|confirm|watch|apply|applied)(?:\/|\/index\.html)?$/;
 const FILE = /^\/(engine\.css|engine\.js|fonts\/[\w.-]+\.woff2|img\/[\w.-]+\.(?:webp|svg|png|jpg))$/;
 const ROBOTS = { 'X-Robots-Tag': 'noindex, nofollow' };
+// Same-origin only: the pages have no inline scripts (engine.js), only inline style attributes. Blocks any injected script or third-party load.
+export const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const MAX_REG_BODY = 4096;
 const MAX_APP_BODY = 16384;
 const MAX_PER_IP_10_MIN = 5;
@@ -62,7 +64,7 @@ async function pageHtml(request, env, name) {
 }
 
 const htmlResponse = (html, status, method, cache = 'no-cache') => new Response(method === 'HEAD' ? null : html, {
-  status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': cache, ...ROBOTS },
+  status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': cache, 'Content-Security-Policy': CSP, ...ROBOTS },
 });
 
 async function servePage(request, env, name) {
@@ -201,7 +203,7 @@ export function refillApply(html, fields = {}, errors = {}) {
     .replace(/<input\b(?:[^>"]|"[^"]*")*>/gi, (tag) => { // quoted attributes may hold '>' (pattern="...")
       const k = (/\bname="([\w-]+)"/.exec(tag) || [])[1];
       if (!k || !(k in LIMITS) || MULTI.has(k)) return tag;
-      return tag.replace(/\s+value="[^"]*"/i, '').replace(/\s*\/?>$/, ` value="${esc(val(k))}"${bad(k)}>`);
+      return tag.replace(/\s+value="[^"]*"/i, '').replace(/\s*\/?>$/, () => ` value="${esc(val(k))}"${bad(k)}>`); // a function, so `$` patterns in an answer stay literal text
     })
     .replace(/(<textarea\b[^>]*\bname="([\w-]+)"[^>]*)>[\s\S]*?<\/textarea>/gi, (all, open, k) => (k in LIMITS && MULTI.has(k) ? `${open}${bad(k)}>${esc(val(k))}</textarea>` : all))
     .replace(/(<select\b[^>]*\bname="revenue"[^>]*)>([\s\S]*?)<\/select>/i, (all, open, opts) => {
