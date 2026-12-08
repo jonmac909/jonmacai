@@ -162,3 +162,29 @@ test('planted: the Track page has Impressions and AVP columns for YouTube, empty
   const src = readFileSync(new URL('../public/d3/js/track.js', import.meta.url), 'utf8');
   assert.match(src, /\['impressions', 'Impressions'\], \['ctr', 'CTR'\], \['avd', 'AVD'\], \['avp', 'AVP'\]/);
 });
+
+test("planted (review): dry_run counts a video sent in the same body's pieces as known, like the real run", async () => {
+  const db = DB0();
+  const body = { dry_run: true, pieces: [piece], metrics: [good] };
+  const dry = await ingestPublic({ DB: db }, body, { nowMs: NOW });
+  assert.deepEqual([dry.metrics.skipped, dry.metrics.would_write.length, dry.metrics.would_write[0].piece_id], [[], 1, null]);
+  const real = await ingestPublic({ DB: db }, { ...body, dry_run: false }, { nowMs: NOW });
+  assert.deepEqual(real.metrics, { written: 1, skipped: [] });
+});
+
+test('planted (review): a snapshot older than the range is not shown; a real 0 impressions stays 0', async () => {
+  const db = DB0();
+  const env = { DB: db, SESSION_SECRET: SECRET };
+  const today = ymdOf(Date.now());
+  const now = Date.now();
+  await ingestPublic({ DB: db }, { pieces: [{ ...piece, posted_at: new Date(now - 60 * 864e5).toISOString() }, { ...piece, external_id: 'ZeroImpr001', posted_at: new Date(now - 5 * 864e5).toISOString() }] }, { nowMs: now });
+  await ingestPublic({ DB: db }, { metrics: [{ ...good, date: addDays(today, -20) }] }, { nowMs: now });
+  const zero = (await db.prepare("SELECT id FROM tr_pieces WHERE external_id = 'ZeroImpr001'").first()).id;
+  await db.prepare('INSERT INTO tr_daily (piece_id, date, views, impressions, updated_at) VALUES (?, ?, 5, 0, ?)').bind(zero, addDays(today, -1), 'x').run();
+  const by = async (range) => Object.fromEntries((await api(env, `/platforms/yt?range=${range}`)).body.pieces.map((p) => [p.external_id, p]));
+  const week = await by('7d');
+  assert.deepEqual([week[VID].ctr, week[VID].avp, week[VID].studio_as_of], [null, null, null], 'a 20-day-old snapshot is not this week');
+  assert.equal(week.ZeroImpr001.impressions, 0);
+  const month = await by('30d');
+  assert.deepEqual([month[VID].ctr, month[VID].studio_as_of], [5.2, addDays(today, -20)]);
+});

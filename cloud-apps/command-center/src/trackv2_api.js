@@ -71,12 +71,12 @@ export function parseRange(sp, nowMs = Date.now()) {
 
 // ---- metrics ----
 const r2 = (n) => (n == null ? null : Math.round(n * 100) / 100);
-const blank = () => ({ views: null, views_partial: false, views_since: null, impressions: 0, ctr: null, avd: null, platform_clicks: 0, clicks: 0, leads: 0, joins: 0, upsells: 0, upsell_revenue: 0, renewals: 0, renewal_revenue: 0, cancels: 0, revenue: 0, rpm: null, _ctrw: 0, _ctrn: 0, _avdw: 0, _avdn: 0 });
+const blank = () => ({ views: null, views_partial: false, views_since: null, impressions: null, ctr: null, avd: null, platform_clicks: 0, clicks: 0, leads: 0, joins: 0, upsells: 0, upsell_revenue: 0, renewals: 0, renewal_revenue: 0, cancels: 0, revenue: 0, rpm: null, _ctrw: 0, _ctrn: 0, _avdw: 0, _avdn: 0 });
 function finish(m) {
   // Per-day numbers in the range first (Google login collector); else the piece's newest YouTube Studio snapshot
   // (pieceMetrics _studio). A piece with neither shows impressions, CTR, AVD and AVP as null (empty), never 0.
   const s = m._studio;
-  if (!m._sum) m.impressions = m.impressions || (s?.imp ?? null);
+  if (!m._sum) m.impressions = m.impressions ?? s?.imp ?? null; // a real 0 from the collectors stays 0
   m.ctr = m._ctrn ? r2(m._ctrw / m._ctrn) : s?.ctr != null ? r2(s.ctr) : null;
   m.avd = m._avdn ? r2(m._avdw / m._avdn) : s?.avd != null ? r2(s.avd) : null;
   m.avp = s?.avp != null ? r2(s.avp) : null;
@@ -94,7 +94,7 @@ function add(into, m) {
   for (const k of ['views', 'impressions', 'platform_clicks', 'clicks', 'leads', 'joins', 'upsells', 'upsell_revenue', 'renewals', 'renewal_revenue', 'cancels', 'revenue', '_ctrw', '_ctrn', '_avdw', '_avdn']) into[k] += m[k] || 0;
 }
 // Rev / 1K views only from complete view counts of at least MIN_RPM_VIEWS (5 views and $39 is not $7,800 per 1K).
-const sum0 = () => ({ ...blank(), views: 0, _sum: true }); // totals/kpis/tiles stay numbers; only piece rows can be null (n/a)
+const sum0 = () => ({ ...blank(), views: 0, impressions: 0, _sum: true }); // totals/kpis/tiles stay numbers; only piece rows can be null (n/a)
 export const MIN_RPM_VIEWS = 100;
 export const rpmOf = (revenue, views, partial = false) => (!partial && views >= MIN_RPM_VIEWS ? r2((revenue / views) * 1000) : null);
 const KIND_FIELD = { join: 'joins', upsell: 'upsells', renewal: 'renewals', cancel: 'cancels' };
@@ -110,7 +110,7 @@ async function lumpedJson(db, nowMs = Date.now()) {
 async function pieceMetrics(db, rg, pieceId = null, nowMs = Date.now()) {
   const one = pieceId == null ? '' : ' AND piece_id = ?';
   const args = (a) => (pieceId == null ? a : [...a, pieceId]);
-  const daily = await db.prepare(`SELECT piece_id, SUM(COALESCE(views, 0)) v, SUM(COALESCE(impressions, 0)) imp, SUM(COALESCE(clicks, 0)) pc,
+  const daily = await db.prepare(`SELECT piece_id, SUM(COALESCE(views, 0)) v, SUM(COALESCE(impressions, 0)) imp, COUNT(impressions) imn, SUM(COALESCE(clicks, 0)) pc,
       SUM(CASE WHEN ctr IS NOT NULL THEN ctr * COALESCE(NULLIF(impressions, 0), 1) END) ctrw, SUM(CASE WHEN ctr IS NOT NULL THEN COALESCE(NULLIF(impressions, 0), 1) END) ctrn,
       SUM(CASE WHEN avd IS NOT NULL THEN avd * COALESCE(NULLIF(views, 0), 1) END) avdw, SUM(CASE WHEN avd IS NOT NULL THEN COALESCE(NULLIF(views, 0), 1) END) avdn
     FROM tr_daily WHERE date >= ? AND date <= ?${one} GROUP BY piece_id`).bind(...args([rg.from || '0000-00-00', rg.to])).all();
@@ -127,13 +127,13 @@ async function pieceMetrics(db, rg, pieceId = null, nowMs = Date.now()) {
   const cov = await db.prepare(`WITH c AS (SELECT piece_id, MIN(date) f FROM tr_daily WHERE views IS NOT NULL${one} GROUP BY piece_id)
     SELECT c.piece_id, c.f, (SELECT MIN(u.date) FROM tr_daily u WHERE u.piece_id = c.piece_id AND u.views IS NOT NULL AND u.date > c.f) k, (SELECT posted_at FROM tr_pieces p WHERE p.id = c.piece_id) pa FROM c`).bind(...args([])).all();
   const covOf = new Map(cov.results.map((c) => [c.piece_id, c]));
-  for (const d of daily.results) Object.assign(get(d.piece_id), { views: d.v, impressions: d.imp, platform_clicks: d.pc, _ctrw: d.ctrw || 0, _ctrn: d.ctrn || 0, _avdw: d.avdw || 0, _avdn: d.avdn || 0 });
-  // YouTube Studio numbers (migration 0061): each piece's newest "since published" snapshot on or before the range end.
-  // Read before 0061 is applied: no rows, never an error.
+  for (const d of daily.results) Object.assign(get(d.piece_id), { views: d.v, impressions: d.imn ? d.imp : null, platform_clicks: d.pc, _ctrw: d.ctrw || 0, _ctrn: d.ctrn || 0, _avdw: d.avdw || 0, _avdn: d.avdn || 0 });
+  // YouTube Studio numbers (migration 0061): each piece's newest "since published" snapshot taken inside the range.
+  // Read before 0061 is applied (no such column): no rows; any other D1 error still fails the request.
   const studio = await db.prepare(`SELECT piece_id, date, studio_impressions imp, studio_ctr ctr, studio_avd avd, studio_avp avp FROM (
-      SELECT d.*, ROW_NUMBER() OVER (PARTITION BY d.piece_id ORDER BY d.date DESC) rn FROM tr_daily d WHERE d.date <= ?${one.replace('piece_id', 'd.piece_id')}
+      SELECT d.*, ROW_NUMBER() OVER (PARTITION BY d.piece_id ORDER BY d.date DESC) rn FROM tr_daily d WHERE d.date >= ? AND d.date <= ?${one.replace('piece_id', 'd.piece_id')}
         AND (d.studio_impressions IS NOT NULL OR d.studio_ctr IS NOT NULL OR d.studio_avd IS NOT NULL OR d.studio_avp IS NOT NULL)) WHERE rn = 1`)
-    .bind(...args([rg.to])).all().then((r) => r.results || [], () => []);
+    .bind(...args([rg.from || '0000-00-00', rg.to])).all().then((r) => r.results || [], (err) => { if (/no such column/i.test(String(err?.message || err))) return []; throw err; });
   for (const s of studio) get(s.piece_id)._studio = s;
   for (const [id, m] of out) {
     const c = covOf.get(id);

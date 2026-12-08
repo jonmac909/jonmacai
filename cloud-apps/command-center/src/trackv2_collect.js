@@ -1024,7 +1024,7 @@ export async function ingestPublic(env, body, { nowMs = Date.now() } = {}) {
     list.push({ piece: { platform: 'yt', external_id: id, account: p.account, title: p.title ? String(p.title).slice(0, 200) : null, url: `https://www.youtube.com/watch?v=${id}`,
       thumbnail: p.thumbnail || null, posted_at: posted, format: ['short', 'long'].includes(p.format) ? p.format : null }, total: m.views, metrics: { likes: m.likes, comments: m.comments } });
   }
-  if (dry) return { dry_run: true, pieces: list.length, ...(studio ? { metrics: await studioWrite(env.DB, studio, nowMs, true) } : {}) };
+  if (dry) return { dry_run: true, pieces: list.length, ...(studio ? { metrics: await studioWrite(env.DB, studio, nowMs, true, new Set(list.map((x) => x.piece.external_id))) } : {}) };
   const db = meter(env.DB, QUERY_BUDGET);
   const counts = { pieces: 0, links: 0, rows: 0 };
   for (const part of chunks(list, 50)) await storeLifetime(db, part, dayOf(nowMs), nowMs, counts);
@@ -1074,15 +1074,19 @@ export function studioRows(raw, fallbackDate, nowMs = Date.now()) {
     return out;
   });
 }
-async function studioWrite(db, rows, nowMs, dry) {
+// dry: pieces in the same body count as known (piece_id null: made by the real run before its metrics are written).
+async function studioWrite(db, rows, nowMs, dry, pending = new Set()) {
   const ids = [...new Set(rows.map((r) => r.video_id))];
   const pieceOf = new Map();
   for (const part of chunks(ids, 50)) {
     for (const p of (await db.prepare(`SELECT id, external_id FROM tr_pieces WHERE platform = 'yt' AND external_id IN (${marks(part.length)})`).bind(...part).all()).results || []) pieceOf.set(p.external_id, p.id);
   }
+  if (dry) {
+    const ok = (id) => pieceOf.has(id) || pending.has(id);
+    return { written: 0, would_write: rows.filter((r) => ok(r.video_id)).map((r) => ({ ...r, piece_id: pieceOf.get(r.video_id) ?? null })), skipped: ids.filter((id) => !ok(id)) };
+  }
   const skipped = ids.filter((id) => !pieceOf.has(id));
   const known = rows.filter((r) => pieceOf.has(r.video_id)).map((r) => ({ ...r, piece_id: pieceOf.get(r.video_id) }));
-  if (dry) return { written: 0, would_write: known, skipped };
   const now = iso(nowMs);
   const stmts = [];
   for (const r of known) {
