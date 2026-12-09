@@ -144,7 +144,7 @@ test('planted: test links (TEST/QC title, qc- slug) are hidden with their clicks
   const sale = (id, email) => e.DB.prepare('INSERT INTO skool_sales (id, email, name, at, created_at) VALUES (?, ?, ?, ?, ?)').bind(id, email, id, iso(Date.now()), iso(Date.now())).run();
   await sale('s1', 'fan1@gmail.com'); // only lead was on the TEST link: the real sale still shows, never dropped
   await sale('s2', 'fan2@gmail.com');
-  await e.DB.prepare("UPDATE skool_clicks SET at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || (rowid * 20) || ' seconds')").run(); // 20 s apart: real visitors, not a link-check sweep
+  await e.DB.prepare("UPDATE skool_clicks SET at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || (rowid * 20) || ' seconds'), is_bot = 0, bot_reason = NULL").run(); // 20 s apart: real visitors, not a link-check sweep (the sweep flag stored at insert is cleared too)
   const d = await trackerData(e.DB);
   const slugs = d.rows.map((r) => r.slug);
   assert.ok(!slugs.includes('popover-test') && !slugs.includes('qc-check'), slugs.join());

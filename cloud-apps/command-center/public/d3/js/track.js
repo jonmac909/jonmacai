@@ -225,7 +225,7 @@ function header(route, tk) {
 
 // ---- views ----
 // Click audit line (t_track-click-audit): every stored click in the range, what was not counted and why, and what counts.
-const AUDIT_LABEL = [['team_ip', 'team IP'], ['team_cookie', 'team browser'], ['bot_ua', 'bots and our tools'], ['team_referrer', 'Studio and dashboard'], ['sweep', 'link checks'], ['datacenter', 'datacenter networks'], ['scanner', 'publish-time scanners']];
+const AUDIT_LABEL = [['team_ip', 'team IP'], ['team_cookie', 'team browser'], ['bot_ua', 'bots and our tools'], ['team_referrer', 'Studio and dashboard'], ['sweep', 'link checks'], ['datacenter', 'datacenter networks'], ['scanner', 'publish-time scanners'], ['flagged', 'flagged bots and scanners']];
 export function auditLine(a) {
   if (!a || a.failed || a.total == null) return '';
   const parts = AUDIT_LABEL.map(([k, l]) => `${int(a.removed?.[k])} ${l}`).join(', ');
