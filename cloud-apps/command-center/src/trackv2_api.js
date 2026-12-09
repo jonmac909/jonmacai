@@ -11,7 +11,7 @@ import { lumpedJoinIds, missingSkoolRenewals, skoolCash, skoolCashflowFor } from
 import { clickFilter, clickAudit, hiddenLead, uniqueCols, uniqueClicks, countBy } from './trackfilter.js';
 import { mrrView } from './mrr.js';
 import { isPlaceholder } from './shortlinks.js';
-import { STALE_MS, TOPIC_LABELS } from './trackv2_collect.js';
+import { CHROME_STALE_MS, chromeOwned, STALE_MS, TOPIC_LABELS } from './trackv2_collect.js';
 
 const DEFAULT_TARGET = 'https://jonmac.ai/skool';
 const MAX_BODY = 16384;
@@ -786,13 +786,14 @@ async function addCompetitor(db, b) {
 }
 // A feed check not run lately cannot say "live": the cron stopped or the run died before its row was written.
 const feedStale = (c) => {
+  if (chromeOwned(c)) return !(Date.now() - Math.max(Date.parse(c.last_run_at) || 0, Date.parse(c.last_ok_at) || 0) < CHROME_STALE_MS);
   const max = c.name === 'youtube_feed' ? 2 * 3600e3 : c.name === 'social_feed' || c.name.startsWith('feed_') ? 75 * 60e3 : 0;
   return !!max && !(Date.now() - Date.parse(c.last_run_at) < max);
 };
 // Each collector's state (migration 0042 tr_collectors): live or blocked, why, and its last good run.
 async function collectors(db) {
   const rows = (await db.prepare('SELECT name, status, reason, last_ok_at, last_run_at, last_error, cursor FROM tr_collectors ORDER BY name').all()).results;
-  for (const c of rows) if (feedStale(c)) { c.reason = `not checked since ${c.last_run_at || 'ever'}; before that: ${c.reason || c.status}`; c.status = 'blocked'; }
+  for (const c of rows) if (feedStale(c)) { c.reason = chromeOwned(c) ? 'chrome: no daily Chrome check in 26h' : `not checked since ${c.last_run_at || 'ever'}; before that: ${c.reason || c.status}`; c.status = 'blocked'; }
   // youtube_feed health: every video in the channel feeds that has no Track piece (empty = all in Track).
   const feed = rows.find((c) => c.name === 'youtube_feed');
   let yt = null;

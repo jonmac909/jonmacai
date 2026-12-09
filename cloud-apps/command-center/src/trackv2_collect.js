@@ -77,10 +77,16 @@ export async function setCollector(db, name, { status, reason = null, error = nu
     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?6)
     ON CONFLICT (name) DO UPDATE SET status = excluded.status, reason = excluded.reason, last_error = excluded.last_error,
       last_ok_at = COALESCE(excluded.last_ok_at, last_ok_at), last_run_at = excluded.last_run_at,
-      items = COALESCE(excluded.items, items), cursor = COALESCE(excluded.cursor, cursor), updated_at = excluded.updated_at`)
+      items = COALESCE(excluded.items, items), cursor = COALESCE(excluded.cursor, cursor), updated_at = excluded.updated_at${CHROME_FEEDS.includes(name) ? CHROME_KEEP : ''}`)
     .bind(name, status, reason, ok ? now : null, error, now, items, cursor === undefined ? null : JSON.stringify(cursor)).run();
 }
 
+// feed_fb / feed_x / feed_li belong to the daily Chrome collector once it writes a reason starting 'chrome:'
+// (card t_54e68fee37ed4d2e): no Worker write replaces such a row, and it goes stale after 26 hours, not 75 minutes.
+export const CHROME_FEEDS = ['feed_fb', 'feed_x', 'feed_li'];
+export const CHROME_STALE_MS = 26 * 3600e3;
+export const chromeOwned = (c) => CHROME_FEEDS.includes(c?.name) && String(c?.reason || '').startsWith('chrome:');
+const CHROME_KEEP = " WHERE tr_collectors.reason IS NULL OR substr(tr_collectors.reason, 1, 7) <> 'chrome:'";
 // ---- shared writers ------------------------------------------------------------------------------------------
 // A piece, its account, and (if it has none yet) its /go link to the AI Income Lab.
 export async function ensurePiece(db, p, nowMs = Date.now()) {
