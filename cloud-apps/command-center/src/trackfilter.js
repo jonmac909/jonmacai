@@ -1,3 +1,5 @@
+import { DATACENTER_IP_PREFIXES, VPN_IP_PREFIXES } from './data/datacenter-prefixes.js';
+
 // /track shows real visitors only (Jon, 2026-11-26): team traffic, bots and test sign-ups are not counted.
 // Bot clicks and ?qc=1 checks are not stored. Team-IP clicks are stored on every short link (so a test click shows in the
 // click audit) and hidden when /track reads them (clickFilter): never counted. Nothing is ever deleted.
@@ -23,19 +25,54 @@ export const isBotUA = (ua) => BOT_UA_RE.test(String(ua || '')); // every script
 // never matches a phone) and iPhone OS 11_0. Stored as usual, never counted (clickFilter, reason bot_ua). Not in BOT_UA_RE,
 // so these rows stay in D1 and show in the click audit. Edit this list and deploy.
 export const FAKE_UA_RES = [/^AHC\//, /^Cobrowsing\//i, /^Mozilla\/5\.0$/, /iPhone OS 11_0/];
+// Spoofed user agents (t_9eb850bfd6ec4fbe, audit 2026-12-09): a Chrome version that is not the four-part number every real
+// Chrome sends ("Chrome/120 Safari", "Chrome/131.0 Safari"), the Hetzner scraper's Mac 10_14_5 + Chrome/79.0.3945.88, and
+// the Google Cloud "Android 12; Pixel 6" + Chrome/114.0.0.0 fetcher (real Android Chrome says "Android 10; K" since 2023).
+export const SPOOF_UA_RES = [/Chrome\/\d+(?:\.\d+){0,2}(?![.\d])/, /Mac OS X 10_14_5\).*Chrome\/79\.0\.3945\.88/, /Android 12; Pixel 6\).*Chrome\/114\.0\.0\.0 Mobile/];
+// Long-dead desktop browsers (Chrome updates itself; live data 2026-12: desktop Chrome 158, Firefox 161). Desktop only:
+// phones, tablets and Chromebooks (CrOS) keep old versions for real. Firefox 115 ESR (Windows 7/8) is allowed.
+// Raise these once a year.
+export const STALE_DESKTOP_CHROME_BELOW = 131;
+export const STALE_DESKTOP_FIREFOX_BELOW = 128;
+export const isStaleDesktopUA = (ua) => {
+  const s = String(ua || '');
+  if (/Android|iPhone|iPad|iPod|Mobile|CrOS/i.test(s)) return false;
+  const c = /Chrome\/(\d+)\./.exec(s), f = /Firefox\/(\d+)\./.exec(s);
+  return (!!c && +c[1] < STALE_DESKTOP_CHROME_BELOW) || (!!f && +f[1] < STALE_DESKTOP_FIREFOX_BELOW && +f[1] !== 115);
+};
 export const isFakeUA = (ua) => {
   const s = String(ua || '').trim();
-  return FAKE_UA_RES.some((r) => r.test(s)) || (/X11; Linux/.test(s) && !/Android/i.test(s) && /Chrome\/(6[0-9]|7[0-9])\./.test(s));
+  return FAKE_UA_RES.some((r) => r.test(s)) || (/X11; Linux/.test(s) && !/Android/i.test(s) && /Chrome\/(6[0-9]|7[0-9])\./.test(s))
+    || SPOOF_UA_RES.some((r) => r.test(s)) || isStaleDesktopUA(s);
 };
+// Crawlers, preview fetchers and scanners BOT_UA_RE does not name (t_9eb850bfd6ec4fbe). Any word ending in "bot"
+// (Mediatoolkitbot, Cursor-GrokBot) except CUBOT phones, Meta's meta-externalagent / meta-externalfetcher / facebookcatalog,
+// and the named scanners. Unlike BOT_UA_RE these rows are stored (flagged, reason bot_ua), so the audit shows them.
+export const CRAWLER_UA_RE = /(?<!cu)bot\b|meta-external(?:agent|fetcher)|facebookcatalog|bingpreview|bytespider|barkrowler|petalbot|yandex|scrapy|headlesschrome|netcraft|censys|shodan|zgrab|masscan|nuclei|google-safety|ia_archiver|baiduspider|sogou|seznam|dataforseo|serpstat|blexbot|ahrefs|semrush|screaming frog|feedfetcher/i;
 // Datacenters (Cloudflare's request.cf.asn / asOrganization, stored per click since migration 0060): a click from a server,
-// never a person on a phone. Hetzner, AWS, Google Cloud, Azure, OVH, DigitalOcean by ASN, plus their names in as_org.
-// Reason "datacenter". Edit this list and deploy.
-export const DATACENTER_ASNS = [24940, 213230, 212317, 16509, 14618, 8987, 396982, 8075, 16276, 35540, 14061, 393406, 394362];
-export const DATACENTER_ORG_RE = /hetzner|amazon|\baws\b|google cloud|microsoft|azure|\bovh|digitalocean/i;
-export const isDatacenter = (asn, org) => DATACENTER_ASNS.includes(Number(asn)) || DATACENTER_ORG_RE.test(String(org || ''));
-// Browser prefetch (Purpose / Sec-Purpose: prefetch, also "prefetch;prerender"): nobody clicked yet. The redirect is served,
-// no click row is stored.
-export const isPrefetch = (request) => /prefetch/i.test(`${request.headers.get('Purpose') || ''} ${request.headers.get('Sec-Purpose') || ''}`);
+// never a person on a phone. Reason "datacenter". Edit this list and deploy.
+// Hetzner 24940/213230/212317, AWS 16509/14618/8987, Google + Cloud 15169/396982, Azure 8075, OVH 16276/35540,
+// DigitalOcean 14061/393406/394362, Meta 32934, Oracle 31898, Linode 63949, Vultr 20473, Alibaba 45102, Tencent 132203,
+// ByteDance 396986/138699, X 13414, LinkedIn 14413, Anthropic 399358, Netcup 197540, Contabo 51167, M247 9009,
+// Datacamp 212238, PacketHub 136787, Feit Flash Edge 219329 (the X scraper bursts, 178.92-95.x), Latitude.sh 396356.
+export const DATACENTER_ASNS = [24940, 213230, 212317, 16509, 14618, 8987, 15169, 396982, 8075, 16276, 35540, 14061, 393406, 394362,
+  32934, 31898, 63949, 20473, 45102, 132203, 396986, 138699, 13414, 14413, 399358, 197540, 51167, 9009, 212238, 136787, 219329, 396356];
+// Consumer VPN exits among them (M247, Datacamp, PacketHub: NordVPN / Surfshark): a VPN click with a human sign (humanSignal,
+// e.g. a YouTube referrer) is a person on a VPN and stays; without one it is a datacenter click.
+export const VPN_ASNS = [9009, 212238, 136787];
+export const VPN_ORG_RE = /\bm247\b|datacamp|packethub/i;
+// Never a datacenter: iCloud Private Relay and WARP egress (Akamai 36183, Cloudflare 13335, Fastly 54113) carry real people.
+export const HUMAN_ASNS = [36183, 13335, 54113];
+export const DATACENTER_ORG_RE = /hetzner|amazon|\baws\b|google cloud|microsoft|azure|\bovh|digitalocean|meta platforms|facebook|oracle|linode|vultr|choopa|alibaba|tencent|bytedance|netcup|contabo|\bm247\b|datacamp|packethub/i;
+export const isDatacenter = (asn, org) => !HUMAN_ASNS.includes(Number(asn))
+  && (DATACENTER_ASNS.includes(Number(asn)) || DATACENTER_ORG_RE.test(String(org || '')));
+// Old rows (no asn, before migration 0060) by IP: the datacenter ranges seen in the data (src/data/datacenter-prefixes.js).
+export { DATACENTER_IP_PREFIXES, VPN_IP_PREFIXES };
+const isVpn = (r) => (r.asn != null || r.as_org != null ? VPN_ASNS.includes(Number(r.asn)) || VPN_ORG_RE.test(String(r.as_org || '')) : r.ip != null && ipInList(r.ip, VPN_IP_PREFIXES));
+// Browser prefetch and link previews (Purpose / Sec-Purpose: prefetch or prerender, X-Purpose / X-Moz: preview): nobody
+// clicked yet. The redirect is served, no click row is stored. HEAD and OPTIONS are never stored either (GET only).
+export const isPrefetch = (request) => /prefetch|prerender|preview/i.test(['Purpose', 'Sec-Purpose', 'X-Purpose', 'X-Moz']
+  .map((h) => request.headers.get(h) || '').join(' '));
 // Placement tag ?p= on a word or /go link: where the link sat (Description, Pinned comment, DM, Bio). Stored per click, never
 // forwarded (the redirect is built from scratch, like ?ig=). Any other value is stored as null.
 export const PLACEMENTS = ['desc', 'pin', 'dm', 'bio'];
@@ -144,6 +181,134 @@ export function withTeamCookie(request, response) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+// ---- Stored flags: team, is_bot and bot_reason on every click row (t_9eb850bfd6ec4fbe, migration 0062) ----
+// Jon 2026-12-09: only real human clicks count. A kept click is KEPT_SQL (plus the read-time rules in clickFilter).
+// One-row rules are stored at insert (skool.js, trackv2.js: clickFlags); rules that need neighbouring clicks (sweep, burst,
+// self_test, publish) are stored by flagNeighbours, run by a small check after each insert (postInsertCheck) and by
+// scripts/botfilter-backfill.mjs over old rows. A flagged click still gets its normal redirect. Nothing is deleted.
+export const KEPT_SQL = 'COALESCE(team, 0) = 0 AND COALESCE(is_bot, 0) = 0';
+// bot_reason values, first match wins: one-row rules, then neighbour rules.
+export const BOT_REASONS = ['bot_ua', 'fake_ua', 'bot_ip', 'datacenter', 'sweep', 'burst', 'self_test', 'publish'];
+// Same link hit by BURST_MIN different visitors within BURST_SECONDS (a publish-time fetcher fleet, each with a fresh
+// cookie): every hit in it without a human sign (humanSignal) is a burst.
+export const BURST_SECONDS = 5;
+export const BURST_MIN = 3;
+// Publish-time scanners: 0 to SCANNER_SECONDS after the piece's publish time and not from YouTube, or up to PUBLISH_SECONDS
+// with no human sign.
+export const PUBLISH_SECONDS = 120;
+// Clicks stored before 2026-11-26T21:05:59Z have no ip and no ua. Jon's own setup tests from Canada then hit several links
+// within a minute (Nov 21-26): SELF_TEST_MIN clicks on 2+ links within SELF_TEST_SECONDS, country CA, no human sign.
+export const LEGACY_END = '2026-11-26T21:05:59Z';
+export const SELF_TEST_COUNTRY = 'CA';
+export const SELF_TEST_SECONDS = 60;
+export const SELF_TEST_MIN = 3;
+// A human sign: a YouTube referrer, a platform's link-out referrer (l.instagram.com, l.facebook.com, t.co, lnkd.in, ...),
+// or an in-app browser user agent (Facebook, Instagram, TikTok, LinkedIn, X, Threads, YouTube, Google app). Meta's own
+// fetchers send www/m.facebook.com and a plain browser UA, so those are no sign.
+export const HUMAN_REFERRER_RE = /(^|\.)youtube\.com|^youtu\.be|^l\.instagram\.com|^(l|lm)\.facebook\.com|^t\.co\/|^lnkd\.in|linkedin\.com|tiktok\.com|threads\.(net|com)/i;
+export const IN_APP_UA_RE = /FBAN|FBAV|FB_IAB|FBIOS|Instagram|musical_ly|BytedanceWebview|TikTok|LinkedInApp|Twitter|Threads|com\.google\.ios\.youtube|com\.google\.android\.youtube|GSA\//i;
+export const fromYouTube = (ref) => /(^|\.)youtube\.com|^youtu\.be/i.test(String(ref || ''));
+export const humanSignal = (r) => HUMAN_REFERRER_RE.test(String(r.referrer || '')) || IN_APP_UA_RE.test(String(r.ua || ''));
+
+// Team: the jm_team cookie, a TEAM_IPS address, or YouTube Studio / the dashboard as referrer (stored as team = 1).
+export const TEAM_REFERRER_RE = /^(studio\.youtube\.com|jonmac\.ai\/track|jonmac\.ai\/review)/i;
+export const isTeamRow = (r) => Number(r.team) === 1 || (r.ip != null && isTeamIp(r.ip)) || TEAM_REFERRER_RE.test(String(r.referrer || ''));
+// The one-row bot reason of a click (row: ip, ua, asn, as_org), or null.
+export function rowBotReason(r) {
+  const ua = r.ua == null ? null : String(r.ua);
+  if (ua != null && (isBotUA(ua) || CRAWLER_UA_RE.test(ua))) return 'bot_ua';
+  if (ua != null && isFakeUA(ua)) return 'fake_ua';
+  if (r.ip != null && isBotIp(r.ip)) return 'bot_ip';
+  const dc = r.asn != null || r.as_org != null ? isDatacenter(r.asn, r.as_org) : r.ip != null && ipInList(r.ip, DATACENTER_IP_PREFIXES);
+  if (dc && !(isVpn(r) && humanSignal(r))) return 'datacenter';
+  return null;
+}
+// The stored flags of a new click: { team, is_bot, bot_reason }. team stays NULL (not 0) when not team, like older rows.
+export function clickFlags(r) {
+  const reason = rowBotReason(r);
+  return { team: isTeamRow(r) ? 1 : null, is_bot: reason ? 1 : 0, bot_reason: reason };
+}
+
+const ms = (at) => Date.parse(at);
+// Neighbour rules over a set of click rows ({ id, link, at, ip, ua, referrer, visitor_id, country, team }) of ONE table.
+// postedAt: Map(link -> posted_at ISO). Team rows and rows already given a one-row reason are skipped (pass rowReason).
+// burst and publish never flag a protected row (default: a click on a YouTube link, row.platform 'youtube' or 'yt': real
+// viewers of a popular video arrive close together; a row with a human sign is never flagged by them either).
+// Returns Map(id -> reason) for sweep, burst, self_test and publish.
+export const onYouTubeLink = (r) => r.platform === 'youtube' || r.platform === 'yt';
+export function flagNeighbours(rows, postedAt = new Map(), rowReason = rowBotReason, isProtected = onYouTubeLink) {
+  const out = new Map();
+  const live = rows.filter((r) => !isTeamRow(r) && !rowReason(r) && Number.isFinite(ms(r.at)));
+  const set = (r, why) => { if (!out.has(r.id)) out.set(r.id, why); };
+  const visitor = (r) => (r.ip != null || r.ua != null ? `v|${r.ip ?? ''}|${r.ua ?? ''}` : r.visitor_id ? `c|${r.visitor_id}` : `r|${r.id}`);
+  // sweep (as clickFilter's sweep): one visitor (ip + ua) on 3+ different links in one 10 s bucket; rows with neither:
+  // 3+ different links in one 2 s bucket.
+  const buckets = new Map();
+  for (const r of live) {
+    const at = String(r.at);
+    const k = r.ip == null && r.ua == null ? `n|${at.slice(0, 17)}${Math.floor(Number(at.slice(17, 19)) / 2)}` : `v|${r.ip ?? ''}|${r.ua ?? ''}|${at.slice(0, 18)}`;
+    if (!buckets.has(k)) buckets.set(k, []);
+    buckets.get(k).push(r);
+  }
+  for (const list of buckets.values()) if (new Set(list.map((r) => String(r.link))).size >= 3) list.forEach((r) => set(r, 'sweep'));
+  // windows: rows sorted by time; every maximal run where last - first <= secs is checked by test(run).
+  const windows = (list, secs, test) => {
+    const s = [...list].sort((a, b) => ms(a.at) - ms(b.at));
+    for (let i = 0, j = 0; j < s.length; j++) {
+      while (ms(s[j].at) - ms(s[i].at) > secs * 1000) i++;
+      const run = s.slice(i, j + 1);
+      if (test(run)) run.forEach((r) => r._hit = true);
+    }
+    const hit = s.filter((r) => r._hit);
+    s.forEach((r) => delete r._hit);
+    return hit;
+  };
+  // burst: BURST_MIN+ different visitors on the same link within BURST_SECONDS.
+  const byLink = new Map();
+  for (const r of live) { const k = String(r.link); if (!byLink.has(k)) byLink.set(k, []); byLink.get(k).push(r); }
+  for (const list of byLink.values()) {
+    for (const r of windows(list, BURST_SECONDS, (run) => new Set(run.map(visitor)).size >= BURST_MIN)) if (!humanSignal(r) && !isProtected(r)) set(r, 'burst');
+  }
+  // self_test: legacy rows (no ip, no ua) from Canada, SELF_TEST_MIN+ clicks on 2+ links within SELF_TEST_SECONDS.
+  const legacy = live.filter((r) => r.ip == null && r.ua == null && String(r.at) < LEGACY_END && r.country === SELF_TEST_COUNTRY);
+  for (const r of windows(legacy, SELF_TEST_SECONDS, (run) => run.length >= SELF_TEST_MIN && new Set(run.map((x) => String(x.link))).size >= 2)) {
+    if (!humanSignal(r)) set(r, 'self_test');
+  }
+  // publish: 0..SCANNER_SECONDS after publish and not from YouTube, or ..PUBLISH_SECONDS with no human sign.
+  for (const r of live) {
+    const p = postedAt.get(String(r.link));
+    if (!p || !Number.isFinite(ms(p)) || isProtected(r)) continue;
+    const d = (ms(r.at) - ms(p)) / 1000;
+    if ((d >= 0 && d <= SCANNER_SECONDS && !fromYouTube(r.referrer)) || (d >= 0 && d <= PUBLISH_SECONDS && !humanSignal(r))) set(r, 'publish');
+  }
+  return out;
+}
+
+// After a click is stored: run the neighbour rules over the clicks around it (same link or same visitor, last 2 minutes)
+// and flag the ones that now match. Never clears a flag. Errors are logged, never thrown (the redirect is already sent).
+// platform: the clicked link's platform (youtube links are protected, see flagNeighbours).
+export async function postInsertCheck(db, table, row, platform = row.platform) {
+  try {
+    const link = CLICK_TABLES[table];
+    const since = new Date(ms(row.at) - PUBLISH_SECONDS * 1000).toISOString();
+    const near = (await db.prepare(`SELECT id, ${link} AS link, at, ip, ua, referrer, visitor_id, country, team, is_bot FROM ${table}
+      WHERE at >= ? AND (${link} = ? OR (ip IS ? AND ua IS ?)) ORDER BY id LIMIT 500`).bind(since, row[link], row.ip ?? null, row.ua ?? null).all()).results || [];
+    const posted = table === 'tr_clicks'
+      ? await db.prepare('SELECT posted_at FROM tr_pieces WHERE id = ?').bind(row[link]).first()
+      : await db.prepare('SELECT p.posted_at FROM tr_slug_pieces s JOIN tr_pieces p ON p.id = s.piece_id WHERE s.slug = ?').bind(row[link]).first();
+    for (const r of near) if (String(r.link) === String(row[link])) r.platform = platform;
+    const flags = flagNeighbours(near, new Map(posted?.posted_at ? [[String(row[link]), posted.posted_at]] : []));
+    const byReason = new Map();
+    for (const r of near) {
+      const why = flags.get(r.id);
+      if (why && !Number(r.is_bot)) { if (!byReason.has(why)) byReason.set(why, []); byReason.get(why).push(r.id); }
+    }
+    for (const [why, ids] of byReason) {
+      await db.prepare(`UPDATE ${table} SET is_bot = 1, bot_reason = ? WHERE COALESCE(is_bot, 0) = 0 AND id IN (SELECT value FROM json_each(?))`).bind(why, JSON.stringify(ids)).run();
+    }
+  } catch (err) { console.error('click check', table, err); }
+}
+
 // ---- THE click filter: every Track click count goes through clickFilter (one place, src/trackfilter.js) ----
 // Read time only: rows are never deleted or changed. A click is removed for the first reason it matches, in this order:
 //   team_ip       its IP is in TEAM_IPS (exact or CIDR)
@@ -154,18 +319,19 @@ export function withTeamCookie(request, response) {
 //   sweep         one visitor hit 3+ different links in one 10 s bucket (a link check, never a person)
 //   datacenter    it came from a datacenter network (DATACENTER_ASNS / DATACENTER_ORG_RE; rows from migration 0060 on)
 //   scanner       0 to 10 s after the piece was published, not from YouTube (SCANNER_SECONDS)
+//   flagged       stored is_bot = 1 (bot_reason says which rule: BOT_REASONS; migration 0062, t_9eb850bfd6ec4fbe)
 // bot_ua also covers the fake browser user agents (isFakeUA).
 // Link-check sweeps (t_b186ff189c6741d1): one visitor (same ip + ua) hitting 3+ different short links in one 10 s bucket
 // (at = ISO text, first 18 chars) is a team or script sweep, never a person. Grouped per visitor, never across visitors.
 // Old rows with no ip and no ua (before 2026-11-26 capture) have no visitor: only 3+ different links in one 2 s bucket count.
-export const REASONS = ['team_ip', 'team_cookie', 'bot_ua', 'team_referrer', 'sweep', 'datacenter', 'scanner'];
+export const REASONS = ['team_ip', 'team_cookie', 'bot_ua', 'team_referrer', 'sweep', 'datacenter', 'scanner', 'flagged'];
 // The click tables and the column that names the link clicked.
 export const CLICK_TABLES = { skool_clicks: 'slug', tr_clicks: 'piece_id' };
 const sweepKey = (a) => `CASE WHEN ${a}ip IS NULL AND ${a}ua IS NULL THEN 'n|' || substr(${a}at, 1, 17) || (CAST(substr(${a}at, 18, 2) AS INTEGER) / 2)`
   + ` ELSE 'v|' || COALESCE(${a}ip, '') || '|' || COALESCE(${a}ua, '') || '|' || substr(${a}at, 1, 18) END`;
 const teamReferrer = (a) => TEAM_REFERRER_SQL.replace(/referrer/g, `${a}referrer`);
 // Each reason as one SQL test that is never NULL (true or false), with its own bind values in text order.
-export function reasonSql(table = 'skool_clicks', alias = '') {
+export function reasonSql(table = 'skool_clicks', alias = '', hasFlag = true) {
   const link = CLICK_TABLES[table];
   if (!link) throw new Error(`not a click table: ${table}`);
   const a = alias ? `${alias}.` : '';
@@ -183,44 +349,52 @@ export function reasonSql(table = 'skool_clicks', alias = '') {
     sweep: `(${sweepKey(a)}) IN (SELECT ${sweepKey('')} FROM ${table} GROUP BY 1 HAVING COUNT(DISTINCT ${link}) >= 3)`,
     datacenter: `((${a}asn IS NOT NULL AND ${a}asn IN (SELECT value FROM json_each(?))) OR (${a}as_org IS NOT NULL AND ${a}as_org IN (SELECT value FROM json_each(?))))`,
     scanner: `(NOT ${fromYt} AND ${posted})`,
+    flagged: hasFlag ? `COALESCE(${a}is_bot, 0) = 1` : '0', // before migration 0062: nothing flagged
   };
 }
 
 // clause: `WHERE ... AND ${clause}` with .bind(..., ...params). The team IPs and bot user agents already stored are
 // found here in JS (CIDR is not SQL) and passed as two JSON lists.
 export async function clickFilter(db, table = 'skool_clicks', alias = '') {
-  const R = reasonSql(table, alias);
-  const [ips, uas, nets] = await Promise.all([
+  const [ips, uas, nets, hasFlag] = await Promise.all([
     db.prepare(`SELECT DISTINCT ip FROM ${table} WHERE ip IS NOT NULL`).all(),
     db.prepare(`SELECT DISTINCT ua FROM ${table} WHERE ua IS NOT NULL`).all(),
     db.prepare(`SELECT DISTINCT asn, as_org FROM ${table} WHERE asn IS NOT NULL OR as_org IS NOT NULL`).all().catch(() => ({ results: [] })), // before migration 0060: no datacenter rows, every other count still works
+    db.prepare(`SELECT is_bot, bot_reason FROM ${table} LIMIT 1`).all().then(() => true, () => false),
   ]);
+  const R = reasonSql(table, alias, hasFlag);
   const ipList = (ips.results || []).map((r) => r.ip);
   const netList = nets.results || [];
   const params = [JSON.stringify(ipList.filter(isTeamIp)), JSON.stringify((uas.results || []).map((r) => r.ua).filter((u) => isBotUA(u) || isFakeUA(u))),
     JSON.stringify(ipList.filter(isBotIp)), // bind order = text order: team_ip, bot_ua (user agents, then bot IPs), datacenter (ASNs, then org names)
-    JSON.stringify([...new Set(netList.map((r) => r.asn).filter((n) => n != null && isDatacenter(n, null)))]),
-    JSON.stringify([...new Set(netList.map((r) => r.as_org).filter((s) => s != null && isDatacenter(null, s)))])];
+    // VPN exits are decided per click at insert (stored is_bot: a VPN click with a human sign stays), never here.
+    JSON.stringify([...new Set(netList.map((r) => r.asn).filter((n) => n != null && isDatacenter(n, null) && !VPN_ASNS.includes(Number(n))))]),
+    JSON.stringify([...new Set(netList.map((r) => r.as_org).filter((s) => s != null && isDatacenter(null, s) && !VPN_ORG_RE.test(s)))])];
   return {
     clause: `NOT (${REASONS.map((k) => R[k]).join(' OR ')})`,
     reason: `CASE ${REASONS.map((k) => `WHEN ${R[k]} THEN '${k}'`).join(' ')} ELSE 'kept' END`,
     params,
+    hasFlag,
   };
 }
 
 // The click audit: every stored click in [fromUtc, toUtc) of one table, by the first reason that removes it, or kept.
-// total = kept + the sum of removed, always.
+// total = kept + the sum of removed, always. flagged_by: the removed.flagged rows by stored bot_reason.
 export async function clickAudit(db, table, fromUtc = '', toUtc = '9999') {
   const F = await clickFilter(db, table);
-  const rows = (await db.prepare(`SELECT ${F.reason} AS r, COUNT(*) AS n FROM ${table} WHERE at >= ? AND at < ? GROUP BY 1`)
+  const rows = (await db.prepare(`SELECT ${F.reason} AS r, ${F.hasFlag ? 'bot_reason' : 'NULL'} AS b, COUNT(*) AS n FROM ${table} WHERE at >= ? AND at < ? GROUP BY 1, 2`)
     .bind(...F.params, fromUtc, toUtc).all()).results || [];
   const removed = Object.fromEntries(REASONS.map((k) => [k, 0]));
+  const flaggedBy = {};
   let kept = 0;
-  for (const r of rows) if (r.r === 'kept') kept += r.n; else removed[r.r] += r.n;
+  for (const r of rows) {
+    if (r.r === 'kept') kept += r.n; else removed[r.r] += r.n;
+    if (r.r === 'flagged') flaggedBy[r.b || 'other'] = (flaggedBy[r.b || 'other'] || 0) + r.n;
+  }
   const out = Object.values(removed).reduce((t, n) => t + n, 0);
   const keptRows = (await db.prepare(`SELECT ${CLICK_TABLES[table]} AS link, ${uniqueCols()} FROM ${table} WHERE at >= ? AND at < ? AND ${F.clause}`)
     .bind(fromUtc, toUtc, ...F.params).all()).results || [];
-  return { total: kept + out, removed, removed_total: out, kept, unique_kept: uniqueClicks(keptRows).length };
+  return { total: kept + out, removed, removed_total: out, kept, unique_kept: uniqueClicks(keptRows).length, flagged_by: flaggedBy };
 }
 
 // ---- Unique Human Clicks (t_591fa4f4590c4e60) ----

@@ -1,6 +1,6 @@
 // Track v2 (spec t_b186ff189c6741d1): jonmac.ai/go/<platform>-<id> short links, click log with a visitor cookie,
 // piece and link helpers, and last-click sale attribution. Tables: migrations/0040_track_v2.sql.
-import { isBotUA, hasTeamCookie, isPrefetch, edgeCols } from './trackfilter.js';
+import { isBotUA, hasTeamCookie, isPrefetch, edgeCols, clickFlags, postInsertCheck } from './trackfilter.js';
 
 export const TZ = 'America/Vancouver';
 export const VID_COOKIE = 'jm_vid';
@@ -95,11 +95,16 @@ export function igHandle(link) {
 }
 
 // One click row; before migration 0060 (no edge columns) the row without them, before 0059 (no visitor_id/city) without those too.
-export function insertClick(db, table, row, added = ['visitor_id', 'city']) {
+export function insertClick(db, table, row, added = ['visitor_id', 'city'], platform = row.platform) {
+  // team (cookie, team IP, Studio/dashboard), is_bot + bot_reason: the one-row rules (src/trackfilter.js clickFlags). A flagged
+  // click is stored for the audit and never counted; the neighbour rules run right after (postInsertCheck).
+  row = { ...row, ...clickFlags(row) };
   const put = (cols) => db.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...cols.map((k) => row[k] ?? null)).run();
-  const edge = ['asn', 'as_org', 'sec_fetch_mode', 'placement'];
+  const flag = ['is_bot', 'bot_reason'], edge = ['asn', 'as_org', 'sec_fetch_mode', 'placement', ...flag];
   const keys = Object.keys(row);
-  return put(keys).catch(() => put(keys.filter((k) => !edge.includes(k)))).catch(() => put(keys.filter((k) => !added.includes(k) && !edge.includes(k))));
+  return put(keys).catch(() => put(keys.filter((k) => !flag.includes(k)))).catch(() => put(keys.filter((k) => !edge.includes(k))))
+    .catch(() => put(keys.filter((k) => !added.includes(k) && !edge.includes(k))))
+    .then(async (r) => { await postInsertCheck(db, table, row, platform); return r; });
 }
 
 // ?ig=<handle> on a word link or /go/ link: tie the visitor to that IG handle. A plain upsert, no re-match of old sales.

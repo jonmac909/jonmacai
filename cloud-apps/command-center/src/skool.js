@@ -130,7 +130,8 @@ export async function skoolRedirect(request, env, ctx) {
     const country = typeof request.cf?.country === 'string' ? request.cf.country.slice(0, 2) : null;
     try { // logging never blocks the redirect, even if D1 throws at once
       ctx.waitUntil(insertClick(env.DB, 'skool_clicks', { slug, at: iso(Date.now()), referrer: ref, country, ip, ua, team: hasTeamCookie(request) ? 1 : null,
-        visitor_id: vid, city: cfCity(request), ...edgeCols(request) }).catch((err) => console.error('skool click', err)));
+        visitor_id: vid, city: cfCity(request), ...edgeCols(request) }, undefined, isSocial(slug) ? SOCIAL[slug] : isShort(slug, V) ? V[slug].platform : 'youtube') // platform: burst/publish rules skip YouTube links
+        .catch((err) => console.error('skool click', err)));
       const ig = saveIg(env.DB, request, vid);
       if (ig) ctx.waitUntil(ig.catch((err) => console.error('skool ig', err)));
     } catch (err) { console.error('skool click', err); }
