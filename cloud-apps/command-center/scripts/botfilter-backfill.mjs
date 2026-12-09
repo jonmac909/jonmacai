@@ -10,7 +10,7 @@
 // of D1. --out (default ./botfilter-out): changes.csv (id, table, old/new team, is_bot, reason), guard.csv, updates.sql.
 //
 // Guardrail (real humans stay): a row with a YouTube referrer or on a YouTube link, an Instagram in-app click from a home or
-// mobile network, or one that matches a Skool lead (same link and ip or ua) is flagged only for a clear bot reason
+// mobile network, one that matches a Skool lead (same link and ip or ua), or a buyer's click (tr_sales visitor_id / matched click) is flagged only for a clear bot reason
 // (bot_ua, fake_ua, bot_ip, datacenter, self_test, sweep). A burst or publish match on such a row is left kept and listed.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -41,6 +41,7 @@ const SQL = {
   leads: 'SELECT slug, at, ip, ua FROM skool_leads',
   words: 'SELECT word, title, youtube_url FROM skool_words',
   links: 'SELECT slug, created_at, youtube_url FROM skool_links',
+  sales: 'SELECT matched_click, visitor_id FROM tr_sales',
 };
 const load = (k) => (DATA ? JSON.parse(readFileSync(join(DATA, `${k}.json`), 'utf8')) : d1(['--command', `"${SQL[k]}"`]).at(-1).results);
 const T = Object.fromEntries(Object.keys(SQL).map((k) => [k, load(k)]));
@@ -53,6 +54,9 @@ const PLAT = { youtube: 'yt', instagram: 'ig', facebook: 'fb', x: 'x', tiktok: '
 const platOf = (table, r) => (table === 'tr_clicks' ? r.platform : PLAT[platformOf({ slug: r.slug, ...(linkRow.get(r.slug) || {}) }, variants)] || 'other');
 
 const piecePosted = new Map(T.pieces.map((p) => [String(p.id), p.posted_at]));
+// A buyer's clicks (tr_sales visitor_id, or its stored matched click) are never flagged by burst/publish and are listed.
+const saleVids = new Set(T.sales.map((s) => s.visitor_id).filter(Boolean));
+const saleClicks = new Set(T.sales.map((s) => s.matched_click).filter((x) => x != null).map(String));
 const leadKeys = new Set(T.leads.flatMap((l) => [l.ip && `${l.slug}|ip|${l.ip}`, l.ua && `${l.slug}|ua|${l.ua}`].filter(Boolean)));
 const CLEAR = new Set(['bot_ua', 'fake_ua', 'bot_ip', 'datacenter', 'self_test', 'sweep']);
 const IG_APP = /Instagram/;
@@ -63,6 +67,8 @@ const guardWhy = (table, r, plat) => {
   const dc = r.asn != null || r.as_org != null ? isDatacenter(r.asn, r.as_org) : r.ip != null && ipInList(r.ip, DATACENTER_IP_PREFIXES);
   if (IG_APP.test(r.ua || '') && !dc) w.push('ig_inapp_consumer');
   if (table === 'skool_clicks' && (leadKeys.has(`${r.slug}|ip|${r.ip}`) || leadKeys.has(`${r.slug}|ua|${r.ua}`))) w.push('lead');
+  if (r.visitor_id && saleVids.has(r.visitor_id)) w.push('sale_visitor');
+  if (saleClicks.has(String(table === 'tr_clicks' ? r.id : -r.id))) w.push('sale_click'); // word-link clicks are stored negated
   return w;
 };
 

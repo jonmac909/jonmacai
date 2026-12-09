@@ -30,7 +30,9 @@ export const FAKE_UA_RES = [/^AHC\//, /^Cobrowsing\//i, /^Mozilla\/5\.0$/, /iPho
 // the Google Cloud "Android 12; Pixel 6" + Chrome/114.0.0.0 fetcher (real Android Chrome says "Android 10; K" since 2023).
 export const SPOOF_UA_RES = [/Chrome\/\d+(?:\.\d+){0,2}(?![.\d])/, /Mac OS X 10_14_5\).*Chrome\/79\.0\.3945\.88/, /Android 12; Pixel 6\).*Chrome\/114\.0\.0\.0 Mobile/];
 // Long-dead desktop browsers (Chrome updates itself; live data 2026-12: desktop Chrome 158, Firefox 161). Desktop only:
-// phones, tablets and Chromebooks (CrOS) keep old versions for real. Firefox 115 ESR (Windows 7/8) is allowed.
+// phones, tablets and Chromebooks (CrOS) keep old versions for real. Machines that cannot update further stay human:
+// Windows 7/8 (NT 6.x) ends at Chrome 109, macOS 10.15 at Chrome 128 (every Mac UA says 10_15_7, so Mac Chrome 128+ is
+// allowed), Firefox 115 ESR.
 // Raise these once a year.
 export const STALE_DESKTOP_CHROME_BELOW = 131;
 export const STALE_DESKTOP_FIREFOX_BELOW = 128;
@@ -38,7 +40,8 @@ export const isStaleDesktopUA = (ua) => {
   const s = String(ua || '');
   if (/Android|iPhone|iPad|iPod|Mobile|CrOS/i.test(s)) return false;
   const c = /Chrome\/(\d+)\./.exec(s), f = /Firefox\/(\d+)\./.exec(s);
-  return (!!c && +c[1] < STALE_DESKTOP_CHROME_BELOW) || (!!f && +f[1] < STALE_DESKTOP_FIREFOX_BELOW && +f[1] !== 115);
+  const chromeMin = /Windows NT 6\./.test(s) ? 109 : /Macintosh/.test(s) ? 128 : STALE_DESKTOP_CHROME_BELOW;
+  return (!!c && +c[1] < chromeMin) || (!!f && +f[1] < STALE_DESKTOP_FIREFOX_BELOW && +f[1] !== 115);
 };
 export const isFakeUA = (ua) => {
   const s = String(ua || '').trim();
@@ -205,7 +208,7 @@ export const SELF_TEST_MIN = 3;
 // A human sign: a YouTube referrer, a platform's link-out referrer (l.instagram.com, l.facebook.com, t.co, lnkd.in, ...),
 // or an in-app browser user agent (Facebook, Instagram, TikTok, LinkedIn, X, Threads, YouTube, Google app). Meta's own
 // fetchers send www/m.facebook.com and a plain browser UA, so those are no sign.
-export const HUMAN_REFERRER_RE = /(^|\.)youtube\.com|^youtu\.be|^l\.instagram\.com|^(l|lm)\.facebook\.com|^t\.co\/|^lnkd\.in|linkedin\.com|tiktok\.com|threads\.(net|com)/i;
+export const HUMAN_REFERRER_RE = /(^|\.)youtube\.com|^youtu\.be|(^|\.)instagram\.com|^(l|lm)\.facebook\.com|^t\.co\/|^lnkd\.in|linkedin\.com|tiktok\.com|threads\.(net|com)/i;
 export const IN_APP_UA_RE = /FBAN|FBAV|FB_IAB|FBIOS|Instagram|musical_ly|BytedanceWebview|TikTok|LinkedInApp|Twitter|Threads|com\.google\.ios\.youtube|com\.google\.android\.youtube|GSA\//i;
 export const fromYouTube = (ref) => /(^|\.)youtube\.com|^youtu\.be/i.test(String(ref || ''));
 export const humanSignal = (r) => HUMAN_REFERRER_RE.test(String(r.referrer || '')) || IN_APP_UA_RE.test(String(r.ua || ''));
@@ -291,8 +294,8 @@ export async function postInsertCheck(db, table, row, platform = row.platform) {
   try {
     const link = CLICK_TABLES[table];
     const since = new Date(ms(row.at) - PUBLISH_SECONDS * 1000).toISOString();
-    const near = (await db.prepare(`SELECT id, ${link} AS link, at, ip, ua, referrer, visitor_id, country, team, is_bot FROM ${table}
-      WHERE at >= ? AND (${link} = ? OR (ip IS ? AND ua IS ?)) ORDER BY id LIMIT 500`).bind(since, row[link], row.ip ?? null, row.ua ?? null).all()).results || [];
+    const near = (await db.prepare(`SELECT id, ${link} AS link, at, ip, ua, referrer, visitor_id, country, team, asn, as_org, is_bot FROM ${table}
+      WHERE at >= ? AND (${link} = ? OR (ip IS ? AND ua IS ?)) ORDER BY id DESC LIMIT 500`).bind(since, row[link], row.ip ?? null, row.ua ?? null).all()).results || [];
     const posted = table === 'tr_clicks'
       ? await db.prepare('SELECT posted_at FROM tr_pieces WHERE id = ?').bind(row[link]).first()
       : await db.prepare('SELECT p.posted_at FROM tr_slug_pieces s JOIN tr_pieces p ON p.id = s.piece_id WHERE s.slug = ?').bind(row[link]).first();

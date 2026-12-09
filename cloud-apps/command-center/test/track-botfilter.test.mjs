@@ -28,6 +28,8 @@ const HUMAN = {
   mac_safari: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15',
   firefox: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:161.0) Gecko/20100101 Firefox/161.0',
   edge: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0',
+  win7_chrome109: 'Mozilla/5.0 (Windows NT 6.1; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36',
+  catalina_chrome128: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
   cubot: 'Mozilla/5.0 (Linux; Android 13; CUBOT KINGKONG 9 Build/TP1A.220624.014) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.7390.88 Mobile Safari/537.36',
 };
 
@@ -141,4 +143,14 @@ test('planted: backfill rules: Nov 24 self-test, old AWS / Hetzner rows without 
   assert.equal(why({ ip: '2a03:2880:f80e:69::', ua: chrome139 }), 'datacenter', 'Meta IPv6, no asn');
   assert.equal(why({ ip: '24.16.0.1', ua: HUMAN.iphone_safari }), null, 'a home ISP stays');
   assert.equal(why({ ip: '24.16.0.1', ua: 'Mediatoolkitbot (complaints@mediatoolkit.com)' }), 'bot_ua');
+});
+
+test('planted: datacenter fetchers do not make a real person a burst; desktop instagram.com visitors are no burst', async () => {
+  const db = sqliteD1();
+  const aws = { city: 'Boardman', country: 'US', asn: 16509, asOrganization: 'Amazon.com, Inc.' };
+  await visit(db, '/neonig', { ua: HUMAN.win_chrome, cf: aws });
+  await visit(db, '/neonig', { ua: HUMAN.win_chrome, cf: aws });
+  await visit(db, '/neonig', { ua: HUMAN.iphone_safari, cf: MOBILE });
+  for (let i = 0; i < 3; i++) await visit(db, '/neontt', { ua: HUMAN.mac_safari, headers: { Referer: 'https://www.instagram.com/' } });
+  assert.deepEqual((await all(db)).map(flag), ['datacenter', 'datacenter', 'kept', 'kept', 'kept', 'kept']);
 });
