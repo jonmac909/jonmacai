@@ -191,13 +191,13 @@ export function withTeamCookie(request, response) {
 // scripts/botfilter-backfill.mjs over old rows. A flagged click still gets its normal redirect. Nothing is deleted.
 export const KEPT_SQL = 'COALESCE(team, 0) = 0 AND COALESCE(is_bot, 0) = 0';
 // bot_reason values, first match wins: one-row rules, then neighbour rules.
-export const BOT_REASONS = ['bot_ua', 'fake_ua', 'bot_ip', 'datacenter', 'sweep', 'burst', 'self_test', 'publish'];
+export const BOT_REASONS = ['bot_ua', 'fake_ua', 'bot_ip', 'datacenter', 'sweep', 'burst', 'self_test', 'scanner', 'publish'];
 // Same link hit by BURST_MIN different visitors within BURST_SECONDS (a publish-time fetcher fleet, each with a fresh
 // cookie): every hit in it without a human sign (humanSignal) is a burst.
 export const BURST_SECONDS = 5;
 export const BURST_MIN = 3;
-// Publish-time scanners: 0 to SCANNER_SECONDS after the piece's publish time and not from YouTube, or up to PUBLISH_SECONDS
-// with no human sign.
+// Publish-time scanners: 0 to SCANNER_SECONDS after the piece's publish time and not from YouTube (reason scanner, on every
+// link, the read-time scanner rule stored), or up to PUBLISH_SECONDS with no human sign (reason publish, not on YouTube links).
 export const PUBLISH_SECONDS = 120;
 // Clicks stored before 2026-11-26T21:05:59Z have no ip and no ua. Jon's own setup tests from Canada then hit several links
 // within a minute (Nov 21-26): SELF_TEST_MIN clicks on 2+ links within SELF_TEST_SECONDS, country CA, no human sign.
@@ -277,12 +277,13 @@ export function flagNeighbours(rows, postedAt = new Map(), rowReason = rowBotRea
   for (const r of windows(legacy, SELF_TEST_SECONDS, (run) => run.length >= SELF_TEST_MIN && new Set(run.map((x) => String(x.link))).size >= 2)) {
     if (!humanSignal(r)) set(r, 'self_test');
   }
-  // publish: 0..SCANNER_SECONDS after publish and not from YouTube, or ..PUBLISH_SECONDS with no human sign.
+  // scanner: 0..SCANNER_SECONDS after publish and not from YouTube (any link); publish: ..PUBLISH_SECONDS, no human sign.
   for (const r of live) {
     const p = postedAt.get(String(r.link));
-    if (!p || !Number.isFinite(ms(p)) || isProtected(r)) continue;
+    if (!p || !Number.isFinite(ms(p))) continue;
     const d = (ms(r.at) - ms(p)) / 1000;
-    if ((d >= 0 && d <= SCANNER_SECONDS && !fromYouTube(r.referrer)) || (d >= 0 && d <= PUBLISH_SECONDS && !humanSignal(r))) set(r, 'publish');
+    if (d >= 0 && d <= SCANNER_SECONDS && !fromYouTube(r.referrer)) set(r, 'scanner');
+    else if (d >= 0 && d <= PUBLISH_SECONDS && !humanSignal(r) && !isProtected(r)) set(r, 'publish');
   }
   return out;
 }

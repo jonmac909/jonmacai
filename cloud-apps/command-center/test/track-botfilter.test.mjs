@@ -154,3 +154,11 @@ test('planted: datacenter fetchers do not make a real person a burst; desktop in
   for (let i = 0; i < 3; i++) await visit(db, '/neontt', { ua: HUMAN.mac_safari, headers: { Referer: 'https://www.instagram.com/' } });
   assert.deepEqual((await all(db)).map(flag), ['datacenter', 'datacenter', 'kept', 'kept', 'kept', 'kept']);
 });
+test('planted: the 0-10 s publish scanner is stored on every link (YouTube too); a YouTube viewer then still counts', async () => {
+  const db = sqliteD1();
+  const piece = await upsertPiece(db, { platform: 'youtube', external_id: 'p-neon', title: 'neon', posted_at: iso(Date.now() - 4000) });
+  await db.prepare('INSERT INTO tr_slug_pieces (slug, piece_id, created_at) VALUES (?, ?, ?)').bind('neon', piece.id, iso(Date.now())).run();
+  await visit(db, '/neon', { ua: HUMAN.win_chrome });
+  await visit(db, '/neon', { ua: HUMAN.yt_ios, headers: { Referer: 'https://www.youtube.com/' } });
+  assert.deepEqual((await all(db)).map(flag), ['scanner', 'kept']);
+});
