@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
 import worker from '../src/worker.js';
 import { signSession, COOKIE } from '../src/auth.js';
-import { autoTags, collectZernio, ensurePiece, meter, runTick, TT_USER, zernioPiece } from '../src/trackv2_collect.js';
+import { autoTags, collectZernio, ensurePiece, meter, runTick, setCollector, TT_USER, zernioPiece } from '../src/trackv2_collect.js';
 import { discoverSocial, SOCIAL_EVERY_MS, zernioPosts } from '../src/trackv2_social.js';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z'); // 05:00 Kelowna: before the daily run
@@ -248,4 +248,35 @@ test('planted: 40 known posts with no tags all get them after a few ticks', asyn
     assert.ok(now < b, `tick ${t + 1} tagged nothing (${now} left)`);
     b = now;
   }
+});
+
+// Card t_54e68fee37ed4d2e: feed_fb / feed_x / feed_li written by the daily Chrome collector (reason 'chrome: ...').
+test('planted: a chrome-owned feed_x row survives a Zernio tick, stays live for 2 hours, and is blocked after 27 hours', async () => {
+  const env = mk();
+  const SECRET = 'test-session-secret-32-bytes-ok!';
+  const h = new Headers({ Cookie: `${COOKIE}=${await signSession(SECRET, Math.floor(Date.now() / 1000) + 3600)}`, 'User-Agent': 'node-test' });
+  const get = async () => (await worker.fetch(new Request('https://jonmac.ai/dashboard/api/track2/collectors', { headers: h }), { DB: env.DB, SESSION_SECRET: SECRET }, { waitUntil() {} })).json();
+  const plant = (name, reason, ageMs) => env.DB.prepare('INSERT INTO tr_collectors (name, status, reason, last_ok_at, last_run_at, items, updated_at) VALUES (?1, ?2, ?3, ?4, ?4, 38, ?4) ON CONFLICT (name) DO UPDATE SET status = ?2, reason = ?3, last_ok_at = ?4, last_run_at = ?4, updated_at = ?4')
+    .bind(name, 'live', reason, iso2(Date.now() - ageMs)).run();
+  const CHROME = "chrome: 38 posts read from Jon's Chrome";
+  await plant('feed_x', CHROME, 2 * 3600e3);
+  await plant('feed_fb', 'every new post is in Track (0 checked)', 0); // not Chrome's: the Zernio tick owns it, as before
+  await discoverSocial(env, { fetchFn: net({ accounts: ['instagram'] }), nowMs: Date.now(), force: true });
+  const x = await env.DB.prepare('SELECT status, reason, items FROM tr_collectors WHERE name = ?').bind('feed_x').first();
+  assert.deepEqual(x, { status: 'live', reason: CHROME, items: 38 });
+  const fb = await health(env.DB, 'fb');
+  assert.equal(fb.status, 'blocked'); assert.match(fb.reason, /needs Jon: zernio\.com, Accounts, Connect/);
+  // A write racing the Chrome collector never replaces its row either.
+  await setCollector(env.DB, 'feed_x', { status: 'blocked', reason: 'needs Jon: zernio.com' });
+  assert.equal((await health(env.DB, 'x')).reason, CHROME);
+  let b = await get();
+  assert.deepEqual([b.feeds.find((f) => f.platform === 'x').status, b.feeds.find((f) => f.platform === 'x').reason], ['live', CHROME]);
+  await plant('feed_x', CHROME, 27 * 3600e3);
+  await env.DB.prepare('UPDATE tr_collectors SET last_run_at = ? WHERE name = ?').bind(iso2(Date.now() - 2 * 3600e3), 'feed_fb').run();
+  b = await get();
+  const sx = b.feeds.find((f) => f.platform === 'x');
+  assert.deepEqual([sx.status, sx.reason], ['blocked', 'chrome: no daily Chrome check in 26h']);
+  assert.equal(b.collectors.find((c) => c.name === 'feed_x').status, 'blocked');
+  const sfb = b.feeds.find((f) => f.platform === 'fb'); // non-Chrome row: 75 minutes, as before
+  assert.equal(sfb.status, 'blocked'); assert.match(sfb.reason, /^not checked since .*needs Jon: zernio/);
 });

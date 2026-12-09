@@ -5,7 +5,7 @@
 // Health: one tr_collectors row per platform (feed_<code>), blocked with the ids of any post missing from Track, or with
 // the click Jon must make. Read-only on every source.
 import { PLATFORM_LABEL, platformCode, safeTarget } from './trackv2.js';
-import { autoTags, Blocked, ensurePieces, meter, nativeId, parseTikTokEmbed, piecesCost, postFormat, samePosts, setCollector, TT_USER, ZERNIO, ZERNIO_PLATFORMS } from './trackv2_collect.js';
+import { autoTags, Blocked, chromeOwned, ensurePieces, meter, nativeId, parseTikTokEmbed, piecesCost, postFormat, samePosts, setCollector, TT_USER, ZERNIO, ZERNIO_PLATFORMS } from './trackv2_collect.js';
 
 export const SOCIAL_FEED = 'social_feed';
 export const SOCIAL_EVERY_MS = 9 * 60e3; // every 10-minute tick
@@ -164,13 +164,14 @@ async function socialRun(env, db, fetchFn, nowMs, st, { key, doZernio, doTt }) {
 
   // Health, per platform: what was checked against what Track now holds.
   const names = new Map((z?.accounts || []).map((a) => [a.code, a.name]));
-  const rows = (await db.prepare("SELECT name, cursor FROM tr_collectors WHERE name LIKE 'feed\\_%' ESCAPE '\\'").all()).results || [];
+  const rows = (await db.prepare("SELECT name, reason, cursor FROM tr_collectors WHERE name LIKE 'feed\\_%' ESCAPE '\\'").all()).results || [];
   const codes = new Set([...KNOWN, ...names.keys(), ...all.map((x) => x.piece.platform), ...rows.map((r) => r.name.slice(5))]);
   codes.delete('yt');
   const feeds = {};
   const now = iso(nowMs);
   for (const code of codes) {
     if (code !== 'tt' && !doZernio) continue;
+    if (chromeOwned(rows.find((r) => r.name === row(code)))) continue; // the daily Chrome collector's row: left as it is
     const mine = all.filter((x) => x.piece.platform === code);
     const missing = mine.filter((x) => (x.pending ? nowMs - (Date.parse(x.at) || 0) > PENDING_MS && !(code === 'tt' && !st.tt_error) : !after.has(keyOf(x)))).map((x) => x.ref);
     // A source not read this tick never clears a flag it raised: the flag stays until its post is in Track.
