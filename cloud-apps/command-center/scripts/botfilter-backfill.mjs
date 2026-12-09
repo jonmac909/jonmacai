@@ -11,7 +11,7 @@
 //
 // Guardrail (real humans stay): a row with a YouTube referrer or on a YouTube link, an Instagram in-app click from a home or
 // mobile network, one that matches a Skool lead (same link and ip or ua), or a buyer's click (tr_sales visitor_id / matched click) is flagged only for a clear bot reason
-// (bot_ua, fake_ua, bot_ip, datacenter, self_test, sweep). A burst or publish match on such a row is left kept and listed.
+// (bot_ua, fake_ua, bot_ip, datacenter, self_test, sweep, scanner). A burst or publish match on such a row is left kept and listed.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -58,7 +58,7 @@ const piecePosted = new Map(T.pieces.map((p) => [String(p.id), p.posted_at]));
 const saleVids = new Set(T.sales.map((s) => s.visitor_id).filter(Boolean));
 const saleClicks = new Set(T.sales.map((s) => s.matched_click).filter((x) => x != null).map(String));
 const leadKeys = new Set(T.leads.flatMap((l) => [l.ip && `${l.slug}|ip|${l.ip}`, l.ua && `${l.slug}|ua|${l.ua}`].filter(Boolean)));
-const CLEAR = new Set(['bot_ua', 'fake_ua', 'bot_ip', 'datacenter', 'self_test', 'sweep']);
+const CLEAR = new Set(['bot_ua', 'fake_ua', 'bot_ip', 'datacenter', 'self_test', 'sweep', 'scanner']); // scanner = the read-time rule Track already applied
 const IG_APP = /Instagram/;
 const guardWhy = (table, r, plat) => {
   const w = [];
