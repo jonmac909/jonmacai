@@ -156,7 +156,7 @@ export default {
     { const g = await guideRoute(request, env); if (g) return g; } // /free/<slug> guide pages; /resources/<slug> moves there
     // Skool short links and the /track page (src/skool.js).
     if (url.pathname.startsWith('/s/')) return skoolRedirect(request, env, ctx);
-    if (url.pathname === '/skool' || url.pathname === '/skool/') return skoolHome(request, env, ctx); // jonmac.ai/skool -> AI Income Lab
+    if (url.pathname === '/skool' || url.pathname === '/skool/') return skoolHome(request, env, ctx); // jonmac.ai/skool -> AI Video Lab
     // Video description pages /free, /waitlist, /sponsor (t_fdf764ab90b54efd, src/signup.js); other paths under their wildcard routes go to the main site below.
     { const page = await signupRoute(request, env); if (page) return page; }
     // Unlisted Reviewer Bonus Vault (Jon 2026-11-27): static page + 3 allowlisted downloads, X-Robots-Tag noindex.

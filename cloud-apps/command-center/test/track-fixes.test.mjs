@@ -6,7 +6,7 @@ import { skoolCash, skoolPayments, addMonths } from '../src/skoolcash.js';
 import { parseRange, dayStartUtc } from '../src/trackv2_api.js';
 import { renderTrack, RANGES, rankPieces } from '../public/d3/js/track.js';
 
-// Nov 2026 fixture, shaped like the live AI Income Lab roster on 2026-12-01 (ids and dates made up, amounts real).
+// Nov 2026 fixture, shaped like the live AI Video Lab roster on 2026-12-01 (ids and dates made up, amounts real).
 // Skool's Cashflow for Nov: annual subs $454, monthly subs $315, affiliates -$17, fees -$31, net cash $721.
 const NOW = Date.parse('2026-12-01T18:00:00Z');
 const at = (ymd, h = 18) => `${ymd}T${String(h).padStart(2, '0')}:00:00.000Z`;

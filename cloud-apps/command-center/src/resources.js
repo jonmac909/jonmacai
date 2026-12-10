@@ -43,7 +43,7 @@ Only say what you can see or measure. If you did not check something, say so.</p
 <h2>What I got on Gangnam Style</h2>
 <p>120 hard cuts, a typical shot of 1.5 seconds and a 6 out of 10 for the hook. Your numbers can differ a bit depending on how the cuts are detected.</p>
 <section class="skool"><p>Join my community to get my skills, prompts, templates and more</p>
-<a class="btn" href="/skool?utm_source=instagram&amp;utm_medium=resources&amp;utm_campaign=viral-guide">Join AI Income Lab</a></section>
+<a class="btn" href="/skool?utm_source=instagram&amp;utm_medium=resources&amp;utm_campaign=viral-guide">Join AI Video Lab</a></section>
 </main></body></html>`;
 
 const VIRAL_DESC = 'Give Claude Code a video link. It pulls the video, measures the cuts, grabs a frame from every shot, scores the hook, maps the pacing and writes why it worked.';
@@ -75,7 +75,7 @@ ${CSS}
 <p class="sub">${ADDONS_SUB}</p>
 ${ADDONS.map((a, i) => `<a class="item" href="${a.url}"><span class="word">${i + 1}</span><span class="t">${a.name}</span><span class="l">${a.line}</span><span class="go">Open on GitHub</span></a>`).join('\n')}
 <section class="skool"><p>Join my community to get my skills, prompts, templates and more</p>
-<a class="btn" href="/skool?utm_source=instagram&amp;utm_medium=resources&amp;utm_campaign=addons">Join AI Income Lab</a></section>
+<a class="btn" href="/skool?utm_source=instagram&amp;utm_medium=resources&amp;utm_campaign=addons">Join AI Video Lab</a></section>
 </main></body></html>`;
 
 export function addonsPage(request, env) {

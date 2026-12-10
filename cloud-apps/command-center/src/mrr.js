@@ -1,4 +1,4 @@
-// Track Overview MRR cards (t_268f8deb22f14300): Skool MRR (AI Income Lab) and Viral View MRR (Commas).
+// Track Overview MRR cards (t_268f8deb22f14300): Skool MRR (AI Video Lab) and Viral View MRR (Commas).
 // MRR = what paying, renewing subscriptions bring in a month. Yearly plans count as price / 12.
 // "30 days ago" is rebuilt from the same rows (join, cancel and end dates), so no snapshot table is needed.
 const DAY = 864e5;
@@ -45,7 +45,7 @@ export async function commasSubscribers(key, fetchFn = globalThis.fetch) {
   throw new Error(`Commas subscribers over ${COMMAS_PAGES} pages`);
 }
 
-// ---- Skool (AI Income Lab) ----
+// ---- Skool (AI Video Lab) ----
 // Skool does not share each member's plan, so the plan is read from what they paid: the first payment (the join
 // amount, or lifetime value when no join was recorded). A whole number of $9 payments = the $9 monthly plan (a join
 // first seen late holds several months); any other amount is a tier price, and $60 or more is a yearly plan (/ 12).

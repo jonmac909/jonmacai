@@ -96,7 +96,7 @@
     // Skool email sequence (src/skoolseq.js, off until Jon switches it on): secrets RESEND_API_KEY and RESEND_WEBHOOK_SECRET (Resend webhook to https://jonmac.ai/track/api/resend);
     // optional vars SKOOL_FROM, SKOOL_REPLY_TO, SKOOL_BUSINESS and SKOOL_ADDRESS (the real mailing address: real sends stay paused while it is unset).
     { "pattern": "jonmac.ai/s/*", "zone_name": "jonmac.ai" },
-    // jonmac.ai/skool -> https://www.skool.com/jonmac/about (AI Income Lab, src/skool.js skoolHome). Wildcard so /skool?utm_source=x reaches us
+    // jonmac.ai/skool -> https://www.skool.com/jonmac/about (AI Video Lab, src/skool.js skoolHome). Wildcard so /skool?utm_source=x reaches us
     // (an exact route skips the worker when there is a query string); any other path under it passes to the main site unchanged.
     { "pattern": "jonmac.ai/skool*", "zone_name": "jonmac.ai" },
     // Video description pages (t_fdf764ab90b54efd, src/signup.js): wildcards so ?v=<word> reaches us; other paths under them pass to the main site.

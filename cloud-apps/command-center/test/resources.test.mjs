@@ -40,7 +40,7 @@ test('/resources answers 200 with the live guide (MOTION), no STYLE, the Skool C
 });
 
 // The guide page's HTML turned back into markdown; the two controls (Copy, the Skool button) are checked apart from the text.
-const VIRAL_LINK = '<a class="btn" href="/skool?utm_source=instagram&amp;utm_medium=resources&amp;utm_campaign=viral-guide">Join AI Income Lab</a>';
+const VIRAL_LINK = '<a class="btn" href="/skool?utm_source=instagram&amp;utm_medium=resources&amp;utm_campaign=viral-guide">Join AI Video Lab</a>';
 function viralMd(h) {
   assert.ok(h.includes(`<p>Join my community to get my skills, prompts, templates and more</p>\n${VIRAL_LINK}`), 'tracked Skool link after the last line');
   let n = 0;
@@ -115,11 +115,11 @@ test('planted: a click on the VIRAL guide button lands on Skool with its own UTM
 });
 
 test('planted: /resources never calls the Skool community free (it is paid), the guides stay free', async () => {
-  const paid = /free\s+(skool|community)|AI Income Lab[^<"]*free/i;
-  for (const old of ['AI Income Lab, his free Skool community.', "AI Income Lab. It's my free Skool community", "Join AI Income Lab, it's free"]) assert.match(old, paid);
+  const paid = /free\s+(skool|community)|AI Video Lab[^<"]*free/i;
+  for (const old of ['AI Video Lab, his free Skool community.', "AI Video Lab. It's my free Skool community", "Join AI Video Lab, it's free"]) assert.match(old, paid);
   const h = await (await visit({}, '/resources')).text();
   assert.doesNotMatch(h, paid);
-  assert.ok(h.includes('>Join AI Income Lab &rarr;</a>') && h.includes('Free resources from'));
+  assert.ok(h.includes('>Join AI Video Lab &rarr;</a>') && h.includes('Free resources from'));
 });
 
 test('/resources?src= keeps the source on guide and Skool links (IG -> motionig, TikTok -> motiontt, YouTube -> motion)', async () => {

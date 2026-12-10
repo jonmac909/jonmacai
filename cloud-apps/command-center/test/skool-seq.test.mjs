@@ -408,7 +408,7 @@ test('planted: /free and /waitlist sign-ups get the sequence too, with day 0 nam
   const text = (who) => fx.calls.find((c) => [].concat(c.body.to).includes(who)).body.text;
   assert.match(text('free@gmail.com'), /So you grabbed my free AI guides,[^]*jonmac\.ai\/free to unlock my free AI guides/);
   assert.match(text('wait@gmail.com'), /So you joined the MacFrames early access list,[^]*jonmac\.ai\/waitlist/);
-  for (const w of ['free@gmail.com', 'wait@gmail.com']) assert.doesNotMatch(text(w), /my video|""|to get to the AI Income Lab/);
+  for (const w of ['free@gmail.com', 'wait@gmail.com']) assert.doesNotMatch(text(w), /my video|""|to get to the AI Video Lab/);
 });
 
 test('planted: 7am Kelowna only: runs at 06:59 and 08:00 send and claim nothing, 07:00 sends; same hour in July and November (UTC-7 all year)', async () => {

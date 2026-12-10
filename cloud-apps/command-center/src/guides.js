@@ -57,7 +57,7 @@ const LINK_SUFFIX = { ig: 'ig', tt: 'tt', yts: '', yt: '', ytai: '' };
 const V_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const cleanWord = (v) => { const s = String(v || '').trim().toLowerCase(); return V_RE.test(s) ? s : null; };
 
-// ctx = { v, src }: query string for our own links, and the AI Income Lab link (tracked /skool when we know the source).
+// ctx = { v, src }: query string for our own links, and the AI Video Lab link (tracked /skool when we know the source).
 function qs(ctx) { const p = new URLSearchParams(); if (ctx.v) p.set('v', ctx.v); if (ctx.src) p.set('src', ctx.src); const s = p.toString(); return s ? `?${s}` : ''; }
 export function skoolHref(ctx, medium = 'free') {
   // /resources keeps its tracked button and the same Skool tags as before the redesign (test/track-qa-3617.test.mjs).
@@ -107,7 +107,7 @@ export function hubHtml(guides, ctx = {}) {
   const all = [...guides, ...OLD_PAGES];
   const spot = guideForWord(guides, ctx.v);
   const cards = all.map((g) => card(g, ctx));
-  const lab = `<div class="card lab" id="lab"><span class="eyebrow">AI Income Lab</span><h3>Want all my live systems, templates and weekly builds?</h3><a class="btn" href="${esc(skoolHref(ctx))}">Join AI Income Lab &rarr;</a></div>`;
+  const lab = `<div class="card lab" id="lab"><span class="eyebrow">AI Video Lab</span><h3>Want all my live systems, templates and weekly builds?</h3><a class="btn" href="${esc(skoolHref(ctx))}">Join AI Video Lab &rarr;</a></div>`;
   cards.splice(Math.min(5, cards.length), 0, lab);
   const body = `<section class="hero"><div class="wrap"><span class="eyebrow">Free guides</span>
 <h1>Free resources from <span class="hl">Jon Mac</span></h1><p>Hand-built AI playbooks, workflows and step-by-step guides from my YouTube videos. Free.</p>
@@ -159,14 +159,14 @@ ${richText(s.body)}${s.code ? `\n<div class="code"><div class="bar"><span>${esc(
   const lab = esc(skoolHref(ctx));
   const body = `<main class="wrap"><div class="layout">
 <aside class="side"><nav class="card toc" aria-label="On this page"><h2>On this page</h2><ol>${toc}</ol></nav>
-<a class="btn block" href="${lab}">Join AI Income Lab &rarr;</a></aside>
+<a class="btn block" href="${lab}">Join AI Video Lab &rarr;</a></aside>
 <article class="art"><a class="back" href="/free${qs(ctx)}">&larr; All Free Guides</a><br>
 <span class="tag"><span class="dot" style="width:10px;height:10px;border-radius:50%;;background:${DOT[k] || '#94A3B8'}"></span>${esc(catLabel(g.category))}</span>
 <h1>${esc(g.title)}</h1><span class="rt">${Number(g.readMinutes) | 0} min read</span>
 <div class="card tldr"><b>TL;DR</b><p>${esc(g.tldr)}</p></div>
 <details class="card toc mtoc"><summary>On this page</summary><ol>${toc}</ol></details>
 ${secs}
-<section class="card endcta"><h2>Want all my live systems, templates and weekly builds?</h2><p style="margin:0">So that's all in AI Income Lab, my Skool community. I share everything I'm building with AI in there.</p><a class="btn" href="${lab}">Join AI Income Lab &rarr;</a></section>
+<section class="card endcta"><h2>Want all my live systems, templates and weekly builds?</h2><p style="margin:0">So that's all in AI Video Lab, my Skool community. I share everything I'm building with AI in there.</p><a class="btn" href="${lab}">Join AI Video Lab &rarr;</a></section>
 <p><a class="back" href="/free${qs(ctx)}" style="margin-top:24px">&larr; All Free Guides</a></p>
 </article></div></main>`;
   return shell({ title: `${g.title} - Jon Mac`, desc: g.description, body, extraCss: GUIDE_CSS, script: COPY_JS });

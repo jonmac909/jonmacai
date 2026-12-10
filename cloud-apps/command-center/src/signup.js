@@ -39,7 +39,7 @@ const LISTS = {
     title: 'Free AI guides - Jon Mac', desc: "Hand-built AI playbooks and step-by-step guides from Jon Mac's YouTube videos. Free.",
     thanks: () => `<span class="eyebrow">You're in</span><h1>You&#39;re in!</h1>
 <p>So every free guide is open for you now.</p>
-<div class="row"><a class="btn" href="/free">Open the free guides</a><a class="btn white" href="${SKOOL_URL}">Join AI Income Lab</a></div>`,
+<div class="row"><a class="btn" href="/free">Open the free guides</a><a class="btn white" href="${SKOOL_URL}">Join AI Video Lab</a></div>`,
   },
   waitlist: {
     title: 'MacFrames early access - Jon Mac', desc: "MacFrames: the AI video production engine behind Jon Mac's YouTube channel. Join early access.",
@@ -204,7 +204,7 @@ function sponsorPage() {
 <p class="sub">So you want your AI tool in front of my audience? Awesome, <span class="ul">let&#39;s talk</span>.</p>
 <div class="facts"><div class="card"><span class="big">2013</span><p>Building online businesses since 2013.</p></div>
 <div class="card"><span class="big">CommerceHQ</span><p>I co-founded CommerceHQ.</p></div>
-<div class="card"><span class="big">AI Income Lab</span><p>I run AI Income Lab, my Skool community.</p></div></div></div></section>
+<div class="card"><span class="big">AI Video Lab</span><p>I run AI Video Lab, my Skool community.</p></div></div></div></section>
 <main class="wrap"><section class="sec"><div class="card mail"><h2>Send me a quick note</h2>
 <p>Just tell me three things and I&#39;ll get back to you.</p>
 <ul><li>Your product and what it does</li><li>What you want the video to do</li><li>Your timing</li></ul>
