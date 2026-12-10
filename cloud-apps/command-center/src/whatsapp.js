@@ -100,7 +100,7 @@ async function rawOnlySeen(env, number) {
   return hit ? { id: hit.id, status: hit.status } : null;
 }
 
-// A row left in 'sending' (the worker died mid-send) is swept to 'failed' after STUCK_MS, never back to pending: Meta may
+// A row left in 'sending' (the worker died mid-send) is swept to 'failed' after STUCK_MS, never back to pending: WhatsApp may
 // already have delivered the message before the worker died, so a retry could message the person twice. Failed rows are
 // listed on /dash/whatsapp for a look. A live send keeps updated_at fresh (each attempt) and ends well inside a minute.
 export const STUCK_MS = 10 * 60_000;
@@ -137,7 +137,7 @@ export async function waIntake(env, ctx, { raw, country, name, email, nowMs }) {
 }
 
 const firstName = (n) => (String(n || '').trim().split(/\s+/)[0] || '').slice(0, 40) || 'there';
-const zFetch = (env, path, init = {}) => fetch(`${ZERNIO}${path}`, { ...init, headers: { Authorization: `Bearer ${env.ZERNIO_API_KEY}`, 'Content-Type': 'application/json', ...(init.headers || {}) } });
+const zFetch = (env, path, init = {}) => fetch(`${ZERNIO}${path}`, { signal: AbortSignal.timeout(10_000), ...init, headers: { Authorization: `Bearer ${env.ZERNIO_API_KEY}`, 'Content-Type': 'application/json', ...(init.headers || {}) } });
 const zError = (r, j, what) => `${r.status} ${String(j?.error?.message || j?.error || j?.message || what).slice(0, 200)}`;
 // Jon's WhatsApp account id in Zernio: ZERNIO_WA_ACCOUNT_ID, else the one connected WhatsApp account (none or several -> error).
 async function waAccount(env) {
@@ -151,19 +151,26 @@ async function waAccount(env) {
   return id ? { id } : { error: 'WhatsApp account in Zernio has no id' };
 }
 // POST /v1/inbox/conversations: template to a phone (participantId = digits with country code, no +); body {{1}} = first name.
+// Returns { sent, wamid } once Zernio accepted the send (2xx), even without a message id: never sent again then. A retry
+// (retry: true) only follows a failure before the send went out or a non-2xx answer; a network error on the send itself
+// is not retried (Zernio may have taken it), so one person never gets two welcomes.
 async function postTemplate(env, st, row) {
+  let acc;
+  try { acc = await waAccount(env); } catch (err) { return { error: `network ${String(err.message).slice(0, 200)}`, retry: true }; }
+  if (acc.error) return { error: acc.error, retry: true };
+  let r;
   try {
-    const acc = await waAccount(env);
-    if (acc.error) return { error: acc.error };
-    const r = await zFetch(env, '/inbox/conversations', {
+    r = await zFetch(env, '/inbox/conversations', {
       method: 'POST',
       body: JSON.stringify({ accountId: acc.id, participantId: row.number.slice(1), templateName: st.template, templateLanguage: st.lang, templateParams: [firstName(row.name)] }),
     });
-    const j = await r.json().catch(() => ({}));
-    const wamid = j?.data?.messageId;
-    if (r.ok && wamid) return { wamid: String(wamid) };
-    return { error: zError(r, j, 'no message id') };
-  } catch (err) { return { error: `network ${String(err.message).slice(0, 200)}` }; }
+  } catch (err) { return { error: `network on send, not retried (may have been delivered): ${String(err.message).slice(0, 160)}` }; }
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) {
+    const wamid = j?.data?.messageId || j?.messageId || j?.data?.message?.platformMessageId || null;
+    return { sent: true, wamid: wamid ? String(wamid) : null, error: wamid ? null : `${r.status} accepted, no message id` };
+  }
+  return { error: zError(r, j, 'send failed'), retry: true };
 }
 
 // Send the welcome to one pending row: claim it (pending -> sending, so two requests never both send), try, retry once.
@@ -186,9 +193,9 @@ export async function trySend(env, id, nowMs, { sleep = (ms) => new Promise((r) 
     if (i) await sleep(retryMs);
     res = await postTemplate(env, st, row);
     await env.DB.prepare('UPDATE wa_contacts SET attempts = attempts + 1, last_error = ?, updated_at = ? WHERE id = ?').bind(res.error || null, iso(Date.now()), id).run();
-    if (res.wamid) break;
+    if (res.sent || !res.retry) break;
   }
-  if (res.wamid) {
+  if (res.sent) {
     await env.DB.prepare("UPDATE wa_contacts SET status = 'sent', wamid = ?, sent_at = ?, updated_at = ? WHERE id = ?").bind(res.wamid, iso(Date.now()), iso(Date.now()), id).run();
     return 'sent';
   }
@@ -219,7 +226,7 @@ export async function handleWaWebhook(request, env, nowMs) {
   if (String(m.platform || '').toLowerCase() !== 'whatsapp') return plain('ok'); // Instagram/TikTok DMs etc. are not ours
   const kind = ev.startsWith('message.') ? ev.slice(8) : '';
   if (DELIVERY.has(kind) && m.platformMessageId) {
-    const e0 = b.error || {};
+    const e0 = m.error || b.error || {};
     const err = kind === 'failed' ? String(e0.message || e0.title || e0.code || 'failed').slice(0, 200) : null;
     await env.DB.prepare(`UPDATE wa_contacts SET delivery = ?, updated_at = ?${err ? ", status = CASE WHEN status = 'opted_out' THEN status ELSE 'failed' END, last_error = ?" : ''} WHERE wamid = ?`)
       .bind(...(err ? [kind, at, err, String(m.platformMessageId)] : [kind, at, String(m.platformMessageId)])).run();

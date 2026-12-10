@@ -108,3 +108,48 @@ test('planted zernio 4: signed Zernio events: STOP (WhatsApp, incoming) opts out
   await answer(e, { email: 'uk@mail.co', whatsapp: '+44 7911 123456' });
   assert.equal(calls.length, before); // opted out: never messaged
 });
+
+test('review fix: a 2xx from Zernio is final (one POST, even with no message id); a network error on the send is not retried', async () => {
+  const e = env(Z); await live(e);
+  const id = async (n) => (await e.DB.prepare("INSERT INTO wa_contacts (number, status, created_at, updated_at) VALUES (?, 'pending', 'x', 'x') RETURNING id").bind(n).first()).id;
+  const posts = () => calls.filter((c) => c.url.endsWith('/inbox/conversations')).length;
+  const opts = { sleep: async () => {}, retryMs: 0 };
+  reset(); send = () => [201, { success: true, data: { conversationId: 'c9' } }];
+  const a = await id('+17605550160');
+  assert.equal(await trySend(e, a, Date.now(), opts), 'sent');
+  let r = await e.DB.prepare('SELECT * FROM wa_contacts WHERE id = ?').bind(a).first();
+  assert.equal(posts(), 1); assert.equal(r.status, 'sent'); assert.equal(r.wamid, null); assert.match(r.last_error, /no message id/);
+  reset(); send = () => { throw new Error('connection reset'); };
+  const b = await id('+17605550161');
+  assert.equal(await trySend(e, b, Date.now(), opts), 'failed');
+  r = await e.DB.prepare('SELECT * FROM wa_contacts WHERE id = ?').bind(b).first();
+  assert.equal(posts(), 1); assert.equal(r.attempts, 1); assert.match(r.last_error, /not retried/);
+});
+
+test('review fix: account lookup needs exactly one active WhatsApp account (or ZERNIO_WA_ACCOUNT_ID)', async () => {
+  const opts = { sleep: async () => {}, retryMs: 0 };
+  for (const [list, extra, want] of [
+    [[{ _id: 'w1', platform: 'whatsapp' }, { _id: 'w2', platform: 'whatsapp' }], {}, /2 WhatsApp accounts/],
+    [[{ _id: 'w1', platform: 'whatsapp', isActive: false }], {}, /no WhatsApp account/],
+    [[{ _id: 'w1', platform: 'whatsapp' }, { _id: 'w2', platform: 'whatsapp' }], { ZERNIO_WA_ACCOUNT_ID: 'w2' }, null],
+  ]) {
+    reset(); accounts = list;
+    const e = env({ ...Z, ...extra }); await live(e);
+    const id = (await e.DB.prepare("INSERT INTO wa_contacts (number, status, created_at, updated_at) VALUES ('+17605550170', 'pending', 'x', 'x') RETURNING id").first()).id;
+    const out = await trySend(e, id, Date.now(), opts);
+    const r = (await rows(e))[0];
+    if (want) { assert.equal(out, 'failed'); assert.match(r.last_error, want); assert.equal(calls.filter((c) => c.url.endsWith('/inbox/conversations')).length, 0); }
+    else { assert.equal(out, 'sent'); assert.equal(calls.at(-1).body.accountId, 'w2'); }
+  }
+});
+
+test('review fix: an outgoing "STOP" and another platform\'s delivery event change nothing', async () => {
+  reset();
+  const e = env({ ...Z, ZERNIO_WEBHOOK_SECRET: 'zernio-hook-secret' }); await live(e);
+  await answer(e, { email: 'ann@mail.co', first_name: 'Ann', whatsapp: '7605550142' });
+  const wamid = (await rows(e))[0].wamid;
+  await hook(e, { id: 'o1', event: 'message.received', message: { platform: 'whatsapp', direction: 'outgoing', text: 'STOP', sender: { id: '17605550142', phoneNumber: '+17605550142' } } });
+  await hook(e, { id: 'o2', event: 'message.failed', message: { platform: 'instagram', direction: 'outgoing', platformMessageId: wamid }, error: { message: 'x' } });
+  const [r] = await rows(e);
+  assert.equal(r.status, 'sent'); assert.equal(r.delivery, null);
+});
