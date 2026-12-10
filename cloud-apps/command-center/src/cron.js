@@ -11,6 +11,8 @@ import { syncChargeWatch } from './chargewatch.js';
 import { pullFx } from './fx.js';
 import { syncSlugRoutes } from './skoolroutes.js';
 import { syncScannerFlags } from './trackfilter.js';
+
+const SCANNER_SYNC_DAYS = 3; // a lead or sale more than 3 days after its click waits for the backfill
 import { runTick as runTrackCollectors, TRACK_COLLECT_PATH, ingestPublic } from './trackv2_collect.js';
 
 const VIRAL_URL = 'https://app.viralview.io/api/internal/dashboard-summary';
@@ -57,12 +59,19 @@ export async function pullWebinarMonth(env, nowMs = Date.now()) {
 // capped by its query budget. A failure is logged and never reaches the other cron jobs.
 export function startTrackCollectors(env, ctx, run = runTrackCollectors) {
   const job = (async () => {
-    if (env.SELF && env.SESSION_SECRET) {
-      const res = await env.SELF.fetch(new Request(`https://internal${TRACK_COLLECT_PATH}`, { method: 'POST', headers: { 'x-collect-key': env.SESSION_SECRET } }));
-      if (!res.ok) console.error('track collectors', `internal run answered ${res.status}`);
-    } else await run(env);
-    // Collectors write posted_at (and sales); leads arrive any time: stored scanner flags follow the read-time rule.
-    if (env.DB) await syncScannerFlags(env.DB).catch((err) => console.error('scanner sync', err?.message || err));
+    const started = Date.now();
+    try {
+      if (env.SELF && env.SESSION_SECRET) {
+        const res = await env.SELF.fetch(new Request(`https://internal${TRACK_COLLECT_PATH}`, { method: 'POST', headers: { 'x-collect-key': env.SESSION_SECRET } }));
+        if (!res.ok) console.error('track collectors', `internal run answered ${res.status}`);
+      } else await run(env);
+    } catch (err) { console.error('track collectors', err?.message || err); }
+    // Collectors write posted_at (and sales); leads arrive any time: stored scanner flags follow the read-time rule, for
+    // pieces updated in the last hour and clicks of the last SCANNER_SYNC_DAYS (the backfill covers older ones).
+    if (env.DB) {
+      await syncScannerFlags(env.DB, { piecesSince: new Date(started - 3600e3).toISOString(), recentSince: new Date(started - SCANNER_SYNC_DAYS * 864e5).toISOString() })
+        .catch((err) => console.error('scanner sync', err?.message || err));
+    }
   })().catch((err) => console.error('track collectors', err?.message || err));
   if (ctx?.waitUntil) ctx.waitUntil(job);
   return job;

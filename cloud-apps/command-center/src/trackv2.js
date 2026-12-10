@@ -52,7 +52,7 @@ export async function upsertPiece(db, p, nowMs = Date.now()) {
     .bind(platform, externalId, p.title ?? null, url, thumb, p.posted_at ?? null, p.format ?? null, tags, now, now).run();
   const piece = await db.prepare('SELECT * FROM tr_pieces WHERE platform = ? AND external_id = ?').bind(platform, externalId).first();
   // posted_at set or changed: the stored scanner flags of this piece's clicks follow it (t_9eb850bfd6ec4fbe).
-  if (p.posted_at != null && piece) await syncScannerFlags(db, [piece.id]).catch((err) => console.error('scanner sync', err?.message || err));
+  if (p.posted_at != null && piece) await syncScannerFlags(db, { pieceIds: [piece.id] }).catch((err) => console.error('scanner sync', err?.message || err));
   return piece;
 }
 

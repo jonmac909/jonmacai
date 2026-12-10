@@ -309,33 +309,59 @@ export function flagNeighbours(rows, postedAt = new Map(), rowReason = rowBotRea
   return out;
 }
 
-// Stored scanner flags follow the read-time scanner rule (reasonSql().scanner, the one source): flag every unflagged,
-// non-team click it matches and clear bot_reason 'scanner' where it no longer matches (posted_at set or moved later, a lead
-// or sale arrived later). Run where posted_at is written (upsertPiece) and after each Track collector run (the existing
-// 10-minute cron). pieceIds: only the clicks of these pieces (tr_clicks.piece_id, word links through tr_slug_pieces).
-export async function syncScannerFlags(db, pieceIds = null) {
+// Stored flags follow the read-time scanner rule (reasonSql().scanner, the one source) and the lead / buyer / Instagram
+// exemption (t_9eb850bfd6ec4fbe): flag every unflagged, non-team click the scanner rule matches; re-check a stored scanner
+// flag the rule no longer matches (posted_at set or moved later, a lead or sale came later) and a stored burst or publish
+// flag on a click that is now exempt. A re-checked click keeps a one-row reason or a sweep / self_test match (relabelled),
+// else it is cleared (is_bot = 0). Run where posted_at is written (upsertPiece, ingestPublic) and after each Track
+// collector run (the existing 10-minute cron). Scope (else every click): pieceIds = only these pieces' clicks; piecesSince =
+// clicks of pieces updated since (ISO); recentSince = also clicks from that time on (ISO).
+export const SYNC_RECHECK_MAX = 25; // re-checks per table per run, 2 queries each (the rest on the next run; D1: 1000 a request)
+export async function syncScannerFlags(db, { pieceIds = null, piecesSince = null, recentSince = null } = {}) {
   const out = {};
-  for (const table of Object.keys(CLICK_TABLES)) {
+  for (const [table, link] of Object.entries(CLICK_TABLES)) {
     const scanner = reasonSql(table).scanner;
-    const scope = pieceIds == null ? '' : table === 'tr_clicks' ? ' AND piece_id IN (SELECT value FROM json_each(?))'
-      : ' AND slug IN (SELECT slug FROM tr_slug_pieces WHERE piece_id IN (SELECT value FROM json_each(?)))';
-    const b = pieceIds == null ? [] : [JSON.stringify(pieceIds.map(Number))];
+    const inPieces = (sub) => (table === 'tr_clicks' ? `piece_id IN (${sub})` : `slug IN (SELECT slug FROM tr_slug_pieces WHERE piece_id IN (${sub}))`);
+    let scope = '', b = [];
+    if (pieceIds != null) { scope = ` AND ${inPieces('SELECT value FROM json_each(?)')}`; b = [JSON.stringify(pieceIds.map(Number))]; }
+    else if (piecesSince != null) {
+      scope = ` AND (${inPieces('SELECT id FROM tr_pieces WHERE updated_at >= ?')}${recentSince != null ? ' OR at >= ?' : ''})`;
+      b = recentSince != null ? [piecesSince, recentSince] : [piecesSince];
+    }
     const on = await db.prepare(`UPDATE ${table} SET is_bot = 1, bot_reason = 'scanner' WHERE COALESCE(is_bot, 0) = 0 AND COALESCE(team, 0) = 0${scope} AND ${scanner}`).bind(...b).run();
-    const off = await db.prepare(`UPDATE ${table} SET is_bot = 0, bot_reason = NULL WHERE is_bot = 1 AND bot_reason = 'scanner'${scope} AND NOT ${scanner}`).bind(...b).run();
-    out[table] = { flagged: on?.meta?.changes || 0, cleared: off?.meta?.changes || 0 };
+    const stale = (await db.prepare(`SELECT id, ${link} AS link, at, ip, ua, referrer, visitor_id, country, team, asn, as_org, is_bot, bot_reason FROM ${table}
+      WHERE is_bot = 1${scope} AND ((bot_reason = 'scanner' AND NOT ${scanner}) OR (bot_reason IN ('burst', 'publish') AND ${scannerExemptSql(table, `${table}.`)}))
+      ORDER BY id LIMIT ${SYNC_RECHECK_MAX}`).bind(...b).all()).results || [];
+    let relabelled = 0, cleared = 0;
+    for (const r of stale) {
+      // scanner, burst and publish are blocked here (the SQL above decides scanner); only rules Track also reads or stores
+      // from one row or a sweep / self_test of its neighbours can keep it flagged.
+      const near = await nearClicks(db, table, r);
+      const why = rowBotReason(r) || flagNeighbours(near, new Map(), rowBotReason, () => true, () => true).get(r.id) || null;
+      await db.prepare(`UPDATE ${table} SET is_bot = ?, bot_reason = ? WHERE id = ? AND bot_reason = ?`).bind(why ? 1 : 0, why, r.id, r.bot_reason).run();
+      if (why) relabelled++; else cleared++;
+    }
+    out[table] = { flagged: on?.meta?.changes || 0, relabelled, cleared };
   }
   return out;
 }
 
-// After a click is stored: run the neighbour rules over the clicks around it (same link or same visitor, last 2 minutes)
-// and flag the ones that now match. Never clears a flag. Errors are logged, never thrown (the redirect is already sent).
-// platform: the clicked link's platform (youtube links are protected, see flagNeighbours).
+// The clicks around one click: same link or same visitor (ip + ua), PUBLISH_SECONDS before to PUBLISH_SECONDS after.
+async function nearClicks(db, table, row) {
+  const link = CLICK_TABLES[table], key = row[link] ?? row.link;
+  const t = ms(row.at);
+  return (await db.prepare(`SELECT id, ${link} AS link, at, ip, ua, referrer, visitor_id, country, team, asn, as_org, is_bot FROM ${table}
+    WHERE at >= ? AND at <= ? AND (${link} = ? OR (ip IS ? AND ua IS ?)) ORDER BY id DESC LIMIT 500`)
+    .bind(new Date(t - PUBLISH_SECONDS * 1000).toISOString(), new Date(t + PUBLISH_SECONDS * 1000).toISOString(), key, row.ip ?? null, row.ua ?? null).all()).results || [];
+}
+
+// After a click is stored: run the neighbour rules over the clicks around it (same link or same visitor, 2 minutes either
+// side) and flag the ones that now match. Never clears a flag (syncScannerFlags re-checks). Errors are logged, never thrown
+// (the redirect is already sent). platform: the clicked link's platform (youtube links are protected, see flagNeighbours).
 export async function postInsertCheck(db, table, row, platform = row.platform) {
   try {
     const link = CLICK_TABLES[table];
-    const since = new Date(ms(row.at) - PUBLISH_SECONDS * 1000).toISOString();
-    const near = (await db.prepare(`SELECT id, ${link} AS link, at, ip, ua, referrer, visitor_id, country, team, asn, as_org, is_bot FROM ${table}
-      WHERE at >= ? AND (${link} = ? OR (ip IS ? AND ua IS ?)) ORDER BY id DESC LIMIT 500`).bind(since, row[link], row.ip ?? null, row.ua ?? null).all()).results || [];
+    const near = await nearClicks(db, table, row);
     const posted = table === 'tr_clicks'
       ? await db.prepare('SELECT posted_at FROM tr_pieces WHERE id = ?').bind(row[link]).first()
       : await db.prepare('SELECT p.posted_at FROM tr_slug_pieces s JOIN tr_pieces p ON p.id = s.piece_id WHERE s.slug = ?').bind(row[link]).first();
@@ -385,7 +411,8 @@ export function reasonSql(table = 'skool_clicks', alias = '', hasFlag = true) {
   const a = alias ? `${alias}.` : '';
   const o = `${alias || table}.`; // the click row itself, also from inside a sub-select over other tables
   const fromYt = `(COALESCE(${a}referrer, '') LIKE '%youtube.com%' OR COALESCE(${a}referrer, '') LIKE 'youtu.be%')`;
-  const nearPost = (p) => `${p}.posted_at IS NOT NULL AND (julianday(${o}at) - julianday(${p}.posted_at)) * 86400 BETWEEN 0 AND ${SCANNER_SECONDS}`;
+  // Whole milliseconds, as flagNeighbours (Date.parse): float seconds put an exact +10.000 s on either side.
+  const nearPost = (p) => `${p}.posted_at IS NOT NULL AND CAST(round((julianday(${o}at) - julianday(${p}.posted_at)) * 86400000) AS INTEGER) BETWEEN 0 AND ${SCANNER_SECONDS * 1000}`;
   const posted = table === 'tr_clicks'
     ? `EXISTS (SELECT 1 FROM tr_pieces sp_p WHERE sp_p.id = ${o}piece_id AND ${nearPost('sp_p')})`
     : `EXISTS (SELECT 1 FROM tr_slug_pieces sp_s JOIN tr_pieces sp_p ON sp_p.id = sp_s.piece_id WHERE sp_s.slug = ${o}slug AND ${nearPost('sp_p')})`;

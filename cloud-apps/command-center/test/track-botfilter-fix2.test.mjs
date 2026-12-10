@@ -120,11 +120,57 @@ test('planted risk 3: lead, buyer and Instagram in-app clicks 0-10 s after publi
     .bind('s-fix2', 'skool', 'join', 79, 'USD', 'buyer@gmail.com', null, null, -rows[2].id, iso(Date.now()), iso(Date.now())).run();
   assert.deepEqual(await sameKept(db), [rows[0].id]);
   const sync = await TF.syncScannerFlags(db);
-  assert.deepEqual(sync.skool_clicks, { flagged: 0, cleared: 2 });
+  assert.deepEqual(sync.skool_clicks, { flagged: 0, relabelled: 0, cleared: 2 });
   assert.deepEqual((await all(db)).map(flag), ['kept', 'kept', 'kept', 'scanner']);
   assert.deepEqual(await sameKept(db), [rows[0].id, rows[1].id, rows[2].id]);
   // A new click from the lead's ip within the window is kept at insert (postInsertCheck reads the lead).
   await visit(db, '/neonig', { ua: UA.win, ip: '203.0.113.200' });
   assert.equal(flag((await all(db)).at(-1)), 'kept');
+  await sameKept(db);
+});
+
+const T0 = Date.parse('2026-12-09T18:00:00.000Z');
+async function click(db, slug, atMs, { ip = '203.0.113.50', ua = UA.win, reason = null } = {}) {
+  await db.prepare('INSERT INTO skool_clicks (slug, at, ip, ua, referrer, country, is_bot, bot_reason) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)')
+    .bind(slug, iso(atMs), ip, ua, 'US', reason ? 1 : 0, reason).run();
+}
+
+test('review: a stored scanner that is also a sweep is relabelled sweep (not cleared) when posted_at moves', async () => {
+  const db = sqliteD1();
+  await click(db, 'aa', T0 + 1000);
+  await click(db, 'bb', T0 + 2000, { reason: 'sweep' });
+  await click(db, 'cc', T0 + 3000, { reason: 'sweep' });
+  await wordPiece(db, 'aa', iso(T0));
+  await TF.syncScannerFlags(db); // the word was linked after its piece was written: the next cron run
+  assert.deepEqual((await all(db)).map(flag), ['scanner', 'sweep', 'sweep']);
+  await upsertPiece(db, { platform: 'instagram', external_id: 'p-aa', posted_at: iso(T0 - 3600e3) });
+  assert.deepEqual((await all(db)).map(flag), ['sweep', 'sweep', 'sweep']);
+  await sameKept(db);
+});
+
+test('review: a lead that arrives after its click clears a stored publish or burst flag (never flag leads)', async () => {
+  const db = sqliteD1();
+  await click(db, 'neonig', T0 + 60000, { ip: '203.0.113.77', reason: 'publish' });
+  await click(db, 'neonig', T0 + 61000, { ip: '203.0.113.78', ua: UA.ff, reason: 'burst' });
+  await db.prepare('INSERT INTO skool_leads (slug, email, at, email_check, last_at, ip, ua) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind('neonig', 'reader@gmail.com', iso(T0 + 300000), 'ok', iso(T0 + 300000), '203.0.113.77', 'other browser').run();
+  const sync = await TF.syncScannerFlags(db);
+  assert.deepEqual(sync.skool_clicks, { flagged: 0, relabelled: 0, cleared: 1 });
+  assert.deepEqual((await all(db)).map(flag), ['kept', 'burst']);
+  await sameKept(db);
+});
+
+test('review: the cron scope follows pieces updated since (ingestPublic / collectors) and the exact +10.000 s edge agrees with flagNeighbours', async () => {
+  const db = sqliteD1();
+  const piece = await wordPiece(db, 'neonig', null);
+  await click(db, 'neonig', T0 + 10000);
+  await click(db, 'neonig', T0 + 10001, { ip: '203.0.113.51' });
+  const rows = (await all(db)).map((r) => ({ ...r, link: r.slug, platform: 'ig' }));
+  const js = TF.flagNeighbours(rows, new Map([['neonig', iso(T0)]]));
+  await db.prepare('UPDATE tr_pieces SET posted_at = ?, updated_at = ? WHERE id = ?').bind(iso(T0), iso(T0 + 9e6), piece.id).run();
+  assert.deepEqual((await TF.syncScannerFlags(db, { piecesSince: iso(T0 + 9e6 + 1) })).skool_clicks.flagged, 0); // not updated since
+  assert.deepEqual((await TF.syncScannerFlags(db, { piecesSince: iso(T0 + 9e6) })).skool_clicks.flagged, 1);
+  assert.deepEqual((await all(db)).map(flag), ['scanner', 'kept']);
+  assert.equal(js.get(rows[0].id), 'scanner');
   await sameKept(db);
 });
