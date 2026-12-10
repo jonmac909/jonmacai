@@ -27,7 +27,7 @@ export const CONFIG_KEYS = [
   { key: 'PRECALL_VIDEO_URL', label: '2-min pre-call video', help: 'YouTube, Loom or .mp4 link for /apply/booked.', kind: 'url' },
   { key: 'BOOKING_URL', label: 'Booking link (Cal.com or Calendly)', help: 'Empty: qualified leads are saved and told we will text them a time.', kind: 'url' },
   { key: 'STRIPE_PAYMENT_LINKS', label: 'Stripe payment links', help: 'One per line: label | https://buy.stripe.com/...', kind: 'lines' },
-  { key: 'SKOOL_URL', label: 'AI Income Lab (Skool) link', help: 'Where under-$15k applicants are sent.', kind: 'url' },
+  { key: 'SKOOL_URL', label: 'AI Video Lab (Skool) link', help: 'Where under-$15k applicants are sent.', kind: 'url' },
   { key: 'EXAMPLE_URLS', label: 'Proof clips on /apply', help: 'Up to 4 links, one per line: 1 Long clip, 2 Shorts, 1 packaging grid (YouTube, Loom, .mp4 or image).', kind: 'lines' },
   { key: 'RESEND_FROM', label: 'Reminder email sender', help: 'e.g. Jon Mac <jon@yourdomain.com> (domain verified in Resend).', kind: 'text' },
   { key: 'TWILIO_FROM', label: 'Reminder SMS sender number', help: 'Twilio number in +1... form.', kind: 'text' },

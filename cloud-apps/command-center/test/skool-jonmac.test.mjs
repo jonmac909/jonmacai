@@ -1,10 +1,11 @@
 // Skool group renamed AI Video Lab (skool.com/ai-ugc) -> AI Income Lab (skool.com/jonmac) (Jon 2026-11-27).
+// Name back to AI Video Lab, URL stays skool.com/jonmac (Jon 2026-12-09); the B2B funnel uses the new name first.
 // Every forward must land on https://www.skool.com/jonmac/about; jonmac.ai/skool must forward there (was a 404).
 // Planted check: a forward to the old skool.com/ai-ugc fails, the new /jonmac passes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import worker from '../src/worker.js';
 import { SKOOL } from '../src/skool.js';
 import { SKOOL_ABOUT } from '../src/skoolmail.js';
@@ -81,6 +82,7 @@ test('no old group link or name left in the worker source, pages or routes', () 
   const walk = (d) => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : [p]; });
   const files = [...walk(join(root, 'src')), ...walk(join(root, 'public')), join(root, 'wrangler.jsonc')]
     .filter((f) => /\.(m?js|html|jsonc?|css|txt)$/.test(f));
-  const hits = files.filter((f) => /skool\.com\/ai-ugc|AI Video Lab/i.test(readFileSync(f, 'utf8')));
+  const b2b = new Set(['b2b.js', 'b2b_pages.js']); // renamed AI Video Lab (Jon 2026-12-09)
+  const hits = files.filter((f) => { const s = readFileSync(f, 'utf8'); return /skool\.com\/ai-ugc/i.test(s) || (!b2b.has(basename(f)) && /AI Video Lab/i.test(s)); });
   assert.deepEqual(hits, []);
 });

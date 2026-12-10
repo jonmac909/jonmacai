@@ -346,3 +346,15 @@ test('views: team visits count only on is_test pages (the labelled sample); bots
   await call(env, `/demo/${sample.slug}`, { headers: { 'User-Agent': 'Mozilla/5.0 HeadlessChrome/142' } });
   assert.deepEqual((await rows(env, 'SELECT slug FROM b2b_demo_views')).map((r) => r.slug), ['sample-preview']);
 });
+
+test('B2B pages name the Skool group AI Video Lab, never AI Income (Jon 2026-12-09)', async () => {
+  const env = makeEnv();
+  const r = await call(env, '/apply');
+  assert.equal(r.status, 200);
+  const h = await r.text();
+  assert.ok(h.includes('Join AI Video Lab on Skool'));
+  assert.match(h, /skool\.com\/jonmac/);
+  assert.doesNotMatch(h, /AI Income/i);
+  const { CONFIG_KEYS } = await import('../src/b2b.js');
+  assert.match(CONFIG_KEYS.find((k) => k.key === 'SKOOL_URL').label, /AI Video Lab/);
+});
