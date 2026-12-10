@@ -447,7 +447,7 @@ async function demoRoute(request, env, ctx, path) {
   const cfg = await readConfig(env.DB);
   const lead = page.lead_id ? await env.DB.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(page.lead_id).first() : null;
   const cta = bookingUrl(cfg.BOOKING_URL, { ...(lead || {}), id: page.lead_id, utm_source: lead?.utm_source || 'demo', utm_medium: lead?.utm_medium || 'demo-page', utm_campaign: lead?.utm_campaign || page.slug })
-    || `/apply?lead=${encodeURIComponent(page.lead_id || '')}&utm_source=demo&utm_campaign=${encodeURIComponent(page.slug)}`;
+    || `/apply?lead=${encodeURIComponent(page.lead_id || '')}&utm_source=demo&utm_campaign=${encodeURIComponent(page.slug)}#apply`;
   if (request.method === 'GET' && isHumanView(request, !!page.is_test)) {
     const p = logView(env, page, request).catch((err) => console.error('b2b view', err.message));
     if (ctx?.waitUntil) ctx.waitUntil(p); else await p;

@@ -71,6 +71,13 @@ test('every CTA says Book a Call; buttons go to the booking card, or BOOKING_URL
   assert.match(d.apply, /scroll-behavior:smooth/);
   for (const t of ctaTexts(d.demo)) assert.equal(t, 'Book a Call');
   assert.equal(ctaTexts(d.demo).length, 2);
+  const env = { DB: sqliteD1(), B2B_PUBLISH_TOKEN: 't'.repeat(32) };
+  const pub = await routeB2B(new Request(`${BASE}/api/b2b/demos`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${'t'.repeat(32)}` }, body: JSON.stringify({ slug: 'acme-demo', name: 'Mike', company: 'Acme', email: 'm@acme.test', outlier: { title: 'T' }, thumbnails: [{ url: 'https://example.com/1.png' }, { url: 'https://example.com/2.png' }, { url: 'https://example.com/3.png' }], hook: 'h', bullets: ['a', 'b', 'c', 'd', 'e'] }) }), env, undefined, new URL(`${BASE}/api/b2b/demos`));
+  assert.equal(pub.status, 201, await pub.clone().text());
+  const { slug } = await pub.json();
+  const demo = await (await routeB2B(new Request(`${BASE}/demo/${slug}`, { headers: { 'User-Agent': 'curl/8' } }), env, undefined, new URL(`${BASE}/demo/${slug}`))).text();
+  const dl = [...demo.matchAll(/<a class="btn[^"]*" href="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(dl.length, 2); for (const l of dl) assert.match(l, /^\/apply\?lead=.*#apply$/, 'demo CTA lands on the booking card');
   const s = await pages({ BOOKING_URL: 'https://cal.com/jon/call' });
   const links = [...s.apply.matchAll(/<a class="(btn[^"]*|pill)" href="([^"]+)"/g)].map((m) => m[2]);
   assert.ok(links.length >= 4); for (const l of links) assert.equal(l, 'https://cal.com/jon/call');
