@@ -284,7 +284,7 @@ async function applyLeadMatches(db, candidates) {
   } catch { /* skool_leads absent in minimal schemas */ }
 }
 // rows: unmatched tr_sales rows (source, kind, amount, at, email?, joined_from, location), in order; one looseSales row each.
-async function looseOf(db, rows) {
+async function looseOf(db, rows, pre = {}) {
   const out = rows.map((r) => {
     const src = joinedFrom(r.joined_from);
     const x = { code: src?.code || null, known: !!src, said: src?.label || null, source: r.source, at: r.at, kind: r.kind, amt: r.kind === 'cancel' ? 0 : Number(r.amount) || 0,
@@ -300,10 +300,12 @@ async function looseOf(db, rows) {
   if (emailCandidates.length) await applyLeadMatches(db, emailCandidates);
   const timed = out.filter((x) => x.at && !x.renewal && x.kind !== 'cancel' && x.by !== 'email'); // renewals, cancels and email-matched sales get no 24 h last-click guess
   const loc = new Map(out.map((x, i) => [x, rows[i].location])); // Skool's location stays off the rows (no buyer detail in JSON)
-  const isContent = timed.length ? await contentSlugs(db).catch(() => null) : null; // Track attribution rule (contentSlugs)
+  const isContent = timed.length ? await contentSlugs(db, pre).catch(() => null) : null; // Track attribution rule (contentSlugs)
   const hits = await lastClicks(db, timed.map((x) => ({ at: x.at, location: loc.get(x), code: x.code })), isContent);
   timed.forEach((x, i) => {
-    const c = hits[i];
+    let c = hits[i];
+    // Skool names the platform and the content click is on another one: keep the old same-platform pick (never lose a piece).
+    if (c && x.code && c.code !== x.code && c.raw_slug && c.raw_code === x.code) c = { ...c, slug: c.raw_slug, code: c.raw_code, content: false };
     if (c) x.click = c; // kept for the how-matched view (src/trackv2_match.js)
     if (!c?.code) return;
     if (!x.code) { x.code = c.code; x.by = 'click'; }
@@ -409,12 +411,14 @@ async function salesAttributed(db, rg, n, nowMs = Date.now(), only = null) {
   ]);
   const rows = [...dbRows, ...missing]
     .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : String(a.id || '') < String(b.id || '') ? -1 : String(a.id || '') > String(b.id || '') ? 1 : 0))
-    .slice(0, n)
-    .filter((r) => !only || only.has(r.id)); // saveAttribution: only the sales it stores
+    .filter((r) => !only || only.has(r.id)) // saveAttribution: only the sales it stores
+    .slice(0, n);
   for (const r of rows) if (r.kind === 'renewal') r.matched_piece = null; // read-time only: a renewal never sits on a piece
   const free = rows.filter((r) => r.matched_piece == null);
-  const loose = await looseOf(db, free);
-  const byId = await claimLoose(db, loose);
+  const pre = {}; // read once for contentSlugs and claimLoose; older schemas: each reads (or skips) on its own as before
+  if (free.length) try { pre.pieces = (await db.prepare('SELECT * FROM tr_pieces').all()).results || []; pre.links = await linkStats(db); } catch { delete pre.pieces; delete pre.links; }
+  const loose = await looseOf(db, free, pre);
+  const byId = await claimLoose(db, loose, pre);
   const est = new Map(free.map((r, i) => [r, loose[i]]));
   const rawStored = new Map(); // matchSale's stored pure last click (migration 0064); none before it
   const storedIds = rows.filter((r) => r.matched_piece != null && r.id).map((r) => r.id);
@@ -460,7 +464,12 @@ export async function saveAttribution(db, { all = false, limit = 5000 } = {}, no
   const rg = { fromUtc: '0000', toUtc: '9999' };
   const want = all ? null : new Set(((await db.prepare('SELECT id FROM tr_sales WHERE attributed_at IS NULL LIMIT ?').bind(limit).all()).results || []).map((r) => r.id));
   if (want && !want.size) return { checked: 0, written: 0, changed: 0 };
-  const prev = new Map(((await db.prepare('SELECT id, attributed_piece FROM tr_sales').all()).results || []).map((r) => [r.id, r.attributed_piece]));
+  // A sale matchSale credited before this rule (stored match, no rule yet): re-run it under the rule; it keeps the pure
+  // last click in raw_last_click_piece. None on live D1 at the rule's start (2026-12-10: matched_piece NULL on every sale).
+  const old = ((await db.prepare("SELECT id FROM tr_sales WHERE matched_piece IS NOT NULL AND attribution_rule IS NULL AND kind <> 'renewal' LIMIT 50").all()).results || [])
+    .filter((r) => !want || want.has(r.id));
+  for (const r of old) await matchSale(db, r.id);
+  const prev =new Map(((await db.prepare('SELECT id, attributed_piece FROM tr_sales').all()).results || []).map((r) => [r.id, r.attributed_piece]));
   const list = (await salesAttributed(db, rg, Math.max(limit, prev.size), nowMs, want)).filter((s) => s.id && prev.has(s.id) && (!want || want.has(s.id)));
   const stmts = list.map(({ id, out }) => db.prepare('UPDATE tr_sales SET attributed_piece = ?, attribution_rule = ?, raw_last_click_piece = ?, attributed_at = ? WHERE id = ?')
     .bind(out.attributed_piece, out.attribution_rule, out.raw_last_click_piece, iso(nowMs), id));
@@ -1018,10 +1027,10 @@ export async function matchSale(db, saleId, { words = true } = {}) {
   const hit = attributeSale({ at: sale.at, visitor_id: sale.visitor_id, email: sale.email, ig_handle: sale.ig_handle }, clicks, WINDOW_DAYS, (id) => content.has(id));
   await db.prepare('UPDATE tr_sales SET matched_piece = ?, matched_click = ? WHERE id = ?').bind(hit.piece_id, hit.click_id, saleId).run();
   if (hit.piece_id != null) {
-    try {
-      await db.prepare('UPDATE tr_sales SET attributed_piece = ?, attribution_rule = ?, raw_last_click_piece = ?, attributed_at = ? WHERE id = ?')
-        .bind(hit.piece_id, hit.rule, hit.raw_piece_id, iso(Date.now()), saleId).run();
-    } catch { /* before migration 0064 */ }
+    await db.prepare('UPDATE tr_sales SET attributed_piece = ?, attribution_rule = ?, raw_last_click_piece = ?, attributed_at = ? WHERE id = ?')
+      .bind(hit.piece_id, hit.rule, hit.raw_piece_id, iso(Date.now()), saleId).run();
+  } else {
+    await db.prepare('UPDATE tr_sales SET attributed_at = NULL WHERE id = ?').bind(saleId).run(); // saveAttribution redoes it (estimate)
   }
   return hit;
 }

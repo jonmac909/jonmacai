@@ -245,7 +245,8 @@ export function attributeSale(sale, clicks, windowDays = WINDOW_DAYS, isContent 
   const raw = lastClickOf(sale, clicks, windowDays);
   if (!isContent) return raw;
   const out = { ...raw, raw_piece_id: raw.piece_id, raw_click_id: raw.click_id, rule: raw.piece_id == null ? null : RULE_FALLBACK };
-  if (raw.piece_id == null || isContent(raw.piece_id)) return raw.piece_id == null ? out : { ...out, rule: RULE_CONTENT };
+  if (raw.by == null) return out; // no click of the buyer's at all
+  if (raw.piece_id != null && isContent(raw.piece_id)) return { ...out, rule: RULE_CONTENT };
   const saleMs = Date.parse(sale?.at);
   const low = (s) => String(s || '').trim().toLowerCase().replace(/^@/, '');
   const keys = [['visitor', 'visitor_id', (s) => String(s || '')], ['email', 'email', low], ['ig', 'ig_handle', low]];

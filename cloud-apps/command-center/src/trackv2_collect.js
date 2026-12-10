@@ -476,7 +476,7 @@ export async function collectSkool(env, { fetchFn = globalThis.fetch, nowMs = Da
     zap = true;
   }
   // Store Track's attribution (last content-piece click rule) on sales that have none yet, so MacFrames reads it from D1.
-  if (left(db) > 40) {
+  if (left(db) > 60) {
     try { counts.attributed = (await saveAttribution(db, { limit: 50 }, nowMs)).written; } catch (err) { console.error('skool attribution', err); }
   }
   // Append-only self-heal for any unrecorded Skool renewals within BACKFILL_DAYS (INSERT OR IGNORE; existing rows never change).

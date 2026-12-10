@@ -370,19 +370,22 @@ const lastClickTier = (win, at, want, codeOf, isContent) => {
   const from = iso(Date.parse(at) - ESTIMATE_HOURS * 3600e3);
   const inWin = (c) => c.at <= at && c.at >= from;
   const first = (list) => (isContent && list.find((c) => isContent(c.slug))) || list[0]; // newest content click, else newest
+  // YouTube estimate: Jon's 12-06 most-clicks rule (t_2180120c61c247af) still picks among content links; a hub, bio or
+  // link-only link only when no content link has a YouTube click in that tier. (Newest-vs-most among videos: open question.)
   const most = (list) => (isContent && mostYtClickIn(list.filter((c) => isContent(c.slug)), at, codeOf)) || mostYtClickIn(list, at, codeOf);
+  const tag = (hit, geo) => ({ ...hit, geo, rule: 'yt_most' });
   if (want.code === 'yt') {
     if (want.cc) {
       const near = win.filter((c) => inWin(c) && c.country === want.cc);
       const city = want.city ? most(near.filter((c) => geoKey(c.city) === want.city)) : null;
-      if (city) return { ...city, geo: 'city', rule: 'yt_most' };
+      if (city) return tag(city, 'city');
       const country = most(near);
-      if (country) return { ...country, geo: 'country', rule: 'yt_most' };
+      if (country) return tag(country, 'country');
       const c = first(near);
       return c ? { ...c, geo: 'country', rule: null } : null;
     }
     const m = most(win);
-    if (m) return { ...m, geo: null, rule: 'yt_most' };
+    if (m) return tag(m, null);
     const c = first(win.filter(inWin));
     return c ? { ...c, geo: null, rule: null } : null;
   }

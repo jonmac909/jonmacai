@@ -135,3 +135,33 @@ test('planted 5: a team or bot content click never claims the sale (matchSale), 
   assert.deepEqual(row, { matched_piece: P.builds, attributed_piece: P.builds, attribution_rule: 'last_content_click', raw_last_click_piece: P.macframes });
   assert.equal(await clickRows(db), before2, 'click rows unchanged');
 });
+
+test('review: a YouTube join: hub clicks never win; among videos the 12-06 most-clicks rule stands', async () => {
+  const { db, env, P } = await seed();
+  const run = (sql, ...b) => db.prepare(sql).bind(...b).run();
+  await run("INSERT INTO tr_pieces (platform, external_id, title, url, format, tags, created_at, updated_at) VALUES ('yt', 'AAAAAAAAAAA', 'Video A', 'https://www.youtube.com/watch?v=AAAAAAAAAAA', 'long', '{}', 'x', 'x')");
+  await run("INSERT INTO skool_links (slug, title, youtube_url, created_at, capture) VALUES ('vida', 'Video A', 'https://www.youtube.com/watch?v=AAAAAAAAAAA', '2026-11-01T00:00:00Z', 0)");
+  await run("UPDATE tr_skool_members SET joined_from = 'external:youtube.com'");
+  const yc = (slug, at) => run("INSERT INTO skool_clicks (slug, at, country, city, referrer) VALUES (?, ?, 'AU', 'Sydney', 'www.youtube.com/')", slug, iso(at));
+  await yc('vida', SALE - 200 * MIN); await yc('vida', SALE - 190 * MIN); await yc('vida', SALE - 180 * MIN); // A clicked 3 times, earlier
+  const s = (await recent(env)).sales.find((x) => x.amount === 97);
+  const A = (await db.prepare("SELECT id FROM tr_pieces WHERE external_id = 'AAAAAAAAAAA'").first()).id;
+  assert.deepEqual([s.attributed_piece, s.attribution_rule, s.raw_last_click_piece, s.method], [A, 'last_content_click', A, 'yt_most_city'], 'most-clicked video A (3 YouTube clicks), never the later hub');
+  const [old] = await lastClicks(db, [{ at: iso(SALE), location: 'sydney (australia)', code: 'yt' }]);
+  assert.equal(old.slug, 'vida', 'without the rule the most-clicked link is also A here');
+  await yc('macframes', SALE - 2 * MIN); await yc('macframes', SALE - MIN); await yc('macframes', SALE - 30e3); await yc('macframes', SALE - 20e3);
+  const [old2] = await lastClicks(db, [{ at: iso(SALE), location: 'sydney (australia)', code: 'yt' }]);
+  assert.equal(old2.slug, 'macframes', 'old rule: the hub now has the most YouTube clicks');
+  assert.equal((await recent(env)).sales.find((x) => x.amount === 97).attributed_piece, A, 'new rule: still video A, the hub never wins');
+});
+
+test('review: a stored match from before the rule is re-run on backfill; raw last click kept', async () => {
+  const { db, P } = await seed();
+  const run = (sql, ...b) => db.prepare(sql).bind(...b).run();
+  await run("INSERT INTO tr_sales (id, source, kind, amount, currency, visitor_id, matched_piece, at, created_at) VALUES ('commas:old', 'commas', 'upsell', 50, 'USD', 'v9', ?, ?, 'x')", P.macframes, iso(SALE));
+  await run("INSERT INTO tr_clicks (at, piece_id, platform, visitor_id) VALUES (?, ?, 'yt', 'v9')", iso(SALE - 3 * H), P.builds);
+  await run("INSERT INTO tr_clicks (at, piece_id, platform, visitor_id) VALUES (?, ?, 'yt', 'v9')", iso(SALE - H), P.macframes);
+  await saveAttribution(db, { all: true }, NOW);
+  const row = await db.prepare("SELECT matched_piece, attributed_piece, attribution_rule, raw_last_click_piece FROM tr_sales WHERE id = 'commas:old'").first();
+  assert.deepEqual(row, { matched_piece: P.builds, attributed_piece: P.builds, attribution_rule: 'last_content_click', raw_last_click_piece: P.macframes });
+});
