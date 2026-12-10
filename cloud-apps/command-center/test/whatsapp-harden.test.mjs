@@ -1,5 +1,5 @@
 // Planted tests (card t_b9b675e27feb49b6, wa-harden): the 4 open review points of the WhatsApp welcome. Each fails on the
-// code before the fix and passes after. graph.facebook.com is stubbed: no real request leaves the test.
+// code before the fix and passes after. zernio.com is stubbed (sender moved from Meta Graph to Zernio, card t_b4435d350150413a): no real request leaves the test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
@@ -8,15 +8,15 @@ import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
 
 const TOKEN = 'zap-token-for-tests';
-const META = { WA_TOKEN: 'fake-wa-token', WA_PHONE_NUMBER_ID: '1234567890' };
+const META = { ZERNIO_API_KEY: 'fake-zernio-key', ZERNIO_WA_ACCOUNT_ID: 'acc_wa' };
 const env = (extra = {}) => ({ DB: sqliteD1(), SESSION_SECRET: 'test-session-secret-32-bytes-ok!', SKOOL_ZAP_TOKEN: TOKEN, ...META, ...extra });
 let calls = 0;
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' ? input : input.url);
-  if (url.hostname !== 'graph.facebook.com') return realFetch(input, init);
+  if (url.hostname !== 'zernio.com') return realFetch(input, init);
   calls++;
-  return new Response(JSON.stringify({ messages: [{ id: `wamid.h${calls}` }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  return new Response(JSON.stringify({ success: true, data: { messageId: `wamid.h${calls}` } }), { status: 201, headers: { 'Content-Type': 'application/json' } });
 };
 async function answer(e, body) {
   const waits = [];
@@ -30,13 +30,13 @@ const add = (e, { number = null, raw, email, status, updated }) => e.DB.prepare(
   .bind(number, raw, email, status, updated, updated).run();
 const rows = async (e) => (await e.DB.prepare('SELECT * FROM wa_contacts ORDER BY id').all()).results;
 
-test('planted 1: webhook POST fails closed when WA_APP_SECRET is unset (403, nothing stored)', async () => {
+test('planted 1: webhook POST fails closed when ZERNIO_WEBHOOK_SECRET is unset (403, nothing stored)', async () => {
   const e = env();
   const body = JSON.stringify({ entry: [{ changes: [{ value: { messages: [{ from: '17605550142', text: { body: 'STOP' } }] } }] }] });
   const r = await worker.fetch(new Request('https://jonmac.ai/track/api/wa-webhook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }), e, { waitUntil() {} });
   assert.equal(r.status, 403);
   assert.equal((await rows(e)).length, 0);
-  const signedBad = await worker.fetch(new Request('https://jonmac.ai/track/api/wa-webhook', { method: 'POST', headers: { 'X-Hub-Signature-256': 'sha256=00' }, body }), env({ WA_APP_SECRET: 'app-secret' }), { waitUntil() {} });
+  const signedBad = await worker.fetch(new Request('https://jonmac.ai/track/api/wa-webhook', { method: 'POST', headers: { 'X-Zernio-Signature': '00' }, body }), env({ ZERNIO_WEBHOOK_SECRET: 'hook-secret' }), { waitUntil() {} });
   assert.equal(signedBad.status, 403);
 });
 

@@ -1,21 +1,22 @@
 // WhatsApp welcome (Jon, 2026-12-10, card t_b9b675e27feb49b6): every new Skool member who gives a WhatsApp number in the join
-// questions gets ONE template message from Jon's WhatsApp Business number (Meta WhatsApp Cloud API):
+// questions gets ONE template message from Jon's WhatsApp Business number, sent through Zernio (zernio.com, Meta partner;
+// Jon connects WhatsApp there with coexistence, card t_b4435d350150413a, so we run no Meta app of our own):
 // "Hi {{1}}, Jon here, welcome to the community! Quick question: Are you here to learn AI, or to get AI agents doing real work
 // in your business and life?"
 // - Intake: the Skool "Answered Membership Questions" zap -> /track/api/answer (src/skool.js) -> waIntake: one wa_contacts row
 //   per normalized number (migration 0070).
 // - Send: from the intake request via ctx.waitUntil, no cron. Only when skool_settings wa_autosend = 'on', wa_template is set and
-//   the secrets WA_TOKEN + WA_PHONE_NUMBER_ID exist. Default OFF: rows stay pending. wa_test_numbers (optional, comma list):
+//   the secret ZERNIO_API_KEY exists (the WhatsApp account is looked up in Zernio, or ZERNIO_WA_ACCOUNT_ID). Default OFF: rows stay pending. wa_test_numbers (optional, comma list):
 //   when set, only those numbers are sent to. One message per person ever (same email or number; atomic claim); a failure
 //   is retried once, then marked failed. A row stuck in 'sending' past STUCK_MS is swept to failed, never resent.
-// - Webhook /track/api/wa-webhook: Meta's verify handshake (WA_VERIFY_TOKEN), X-Hub-Signature-256 (WA_APP_SECRET required:
-//   unset means every POST is refused, 403),
-//   delivery status by wamid, STOP/unsubscribe -> opted_out (never messaged again).
+// - Webhook /track/api/wa-webhook (Zernio events message.received / message.sent|delivered|read|failed): X-Zernio-Signature,
+//   HMAC-SHA256 hex of the raw body with ZERNIO_WEBHOOK_SECRET (required: unset means every POST is refused, 403);
+//   delivery status by wamid, STOP/unsubscribe -> opted_out (never messaged again). WhatsApp events only.
 // - /dash/whatsapp: the signed-in daily list. Rows marked existing (members from before) are listed only, never sent to.
 import { readSession, timingSafeEqualString } from './auth.js';
 import { BASE_CSS } from './skoolcrm.js';
 
-const GRAPH_VERSION = 'v24.0'; // override with skool_settings wa_graph_version
+const ZERNIO = 'https://zernio.com/api/v1'; // v1: the API with WhatsApp template send (docs.zernio.com/platforms/whatsapp/templates)
 const RETRY_MS = 10_000; // waitUntil keeps the request alive ~30 s after the response
 const NO_STORE = { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow' };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -68,9 +69,9 @@ async function settings(env) {
 }
 export function sendState(env, s) {
   const tests = String(s.wa_test_numbers || '').split(/[,;\n]+/).map((x) => normalizeWhatsApp(x, '').number).filter(Boolean);
-  const secrets = Boolean(env.WA_TOKEN && env.WA_PHONE_NUMBER_ID);
+  const secrets = Boolean(env.ZERNIO_API_KEY);
   const on = String(s.wa_autosend || '').toLowerCase() === 'on';
-  return { on, secrets, template: s.wa_template || '', lang: s.wa_template_lang || 'en', version: s.wa_graph_version || GRAPH_VERSION, tests, live: on && secrets && Boolean(s.wa_template) };
+  return { on, secrets, template: s.wa_template || '', lang: s.wa_template_lang || 'en', tests, live: on && secrets && Boolean(s.wa_template) };
 }
 
 // One person = same email (any case) or same number. BLOCK: a row in one of these states means the person was (or may have
@@ -99,7 +100,7 @@ async function rawOnlySeen(env, number) {
   return hit ? { id: hit.id, status: hit.status } : null;
 }
 
-// A row left in 'sending' (the worker died mid-send) is swept to 'failed' after STUCK_MS, never back to pending: Meta may
+// A row left in 'sending' (the worker died mid-send) is swept to 'failed' after STUCK_MS, never back to pending: WhatsApp may
 // already have delivered the message before the worker died, so a retry could message the person twice. Failed rows are
 // listed on /dash/whatsapp for a look. A live send keeps updated_at fresh (each attempt) and ends well inside a minute.
 export const STUCK_MS = 10 * 60_000;
@@ -136,19 +137,40 @@ export async function waIntake(env, ctx, { raw, country, name, email, nowMs }) {
 }
 
 const firstName = (n) => (String(n || '').trim().split(/\s+/)[0] || '').slice(0, 40) || 'there';
+const zFetch = (env, path, init = {}) => fetch(`${ZERNIO}${path}`, { signal: AbortSignal.timeout(10_000), ...init, headers: { Authorization: `Bearer ${env.ZERNIO_API_KEY}`, 'Content-Type': 'application/json', ...(init.headers || {}) } });
+const zError = (r, j, what) => `${r.status} ${String(j?.error?.message || j?.error || j?.message || what).slice(0, 200)}`;
+// Jon's WhatsApp account id in Zernio: ZERNIO_WA_ACCOUNT_ID, else the one connected WhatsApp account (none or several -> error).
+async function waAccount(env) {
+  if (env.ZERNIO_WA_ACCOUNT_ID) return { id: env.ZERNIO_WA_ACCOUNT_ID };
+  const r = await zFetch(env, '/accounts?platform=whatsapp');
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return { error: zError(r, j, 'account list failed') };
+  const wa = (Array.isArray(j?.accounts) ? j.accounts : []).filter((a) => String(a?.platform).toLowerCase() === 'whatsapp' && a?.isActive !== false);
+  if (wa.length !== 1) return { error: wa.length ? `${wa.length} WhatsApp accounts in Zernio; set ZERNIO_WA_ACCOUNT_ID` : 'no WhatsApp account connected in Zernio' };
+  const id = String(wa[0]._id || wa[0].accountId || wa[0].id || '');
+  return id ? { id } : { error: 'WhatsApp account in Zernio has no id' };
+}
+// POST /v1/inbox/conversations: template to a phone (participantId = digits with country code, no +); body {{1}} = first name.
+// Returns { sent, wamid } once Zernio accepted the send (2xx), even without a message id: never sent again then. A retry
+// (retry: true) only follows a failure before the send went out or a non-2xx answer; a network error on the send itself
+// is not retried (Zernio may have taken it), so one person never gets two welcomes.
 async function postTemplate(env, st, row) {
+  let acc;
+  try { acc = await waAccount(env); } catch (err) { return { error: `network ${String(err.message).slice(0, 200)}`, retry: true }; }
+  if (acc.error) return { error: acc.error, retry: true };
+  let r;
   try {
-    const r = await fetch(`https://graph.facebook.com/${st.version}/${env.WA_PHONE_NUMBER_ID}/messages`, {
+    r = await zFetch(env, '/inbox/conversations', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${env.WA_TOKEN}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: row.number.slice(1), type: 'template',
-        template: { name: st.template, language: { code: st.lang }, components: [{ type: 'body', parameters: [{ type: 'text', text: firstName(row.name) }] }] } }),
+      body: JSON.stringify({ accountId: acc.id, participantId: row.number.slice(1), templateName: st.template, templateLanguage: st.lang, templateParams: [firstName(row.name)] }),
     });
-    const j = await r.json().catch(() => ({}));
-    const wamid = j?.messages?.[0]?.id;
-    if (r.ok && wamid) return { wamid };
-    return { error: `${r.status} ${String(j?.error?.message || 'no message id').slice(0, 200)}` };
-  } catch (err) { return { error: `network ${String(err.message).slice(0, 200)}` }; }
+  } catch (err) { return { error: `network on send, not retried (may have been delivered): ${String(err.message).slice(0, 160)}` }; }
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) {
+    const wamid = j?.data?.messageId || j?.messageId || j?.data?.message?.platformMessageId || null;
+    return { sent: true, wamid: wamid ? String(wamid) : null, error: wamid ? null : `${r.status} accepted, no message id` };
+  }
+  return { error: zError(r, j, 'send failed'), retry: true };
 }
 
 // Send the welcome to one pending row: claim it (pending -> sending, so two requests never both send), try, retry once.
@@ -171,9 +193,9 @@ export async function trySend(env, id, nowMs, { sleep = (ms) => new Promise((r) 
     if (i) await sleep(retryMs);
     res = await postTemplate(env, st, row);
     await env.DB.prepare('UPDATE wa_contacts SET attempts = attempts + 1, last_error = ?, updated_at = ? WHERE id = ?').bind(res.error || null, iso(Date.now()), id).run();
-    if (res.wamid) break;
+    if (res.sent || !res.retry) break;
   }
-  if (res.wamid) {
+  if (res.sent) {
     await env.DB.prepare("UPDATE wa_contacts SET status = 'sent', wamid = ?, sent_at = ?, updated_at = ? WHERE id = ?").bind(res.wamid, iso(Date.now()), iso(Date.now()), id).run();
     return 'sent';
   }
@@ -187,34 +209,30 @@ async function hmacHex(secret, text) {
 }
 const STOP = /^\s*(stop|stop all|unsubscribe|cancel|end|quit|opt[\s-]?out)\s*[.!]*\s*$/i;
 
-// GET/POST /track/api/wa-webhook (Meta). Public; GET needs the verify token, POST a valid app signature (WA_APP_SECRET).
+// POST /track/api/wa-webhook (Zernio). Public; every POST needs a valid X-Zernio-Signature (ZERNIO_WEBHOOK_SECRET).
+const DELIVERY = new Set(['sent', 'delivered', 'read', 'played', 'held', 'failed']);
 export async function handleWaWebhook(request, env, nowMs) {
   const plain = (body, status = 200) => new Response(body, { status, headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' } });
-  if (request.method === 'GET') {
-    const u = new URL(request.url).searchParams;
-    const ok = u.get('hub.mode') === 'subscribe' && env.WA_VERIFY_TOKEN && u.get('hub.verify_token') && timingSafeEqualString(u.get('hub.verify_token'), env.WA_VERIFY_TOKEN);
-    return ok ? plain(u.get('hub.challenge') || '') : plain('Forbidden', 403);
-  }
   if (request.method !== 'POST') return plain('Method not allowed', 405);
   const text = await request.text().catch(() => '');
-  // Fail closed: without WA_APP_SECRET no POST can be verified, so every POST is refused (403), as is a missing or bad signature.
-  if (!env.WA_APP_SECRET) return plain('Forbidden', 403);
-  const sig = request.headers.get('X-Hub-Signature-256') || '';
-  if (!sig.startsWith('sha256=') || !timingSafeEqualString(sig.slice(7).toLowerCase(), await hmacHex(env.WA_APP_SECRET, text))) return plain('Forbidden', 403);
+  // Fail closed: without ZERNIO_WEBHOOK_SECRET no POST can be verified, so every POST is refused (403), as is a missing or bad signature.
+  if (!env.ZERNIO_WEBHOOK_SECRET) return plain('Forbidden', 403);
+  const sig = (request.headers.get('X-Zernio-Signature') || '').trim().toLowerCase();
+  if (!sig || !timingSafeEqualString(sig, await hmacHex(env.ZERNIO_WEBHOOK_SECRET, text))) return plain('Forbidden', 403);
   let b; try { b = JSON.parse(text); } catch { return plain('Bad JSON', 400); }
   const at = iso(nowMs);
-  for (const e of Array.isArray(b?.entry) ? b.entry : []) for (const c of Array.isArray(e?.changes) ? e.changes : []) {
-    const v = c?.value || {};
-    for (const s of Array.isArray(v.statuses) ? v.statuses : []) {
-      if (!s?.id || !s?.status) continue;
-      const err = s.status === 'failed' ? String(s.errors?.[0]?.title || s.errors?.[0]?.message || s.errors?.[0]?.code || 'failed').slice(0, 200) : null;
-      await env.DB.prepare(`UPDATE wa_contacts SET delivery = ?, updated_at = ?${err ? ", status = CASE WHEN status = 'opted_out' THEN status ELSE 'failed' END, last_error = ?" : ''} WHERE wamid = ?`)
-        .bind(...(err ? [String(s.status).slice(0, 20), at, err, String(s.id)] : [String(s.status).slice(0, 20), at, String(s.id)])).run();
-    }
-    for (const m of Array.isArray(v.messages) ? v.messages : []) {
-      const body = m?.text?.body ?? m?.button?.text ?? m?.interactive?.button_reply?.title ?? '';
-      const from = String(m?.from || '').replace(/\D/g, '');
-      if (!from || !STOP.test(String(body))) continue;
+  const ev = String(b?.event || '');
+  const m = b?.message || {};
+  if (String(m.platform || '').toLowerCase() !== 'whatsapp') return plain('ok'); // Instagram/TikTok DMs etc. are not ours
+  const kind = ev.startsWith('message.') ? ev.slice(8) : '';
+  if (DELIVERY.has(kind) && m.platformMessageId) {
+    const e0 = m.error || b.error || {};
+    const err = kind === 'failed' ? String(e0.message || e0.title || e0.code || 'failed').slice(0, 200) : null;
+    await env.DB.prepare(`UPDATE wa_contacts SET delivery = ?, updated_at = ?${err ? ", status = CASE WHEN status = 'opted_out' THEN status ELSE 'failed' END, last_error = ?" : ''} WHERE wamid = ?`)
+      .bind(...(err ? [kind, at, err, String(m.platformMessageId)] : [kind, at, String(m.platformMessageId)])).run();
+  } else if (kind === 'received' && (m.direction || 'incoming') === 'incoming') {
+    const from = String(m.sender?.phoneNumber || m.sender?.id || '').replace(/\D/g, '');
+    if (from.length >= 7 && from.length <= 15 && STOP.test(String(m.text ?? ''))) {
       await env.DB.prepare("INSERT INTO wa_contacts (number, raw, status, attempts, created_at, updated_at) VALUES (?, ?, 'opted_out', 0, ?, ?) ON CONFLICT(number) DO UPDATE SET status = 'opted_out', updated_at = excluded.updated_at")
         .bind(`+${from}`, `+${from}`, at, at).run();
     }
@@ -238,7 +256,7 @@ export async function waDashPage(request, env) {
   for (const r of rows.filter((x) => x.status !== 'existing')) { const d = String(r.created_at || '').slice(0, 10); if (!days.has(d)) days.set(d, []); days.get(d).push(r); }
   const existing = rows.filter((x) => x.status === 'existing');
   const daysHtml = [...days].map(([d, rs]) => `<h2>${esc(d)} (${rs.length})</h2><table>${head}${rs.map(line).join('')}</table>`).join('') || '<p>No new members with a WhatsApp number yet.</p>';
-  const state = `Auto-send: <b>${st.live ? 'ON' : 'OFF'}</b> (setting ${st.on ? 'on' : 'off'}; template ${st.template ? esc(st.template) : 'not set'}; Meta keys ${st.secrets ? 'set' : 'not set'}${st.tests.length ? `; test numbers only: ${st.tests.length}` : ''}). Read-only here.`;
+  const state = `Auto-send: <b>${st.live ? 'ON' : 'OFF'}</b> (setting ${st.on ? 'on' : 'off'}; template ${st.template ? esc(st.template) : 'not set'}; Zernio key ${st.secrets ? 'set' : 'not set'}${st.tests.length ? `; test numbers only: ${st.tests.length}` : ''}). Read-only here.`;
   const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>WhatsApp welcome</title>
 <style>${BASE_CSS}table{border-collapse:collapse;width:100%;margin-bottom:1rem}th,td{text-align:left;padding:.3rem .5rem;border-bottom:1px solid #2a2d35;font-size:.9rem}.s-failed,.s-needs_look{color:#ff8a8a}.s-sent{color:#7ee2a8}</style></head>
 <body><h1>WhatsApp welcome: new Skool members</h1><p>${state}</p>${daysHtml}<h2>Existing members with a number (${existing.length})</h2><p>Listed only. Nothing is ever sent to them.</p>${existing.length ? `<table>${head}${existing.map(line).join('')}</table>` : '<p>None.</p>'}</body></html>`;

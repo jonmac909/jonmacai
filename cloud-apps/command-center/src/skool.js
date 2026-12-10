@@ -682,7 +682,7 @@ export async function handleTracker(request, env, ctx) {
   const nowMs = Date.now();
   const p = url.pathname;
   if (request.method === 'POST' && (p === '/track/api/sale' || p === '/track/api/answer')) return zapIntake(request, env, p.endsWith('sale') ? 'sale' : 'answer', nowMs, ctx);
-  if (p === '/track/api/wa-webhook') return handleWaWebhook(request, env, nowMs); // Meta WhatsApp webhook (src/whatsapp.js): verify token / app signature
+  if (p === '/track/api/wa-webhook') return handleWaWebhook(request, env, nowMs); // Zernio WhatsApp webhook (src/whatsapp.js): X-Zernio-Signature, fail closed
   // Public: the unsubscribe link in every email (the signed token is the proof) and Resend's webhook (Svix-signed).
   if (p === '/track/unsub' && ['GET', 'POST'].includes(request.method)) return handleUnsub(request, env, nowMs);
   if (p === '/track/api/resend' && request.method === 'POST') return handleResendWebhook(request, env, nowMs);
