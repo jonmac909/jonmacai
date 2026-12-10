@@ -17,6 +17,7 @@ import { FILE_PREFIX, serveProofFile, uploadProofFile } from './prooffiles.js';
 import { MONITOR, handleMonitor } from './monitor.js';
 import { handleTwilioAnswer, ROUTE as TWILIO_ANSWER } from './twilioanswer.js';
 import { signupRoute, SIGNUP_PATHS } from './signup.js';
+import { routeB2B, sendDueReminders } from './b2b.js';
 
 export { CallRelay } from './call.js';
 export { GpuMonitor } from './monitor.js';
@@ -191,6 +192,8 @@ export default {
       return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
     }
     if (url.pathname === '/track' || url.pathname.startsWith('/track/')) return handleTracker(request, env);
+    // MacFrames B2B funnel (src/b2b.js): /apply, /demo/<slug>, /api/b2b/*; its CRM page is /dash/b2b below.
+    { const b2b = await routeB2B(request, env, ctx, url); if (b2b) return b2b; }
     // Dashboard 2 (docs/dashboard-2.md): its own pages under public/d2; data comes from /dashboard/api/d2.
     if (url.pathname === D2) {
       url.pathname = `${D2}/`;
@@ -217,6 +220,7 @@ export default {
         return new Response(null, { status: 302, headers: { Location: new URL(to, request.url).toString(), ...PRIVATE_HEADERS } });
       }
       if (path === '/' || path === '/index.html') return signedInPage(request, env, '/d3/index.html', '/d3/login.html');
+      if (path === '/b2b' || path === '/b2b/') return signedInPage(request, env, '/d3/b2b.html', '/d3/login.html'); // B2B CRM (src/b2b.js)
       return D2_FILE.test(path) ? asset(request, env, `/d3${path}`) : notFound();
     }
     // jonmac.ai/jacq (card t_9f5156f3507742d6): the detailed Budget page, same sign-in as /dash; its css and js are /dash's.
@@ -272,6 +276,9 @@ export default {
   async scheduled(event, env, ctx) {
     // The Skool email sequence has its own 15-minute trigger (src/skoolseq.js); everything else runs on the 10-minute one.
     if (event?.cron === SEQ_CRON) ctx.waitUntil(runSequence(env));
-    else ctx.waitUntil(handleCron(env, ctx));
+    else {
+      ctx.waitUntil(handleCron(env, ctx));
+      ctx.waitUntil(sendDueReminders(env).catch((err) => console.error('b2b reminders', err.message))); // no-op unless SEND_ENABLED and keys
+    }
   },
 };

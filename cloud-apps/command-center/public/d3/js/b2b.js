@@ -1,0 +1,443 @@
+// B2B pipeline CRM view. Plain ES module; pure helpers are exported for node tests.
+
+const BANDS = {
+  under_15k: 'Under $15k/mo',
+  '15k_30k': '$15k-$30k/mo',
+  '30k_100k': '$30k-$100k/mo',
+  '100k_plus': '$100k+/mo',
+};
+
+export function esc(s) {
+  if (s === null || s === undefined) return '';
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function bandLabel(b) {
+  if (b === null || b === undefined || b === '') return '';
+  return BANDS[b] || String(b);
+}
+
+export function money(cents) {
+  const n = Math.round(Number(cents) || 0) / 100;
+  const whole = Number.isInteger(n);
+  return '$' + n.toLocaleString('en-US', {
+    minimumFractionDigits: whole ? 0 : 2,
+    maximumFractionDigits: whole ? 0 : 2,
+  });
+}
+
+export function age(iso, nowMs = Date.now()) {
+  if (!iso) return '';
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return '';
+  const s = Math.max(0, Math.floor((nowMs - t) / 1000));
+  if (s < 60) return 'now';
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + 'm';
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + 'h';
+  const d = Math.floor(h / 24);
+  if (d < 60) return d + 'd';
+  const mo = Math.floor(d / 30);
+  if (mo < 24) return mo + 'mo';
+  return Math.floor(d / 365) + 'y';
+}
+
+export function payLink(url, lead) {
+  const u = String(url || '');
+  const l = lead || {};
+  return u + (u.includes('?') ? '&' : '?') + 'client_reference_id=' + encodeURIComponent(l.id ?? '') +
+    (l.email ? '&prefilled_email=' + encodeURIComponent(l.email) : '');
+}
+
+function pct(p) {
+  return p === null || p === undefined || Number.isNaN(Number(p)) ? '— ' : Number(p).toFixed(1).replace(/\.0$/, '') + '%';
+}
+
+function fmtDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+function safeHref(u) {
+  const s = String(u || '').trim();
+  return /^https?:\/\//i.test(s) ? s : '';
+}
+
+function extLink(u) {
+  const h = safeHref(u);
+  if (!h) return esc(u);
+  return `<a href="${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>`;
+}
+
+function leadCard(l, nowMs, selectedId) {
+  const chips = [];
+  if (l.source) chips.push(`<span class="chip" title="source">${esc(l.source)}</span>`);
+  if (l.ref) chips.push(`<span class="chip" title="partner ref">ref: ${esc(l.ref)}</span>`);
+  if (l.v) chips.push(`<span class="chip" title="video word">v: ${esc(l.v)}</span>`);
+  if (l.is_test) chips.push('<span class="chip test">test</span>');
+  const sel = selectedId != null && String(selectedId) === String(l.id) ? ' sel' : '';
+  return `<button type="button" class="lc${sel}" data-id="${esc(l.id)}">` +
+    `<div class="nm">${esc(l.name || l.email || 'Unnamed lead')}</div>` +
+    (l.company ? `<div class="co">${esc(l.company)}</div>` : '') +
+    (l.revenue_band ? `<div class="bd">${esc(bandLabel(l.revenue_band))}</div>` : '') +
+    `<div class="meta">${chips.join('')}<span class="ag" title="${esc(l.created_at)}">${esc(age(l.created_at, nowMs))}</span></div>` +
+    `</button>`;
+}
+
+export function renderPipeline(data, opts = {}) {
+  const d = data || {};
+  const nowMs = opts.nowMs ?? Date.now();
+  const leads = Array.isArray(d.leads) ? d.leads : [];
+  if (!leads.length) {
+    return '<h2>Pipeline</h2><div class="card empty"><p>No leads yet. They appear here when someone applies at /apply or a demo page is published.</p></div>';
+  }
+  const stages = Array.isArray(d.stages) ? d.stages : [];
+  const counts = d.counts || {};
+  const conv = Array.isArray(d.conversion) ? d.conversion : [];
+  const cols = stages.map((st, i) => {
+    const inStage = leads.filter((l) => l.stage === st);
+    const n = counts[st] ?? inStage.length;
+    let sub = '';
+    if (i > 0) {
+      const c = conv.find((x) => x && x.to === st) || conv[i - 1];
+      sub = `<div class="col-p">${esc(pct(c ? c.pct : null))} from ${esc(stages[i - 1])}</div>`;
+    } else {
+      sub = '<div class="col-p">&nbsp;</div>';
+    }
+    const cards = inStage.length
+      ? inStage.map((l) => leadCard(l, nowMs, opts.selectedId)).join('')
+      : '<div class="empty-col">None</div>';
+    return `<div class="col"><div class="col-h"><span>${esc(st)}</span><span class="col-c">${esc(n)}</span></div>${sub}${cards}</div>`;
+  }).join('');
+  const known = new Set(stages);
+  const lost = leads.filter((l) => !known.has(l.stage));
+  const lostHtml = lost.length
+    ? `<details class="lost"><summary>Closed Lost and other (${esc(lost.length)})</summary><div class="list">${lost.map((l) => leadCard(l, nowMs, opts.selectedId)).join('')}</div></details>`
+    : '';
+  return `<h2>Pipeline</h2><div class="pipe-scroll"><div class="pipe">${cols}</div></div>${lostHtml}`;
+}
+
+export function renderKpis(data) {
+  const t = (data && data.totals) || {};
+  const k = (label, n, extra = '') =>
+    `<div class="card kpi"><div class="l">${esc(label)}</div><div class="n">${esc(n ?? 0)}</div>${extra}</div>`;
+  return k('Leads', t.leads) + k('Qualified', t.qualified) + k('Calls booked', t.booked) +
+    k('Closed won', t.won, `<div class="x">${esc(money(t.won_cents))}</div>`);
+}
+
+export function renderAttribution(data) {
+  const a = (data && data.attribution) || {};
+  const table = (title, rows) => {
+    const r = Array.isArray(rows) ? rows : [];
+    const body = r.length
+      ? r.map((x) => `<tr><td>${esc(x.key ?? '(none)')}</td><td class="num">${esc(x.leads ?? 0)}</td><td class="num">${esc(x.qualified ?? 0)}</td><td class="num">${esc(x.booked ?? 0)}</td><td class="num">${esc(x.won ?? 0)}</td></tr>`).join('')
+      : '<tr><td colspan="5" class="muted">No data</td></tr>';
+    return `<div class="card"><h3>${esc(title)}</h3><div class="tw"><table><thead><tr><th>Key</th><th class="num">Leads</th><th class="num">Qual.</th><th class="num">Booked</th><th class="num">Won</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
+  };
+  return `<h2>Attribution</h2><div class="attr">${table('Source', a.source)}${table('Video word', a.v)}${table('Partner ref', a.ref)}</div>`;
+}
+
+const FIELD_ORDER = [
+  ['id', 'ID'], ['stage', 'Stage'], ['stage_at', 'Stage since', 'date'], ['name', 'Name'], ['email', 'Email', 'mail'],
+  ['phone', 'Phone'], ['company', 'Company'], ['website', 'Website', 'link'], ['social_url', 'Social', 'link'],
+  ['revenue_band', 'Revenue', 'band'], ['tier', 'Tier'], ['video_spend', 'Video spend'], ['bottleneck', 'Bottleneck'],
+  ['readiness', 'Readiness'], ['source', 'Source'], ['ref', 'Partner ref'], ['v', 'Video word'],
+  ['demo_slug', 'Demo slug'], ['demo_url', 'Demo', 'link'], ['demo_views', 'Demo views'],
+  ['deal_cents', 'Deal', 'money'], ['is_test', 'Test row', 'bool'], ['updated_at', 'Updated', 'date'],
+];
+
+function present(v) {
+  return v !== null && v !== undefined && v !== '';
+}
+
+export function renderLead(lead, data, opts = {}) {
+  const l = lead || {};
+  const d = data || {};
+  const allStages = Array.isArray(d.all_stages) && d.all_stages.length ? d.all_stages : (d.stages || []);
+  const dl = (pairs) => pairs.length
+    ? `<dl class="fields">${pairs.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`
+    : '<p class="muted">None</p>';
+
+  const main = [];
+  for (const [key, label, kind] of FIELD_ORDER) {
+    const v = l[key];
+    if (!present(v)) continue;
+    if (kind === 'bool' && !v) continue;
+    let html;
+    if (kind === 'link') html = extLink(v);
+    else if (kind === 'mail') html = `<a href="mailto:${esc(v)}">${esc(v)}</a>`;
+    else if (kind === 'band') html = esc(bandLabel(v));
+    else if (kind === 'money') html = esc(money(v));
+    else if (kind === 'date') html = esc(fmtDate(v));
+    else if (kind === 'bool') html = 'Yes';
+    else html = esc(v);
+    main.push([label, html]);
+  }
+
+  const utm = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'click_id']
+    .filter((k) => present(l[k]))
+    .map((k) => [k === 'click_id' ? 'Click ID' : k, esc(l[k])]);
+
+  const tl = [['Created', 'created_at'], ['Booked', 'booked_at'], ['Call', 'call_at'], ['Showed', 'showed_at'], ['Won', 'won_at']]
+    .filter(([, k]) => present(l[k]))
+    .map(([lab, k]) => [lab, esc(fmtDate(l[k]))]);
+
+  const opts2 = allStages.map((s) => `<option value="${esc(s)}"${s === l.stage ? ' selected' : ''}>${esc(s)}</option>`).join('');
+  const links = Array.isArray(d.payment_links) ? d.payment_links : [];
+  const pay = links.length
+    ? links.map((p, i) => `<div class="pay"><span>${esc(p.label || p.url)}</span><button type="button" class="btn ghost" data-act="copy" data-i="${esc(i)}">Copy link for this lead</button></div>`).join('')
+    : '<p class="muted">No payment links set. Add them in Settings (STRIPE_PAYMENT_LINKS).</p>';
+  const msg = opts.msg ? `<p class="msg ${opts.msgKind === 'err' ? 'err' : 'ok'}">${esc(opts.msg)}</p>` : '<p class="msg"></p>';
+
+  return `<div class="card">` +
+    `<div class="lp-head"><div><h2>${esc(l.name || l.email || 'Lead')}</h2>` +
+    (l.company ? `<div class="sub">${esc(l.company)}</div>` : '') +
+    `</div><button type="button" class="btn ghost" data-act="close" aria-label="Close lead">Close</button></div>` +
+    `<div data-role="msg">${msg}</div>` +
+    `<div class="blk"><div class="row"><button type="button" class="btn" data-act="showed"${l.showed_at ? ' disabled' : ''}>Mark showed</button></div>` +
+    `<div class="row"><label for="lp-stage" class="muted">Stage</label><select id="lp-stage">${opts2}</select><button type="button" class="btn" data-act="move">Move</button></div></div>` +
+    `<div class="blk"><h3>Details</h3>${dl(main)}</div>` +
+    (utm.length ? `<div class="blk"><h3>UTM</h3>${dl(utm)}</div>` : '') +
+    `<div class="blk"><h3>Timeline</h3>${dl(tl)}</div>` +
+    `<div class="blk"><h3><label for="lp-notes">Notes</label></h3><textarea id="lp-notes">${esc(l.notes || '')}</textarea>` +
+    `<div class="row"><button type="button" class="btn" data-act="notes">Save notes</button></div></div>` +
+    `<div class="blk"><h3>Payment links</h3>${pay}</div>` +
+    `</div>`;
+}
+
+export function renderSettings(data, opts = {}) {
+  const d = data || {};
+  const cfg = d.config || {};
+  const keys = Array.isArray(d.config_keys) ? d.config_keys : [];
+  const bad = new Set(opts.badFields || []);
+  const send = d.send || {};
+  const fields = keys.map((k) => {
+    const id = 'cfg-' + String(k.key).replace(/[^\w-]/g, '_');
+    const v = cfg[k.key] ?? '';
+    const help = k.help ? `<div class="help">${esc(k.help)}</div>` : '';
+    const cls = 'field' + (bad.has(k.key) ? ' bad' : '');
+    let input;
+    if (k.kind === 'bool') {
+      input = `<label class="chk"><input type="checkbox" id="${esc(id)}" data-key="${esc(k.key)}" data-kind="bool"${String(v) === '1' ? ' checked' : ''}> ${esc(k.label || k.key)}</label>`;
+      let extra = '';
+      if (k.key === 'SEND_ENABLED') {
+        extra = `<p class="sendnote">Email sending: <span class="${send.email_ready ? 'ok' : 'muted'}">${send.email_ready ? 'ready' : 'not ready'}</span>, SMS: <span class="${send.sms_ready ? 'ok' : 'muted'}">${send.sms_ready ? 'ready' : 'not ready'}</span>${send.enabled ? ' (sending is on)' : ''}</p>` +
+          '<p class="sendnote warn">Turning this on sends real reminder emails and SMS to leads.</p>';
+      }
+      return `<div class="${cls}">${input}${help}${extra}</div>`;
+    }
+    const lab = `<label for="${esc(id)}">${esc(k.label || k.key)}</label>`;
+    if (k.kind === 'lines') input = `<textarea id="${esc(id)}" data-key="${esc(k.key)}" data-kind="lines">${esc(v)}</textarea>`;
+    else input = `<input type="${k.kind === 'url' ? 'url' : 'text'}" id="${esc(id)}" data-key="${esc(k.key)}" data-kind="${esc(k.kind || 'text')}" value="${esc(v)}">`;
+    return `<div class="${cls}">${lab}${input}${help}</div>`;
+  }).join('');
+  const msg = opts.msg ? `<p class="msg ${opts.msgKind === 'err' ? 'err' : 'ok'}">${esc(opts.msg)}</p>` : '<p class="msg"></p>';
+  return `<details class="settings card"${opts.open ? ' open' : ''}><summary>Settings</summary>` +
+    `<form data-role="cfg" novalidate>${fields || '<p class="muted">No settings available.</p>'}` +
+    `<div class="row"><button type="submit" class="btn">Save</button></div><div data-role="cfgmsg">${msg}</div></form></details>`;
+}
+
+/* ---------------- DOM ---------------- */
+
+const state = { data: null, selectedId: null, showTest: false, leadMsg: null, cfgMsg: null };
+
+function $(id) { return document.getElementById(id); }
+
+function setStatus(html, isErr) {
+  const el = $('status');
+  if (!el) return;
+  el.className = 'status' + (isErr ? ' err' : '');
+  el.innerHTML = html; // only static or escaped strings are passed here
+}
+
+async function api(path, body) {
+  const init = { credentials: 'same-origin', headers: { Accept: 'application/json' } };
+  if (body !== undefined) {
+    init.method = 'POST';
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(body);
+  }
+  let res;
+  try {
+    res = await fetch(path, init);
+  } catch (e) {
+    return { status: 0, json: { ok: false, error: 'network' } };
+  }
+  let json = null;
+  try { json = await res.json(); } catch { json = { ok: false, error: 'bad_response' }; }
+  return { status: res.status, json: json || { ok: false } };
+}
+
+function signedOut() {
+  setStatus('You are signed out. <a href="/dash/">Sign in</a>', true);
+  for (const id of ['kpis', 'pipeline', 'attribution', 'settings']) { const el = $(id); if (el) el.innerHTML = ''; }
+  const lp = $('lead'); if (lp) { lp.hidden = true; lp.innerHTML = ''; }
+}
+
+async function load() {
+  const r = await api('/api/b2b/crm' + (state.showTest ? '?test=1' : ''));
+  if (r.status === 401 || (r.json && r.json.error === 'signed_out')) return signedOut();
+  if (!r.json || !r.json.ok) {
+    setStatus('Could not load the pipeline (' + esc((r.json && r.json.error) || r.status) + '). Try reloading.', true);
+    return;
+  }
+  state.data = r.json;
+  setStatus('', false);
+  render();
+}
+
+function render() {
+  const d = state.data;
+  if (!d) return;
+  $('kpis').innerHTML = renderKpis(d);
+  $('pipeline').innerHTML = renderPipeline(d, { selectedId: state.selectedId });
+  $('attribution').innerHTML = renderAttribution(d);
+  const det = document.querySelector('details.settings');
+  const wasOpen = det ? det.open : false;
+  if (!document.querySelector('[data-role="cfg"]') || state.cfgMsg) {
+    $('settings').innerHTML = renderSettings(d, { open: wasOpen || !!state.cfgMsg, ...(state.cfgMsg || {}) });
+    state.cfgMsg = null;
+  }
+  renderLeadPanel();
+}
+
+function currentLead() {
+  const d = state.data;
+  if (!d || state.selectedId == null) return null;
+  return (d.leads || []).find((l) => String(l.id) === String(state.selectedId)) || null;
+}
+
+function renderLeadPanel() {
+  const lp = $('lead');
+  const lead = currentLead();
+  if (!lead) { lp.hidden = true; lp.innerHTML = ''; return; }
+  lp.innerHTML = renderLead(lead, state.data, state.leadMsg || {});
+  lp.hidden = false;
+}
+
+function leadMsg(text, kind) {
+  const box = document.querySelector('#lead [data-role="msg"]');
+  if (!box) return;
+  box.innerHTML = `<p class="msg ${kind === 'err' ? 'err' : 'ok'}">${esc(text)}</p>`;
+}
+
+function openLead(id) {
+  state.selectedId = id;
+  state.leadMsg = null;
+  render();
+  const lp = $('lead');
+  if (lp && lp.scrollIntoView) lp.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function postLead(body, okText) {
+  const lead = currentLead();
+  if (!lead) return;
+  leadMsg('Saving…', 'ok');
+  const r = await api('/api/b2b/crm/lead', { id: lead.id, ...body });
+  if (r.status === 401) return signedOut();
+  if (!r.json.ok) {
+    leadMsg('Could not save: ' + (r.json.error || 'error ' + r.status), 'err');
+    return;
+  }
+  state.leadMsg = { msg: okText, msgKind: 'ok' };
+  await load();
+  state.leadMsg = null;
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* fall through */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch { return false; }
+}
+
+async function onLeadClick(e) {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const act = b.dataset.act;
+  const lead = currentLead();
+  if (!lead) return;
+  if (act === 'close') {
+    state.selectedId = null;
+    render();
+  } else if (act === 'showed') {
+    await postLead({ showed: true }, 'Marked as showed.');
+  } else if (act === 'move') {
+    const stage = $('lp-stage').value;
+    await postLead({ stage }, 'Moved to ' + stage + '.');
+  } else if (act === 'notes') {
+    await postLead({ notes: $('lp-notes').value }, 'Notes saved.');
+  } else if (act === 'copy') {
+    const p = (state.data.payment_links || [])[Number(b.dataset.i)];
+    if (!p) return;
+    const link = payLink(p.url, lead);
+    const ok = await copyText(link);
+    leadMsg(ok ? 'Copied: ' + link : 'Could not copy. Link: ' + link, ok ? 'ok' : 'err');
+  }
+}
+
+async function onCfgSubmit(e) {
+  const form = e.target.closest('[data-role="cfg"]');
+  if (!form) return;
+  e.preventDefault();
+  const values = {};
+  form.querySelectorAll('[data-key]').forEach((el) => {
+    values[el.dataset.key] = el.dataset.kind === 'bool' ? (el.checked ? '1' : '0') : el.value;
+  });
+  const box = form.querySelector('[data-role="cfgmsg"]');
+  if (box) box.innerHTML = '<p class="msg muted">Saving…</p>';
+  const r = await api('/api/b2b/crm/config', { values });
+  if (r.status === 401) return signedOut();
+  if (!r.json.ok) {
+    const f = Array.isArray(r.json.fields) && r.json.fields.length ? 'Check these fields: ' + r.json.fields.join(', ') : 'Could not save (' + (r.json.error || r.status) + ').';
+    state.cfgMsg = { msg: f, msgKind: 'err', badFields: r.json.fields || [] };
+    // Re-render settings keeping the typed values.
+    const d = { ...state.data, config: { ...(state.data.config || {}), ...values } };
+    $('settings').innerHTML = renderSettings(d, { open: true, ...state.cfgMsg });
+    state.cfgMsg = null;
+    return;
+  }
+  state.cfgMsg = { msg: 'Saved', msgKind: 'ok' };
+  await load();
+}
+
+function init() {
+  const t = $('showTest');
+  if (t) {
+    t.addEventListener('change', () => { state.showTest = t.checked; load(); });
+  }
+  $('pipeline').addEventListener('click', (e) => {
+    const c = e.target.closest('.lc[data-id]');
+    if (c) openLead(c.dataset.id);
+  });
+  $('lead').addEventListener('click', onLeadClick);
+  $('settings').addEventListener('submit', onCfgSubmit);
+  load();
+}
+
+if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+}
