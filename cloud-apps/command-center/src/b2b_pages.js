@@ -626,9 +626,9 @@ export const BOOKED_COPY = {
   linksMore: 'Add more links',
 };
 export const QUESTION_PH = [
-  'Question 1: e.g. What would MacFrames automate first for my channel?',
-  'Question 2: e.g. How much of my voice and style stays in the edits?',
-  'Question 3: e.g. Who runs the studio after it is installed?',
+  'Question 1: e.g. What would you automate first?',
+  'Question 2: e.g. Will the edits keep my style?',
+  'Question 3: e.g. Who runs it after setup?',
 ];
 // The 4 grade areas (keys stored in b2b_precall.grades_json; labels shown in /dash/b2b from GRADE_AREAS in b2b.js).
 export const GRADES = [
@@ -721,7 +721,7 @@ export function prepVideos(cfg) {
 // style addresses only; no screenshots, no Google logos. role="img" + aria-label so screen readers get one sentence.
 const HIT = (t) => `<span class="mk-hit">${t}</span>`;
 const MOCK_MAIL = `<div class="mock" role="img" aria-label="Example Gmail invite: click Add to calendar, then Yes."><div class="mk-ban"><b>This event isn't in your calendar yet</b><span>You haven't interacted with invites@example.com before. Do you want to automatically add this and future invitations from them to your calendar?</span>${HIT('Add to calendar')}</div><div class="mk-body"><p class="mk-l">When</p><p>Thursday, Dec 17 · 2pm – 2:30pm (your time zone)</p><p class="mk-l">Guests</p><p>MacFrames · <span class="mk-m">organizer</span></p><p>you@yourbusiness.com</p><p class="mk-a">View all guest info</p><p class="mk-l">Reply <span class="mk-m">for you@yourbusiness.com</span></p><div class="mk-rsvp">${HIT('Yes')}<span>No</span><span>Maybe</span><span>More options</span></div></div></div>`;
-const MOCK_CAL = `<div class="mock" role="img" aria-label="Example Google Calendar event: add their email under Add guests."><div class="mk-cal"><p class="mk-t">Strategy call with Jon (MacFrames)</p><p class="mk-m">Thursday, December 17 · 2:00pm – 2:30pm</p><div class="mk-cols"><div class="mk-left"><div class="mk-tabs"><span class="on">Event details</span><span>Find a time</span></div><p class="mk-in">Video call link</p><p class="mk-in">Add description</p></div><div class="mk-right"><div class="mk-tabs"><span class="on">Guests</span><span>Rooms</span></div><p class="mk-add">${HIT('Add guests')}</p><p class="mk-m">3 guests</p><p class="mk-g"><i style="background:#2563EB">M</i>MacFrames <span class="mk-m">· organizer</span></p><p class="mk-g"><i style="background:#0F9D58">Y</i>you@yourbusiness.com</p><p class="mk-g"><i style="background:#8E24AA">P</i>partner@yourbusiness.com</p><span class="mk-save">Save</span></div></div></div></div>`;
+const MOCK_CAL = `<div class="mock" role="img" aria-label="Example Google Calendar event: add their email under Add guests."><div class="mk-cal"><p class="mk-t">Strategy call with Jon (MacFrames)</p><p class="mk-m">Thursday, December 17 · 2:00pm – 2:30pm</p><div class="mk-cols"><div class="mk-left"><div class="mk-tabs"><span class="on">Event details</span><span>Find a time</span></div><p class="mk-in">Video call link</p><p class="mk-in">Add description</p></div><div class="mk-right"><div class="mk-tabs"><span class="on">Guests</span><span>Rooms</span></div><p class="mk-add">${HIT('Add guests')}</p><p class="mk-m">3 guests</p><p class="mk-g"><i style="background:#2563EB">M</i>MacFrames <span class="mk-m">· organizer</span></p><p class="mk-g"><i style="background:#0B7A43">Y</i>you@yourbusiness.com</p><p class="mk-g"><i style="background:#8E24AA">P</i>partner@yourbusiness.com</p><span class="mk-save">Save</span></div></div></div></div>`;
 
 const ARROW = '<div class="arw" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg></div>';
 const stepH = (n, id, text) => `<h2 class="sh" id="${id}"><span class="sn">Step ${n}</span> ${esc(text)}</h2>`;
@@ -732,9 +732,10 @@ html[data-theme=light]{--el:#FFFFFF;--el-line:#E3E5EA;--el-shadow:0 1px 2px rgba
 .urgent{background:#2563EB;color:#fff;text-align:center;font-weight:600;font-size:14px;line-height:1.45;padding:9px 16px}
 .bk{max-width:calc(940px + 2 * var(--pad));padding-bottom:12px}
 .bk-top{display:flex;justify-content:center;padding:clamp(18px,4vw,26px) 0 0}.bk-top img{height:30px;width:auto}
-.bk h1{font-size:clamp(24px,4.6vw,36px);margin:clamp(14px,3vw,20px) auto 0;max-width:820px}
+.bk h1{font-size:clamp(24px,4.4vw,31px);margin:clamp(14px,3vw,20px) auto 0;max-width:940px}
 .bs{margin:0;padding:0;scroll-margin-top:16px}
-.sh{font-size:clamp(22px,4vw,32px);line-height:1.22;margin:clamp(18px,3vw,26px) auto 18px;max-width:640px}
+.sh{font-size:clamp(22px,3.6vw,29px);line-height:1.25;margin:clamp(18px,3vw,26px) auto 18px;max-width:860px}
+#s2h{max-width:600px}
 .sn{color:var(--blue-text);margin-right:.3em;white-space:nowrap}
 .arw{width:42px;height:42px;border-radius:50%;background:#2563EB;display:flex;align-items:center;justify-content:center;margin:clamp(26px,4vw,36px) auto 0;box-shadow:0 0 0 6px var(--blue-soft)}
 .vsl{position:relative;width:100%;aspect-ratio:16/9;border-radius:16px;overflow:hidden;border:1px solid rgba(59,130,246,0.45);background:#0B0B0F;box-shadow:var(--vsl-shadow)}
@@ -766,11 +767,11 @@ html[data-theme=light] .bk .vsl{background:#EEF2F9}html[data-theme=light] .tph{b
 .mk-cal .mk-t{font-size:16px;border-bottom:2px solid #1A73E8;padding-bottom:4px;margin-bottom:6px}
 .mk-cols{display:grid;grid-template-columns:1.1fr 1fr;gap:16px;margin-top:10px}
 .mk-tabs{display:flex;gap:12px;border-bottom:1px solid #E3E5EA;margin-bottom:10px;font-size:11.5px;color:#70757A}.mk-tabs span{padding-bottom:4px}.mk-tabs .on{color:#1A73E8;border-bottom:2px solid #1A73E8}
-.mk-in{background:#F1F3F4;border-radius:4px;padding:6px 8px;margin-bottom:8px!important;color:#70757A}
+.mk-in{background:#F1F3F4;border-radius:4px;padding:6px 8px;margin-bottom:8px!important;color:#5F6368}
 .mk-add{margin-bottom:8px!important}.mk-add .mk-hit{display:block}
 .mk-g{display:flex;align-items:center;gap:6px;margin-top:5px!important}.mk-g i{flex-shrink:0;width:18px;height:18px;border-radius:50%;color:#fff;font:700 10px/18px Arial,sans-serif;text-align:center;font-style:normal}
 .mk-save{display:inline-block;margin-top:10px;background:#1A73E8;color:#fff;border-radius:999px;padding:3px 14px;font-weight:700}
-@media(max-width:480px){.mk-left{display:none}.mk-cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:480px){.mk-left{display:none}.mk-cols{grid-template-columns:minmax(0,1fr)}.ecard input[type=text],.ecard input[type=url]{font-size:14.5px}}
 .note{max-width:720px;margin:4px auto 0;text-align:center;color:var(--ink)}
 .note b{font-weight:700}
 .sub3{text-align:center;color:var(--muted);max-width:660px;margin:-4px auto 20px}

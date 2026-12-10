@@ -881,6 +881,30 @@ export function rawSearch(href) {
 // 301 with a 1-hour cache, so a rollback is not stuck in browsers for good.
 export const moved = (to) => new Response(null, { status: 301, headers: { Location: to, 'Cache-Control': 'public, max-age=3600', 'X-Robots-Tag': NOINDEX } });
 
+// /booked Step 1 video (2026-12-10): jonmac.ai/review/media/* needs a review sign-in (401 for visitors, ERR_BLOCKED_BY_ORB in
+// the browser). When THANKS_VSL_URL is a review media video, the page plays macframes.io/booked/video.mp4 instead: this
+// streams exactly that one configured video from the review Worker (REVIEW binding + REVIEW_API_TOKEN, byte ranges passed
+// through). Any other slug or path is not reachable here; without the binding the page keeps the URL as saved.
+export const BOOKED_VIDEO_PATH = '/booked/video.mp4';
+export const REVIEW_MEDIA_RE = /^https:\/\/jonmac\.ai\/review\/media\/([a-z0-9-]{1,80})\/video\.mp4(?:\?v=([\w-]{1,80}))?$/i;
+export function bookedVslSrc(cfg, env) {
+  const raw = String(cfg.THANKS_VSL_URL || '').trim(); const m = REVIEW_MEDIA_RE.exec(raw);
+  return m && env.REVIEW && env.REVIEW_API_TOKEN ? `https://${MF_HOST}${BOOKED_VIDEO_PATH}${m[2] ? `?v=${m[2]}` : ''}` : raw;
+}
+async function bookedVideo(request, env) {
+  const base = { 'X-Robots-Tag': NOINDEX, 'X-Content-Type-Options': 'nosniff' };
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { ...base, Allow: 'GET, HEAD' } });
+  const m = REVIEW_MEDIA_RE.exec(String((await readConfig(env.DB)).THANKS_VSL_URL || '').trim());
+  if (!m || !env.REVIEW || !env.REVIEW_API_TOKEN) return new Response('Not found', { status: 404, headers: { ...base, 'Content-Type': 'text/plain; charset=utf-8' } });
+  const h = new Headers({ Authorization: `Bearer ${env.REVIEW_API_TOKEN}` });
+  for (const k of ['Range', 'If-Range', 'If-None-Match']) { const v = request.headers.get(k); if (v) h.set(k, v.slice(0, 200)); }
+  const r = await env.REVIEW.fetch(new Request(`https://jonmac.ai/review/media/${m[1].toLowerCase()}/video.mp4${m[2] ? `?v=${m[2]}` : ''}`, { method: request.method, headers: h }));
+  if (![200, 206, 304, 416].includes(r.status)) { console.error('booked video upstream', r.status); return new Response('Not found', { status: 404, headers: { ...base, 'Content-Type': 'text/plain; charset=utf-8' } }); }
+  const out = new Headers({ ...base, 'Cache-Control': 'public, max-age=3600', 'Content-Type': 'video/mp4' });
+  for (const k of ['Content-Length', 'Content-Range', 'Accept-Ranges', 'ETag', 'Last-Modified']) { const v = r.headers.get(k); if (v) out.set(k, v); }
+  return new Response(request.method === 'HEAD' || r.status === 304 ? null : r.body, { status: r.status, headers: out });
+}
+
 export async function macframesSite(request, env, ctx, url) {
   const q = rawSearch(request.url);
   if (url.hostname !== MF_HOST) return moved(`https://${MF_HOST}${url.pathname}${q}`); // www.macframes.io/*
@@ -890,11 +914,12 @@ export async function macframesSite(request, env, ctx, url) {
   if (page) {
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': NOINDEX } });
     const cfg = await readConfig(env.DB);
-    if (page === 'booked') return html(bookedPage(cfg, MF_PATHS));
+    if (page === 'booked') return html(bookedPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS));
     if (page === 'spec') return html(specPage(MF_PATHS));
     return html(applyPage(cfg, MF_PATHS));
   }
   { const a = await applyAsset(request, env, p); if (a) return a; }
+  if (p === BOOKED_VIDEO_PATH) return bookedVideo(request, env);
   if (p === '/api/b2b/apply') {
     try { return await applyApi(request, env); } catch (err) { console.error('b2b api /apply (macframes.io)', err.message); return json({ ok: false, error: 'server_error' }, 500); }
   }

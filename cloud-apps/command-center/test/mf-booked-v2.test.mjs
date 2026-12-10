@@ -151,3 +151,29 @@ test('v2 layout: reference order, arrows between steps, white walkthrough cards,
   assert.match(mp4, /data-provider="mp4"><video src="https:\/\/jonmac\.ai\/review\/media\/macframes-thanks-v1\/video\.mp4\?v=video-mxi35o4tf129f9#t=0\.1" muted playsinline/);
   assert.match(mp4, /<button type="button" class="vsnd" aria-label="Play the call prep video with sound"><span class="snd" aria-hidden="true">.*Click for sound<\/span>/);
 });
+
+test('planted: a jonmac.ai/review/media THANKS_VSL_URL plays through macframes.io/booked/video.mp4 (only that video, ranges kept)', async () => {
+  const VSL = 'https://jonmac.ai/review/media/macframes-thanks-v1/video.mp4?v=video-mxi35o4tf129f9';
+  const db = sqliteD1(); const seen = [];
+  const REVIEW = { fetch: async (req) => { seen.push({ url: req.url, auth: req.headers.get('Authorization'), range: req.headers.get('Range'), method: req.method });
+    return new Response(req.method === 'HEAD' ? null : 'MP4DATA', { status: 206, headers: { 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 0-6/1000', 'Content-Length': '7', 'Accept-Ranges': 'bytes', 'ETag': '"e1"', 'Set-Cookie': 'x=1' } }); } };
+  const env = { DB: db, REVIEW, REVIEW_API_TOKEN: 'tok' };
+  await db.prepare("INSERT INTO b2b_config (key, value, updated_at) VALUES ('THANKS_VSL_URL', ?, 'x')").bind(VSL).run();
+  const h = await (await mf(env, '/booked')).text();
+  assert.match(h, /<video src="https:\/\/macframes\.io\/booked\/video\.mp4\?v=video-mxi35o4tf129f9#t=0\.1"/);
+  const r = await mf(env, '/booked/video.mp4?v=video-mxi35o4tf129f9', { headers: { Range: 'bytes=0-6' } });
+  assert.equal(r.status, 206); assert.equal(await r.text(), 'MP4DATA');
+  assert.equal(r.headers.get('Content-Type'), 'video/mp4'); assert.equal(r.headers.get('Content-Range'), 'bytes 0-6/1000'); assert.equal(r.headers.get('Accept-Ranges'), 'bytes');
+  assert.equal(r.headers.get('Set-Cookie'), null, 'upstream cookies never pass through');
+  assert.deepEqual(seen[0], { url: 'https://jonmac.ai/review/media/macframes-thanks-v1/video.mp4?v=video-mxi35o4tf129f9', auth: 'Bearer tok', range: 'bytes=0-6', method: 'GET' });
+  assert.equal((await mf(env, '/booked/video.mp4', { method: 'POST' })).status, 405);
+  // another slug can't be asked for: the path is fixed, the slug comes only from the saved setting
+  await mf(env, '/booked/video.mp4?slug=other&v=../../x'); assert.ok(seen.every((s) => s.url.startsWith('https://jonmac.ai/review/media/macframes-thanks-v1/video.mp4')));
+  // a non-review URL (or no binding) is not proxied, and the page keeps the URL as saved
+  await db.prepare("UPDATE b2b_config SET value = 'https://example.com/prep.mp4' WHERE key = 'THANKS_VSL_URL'").run();
+  assert.equal((await mf(env, '/booked/video.mp4')).status, 404);
+  assert.match(await (await mf(env, '/booked')).text(), /<video src="https:\/\/example\.com\/prep\.mp4#t=0\.1"/);
+  await db.prepare('UPDATE b2b_config SET value = ? WHERE key = ?').bind(VSL, 'THANKS_VSL_URL').run();
+  assert.match(await (await mf({ DB: db }, '/booked')).text(), /<video src="https:\/\/jonmac\.ai\/review\/media\/macframes-thanks-v1\/video\.mp4\?v=video-mxi35o4tf129f9#t=0\.1"/);
+  assert.equal((await mf({ DB: db }, '/booked/video.mp4')).status, 404);
+});

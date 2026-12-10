@@ -264,7 +264,7 @@ test('pages: /apply placeholder when no VSL, booked + spec render, other paths a
   const t = await a.text();
   assert.match(t, /data-vsl="placeholder"/); assert.doesNotMatch(t, /data-showcase/); assert.doesNotMatch(t, /coming soon/i); assert.doesNotMatch(t, /<iframe src=/);
   assert.match(t, /<h1>Install My AI Content Machine Inside Your Business<\/h1>/);
-  assert.match(await (await call(env, '/apply/booked')).text(), /Your call with Jon&#39;s team is booked/);
+  assert.match(await (await call(env, '/apply/booked')).text(), /Your strategy call with Jon is booked/);
   assert.match(await (await call(env, '/apply/spec')).text(), /MacFrames 1-page spec/);
   assert.equal((await call(env, '/apply/nope')).status, 404);
   assert.equal(await routeB2B(new Request(`${BASE}/robots.txt`), env, undefined, new URL(`${BASE}/robots.txt`)), null, 'robots.txt stays the main site file');

@@ -35,7 +35,8 @@ test('/apply, /apply/booked, /apply/spec, /demo/*: official logo img (alt, size)
     notfound: await (await call('/apply/nope')).text(),
   };
   for (const [k, h] of Object.entries(docs)) {
-    assert.ok(h.includes(HDR), `${k}: header logo`);
+    // /booked v2 (Jon's reference): no sticky header, the same logo pair centered above the headline
+    assert.ok(h.includes(k === 'booked' ? HDR.replace('<span class="logo">', '<div class="bk-top">').replace(/<\/span>$/, '</div>') : HDR), `${k}: header logo`);
     assert.ok(h.includes(FAV), `${k}: MacFrames favicon`);
     assert.doesNotMatch(h, /<span class="m" aria-hidden="true">M<\/span>/, `${k}: old M mark gone`);
     assert.match(h, /\.lg-l\{display:none!important\}html\[data-theme=light\] \.lg-d\{display:none!important\}html\[data-theme=light\] \.lg-l\{display:block!important\}/, `${k}: the light logo shows only in the light theme`);
