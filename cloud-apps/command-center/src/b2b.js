@@ -125,7 +125,7 @@ export function videoEmbed(raw) {
     if (m) return { kind: 'iframe', src: `https://www.loom.com/embed/${m[1]}` };
   }
   if (host === 'vimeo.com' || host === 'player.vimeo.com') {
-    const m = /^\/(?:video\/)?(\d{6,12})(?:\/([0-9a-f]{6,20}))?\/?$/i.exec(u.pathname);
+    const m = /^\/(?:video\/|channels\/[\w-]+\/)?(\d{4,12})(?:\/([0-9a-f]{6,20}))?\/?$/i.exec(u.pathname);
     if (m) { const h = m[2] || (/^[0-9a-f]{6,20}$/i.test(u.searchParams.get('h') || '') ? u.searchParams.get('h') : ''); return { kind: 'iframe', src: `https://player.vimeo.com/video/${m[1]}${h ? `?h=${h}` : ''}` }; }
   }
   if (/\.mp4$/i.test(u.pathname)) return { kind: 'video', src: u.toString() };

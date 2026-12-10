@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
 import { routeB2B, videoEmbed, checkConfig, CONFIG_KEYS } from '../src/b2b.js';
-import { applyPage, bookedPage, vslPlayer } from '../src/b2b_pages.js';
+import { applyPage, bookedPage, vslPlayer, esc } from '../src/b2b_pages.js';
 
 const BASE = 'https://jonmac.ai';
 const get = (env, path) => routeB2B(new Request(`${BASE}${path}`), env, undefined, new URL(`${BASE}${path}`));
@@ -87,6 +87,8 @@ test('unsafe or unknown VSL_URL falls back to the placeholder; attributes are es
   const x = vslPlayer('https://cdn.example.com/a.mp4?x="><img src=x onerror=alert(1)>&b=1');
   assert.doesNotMatch(x, /"><img/); assert.match(x, /&amp;b=1/);
   assert.equal(videoEmbed('https://vimeo.com/channels/staff'), null);
+  assert.equal(videoEmbed('https://vimeo.com/channels/staffpicks/12345').src, 'https://player.vimeo.com/video/12345');
+  assert.equal(esc("'<>&"), '&#39;&lt;&gt;&amp;'); assert.equal(esc('"'), '&quot;');
 });
 
 test('VSL_URL setting: hint text, saves any https link, read per request (no redeploy)', async () => {
