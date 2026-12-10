@@ -10,7 +10,7 @@ export const INK = { ...PALETTE, "#ff3b30": "Red", "#ffcc00": "Yellow", "#34c759
 // QC-only, or has no distinct original (no source video and no source text, or a source that is our own file).
 // showOriginal (?original=1) keeps the side by side for a QC check of a remake. Keyed on data, never on slug names.
 export function oursOnly({ qcOnly = false, sourceKey = null, videoKey = null, sourceText = null, showOriginal = false } = {}) {
-  if (showOriginal && sourceKey && sourceKey !== videoKey) return false;
+  if (showOriginal && (sourceKey ? sourceKey !== videoKey : Boolean(sourceText))) return false;
   if (qcOnly) return true;
   if (sourceKey) return sourceKey === videoKey;
   return !sourceText;

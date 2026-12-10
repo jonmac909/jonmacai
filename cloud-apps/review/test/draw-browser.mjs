@@ -83,6 +83,26 @@ try {
   assert.ok(await page.evaluate(inked) > 50, "clicking the thumbnail shows the saved drawing");
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/local-1440-card.png`, fullPage: true });
 
+  // A drawing keeps its own time: draw at ~3 s, play on, pause later, save: the comment and its frame stay at ~3 s.
+  await page.evaluate(() => { player.currentTime = 3; });
+  await page.waitForFunction(() => player.paused && Math.abs(player.currentTime - 3) < 0.05 && !player.seeking, null, { timeout: 5000 });
+  await page.click("#draw");
+  const t2 = await page.evaluate(() => player.currentTime);
+  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.6);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.7);
+  await page.mouse.up();
+  await page.click("#ink-done");
+  await page.evaluate(() => player.play());
+  await page.waitForFunction((t) => player.currentTime > t + 1, t2, { timeout: 5000 });
+  await page.evaluate(() => player.pause());
+  assert.equal(await page.evaluate(inked), 0, "the draft does not sit on another frame");
+  await page.fill("#note", "[QC test] drawn earlier");
+  await page.click("#submit");
+  await page.waitForFunction(() => document.querySelectorAll("#comments .shot img").length === 2, null, { timeout: 10000 });
+  const second = (await (await page.request.get(`${base}/api/review/drawb-v1/comments`)).json()).comments.find((x) => /drawn earlier/.test(x.text));
+  assert.ok(Math.abs(second.t - t2) < 0.01 && second.image_url, `saved at the drawing's time: ${second.t} vs ${t2}`);
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click("#draw");
   assert.equal(await page.locator("#ink-tools").isVisible(), true);

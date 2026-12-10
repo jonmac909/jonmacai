@@ -56,6 +56,7 @@ test("oursOnly rule: single (QC-only, no original, original = our own file) vs d
   assert.equal(oursOnly({ qcOnly: false, sourceKey: "review/a/source-1.mp4", videoKey: "review/a/video-1.mp4" }), false);
   assert.equal(oursOnly({ qcOnly: false, sourceKey: null, videoKey: "review/a/video-1.mp4", sourceText: "<p>lesson</p>" }), false);
   assert.equal(oursOnly({ qcOnly: true, sourceKey: "review/a/source-1.mp4", videoKey: "review/a/video-1.mp4", showOriginal: true }), false, "?original=1 for a QC check");
+  assert.equal(oursOnly({ qcOnly: true, sourceText: "<p>lesson</p>", videoKey: "review/a/video-1.mp4", showOriginal: true }), false, "?original=1 brings a text original back too");
   // The slug never matters: no slug goes in.
   assert.equal(oursOnly.length <= 1, true);
 });

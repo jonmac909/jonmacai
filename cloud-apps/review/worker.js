@@ -946,8 +946,14 @@ async function api(request, env, url) {
       comment.image_type = imageType;
       await env.MEDIA.put(comment.image_key, imageBytes, { httpMetadata: { contentType: imageType } });
     }
-    await env.DB.prepare("INSERT INTO comments (id, slug, author, t, text, created_at, resolved, drawing, audio_key, audio_type, image_key, image_type) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)")
-      .bind(comment.id, slug, author, comment.t, note, comment.created_at, comment.drawing, comment.audio_key, comment.audio_type, comment.image_key, comment.image_type).run();
+    try {
+      await env.DB.prepare("INSERT INTO comments (id, slug, author, t, text, created_at, resolved, drawing, audio_key, audio_type, image_key, image_type) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)")
+        .bind(comment.id, slug, author, comment.t, note, comment.created_at, comment.drawing, comment.audio_key, comment.audio_type, comment.image_key, comment.image_type).run();
+    } catch (error) { // no comment row: leave no orphan media behind
+      const orphans = [comment.audio_key, comment.image_key].filter(Boolean);
+      if (orphans.length) await env.MEDIA.delete(orphans).catch(() => {});
+      throw error;
+    }
     return json({ comment: publicComment(comment, base) }, 201);
   }
 

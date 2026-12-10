@@ -67,8 +67,9 @@
   }
 
   // Pausing (or seeking while paused) fills the timestamp for the next comment.
-  player.addEventListener("pause", () => setStamp(player.currentTime));
-  player.addEventListener("seeked", () => { if (player.paused) setStamp(player.currentTime); });
+  // A drawing in progress keeps its own time (draftT), so the stamp stays there until it is saved or cleared.
+  player.addEventListener("pause", () => { if (!shapes.length) setStamp(player.currentTime); });
+  player.addEventListener("seeked", () => { if (player.paused && !shapes.length) setStamp(player.currentTime); });
   $("stamp-now").addEventListener("click", () => setStamp(player.currentTime));
   $("stamp").addEventListener("click", () => seek(stamp));
   $("note").addEventListener("focus", () => { if (!player.paused) player.pause(); });
@@ -172,7 +173,8 @@
   // paused at its comment's time (clicking its card seeks there) and hides as soon as playback resumes.
   const ink = $("ink");
   const pen = ink.getContext("2d");
-  let drawMode = false, tool = "pen", color = "#ef4444", shapes = [], live = null, overlay = null;
+  let drawMode = false, tool = "pen", color = "#ef4444", shapes = [], live = null, overlay = null, draftT = null;
+  const atDraft = () => draftT !== null && Math.abs(player.currentTime - draftT) < 0.05;
   const clamp = (n) => Math.round(Math.min(1, Math.max(0, n)) * 1e4) / 1e4;
   function picture() {
     const w = player.clientWidth, h = player.clientHeight;
@@ -203,9 +205,10 @@
     pen.setTransform(dpr, 0, 0, dpr, 0, 0);
     pen.clearRect(0, 0, w, h);
     if (!player.paused && !drawMode) return; // playback hides every drawing
+    // A draft shows only on its own frame; elsewhere (and in drawing mode with no draft) a saved drawing may show.
     const draft = live ? [...shapes, live] : shapes;
     const box = picture();
-    for (const shape of drawMode || draft.length ? draft : overlay?.drawing?.shapes || []) stroke(shape, box);
+    for (const shape of draft.length && atDraft() ? draft : drawMode ? [] : overlay?.drawing?.shapes || []) stroke(shape, box);
   }
   // Paused on a drawn comment's time: show its drawing (the clicked one first).
   function showAt(time, pick = null) {
@@ -231,7 +234,8 @@
   ink.addEventListener("pointerdown", (event) => {
     if (!drawMode || shapes.length >= 50) return;
     event.preventDefault();
-    if (!player.paused) holdFrame();
+    if (!shapes.length) { holdFrame(); draftT = player.currentTime; } // the first stroke fixes the drawing's time
+    else if (!atDraft()) return; // drawing mode always sits on the draft's frame (setDrawMode)
     ink.setPointerCapture(event.pointerId);
     const p = pointAt(event);
     live = { tool, color, points: [p, p] };
@@ -249,7 +253,8 @@
   ink.addEventListener("pointercancel", finish);
   function setDrawMode(on) {
     drawMode = on;
-    if (on) holdFrame();
+    if (on && shapes.length && !atDraft()) seek(draftT); // back to the draft's own frame
+    else if (on) holdFrame();
     ink.classList.toggle("on", on);
     $("draw").setAttribute("aria-pressed", String(on));
     $("draw").textContent = on ? "Drawing…" : shapes.length ? "Edit drawing" : "Draw / Annotate";
@@ -257,10 +262,11 @@
     paint();
   }
   $("draw").addEventListener("click", () => setDrawMode(!drawMode));
-  $("ink-undo").addEventListener("click", () => { shapes.pop(); paint(); });
-  $("ink-clear").addEventListener("click", () => { shapes = []; paint(); });
+  const dropDraft = () => { shapes = []; live = null; draftT = null; setStamp(player.currentTime); };
+  $("ink-undo").addEventListener("click", () => { shapes.pop(); if (!shapes.length) dropDraft(); paint(); });
+  $("ink-clear").addEventListener("click", () => { dropDraft(); paint(); });
   $("ink-done").addEventListener("click", () => setDrawMode(false));
-  $("ink-cancel").addEventListener("click", () => { shapes = []; live = null; setDrawMode(false); });
+  $("ink-cancel").addEventListener("click", () => { dropDraft(); setDrawMode(false); });
   $("ink-tools").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-tool], button[data-color]");
     if (!button) return;
@@ -567,12 +573,20 @@
     const drawing = shapes.length ? { v: 1, shapes } : null;
     $("submit").disabled = true;
     status.textContent = "Saving…";
-    // The frame on screen is the comment's frame only while paused at its time (drawing mode keeps it there).
-    const frame = drawing && player.paused && Math.abs(player.currentTime - stamp) < 0.05 ? await flatten(shapes) : null;
-    let body = JSON.stringify({ author, t: stamp, text, ...(drawing ? { drawing } : {}) });
+    // A drawing saves at its own time (draftT) with that frame: if playback or a seek moved off it, go back first.
+    const at = drawing && draftT !== null ? draftT : stamp;
+    if (drawing && !atDraft()) {
+      await new Promise((done) => {
+        const timer = setTimeout(done, 4000);
+        player.addEventListener("seeked", () => { clearTimeout(timer); done(); }, { once: true });
+        seek(draftT);
+      });
+    }
+    const frame = drawing && player.paused && atDraft() ? await flatten(shapes) : null;
+    let body = JSON.stringify({ author, t: at, text, ...(drawing ? { drawing } : {}) });
     if (voice || frame) {
       body = new FormData();
-      for (const [key, value] of Object.entries({ author, t: stamp, text })) body.append(key, String(value));
+      for (const [key, value] of Object.entries({ author, t: at, text })) body.append(key, String(value));
       if (drawing) body.append("drawing", JSON.stringify(drawing));
       if (frame) body.append("image", frame, "frame.jpg");
       if (voice) body.append("audio", voice.blob, `voice.${VOICE_EXT[voice.type] || "m4a"}`);
@@ -582,6 +596,7 @@
       comments = [...comments, comment].sort((a, b) => a.t - b.t || a.created_at.localeCompare(b.created_at));
       $("note").value = "";
       shapes = [];
+      draftT = null;
       voice = null;
       showVoice();
       setDrawMode(false);
