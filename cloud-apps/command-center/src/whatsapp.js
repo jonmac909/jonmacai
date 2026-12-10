@@ -73,16 +73,30 @@ export function sendState(env, s) {
   return { on, secrets, template: s.wa_template || '', lang: s.wa_template_lang || 'en', version: s.wa_graph_version || GRAPH_VERSION, tests, live: on && secrets && Boolean(s.wa_template) };
 }
 
-// One person = same email (any case) or same number, including rows from before stored as raw text only (number NULL):
-// their raw answer, digits only, is compared with the number's digit forms (+1 760..., 760..., 001760...).
-// BLOCK: a row in one of these states means the person was (or may have been) messaged, opted out or is from before.
+// One person = same email (any case) or same number. BLOCK: a row in one of these states means the person was (or may have
+// been) messaged, opted out or is from before.
 const BLOCK = "('existing', 'sent', 'opted_out', 'sending', 'failed')";
-const DIGITS = (col) => ['+', ' ', '-', '(', ')', '.', '/'].reduce((s, c) => `replace(${s}, '${c}', '')`, col);
 function samePerson(email, number) {
-  const d = number ? number.slice(1) : '';
-  const forms = d ? [d, `00${d}`, d.length === 11 && d.startsWith('1') ? d.slice(1) : d] : ['', '', ''];
-  const sql = `((?1 <> '' AND lower(o.email) = lower(?1)) OR (?2 <> '' AND (o.number = ?2 OR (o.number IS NULL AND ${DIGITS('o.raw')} IN (?3, ?4, ?5)))))`;
-  return { sql, binds: [String(email || ''), number || '', ...forms] };
+  const sql = `((?1 <> '' AND lower(o.email) = lower(?1)) OR (?2 <> '' AND o.number = ?2))`;
+  return { sql, binds: [String(email || ''), number || ''] };
+}
+// Rows from before keep only the raw answer text (number NULL), e.g. "WhatsApp: (760) 555-0142" or "+44 (0)7911 123456".
+// Each phone-looking run in it, digits only (a "(0)" trunk and leading 00/0 dropped), matches +<d> when it equals d or is
+// its last 9+ digits (the national number). These rows are static, so a check before the atomic claim is enough.
+export function rawMatchesNumber(raw, number) {
+  const d = String(number || '').slice(1);
+  if (!d) return false;
+  for (const run of String(raw || '').replace(/\(0\)/g, '').match(/\+?\d[\d\s().\-/]{5,}\d/g) || []) {
+    const all = run.replace(/\D/g, '');
+    for (const x of new Set([all, all.replace(/^00/, ''), all.replace(/^0+/, '')])) if (x.length >= 7 && (x === d || (x.length >= 9 && d.endsWith(x)))) return true;
+  }
+  return false;
+}
+async function rawOnlySeen(env, number) {
+  if (!number) return null;
+  const r = await env.DB.prepare(`SELECT id, status, raw FROM wa_contacts WHERE number IS NULL AND raw IS NOT NULL AND status IN ${BLOCK} LIMIT 5000`).all();
+  const hit = (r.results || []).find((x) => rawMatchesNumber(x.raw, number));
+  return hit ? { id: hit.id, status: hit.status } : null;
 }
 
 // A row left in 'sending' (the worker died mid-send) is swept to 'failed' after STUCK_MS, never back to pending: Meta may
@@ -105,7 +119,8 @@ export async function waIntake(env, ctx, { raw, country, name, email, nowMs }) {
   await sweepStuck(env, nowMs);
   if (email || number) { // one message per person: by email or by number, a person already handled is never added again
     const p = samePerson(email, number);
-    const seen = await env.DB.prepare(`SELECT o.id, o.status FROM wa_contacts o WHERE o.status IN ${BLOCK} AND ${p.sql} LIMIT 1`).bind(...p.binds).first();
+    const seen = await env.DB.prepare(`SELECT o.id, o.status FROM wa_contacts o WHERE o.status IN ${BLOCK} AND ${p.sql} LIMIT 1`).bind(...p.binds).first()
+      || await rawOnlySeen(env, number);
     if (seen) return seen;
   }
   await env.DB.prepare('INSERT OR IGNORE INTO wa_contacts (number, raw, name, email, country, status, attempts, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)')
@@ -146,8 +161,9 @@ export async function trySend(env, id, nowMs, { sleep = (ms) => new Promise((r) 
   if (st.tests.length && !st.tests.includes(row.number)) return 'not-test';
   // Atomic per-person claim: one conditional UPDATE (D1 runs statements one at a time), so of two same-moment sends for one
   // person (same row, or two rows with the same email or number) only the first flips to 'sending'; the other changes 0 rows.
+  if (await rawOnlySeen(env, row.number)) return 'skip';
   const p = samePerson(row.email, row.number);
-  const claim = await env.DB.prepare(`UPDATE wa_contacts SET status = 'sending', updated_at = ?6 WHERE id = ?7 AND status = 'pending' AND NOT EXISTS (SELECT 1 FROM wa_contacts o WHERE o.id <> ?7 AND o.status IN ${BLOCK} AND ${p.sql})`)
+  const claim = await env.DB.prepare(`UPDATE wa_contacts SET status = 'sending', updated_at = ?3 WHERE id = ?4 AND status = 'pending' AND NOT EXISTS (SELECT 1 FROM wa_contacts o WHERE o.id <> ?4 AND o.status IN ${BLOCK} AND ${p.sql})`)
     .bind(...p.binds, iso(nowMs), id).run();
   if (!claim.meta?.changes) return 'skip';
   let res;

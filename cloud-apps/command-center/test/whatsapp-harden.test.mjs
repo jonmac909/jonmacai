@@ -76,3 +76,16 @@ test('planted 4: two same-moment sends for one person end in at most one message
   await Promise.all([answer(e2, { email: 'race@x.co', whatsapp: '7605550170', country: 'US' }), answer(e2, { email: 'race@x.co', whatsapp: '7605550171', country: 'US' })]);
   assert.ok(calls <= 1, `sent ${calls}`);
 });
+
+test('raw-only rows from before match by number in text, with trunk 0, 00 or national form; other numbers do not', async () => {
+  const { rawMatchesNumber: m } = await import('../src/whatsapp.js');
+  assert.equal(m('WhatsApp: 760 555 0142\n', '+17605550142'), true);
+  assert.equal(m(' (760) 555-0142 ', '+17605550142'), true);
+  assert.equal(m('+1 760 555 0142', '+17605550142'), true);
+  assert.equal(m('07911 123456', '+447911123456'), true);
+  assert.equal(m('+44 (0)7911 123456', '+447911123456'), true);
+  assert.equal(m('0044 7911 123456', '+447911123456'), true);
+  assert.equal(m('760 555 0143', '+17605550142'), false);
+  assert.equal(m('United States', '+17605550142'), false);
+  assert.equal(m('', '+17605550142'), false);
+});
