@@ -1,6 +1,9 @@
 // B2B pipeline CRM view. Plain ES module; pure helpers are exported for node tests.
 
 const BANDS = {
+  fit_system: 'Fit: wants a system their team runs',
+  fit_diy: 'Not a fit: builds it themselves',
+  fit_custom: 'Not a fit: needs custom software',
   under_15k: 'Under $15k/mo',
   '15k_30k': '$15k-$30k/mo',
   '30k_100k': '$30k-$100k/mo',

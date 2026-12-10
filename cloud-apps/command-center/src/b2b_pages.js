@@ -3,7 +3,7 @@
 // no invented numbers, reviews or testimonials; anything shown as an example says so.
 // Look (Jon 12-10): dark #0A0A0A with a soft blue top glow, Poppins, blue accents. Only the visual system was taken from
 // the reference site; none of its text, logo, images or code.
-import { videoEmbed } from './b2b.js';
+import { videoEmbed, FIT_ANSWERS, Q4, Q5 } from './b2b.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -108,8 +108,8 @@ const PLAY = '<span class="play" aria-hidden="true"><svg width="22" height="22" 
 // Live MacFrames screenshots (public/apply/img, served by routeB2B). Captions only claim what the screenshot shows.
 export const STUDIO_SHOTS = [
   { id: 'packaging', tab: '10-Thumbnail Packaging', alt: 'MacFrames Packaging tab: 10 thumbnail options and 10 title options for one video', cap: '10 outlier-backed titles + 10 face-composited thumbnails generated per video' },
-  { id: 'outliers', tab: 'Outlier & Trend Scanner', alt: 'MacFrames Outliers view: niche videos ranked by outlier score, with the tracked channel list', cap: 'Scans 49 niche channels and ranks proven hooks by outlier score (up to 86.7x in this scan)' },
-  { id: 'calendar', tab: '14-Channel Auto Calendar', alt: 'MacFrames Calendar week view across 14 channels', cap: 'Publishes Longs & Shorts daily across YouTube, Instagram, TikTok & Facebook' },
+  { id: 'outliers', tab: 'Outlier Scout', alt: 'MacFrames Outliers view: niche videos ranked by outlier score, with the tracked channel list', cap: 'Scans 49 niche channels and ranks proven hooks by outlier score (up to 86.7x in this scan)' },
+  { id: 'calendar', tab: '14-Channel Calendar', alt: 'MacFrames Calendar week view across 14 channels', cap: 'Publishes Longs & Shorts daily across YouTube, Instagram, TikTok & Facebook' },
 ];
 
 export function showcase(title = 'Inside the Live MacFrames Studio') {
@@ -191,11 +191,16 @@ input[type=text]:focus,input[type=email]:focus,input[type=url]:focus,input[type=
 .shorts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}
 @media(min-width:760px){.shorts{grid-template-columns:repeat(2,minmax(0,280px));justify-content:center;gap:24px}}
 .day{display:inline-block;font-size:13px;font-weight:600;color:var(--blue-text);background:var(--blue-soft);border-radius:999px;padding:4px 12px;margin:0 0 14px}
-.role{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 18px}
-.role b{font-weight:600}.role span{white-space:nowrap;color:var(--muted);font-size:14px}
-.vs{display:grid;gap:16px;margin-top:16px;grid-template-columns:minmax(0,1fr)}@media(min-width:760px){.vs{grid-template-columns:1fr 1fr}}
-.vs .card{text-align:center}.vs .big{font-size:clamp(28px,6vw,40px);font-weight:700;letter-spacing:-.02em;line-height:1.15;margin:4px 0}
-.vs .us{background:var(--blue-soft);border-color:var(--blue)}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+.cred{list-style:none;margin:0 auto;padding:0;display:grid;gap:10px;grid-template-columns:minmax(0,1fr);max-width:1100px}
+@media(min-width:760px){.cred{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(min-width:1100px){.cred{grid-template-columns:repeat(5,minmax(0,1fr))}}
+.cred li{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-size:14px;line-height:1.45;color:var(--ink)}
+.cred li b{display:block;color:var(--blue-text);font-weight:600;font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:4px}
+.get .card h3{margin-bottom:8px}.get .card.bonus{border-color:rgba(59,130,246,0.5)}
+.month .card{display:flex;flex-direction:column}.month .ticks{font-size:14.5px;margin:6px 0 0}
+.callout{margin:16px auto 0;max-width:820px;text-align:center;font-size:15px;color:var(--ink);background:var(--blue-soft);border:1px solid rgba(59,130,246,0.45);border-radius:12px;padding:12px 16px}
+.guar{max-width:880px;margin:0 auto;text-align:center;border:2px solid var(--blue);background:radial-gradient(ellipse at top,rgba(37,99,235,0.2),transparent 70%),var(--surface);box-shadow:0 0 48px rgba(37,99,235,0.2)}
+.guar .big{font-size:clamp(18px,3vw,22px);line-height:1.5;font-weight:600;margin:0 0 14px}
 .fit .card h3{margin-bottom:14px}
 .cmp{max-width:980px;margin:0 auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
 .cmp table{table-layout:fixed;font-size:15px}
@@ -204,9 +209,6 @@ input[type=text]:focus,input[type=email]:focus,input[type=url]:focus,input[type=
 .cmp th{font-size:15px}.cmp .c{width:22%;text-align:center}.cmp .c svg{display:inline-block;vertical-align:middle}
 .cmp .hi{background:var(--blue-soft)}
 @media(max-width:759px){.cmp table{font-size:13.5px}.cmp th,.cmp td{padding:12px 10px}.cmp .c{width:26%;padding-inline:4px}.cmp th{font-size:13px}}
-.tier{display:flex;flex-direction:column}.tier.pop{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue),0 12px 40px rgba(37,99,235,0.18)}
-.tier .price{font-size:clamp(32px,6vw,40px);font-weight:700;letter-spacing:-.02em;line-height:1.1;margin:8px 0 4px}
-.tier .ticks{margin:16px 0 20px;flex:1;font-size:14.5px}
 .faq{max-width:calc(820px + 2 * var(--pad))}
 .faq details{background:#F5F5F7;color:#0A0A0A;border-radius:var(--r);margin:0 0 12px}
 .faq summary{min-height:56px;padding:16px 20px;font-weight:600;cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -236,16 +238,16 @@ form.addEventListener('submit',function(e){e.preventDefault()});
 form.addEventListener('click',function(e){var b=e.target.closest('[data-go]');if(!b)return;e.preventDefault();var go=b.dataset.go;
  if(go==='back'){show(b.dataset.to);return}
  if(go==='q2'){var em=val('email');if(!val('name')||!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(em)||!val('company')){err('q1','Please add your name, a work email and your company or website.');return}err('q1');show('q2');return}
- if(go==='gate'){var rev=val('revenue');if(!rev){err('q2','Please pick your monthly revenue.');return}err('q2');b.disabled=true;
+ if(go==='gate'){var rev=val('revenue');if(!rev){err('q2','Please pick the one that sounds most like you.');return}err('q2');b.disabled=true;
   var body={step:'start',name:val('name'),email:val('email'),company:val('company'),social_url:val('social_url'),revenue:rev,website_hp:val('website_hp')};KEYS.forEach(function(k){if(attr[k])body[k]=attr[k]});body.landing=attr.landing;body.referrer=attr.referrer;
   post(body).then(function(j){b.disabled=false;if(!j.ok){err('q2',j.error==='rate_limited'?'Too many tries from this connection. Please wait a few minutes.':'Something went wrong. Please check your answers and try again.');return}
    lead={id:j.lead_id,key:j.edit_key};if(j.tier==='downsell'){var a=document.getElementById('skoolLink');if(j.next&&j.next.skool_url)a.href=j.next.skool_url;show('downsell')}else if(j.tier==='waitlist')show('waitlist');else show('q3')}).catch(function(){b.disabled=false;err('q2','Network problem. Please try again.')});return}
- var order={q4:'video_spend',q5:'bottleneck',q6:'readiness'};
- if(order[go]){var prev={q4:'q3',q5:'q4',q6:'q5'}[go];if(!val(order[go])){err(prev,'Please pick one.');return}err(prev);show(go);return}
- if(go==='finish'){var ph=val('phone').replace(/[^\\d+]/g,'');if(!/^\\+?\\d{7,15}$/.test(ph)){err('q6','Please add a mobile number with area code.');return}err('q6');b.disabled=true;
-  post({step:'finish',lead_id:lead.id,edit_key:lead.key,video_spend:val('video_spend'),bottleneck:val('bottleneck'),readiness:val('readiness'),phone:ph}).then(function(j){b.disabled=false;
-   if(!j.ok){err('q6','Something went wrong. Please try again.');return}
-   if(j.booking_url){var f=document.getElementById('bookFrame'),l=document.getElementById('bookLink');var u=new URL(j.booking_url);l.href=u.toString();var eu=new URL(u.toString());if(/(^|\\.)cal\\.com$/.test(eu.hostname))eu.searchParams.set('embed','true');if(/calendly\\.com$/.test(eu.hostname))eu.searchParams.set('embed_domain',location.hostname);f.src=eu.toString();show('book')}else show('text')}).catch(function(){b.disabled=false;err('q6','Network problem. Please try again.')});return}
+ var order={q4:'bottleneck',q5:'readiness'};
+ if(order[go]){var prev={q4:'q3',q5:'q4'}[go];if(!val(order[go])){err(prev,'Please pick one.');return}err(prev);show(go);return}
+ if(go==='finish'){var ph=val('phone').replace(/[^\\d+]/g,'');if(!/^\\+?\\d{7,15}$/.test(ph)){err('q5','Please add a mobile number with area code.');return}err('q5');b.disabled=true;
+  post({step:'finish',lead_id:lead.id,edit_key:lead.key,bottleneck:val('bottleneck'),readiness:val('readiness'),phone:ph}).then(function(j){b.disabled=false;
+   if(!j.ok){err('q5','Something went wrong. Please try again.');return}
+   if(j.booking_url){var f=document.getElementById('bookFrame'),l=document.getElementById('bookLink');var u=new URL(j.booking_url);l.href=u.toString();var eu=new URL(u.toString());if(/(^|\\.)cal\\.com$/.test(eu.hostname))eu.searchParams.set('embed','true');if(/calendly\\.com$/.test(eu.hostname))eu.searchParams.set('embed_domain',location.hostname);f.src=eu.toString();show('book')}else show('text')}).catch(function(){b.disabled=false;err('q5','Network problem. Please try again.')});return}
 });
 })();
 `;
@@ -253,144 +255,162 @@ form.addEventListener('click',function(e){var b=e.target.closest('[data-go]');if
 const opt = (name, value, label = value) => `<label class="opt"><input type="radio" name="${esc(name)}" value="${esc(value)}"><span>${esc(label)}</span></label>`;
 const nav = (back, go, label = 'Continue') => `<p class="err" role="alert"></p><div class="row">${back ? `<button type="button" class="btn ghost" data-go="back" data-to="${back}">Back</button>` : '<span></span>'}<button type="button" class="btn" data-go="${go}">${label}</button></div>`;
 
-// Role ranges and the "$18k–$30k/mo traditional team vs ~$250/mo" line are Neon's figures (apply-mobile-1210 brief, 12-10).
-const ROLES = [
-  ['Outlier & Trend Strategist', '$3k–$5k/mo'], ['Retention Scriptwriter', '$4k–$6k/mo'], ['Filming & Audio', '$2k–$4k/mo'],
-  ['Motion Graphics & Editor', '$5k–$8k/mo'], ['Thumbnail Designer', '$2k–$3k/mo'], ['Channel & Attribution Manager', '$2k–$3k/mo'],
+// Copy from Jon's offer doc (Transfers/fac93a67.../jon-offer-doc.txt) and Neon's spec (msg fac93a67, 12-10).
+// Jon's rules: never mention the price; every CTA is "Book a Call". The only money figure allowed is his $500M+ track record.
+const CTA_TEXT = 'Book a Call';
+
+const CRED = [
+  ['Since 2013', 'Online marketing &amp; AI since 2013'],
+  ['Founder', 'Founder of CommerceHQ (sold in 2025 to a publicly traded company)'],
+  ['Track record', 'Software &amp; systems helped 10,000+ people generate $500M+ online'],
+  ['Community', 'Runs AI Video Lab on Skool (1,000+ members)'],
+  ['Proof', 'Every video on Jon&rsquo;s own channels is made with MacFrames'],
 ];
 
-// 14-day install (Neon 12-10). One-liners only restate the FAQ and tier facts.
-const TIMELINE = [
-  ['Days 1–2', 'Onboarding & APIs', 'A 45-minute intake, then you connect your own API keys (BYOK).'],
-  ['Days 3–5', 'Dedicated GPU Studio Provisioning', 'Your private studio goes live on its own dedicated GPU cloud.'],
-  ['Days 6–9', 'First 3 Calibrated Videos & 10-Thumb Grids', '3 calibrated launch videos, each with 10 thumbnail options.'],
-  ['Days 10–14', 'Live Handoff & Video-to-Sale Attribution', 'A live handoff, with sales tracked back to each video.'],
+const GET = [
+  ['Your Private MacFrames Studio (1 Brand/Channel)', 'Jon Mac’s video engine set up for your brand: your Long & Short styles, real logos, and scripts written to sound like you.'],
+  ['Presenter & Audio', 'An AI clone of you, your own clips, or fully faceless. Cloned voice, matched loudness, licensed music & sound effects.'],
+  ['Token-Saver Router', 'Jobs split across Gemini, Claude, and Codex so you stop hitting AI usage limits.'],
+  ['Outlier Scout & Packaging Studio', 'Finds videos beating their channel average in your niche, plus 10 title ideas and 10 thumbnails for every Long video.'],
+  ['Comment-to-DM Lead Engine', '1 social account, 3 keyword flows: someone comments your word and automatically gets your link or booking page in DMs.'],
+  ['Launch Batch, Live by Day 30', 'We make, check, and ship 15 Shorts/Reels + 2 Long videos with full title and thumbnail packs.'],
+  ['4 Months of Support', 'Private chat (12-hour replies max), training & SOP videos, and MacFrames studio updates.'],
+  ['Bonus: 3 Years of AI Video Lab', 'Full access to Jon’s Skool community for 3 years.', true],
+  ['Bonus: Comment-to-Call DM Scripts', 'Ready-made DM and follow-up scripts.', true],
 ];
 
-// MacFrames vs a $15k/mo agency (Neon 12-10): MacFrames yes on every row, the agency no.
+const MONTHS = [
+  ['Month 1', 'Install & Launch', ['Kickoff call, your style & voice locked', 'Studio & DM flows set up', 'You approve sample clips', 'First Shorts & Longs live in 7 days', 'Full 15 Shorts + 2 Longs live by Day 30']],
+  ['Month 2', 'Tune', ['We review real click & DM numbers', 'Sharpen titles, thumbnails and DM wording', 'You run your first batch yourself, with our review']],
+  ['Month 3', 'Hand Off', ['Live 60-minute training for your VA or team', 'A library of short how-to SOP videos for your setup']],
+  ['Month 4', 'Audit & Full Ownership', ['90-day channel review', 'Refresh of 5–10 older thumbnails', 'Clean handoff: you own everything, with zero ongoing monthly retainer to us']],
+];
+
+const FIT = ['Are serious about building a brand, channel, or business with video', 'Want steady video and inbound leads without spending 20 hours/week editing', 'Want a system you own (not another course or forever agency retainer)', 'Have (or will have) a VA or team member who can run it by Month 3'];
+
+// MacFrames vs an agency retainer (Neon 12-10): MacFrames yes on every row, the agency no. No prices.
 const COMPARE = [
-  'You own all APIs & content', 'Zero weekly filming via 60s avatar', '10 outlier-backed thumbnails per video', 'Daily Shorts + weekly Longs',
-  'Video-to-sale revenue attribution', 'Runs on your own dedicated studio', '~$250/mo API cost vs $15k/mo retainer', 'Live in 14 days',
+  'First Shorts & Longs live in 7 days', 'You own the studio, templates, SOPs & accounts', 'AI clone, your clips, or faceless', '10 titles & 10 thumbnails per Long',
+  'Built-in Comment-to-DM lead engine', 'Multi-AI Token-Saver Router', 'Live VA handoff training & 4 months support', 'No forever monthly agency retainer',
 ];
 const YES = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3B82F6" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="vh">Yes</span>';
 const NO = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A8A93" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="vh">No</span>';
 
-// Install tiers as Neon gave them (12-10). Display only: no checkout on this page.
-const TIERS = [
-  { name: 'Founding 5 Partner', tag: 'First 5 installs only', price: '$10,000', terms: 'setup + $997/mo care plan (Month 4+)', items: ['Dedicated GPU cloud (studio.yourcompany.com)', '1 Long + 1 Short channel', '3 calibrated launch videos', 'In exchange for a video case study'] },
-  { name: 'Core B2B Studio', tag: 'Most Popular', pop: true, price: '$15,000', terms: 'setup (or $8,000 x 2) + $997/mo care plan (Month 4+)', items: ['Dedicated GPU cloud', 'BYOK APIs', 'Niche outlier scanner', 'Video-to-sale attribution', '3 calibrated launch videos'] },
-  { name: 'VIP Turnkey Studio', tag: 'Done with you', price: '$25,000', terms: 'setup + $1,500/mo care plan (Month 4+)', items: ['Dedicated GPU cloud or shipped Studio Box', '3–5 channels', '1 custom brand style', 'CRM attribution', '30-day white-glove launch'] },
-];
+export const GUARANTEE = 'If your studio, token-saver router, DM flows and videos are not installed and running to spec, we keep working free until they are, and add 30 extra days of support.';
+export const DISCLAIMER = 'We don’t promise views or income. Nobody honest can. (Timeline assumes you finish the intake form, connect your tool accounts and reply to approvals within 48 business hours.)';
 
 const FAQS = [
-  ['Do I have to film every week?', 'No. You record one 60-second HeyGen avatar clip and a matched voice once; the studio makes every video from them.'],
-  ['Do I own my APIs and footage?', 'Yes, 100%. It is BYOK (bring your own keys) on your own studio: your API accounts, your footage, your channels.'],
-  ['How does the 14-day install work?', 'A 45-minute intake, then we install and calibrate the studio and make 3 calibrated launch videos with you, then a live handoff.'],
-  ['What does the Month 4+ care plan cover?', 'Dedicated GPU server hosting, nightly backups, API and platform updates, new styles and priority technical support.'],
-  ['What happens on the 20-minute call?', 'We pull live outliers in your niche inside MacFrames and map your ROI together. Zero pressure.'],
+  ['What exactly do you install?', 'Your private MacFrames studio for 1 brand or channel: your Long & Short styles, presenter and voice, the Token-Saver Router, Outlier Scout & Packaging Studio, and a Comment-to-DM lead engine on 1 social account.'],
+  ['How fast do my videos go live?', 'Your first Shorts and Longs go live in 7 days. The full launch batch of 15 Shorts/Reels + 2 Long videos, with title and thumbnail packs, is live by Day 30.'],
+  ['How much of my time does it take?', 'About 2–3 hours total in Month 1: the intake form, the kickoff call, approving sample clips and reviewing the launch batch.'],
+  ['Do I have to be on camera?', 'No. Use an AI clone of you, your own clips, or go fully faceless. Your voice is cloned and the audio is matched for loudness.'],
+  ['Who pays for the AI tools?', 'You run everything on your own tool accounts (AI plans, HeyGen if on camera, Cartesia, Epidemic Sound) and pay them directly. Zero markup from us.'],
+  ['What happens after Month 4?', 'You keep the studio, templates, SOPs and accounts. There is no monthly retainer to us. Your VA or team runs it after the Month 3 handoff training.'],
+  ['What does the 120-day guarantee cover?', `${GUARANTEE} We don’t promise views or income. Nobody honest can.`],
+  ['How do I get started?', 'Book a call. Answer a few quick questions below and we will find a time to talk about your channel.'],
 ];
 
-const QUALIFY = '<p class="cta"><a class="btn lg" href="#apply">See if you qualify</a></p>';
+// Every CTA: smooth scroll to the booking card, or straight to BOOKING_URL when Jon sets one.
+const bookHref = (cfg) => (/^https:\/\/[^\s"'<>]+$/.test(String(cfg?.BOOKING_URL || '').trim()) ? String(cfg.BOOKING_URL).trim() : '#apply');
+const ctaBtn = (cfg, cls = 'btn lg') => { const h = bookHref(cfg); return `<p class="cta"><a class="${cls}" href="${esc(h)}"${h === '#apply' ? '' : ' rel="noopener"'}>${CTA_TEXT}</a></p>`; };
 
 export function applyPage(cfg) {
-  const vsl = videoSlot(cfg.VSL_URL, 'The 4-minute MacFrames walkthrough');
+  const vsl = videoSlot(cfg.VSL_URL, 'The MacFrames walkthrough');
   const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
-  const navHtml = '<nav class="nav" aria-label="Page"><a class="nl" href="#how">How it works</a><a class="nl" href="#compare">Compare</a><a class="nl" href="#faq">Questions</a><a class="pill" href="#apply"><span class="l">See if you qualify</span><span class="s">Apply</span></a></nav>';
+  const href = esc(bookHref(cfg));
+  const navHtml = `<nav class="nav" aria-label="Page"><a class="nl" href="#get">What you get</a><a class="nl" href="#months">Your 4 months</a><a class="nl" href="#faq">Questions</a><a class="pill" href="${href}">${CTA_TEXT}</a></nav>`;
   const body = `${header(navHtml)}
 <main>
 <section class="wrap hero">
-<p class="kicker">Private MacFrames installs</p>
-<h1>Install Your Own Private AI YouTube &amp; Reels Studio in 14 Days.</h1>
-<p class="sub">Daily Shorts + weekly Long videos at ~$5/video in API costs, without filming or paying a $15k/mo agency.</p>
+<p class="kicker">MacFrames &middot; AI Content Machine</p>
+<h1>I Install My AI Content Machine Inside Your Business.</h1>
+<p class="sub">Your first Shorts and Longs go live in 7 days &mdash; with a Comment-to-DM lead engine and 4 months of hands-on support.</p>
 <div class="stage">${vsl || showcase()}</div>
-${QUALIFY}
+${ctaBtn(cfg)}
 </section>
-<section class="wrap" id="apply">
-<h2>See if you qualify</h2>
-<p class="lead">For $30k+/mo coaches, Skool founders, agencies and B2B SaaS teams. Six quick questions, under 60 seconds.</p>
-<div class="qual">
-<div class="steps" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></div>
-<form id="qf" novalidate>
-<div class="step" data-step="q1" data-n="1"><h2>Step 1 of 6: About you</h2>
-<label class="f"><span>Name</span><input type="text" name="name" autocomplete="name" maxlength="120" required></label>
-<label class="f"><span>Work email</span><input type="email" name="email" autocomplete="email" maxlength="254" required></label>
-<label class="f"><span>Company / website</span><input type="text" name="company" autocomplete="organization" maxlength="200" required></label>
-<label class="f"><span>YouTube or Instagram link</span><input type="url" name="social_url" inputmode="url" maxlength="300" placeholder="https://"></label>
-<div class="hp" aria-hidden="true"><label>Website<input type="text" name="website_hp" tabindex="-1" autocomplete="off"></label></div>
-${nav('', 'q2', 'Get started')}</div>
-<div class="step" data-step="q2" data-n="2" hidden><h2>Step 2 of 6: Current monthly business revenue</h2>
-<div class="opts">${opt('revenue', 'under_15k', 'Under $15k/mo')}${opt('revenue', '15k_30k', '$15k–$30k/mo')}${opt('revenue', '30k_100k', '$30k–$100k/mo')}${opt('revenue', '100k_plus', '$100k+/mo')}</div>
-${nav('q1', 'gate')}</div>
-<div class="step" data-step="downsell" data-n="6" hidden><h2>Thanks for applying</h2>
-<p>MacFrames private installs are built for established $30k+/mo teams. Join AI Video Lab to get our workflows, templates, and prompts today!</p>
-<p><a class="btn" id="skoolLink" href="${esc(cfg.SKOOL_URL)}" rel="noopener">Join AI Video Lab on Skool</a></p></div>
-<div class="step" data-step="waitlist" data-n="6" hidden><h2>You are on the Founding Desktop Waitlist</h2>
-<p>MacFrames private installs are built for established $30k+/mo teams. We saved your details for the upcoming MacFrames Desktop release, and you will hear from us first when it opens.</p>
-<p class="mut sm">Nothing else to do for now.</p></div>
-<div class="step" data-step="q3" data-n="3" hidden><h2>Step 3 of 6: Current monthly content/video spend</h2>
-<div class="opts">${['$0', '$2k-$5k', '$5k-$15k', '$15k+'].map((v) => opt('video_spend', v)).join('')}</div>${nav('', 'q4')}</div>
-<div class="step" data-step="q4" data-n="4" hidden><h2>Step 4 of 6: Biggest bottleneck</h2>
-<div class="opts">${['No time to film', 'Slow/expensive editors', 'Views not turning into sales', 'Want multiple channels'].map((v) => opt('bottleneck', v)).join('')}</div>${nav('q3', 'q5')}</div>
-<div class="step" data-step="q5" data-n="5" hidden><h2>Step 5 of 6: Investment readiness</h2>
-<p>Private MacFrames installations start at $10k Founding / $15k–$25k Standard. Are you ready to invest if it's a clear fit?</p>
-<div class="opts">${['Yes, ready now', 'Within 30 days', 'Just browsing'].map((v) => opt('readiness', v)).join('')}</div>${nav('q4', 'q6')}</div>
-<div class="step" data-step="q6" data-n="6" hidden><h2>Step 6 of 6: Direct mobile number</h2>
-<p class="mut sm">For a 2-hour SMS call reminder.</p>
-<label class="f"><span>Mobile number</span><input type="tel" name="phone" autocomplete="tel" inputmode="tel" maxlength="20" placeholder="+1 555 123 4567"></label>
-${nav('q5', 'finish', 'Show the calendar')}</div>
-<div class="step" data-step="book" data-n="6" hidden><h2>Qualified! Pick a time for your 20-min live demo</h2>
-<iframe id="bookFrame" class="book" title="Book a 20-minute live demo" loading="lazy"></iframe>
-<p class="sm" style="margin-top:12px"><a id="bookLink" href="#" target="_blank" rel="noopener">Open the calendar in a new tab</a></p></div>
-<div class="step done" data-step="text" data-n="6" hidden><h2>Qualified! We will text you a time</h2>
-<p>Thanks. Your application is saved. Jon's team will text you shortly with a time for your 20-min live demo.</p></div>
-</form>
-</div>
+<section class="wrap" id="about" style="padding-top:0" aria-label="About Jon Mac">
+<ul class="cred">${CRED.map(([k, v]) => `<li><b>${k}</b>${v}</li>`).join('')}</ul>
 </section>
 <section class="wrap" id="proof">
 <p class="eyebrow center">Live proof</p><h2>Real videos made in MacFrames</h2>
 ${proofVideos(cfg)}
 </section>
-<section class="wrap" id="how">
-<p class="eyebrow center">How it works</p><h2>Your 14-day install</h2>
-<p class="lead">From intake to a studio you own, in four steps.</p>
-<div class="grid g4">${TIMELINE.map(([d, t, s]) => `<div class="card"><span class="day">${esc(d)}</span><h3>${esc(t)}</h3><p class="mut sm" style="margin:0">${esc(s)}</p></div>`).join('')}</div>
-${QUALIFY}
+<section class="wrap get" id="get">
+<p class="eyebrow center">What you get</p><h2>Everything installed for you</h2>
+<p class="lead">Built inside your business, on your own accounts.</p>
+<div class="grid g3">${GET.map(([t, s, bonus]) => `<div class="card${bonus ? ' bonus' : ''}"><h3>${esc(t)}</h3><p class="mut sm" style="margin:0">${esc(s)}</p></div>`).join('')}</div>
+${ctaBtn(cfg)}
 </section>
-<section class="wrap" id="replaces">
-<p class="eyebrow center">Unit economics</p><h2>What MacFrames replaces</h2>
-<p class="lead">Six roles a traditional video team pays for, run by one studio you own.</p>
-<div class="grid g3">${ROLES.map(([r, p]) => `<div class="card role"><b>${esc(r)}</b><span>${esc(p)}</span></div>`).join('')}</div>
-<div class="vs"><div class="card"><p class="eyebrow">Traditional team</p><div class="big">$18k&ndash;$30k/mo</div><p class="mut sm" style="margin:0">6 roles, salaries or retainers</p></div>
-<div class="card us"><p class="eyebrow">MacFrames</p><div class="big">~$250/mo</div><p class="mut sm" style="margin:0">BYOK APIs you own (~$5/video)</p></div></div>
+<section class="wrap month" id="months">
+<p class="eyebrow center">How it works</p><h2>Your 4 Months</h2>
+<p class="lead">Live in 7 days, handed off to your team by Month 3, fully yours after Month 4.</p>
+<div class="grid g4">${MONTHS.map(([m, t, items]) => `<div class="card"><span class="day" style="align-self:flex-start">${esc(m)}</span><h3>${esc(t)}</h3><ul class="ticks">${items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></div>`).join('')}</div>
+<p class="callout">Your time in Month 1 is only <b>2&ndash;3 hours total</b> (intake form, kickoff call, approving samples, reviewing the launch batch).</p>
+</section>
+<section class="wrap" id="guarantee">
+<div class="card guar"><p class="eyebrow">The 120-Day Guarantee</p><h2 style="text-align:center">Installed and running to spec, or we keep working free</h2>
+<p class="big">${esc(GUARANTEE)}</p>
+<p class="mut sm" style="margin:0">${esc(DISCLAIMER)}</p></div>
 </section>
 <section class="wrap fit" id="fit">
 <h2>Is this for you?</h2>
 <div class="grid g2" style="margin-top:24px">
-<div class="card"><p class="eyebrow">Who this is for</p><h3>Established teams at $30k+/mo</h3><ul class="ticks"><li>Coaches and course creators</li><li>Skool community founders</li><li>Agencies</li><li>B2B SaaS teams</li></ul></div>
-<div class="card"><p class="eyebrow">Who this is not for</p><h3>Creators under $15k/mo</h3><p class="mut">A private install is too early. Start with our workflows, templates and prompts inside AI Video Lab.</p><p style="margin:0"><a class="btn ghost" href="${skool}" rel="noopener">Join AI Video Lab on Skool</a></p></div>
+<div class="card"><p class="eyebrow">A fit if you</p><ul class="ticks">${FIT.map((f) => `<li>${esc(f)}</li>`).join('')}</ul></div>
+<div class="card"><p class="eyebrow">Not a fit if you</p><ul class="ticks no"><li>Love building this yourself: <a href="${skool}" rel="noopener">AI Video Lab on Skool</a> is a better fit</li><li>Need custom software outside video and social lead capture</li></ul></div>
 </div>
 </section>
 <section class="wrap" id="compare">
-<h2>MacFrames vs $15k/mo Video Agency</h2>
-<p class="lead">What you get with your own studio, side by side.</p>
-<div class="cmp"><table><thead><tr><th scope="col"><span class="vh">Feature</span></th><th scope="col" class="c hi">MacFrames</th><th scope="col" class="c">$15k/mo agency</th></tr></thead>
+<h2>MacFrames vs Agency Retainer</h2>
+<p class="lead">A system you own, side by side with a forever retainer.</p>
+<div class="cmp"><table><thead><tr><th scope="col"><span class="vh">Feature</span></th><th scope="col" class="c hi">MacFrames</th><th scope="col" class="c">Agency retainer</th></tr></thead>
 <tbody>${COMPARE.map((r) => `<tr><th scope="row" style="font-weight:400">${esc(r)}</th><td class="c hi">${YES}</td><td class="c">${NO}</td></tr>`).join('')}</tbody></table></div>
-</section>
-<section class="wrap" id="tiers">
-<p class="eyebrow center">Install options</p><h2>Choose your install</h2>
-<p class="lead">Every install is applied for first; we confirm the fit on a 20-minute call.</p>
-<div class="grid g3">${TIERS.map((t) => `<div class="card tier${t.pop ? ' pop' : ''}"><p style="margin:0 0 10px"><span class="tag${t.pop ? ' blue' : ''}">${esc(t.tag)}</span></p><h3>${esc(t.name)}</h3><div class="price">${esc(t.price)}</div><p class="mut sm" style="margin:0">${esc(t.terms)}</p><ul class="ticks">${t.items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul><a class="btn${t.pop ? '' : ' ghost'}" href="#apply">See if you qualify</a></div>`).join('')}</div>
+${ctaBtn(cfg)}
 </section>
 <section class="wrap faq" id="faq">
 <h2>You've got questions<br>We've got answers</h2>
 <div style="margin-top:24px">${FAQS.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}</div>
 </section>
-<section class="wrap final">
-<div class="card"><h2>Ready for your own private studio?</h2><p class="lead" style="margin-bottom:0">Six quick questions. If it is a fit, you pick a time for a 20-minute live demo.</p>${QUALIFY}</div>
+<section class="wrap" id="apply">
+<p class="eyebrow center">Book a call</p><h2>Book a Call with Jon&rsquo;s team</h2>
+<p class="lead">Five quick questions, under 60 seconds. Then pick a time to talk about your channel.</p>
+<div class="qual">
+<div class="steps" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+<form id="qf" novalidate>
+<div class="step" data-step="q1" data-n="1"><h2>Step 1 of 5: About you</h2>
+<label class="f"><span>Name</span><input type="text" name="name" autocomplete="name" maxlength="120" required></label>
+<label class="f"><span>Work email</span><input type="email" name="email" autocomplete="email" maxlength="254" required></label>
+<label class="f"><span>Company / website</span><input type="text" name="company" autocomplete="organization" maxlength="200" required></label>
+<label class="f"><span>YouTube or Instagram link</span><input type="url" name="social_url" inputmode="url" maxlength="300" placeholder="https://"></label>
+<div class="hp" aria-hidden="true"><label>Website<input type="text" name="website_hp" tabindex="-1" autocomplete="off"></label></div>
+${nav('', 'q2')}</div>
+<div class="step" data-step="q2" data-n="2" hidden><h2>Step 2 of 5: Which sounds most like you?</h2>
+<div class="opts">${FIT_ANSWERS.map(([v, l]) => opt('revenue', v, l)).join('')}</div>
+${nav('q1', 'gate')}</div>
+<div class="step" data-step="downsell" data-n="5" hidden><h2>Thanks for your answers</h2>
+<p>From what you told us, a private install is not the best fit right now. AI Video Lab on Skool has Jon&rsquo;s workflows, templates and prompts so you can build it yourself.</p>
+<p><a id="skoolLink" href="${skool}" rel="noopener">Join AI Video Lab on Skool &rarr;</a></p></div>
+<div class="step" data-step="waitlist" data-n="5" hidden><h2>Thanks, you are on the list</h2>
+<p>We saved your details and you will hear from us first when a spot opens.</p>
+<p class="mut sm">Nothing else to do for now.</p></div>
+<div class="step" data-step="q3" data-n="3" hidden><h2>Step 3 of 5: Biggest bottleneck</h2>
+<div class="opts">${Q4.map((v) => opt('bottleneck', v)).join('')}</div>${nav('', 'q4')}</div>
+<div class="step" data-step="q4" data-n="4" hidden><h2>Step 4 of 5: When do you want your AI Content Machine live?</h2>
+<div class="opts">${Q5.map((v) => opt('readiness', v)).join('')}</div>${nav('q3', 'q5')}</div>
+<div class="step" data-step="q5" data-n="5" hidden><h2>Step 5 of 5: Direct mobile number</h2>
+<p class="mut sm">For a short call reminder.</p>
+<label class="f"><span>Mobile number</span><input type="tel" name="phone" autocomplete="tel" inputmode="tel" maxlength="20" placeholder="+1 555 123 4567"></label>
+${nav('q4', 'finish', CTA_TEXT)}</div>
+<div class="step" data-step="book" data-n="5" hidden><h2>Pick a time for your call</h2>
+<iframe id="bookFrame" class="book" title="Book a call" loading="lazy"></iframe>
+<p class="sm" style="margin-top:12px"><a id="bookLink" href="#" target="_blank" rel="noopener">Open the calendar in a new tab</a></p></div>
+<div class="step done" data-step="text" data-n="5" hidden><h2>Thanks! We will text you a time</h2>
+<p>Your answers are saved. Jon&rsquo;s team will text you shortly with a time for your call.</p></div>
+</form>
+</div>
 </section>
 </main>
-${footer('MacFrames by Jon Mac', `<a href="/apply/spec">ROI &amp; Install Spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`)}`;
-  return shell('Apply for a private MacFrames install', body, { extraCss: APPLY_CSS, script: APPLY_JS + MEDIA_JS });
+${footer('MacFrames by Jon Mac', `<a href="/apply/spec">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`)}`;
+  return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS, script: APPLY_JS + MEDIA_JS });
 }
 
 export function bookedPage(cfg) {
@@ -398,21 +418,19 @@ export function bookedPage(cfg) {
   const vid = videoSlot(cfg.PRECALL_VIDEO_URL, 'The 2-minute pre-call video');
   const top = vid
     ? `<p class="sub">Please watch this 2-minute pre-call video before the call.</p></section>
-<section style="padding-top:0">${vid}
-<div class="card" style="margin-top:16px"><h3>In the video</h3><ol class="sm" style="margin:0;padding-left:20px">
-<li>How realistic the 60s HeyGen + Cartesia output looks (with a 20-sec clip)</li><li>You own all APIs (~$250/mo)</li><li>The exact investment range: $10k Founding / $15k Core / $25k VIP</li></ol></div></section>`
+<section style="padding-top:0">${vid}</section>`
     : `<p class="sub">Before we talk, take a look inside the live MacFrames studio.</p></section>
 <section style="padding-top:0">${showcase()}</section>`;
   const body = `${header()}
 <main class="wrap narrow">
 <section><p class="eyebrow center">You are booked</p><h1>Your call is booked. One last step before we talk.</h1>
 ${top}
-<section style="padding-top:0"><div class="card"><p class="eyebrow">Download</p><h2>MacFrames ROI &amp; Install Spec</h2><p class="mut">One page: what gets installed, the unit economics, the 14-day install and the investment.</p>
+<section style="padding-top:0"><div class="card"><p class="eyebrow">Download</p><h2>MacFrames 1-page spec</h2><p class="mut">One page: what gets installed, your 4 months, what you own after Month 4, and the 120-day guarantee.</p>
 <div class="row" style="justify-content:flex-start"><a class="btn" href="/apply/spec?print=1" target="_blank" rel="noopener">Download the 1-page spec (PDF)</a><a class="btn ghost" href="/apply/spec">View it</a></div></div></section>
 <section style="padding-top:0"><div class="card"><p class="eyebrow">Before the call</p><h2>Calendar checklist</h2>
 <ul class="tl" style="counter-reset:s">
 <li><h3>Accept the calendar invite</h3><p class="mut sm">It has the call link.</p></li>
-${vid ? '<li><h3>Watch the 2-minute pre-call video</h3><p class="mut sm">Above on this page.</p></li>\n' : ''}<li><h3>Skim the 1-page ROI &amp; Install Spec</h3><p class="mut sm">So we can use the call on your channel.</p></li>
+${vid ? '<li><h3>Watch the 2-minute pre-call video</h3><p class="mut sm">Above on this page.</p></li>\n' : ''}<li><h3>Skim the 1-page spec</h3><p class="mut sm">So we can use the call on your channel.</p></li>
 <li><h3>Reply YES to the confirmation email</h3><p class="mut sm">It arrives 24 hours before the call.</p></li>
 <li><h3>Keep your phone handy</h3><p class="mut sm">A short SMS reminder comes 2 hours before.</p></li>
 <li><h3>Join from a computer</h3><p class="mut sm">You will see the studio run live on outliers from your niche.</p></li>
@@ -431,20 +449,18 @@ export function specPage() {
   const body = `${header('<button class="btn" type="button" onclick="window.print()" style="width:auto">Download PDF</button>', 'noprint')}
 <div class="wrap"><main class="sheet">
 <p class="eyebrow">MacFrames &middot; 1-page spec</p>
-<h1>MacFrames ROI &amp; Install Spec</h1>
-<p class="mut">Your own private AI YouTube &amp; Reels studio, installed in 14 days. Daily Shorts + weekly Long videos at ~$5/video in API costs, without filming or paying a $15k/mo agency.</p>
-<h2>Who it is for</h2><p>$30k+/mo coaches, Skool founders, agencies, and B2B SaaS teams.</p>
-<h2>What gets installed</h2><p>Outlier pick &rarr; Script &rarr; 60s HeyGen avatar &rarr; Review &rarr; 10 thumbnails &rarr; video revenue attribution.</p>
-<h2>Unit economics</h2>
-<table><tbody><tr><td>Editor or agency</td><td>$8k&ndash;$15k/mo</td></tr><tr><td>MacFrames APIs (you own all of them)</td><td>~$250/mo</td></tr><tr><td>API cost per video</td><td>~$5</td></tr></tbody></table>
-<h2>14-day install, zero agency dependency</h2><ul><li>Day 0: client intake form, kickoff call, server provisioning.</li><li>Install the studio on your accounts: outliers, scripts, avatar, review, thumbnails.</li><li>Day 14: your studio runs, with sales tracked back to each video.</li></ul>
-<h2>Investment</h2>
-<table><tbody><tr><td>Founding</td><td>$10k</td></tr><tr><td>Core</td><td>$15k</td></tr><tr><td>VIP</td><td>$25k</td></tr></tbody></table>
-<p class="mut sm">Pay in full or a 2-pay split.</p>
-<h2>Payback (example)</h2><p class="sm">Example only: at $8k/mo current editor spend, a $10k Founding install pays back in about ${Math.ceil(10000 / ((8000 - 250) / 30))} days ($10k &divide; ($8k &minus; ~$250 APIs) &times; 30). Your numbers will differ.</p>
+<h1>MacFrames: AI Content Machine</h1>
+<p class="mut">I install my AI content machine inside your business. Your first Shorts and Longs go live in 7 days, with a Comment-to-DM lead engine and 4 months of support.</p>
+<h2>Who it is for</h2><ul>${FIT.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>
+<h2>What you get</h2><ul>${GET.map(([t, s]) => `<li><b>${esc(t)}:</b> ${esc(s)}</li>`).join('')}</ul>
+<h2>Your 4 months</h2><ul>${MONTHS.map(([m, t, items]) => `<li><b>${esc(m)}: ${esc(t)}.</b> ${esc(items.join('; '))}.</li>`).join('')}</ul>
+<p class="sm">Your time in Month 1: about 2&ndash;3 hours total.</p>
+<h2>You own it</h2><p>You run everything on your own tool accounts, with zero markup from us. After Month 4 you keep the studio, templates, SOPs and accounts, with no monthly retainer to us.</p>
+<h2>The 120-day guarantee</h2><p>${esc(GUARANTEE)}</p><p class="mut sm">${esc(DISCLAIMER)}</p>
+<h2>Next step</h2><p><a href="/apply#apply">${CTA_TEXT}</a> at jonmac.ai/apply.</p>
 </main></div>
 <script>if(new URLSearchParams(location.search).get('print')==='1')addEventListener('load',function(){setTimeout(function(){window.print()},300)});</script>`;
-  return shell('MacFrames ROI & Install Spec', body, { extraCss: SPEC_CSS });
+  return shell('MacFrames 1-page spec', body, { extraCss: SPEC_CSS });
 }
 
 const DEMO_CSS = `
@@ -453,17 +469,8 @@ const DEMO_CSS = `
 .outlier{display:grid;gap:16px}@media(min-width:760px){.outlier{grid-template-columns:280px 1fr;align-items:start}}
 .hook{font-size:18px;line-height:1.5;border-left:3px solid var(--blue);padding:4px 0 4px 16px;margin:0 0 16px;white-space:pre-line}
 .bul{margin:0;padding-left:20px}.bul li{margin:0 0 8px}
-.roi input[type=range]{width:100%;accent-color:#2563EB;min-height:32px}
-.big{font-size:clamp(34px,6vw,52px);font-weight:700;letter-spacing:-.02em;line-height:1.1}
-.seg{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.seg button{min-height:48px;padding:8px 16px;border-radius:999px;border:1px solid var(--line);background:var(--card);font:600 14px var(--font);cursor:pointer;color:var(--ink)}.seg button[aria-pressed=true]{background:var(--blue);color:#fff;border-color:var(--blue)}
 .banner{background:rgba(251,191,36,0.1);border:1px solid rgba(251,191,36,0.35);color:#FCD34D;border-radius:11px;padding:10px 14px;font-size:14px;margin:0 0 16px}
 .eyebrow.tl0{text-align:left}
-`;
-const DEMO_JS = `
-(function(){var s=document.getElementById('spend'),o=document.getElementById('spendOut'),d=document.getElementById('days'),n=document.getElementById('daysNote'),price=10000;
-function fmt(x){return '$'+Math.round(x).toLocaleString('en-US')}
-function calc(){var sp=+s.value;o.textContent=fmt(sp)+'/mo';var save=sp-250;if(save<=0){d.textContent='No payback';n.textContent='At this spend the studio costs about the same as today.';return}var days=Math.ceil(price/(save/30));d.textContent=days+' days';n.textContent=fmt(price)+' install \\u00f7 ('+fmt(sp)+' \\u2212 ~$250 APIs) per month'}
-s.addEventListener('input',calc);[].forEach.call(document.querySelectorAll('[data-price]'),function(b){b.addEventListener('click',function(){price=+b.dataset.price;[].forEach.call(document.querySelectorAll('[data-price]'),function(x){x.setAttribute('aria-pressed',x===b)});calc()})});calc()})();
 `;
 const safeImg = (u) => (typeof u === 'string' && (/^https:\/\//.test(u) || /^\/demo\/i\//.test(u)) ? u : null);
 const parse = (s, d) => { try { return JSON.parse(s) ?? d; } catch { return d; } };
@@ -481,7 +488,7 @@ ${sample ? '<p class="banner">Sample page: every name, video and number below is
 <p class="eyebrow center">Your MacFrames demo pack</p>
 <h1>Built for ${esc(page.first_name || 'you')} @ ${esc(page.company || '')}${page.built_minutes ? ` in ${Number(page.built_minutes)} minutes` : ''}</h1>
 <p class="sub">An outlier from your niche, 3 custom thumbnail concepts, a 30-second hook and a script blueprint built around your offer.</p>
-<p class="cta"><a class="btn lg" href="${esc(cta)}" rel="noopener">Book Your 20-Min Live Walkthrough</a></p>
+<p class="cta"><a class="btn lg" href="${esc(cta)}" rel="noopener">${CTA_TEXT}</a></p>
 </section>
 <section style="padding-top:0"><div class="card"><p class="eyebrow">Industry outlier</p>
 <div class="outlier">${oThumb ? `<div class="thumb"><div class="img"><img src="${esc(oThumb)}" alt="" loading="lazy" referrerpolicy="no-referrer"></div></div>` : ''}
@@ -492,15 +499,9 @@ ${sample ? '<p class="banner">Sample page: every name, video and number below is
 <div class="card"><p class="eyebrow">30-second Black Box hook</p><p class="hook">${esc(page.hook)}</p></div>
 <div class="card"><p class="eyebrow">5-bullet script blueprint</p><ol class="bul">${bullets.slice(0, 5).map((b) => `<li>${esc(b)}</li>`).join('')}</ol></div>
 </div></section>
-<section style="padding-top:0"><div class="card roi"><p class="eyebrow">ROI payback</p><h2>How fast would a private studio pay for itself?</h2>
-<div class="seg" role="group" aria-label="Install tier"><button type="button" data-price="10000" aria-pressed="true">$10k Founding</button><button type="button" data-price="15000" aria-pressed="false">$15k Core</button><button type="button" data-price="25000" aria-pressed="false">$25k VIP</button></div>
-<label for="spend" class="sm">Current monthly video spend: <b id="spendOut">$8,000/mo</b></label>
-<input id="spend" type="range" min="0" max="30000" step="500" value="8000">
-<p class="sm mut" style="margin:14px 0 2px">Payback</p><div class="big" id="days" aria-live="polite">31 days</div><p class="sm mut" id="daysNote"></p>
-<p class="sm mut" style="margin:8px 0 0">Estimate only: install price &divide; (your monthly video spend &minus; ~$250/mo in APIs you own). Your numbers will differ.</p></div></section>
-<section style="padding-top:0" class="cta"><a class="btn lg" href="${esc(cta)}" rel="noopener">Book Your 20-Min Live Walkthrough</a></section>
+<section style="padding-top:0" class="cta"><a class="btn lg" href="${esc(cta)}" rel="noopener">${CTA_TEXT}</a></section>
 </main>${footer(`Made for ${esc(page.company || '')} by MacFrames &middot; Jon Mac. Private page, please do not share.`)}`;
-  return shell(`Built for ${page.first_name || ''} @ ${page.company || ''} · MacFrames`, body, { extraCss: DEMO_CSS, script: DEMO_JS });
+  return shell(`Built for ${page.first_name || ''} @ ${page.company || ''} · MacFrames`, body, { extraCss: DEMO_CSS });
 }
 
 export function notFoundPage() {
