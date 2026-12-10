@@ -47,7 +47,7 @@ test('API: blank BOOKING_URL still returns the 30 min Cal.com link, prefilled wi
 
 // ---- browser side in a vm ----
 function harness({ stubCal = true } = {}) {
-  const el = (extra = {}) => ({ hidden: false, href: '', innerHTML: '', children: [], appendChild(c) { this.children.push(c); return c; }, querySelector: () => null, addEventListener() {}, ...extra });
+  const el = (extra = {}) => ({ hidden: false, href: '', innerHTML: '', children: [], on: {}, appendChild(c) { this.children.push(c); return c; }, querySelector: () => null, addEventListener(n, f) { this.on[n] = f; }, ...extra });
   const calwait = { parentNode: null };
   const box = el({ querySelector: (s) => (s === '.calwait' ? calwait : null) });
   calwait.parentNode = { removeChild: () => { calwait.parentNode = null; } };
@@ -81,11 +81,23 @@ test('embed: official loader, dark inline calendar with the brand blue, prefill 
   assert.equal(inline.config['metadata[lead_id]'], 'l_0123456789abcdef');
   const ui = t.calls.find((c) => c[0] === 'ui')[1];
   assert.equal(ui.theme, 'dark'); assert.equal(ui.cssVarsPerTheme.dark['cal-brand'], '#2563EB');
-  assert.equal(t.fl.href, URL_IN.replace('+Test', '+Test'), 'fallback button opens the same prefilled link');
-  // without a preloaded Cal, the snippet adds the official embed.js
+  assert.equal(t.fl.href, URL_IN, 'fallback button opens the same prefilled link');
+  // without a preloaded Cal, the real snippet adds the official embed.js and queues the calls for it
   const t2 = harness({ stubCal: false });
-  try { t2.ctx.window.mfBook(URL_IN, 'l_0123456789abcdef', { win: t2.W }); } catch { /* the real queue api needs embed.js */ }
-  assert.equal(t2.head.children[0]?.src, 'https://app.cal.com/embed/embed.js');
+  t2.ctx.window.mfBook(URL_IN, 'l_0123456789abcdef', { win: t2.W });
+  const sc = t2.head.children[0];
+  assert.equal(sc?.src, 'https://app.cal.com/embed/embed.js');
+  assert.deepEqual([...t2.W.Cal.ns.mf.q].map((a) => a[0]), ['init', 'inline', 'ui', 'on', 'on', 'on', 'on']);
+  // embed.js blocked or failing: the fallback button shows at once, not after 15 s
+  assert.equal(typeof sc.on.error, 'function');
+  sc.on.error();
+  assert.equal(t2.fb.hidden, false); assert.equal(t2.box.hidden, true);
+});
+
+test('phone prefill: +E.164, 10 digits and 11 digits starting with 1 all become +1...', async () => {
+  const { bookingUrl } = await import('../src/b2b.js');
+  for (const p of ['+15550100199', '5550100199', '15550100199']) assert.equal(new URL(bookingUrl(CAL, { id: 'l_x', phone: p })).searchParams.get('attendeePhoneNumber'), '+15550100199', p);
+  assert.equal(new URL(bookingUrl(CAL, { id: 'l_x', phone: '12' })).searchParams.get('attendeePhoneNumber'), null);
 });
 
 test('bookingSuccessful (simulated): goes to macframes.io/booked?lead=<id> once', () => {

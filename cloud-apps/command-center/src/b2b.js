@@ -156,6 +156,7 @@ export function bookingUrl(base, lead) {
     // Cal.com prefill: the event's phone field + notes, so the lead never types twice (Jon 2026-12-10).
     if (/^\+\d{7,15}$/.test(String(lead.phone || ''))) set('attendeePhoneNumber', lead.phone);
     else if (/^\d{10}$/.test(String(lead.phone || ''))) set('attendeePhoneNumber', `+1${lead.phone}`);
+    else if (/^1\d{10}$/.test(String(lead.phone || ''))) set('attendeePhoneNumber', `+${lead.phone}`);
     if (lead.social_url) set('notes', `My link: ${String(lead.social_url).slice(0, 300)}`);
     set('metadata[lead_id]', lead.id);
     for (const k of UTM) { set(k, lead[k]); set(`metadata[${k}]`, lead[k]); }
