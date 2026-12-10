@@ -79,6 +79,14 @@ test('every thumb the page names is served under /mf/thumbs with noindex and a d
   }
 });
 
+test('a 304 revalidation of a thumb keeps the day of caching', async () => {
+  const ASSETS = { fetch: async () => new Response(null, { status: 304, headers: { 'Cache-Control': 'public, max-age=0, must-revalidate', ETag: '"x"' } }) };
+  const r = await worker.fetch(new Request('https://jonmac.ai/mf/thumbs/remake-38.jpg', { headers: { 'If-None-Match': '"x"' } }), { DB: sqliteD1(), ASSETS, APEX }, { waitUntil() {} });
+  assert.equal(r.status, 304);
+  assert.equal(r.headers.get('Cache-Control'), 'public, max-age=86400');
+  assert.equal(r.headers.get('X-Robots-Tag'), NOINDEX);
+});
+
 test('only the page and its thumbs: other files, traversal and writes are refused', async () => {
   assert.deepEqual(readdirSync(join(PUBLIC, 'mf')).sort(), ['index.html', 'thumbs'], 'no capture.mjs or screenshots published');
   // (A literal /mf/../ is folded by the URL parser before the worker sees it, so it never reaches this route.)

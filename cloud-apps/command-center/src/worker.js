@@ -43,7 +43,7 @@ const VCA_FILE = /^\/(vca\.css|vca\.js|a\/(?:[\w-]+\/){0,3}[\w.-]+\.(?:jpe?g|png
 const MF = '/mf';
 const MF_FILE = /^\/thumbs\/[\w-]+\.jpg$/;
 const MF_THUMB_CACHE = 'public, max-age=86400';
-const REVIEWER_VAULT_FILE =/^\/files\/(gemini-4-neon-5-jobs-kit\.zip|token-saver-multimodel-setup\.zip|smb-retainer-pricing-calculator\.html)$/;
+const REVIEWER_VAULT_FILE = /^\/files\/(gemini-4-neon-5-jobs-kit\.zip|token-saver-multimodel-setup\.zip|smb-retainer-pricing-calculator\.html)$/;
 
 async function asset(request, env, assetPath) {
   const assetUrl = new URL(request.url);
@@ -210,7 +210,7 @@ export default {
       if (sub === '/' || sub === '/index.html') return asset(request, env, `${MF}/index.html`);
       if (MF_FILE.test(sub)) {
         const res = await asset(request, env, `${MF}${sub}`);
-        if (res.ok) res.headers.set('Cache-Control', MF_THUMB_CACHE);
+        if (res.ok || res.status === 304) res.headers.set('Cache-Control', MF_THUMB_CACHE); // a 304 must not reset the browser's stored max-age
         return res;
       }
       return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
