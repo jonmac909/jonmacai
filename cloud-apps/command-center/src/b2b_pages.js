@@ -79,12 +79,12 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:10px 8px;
 .ticks.no li:before{left:4px;top:.45em;width:12px;height:12px;border:0;transform:none;background:linear-gradient(45deg,transparent 43%,#8A8A93 43%,#8A8A93 57%,transparent 57%),linear-gradient(-45deg,transparent 43%,#8A8A93 43%,#8A8A93 57%,transparent 57%)}
 `;
 
-const shell = (title, body, { extraCss = '', script = '', robots = 'noindex, nofollow' } = {}) => `<!doctype html>
+const shell = (title, body, { extraCss = '', script = '', robots = 'noindex, nofollow', canonical = '' } = {}) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="${robots}"><title>${esc(title)}</title><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#0A0A0A">
 <link rel="icon" type="image/png" sizes="32x32" href="/apply/brand/macframes-icon-32.png"><link rel="apple-touch-icon" sizes="180x180" href="/apply/brand/macframes-icon-180.png">
 <link rel="preload" href="/apply/fonts/poppins-600.woff2" as="font" type="font/woff2" crossorigin>
-<style>${CSS}${extraCss}</style></head><body>${body}${script ? `<script>${script}</script>` : ''}</body></html>`;
+${canonical ? `<link rel="canonical" href="${canonical}"><meta property="og:url" content="${canonical}">\n` : ''}<style>${CSS}${extraCss}</style></head><body>${body}${script ? `<script>${script}</script>` : ''}</body></html>`;
 
 // Official MacFrames logo (Jon, 2026-12-10, from macframes-logos-nb3/font-2.png): 3 blue frames + white wordmark,
 // shown at 30px (header) / 20px (footer), so it stays crisp on 2x screens (493x128 web copy of Neon's export in Shared/macframes-brand-logo). width/height set so nothing shifts while it loads.
@@ -419,6 +419,7 @@ const field = (name, label, type, extra = '') => `<div class="fld"><label for="f
 // Page links per host: jonmac.ai serves the funnel under /apply, macframes.io at its root (src/b2b.js macframesSite).
 export const APPLY_PATHS = { home: '/apply', booked: '/apply/booked', spec: '/apply/spec', label: 'jonmac.ai/apply' };
 export const MF_PATHS = { home: '/', booked: '/booked', spec: '/spec', label: 'macframes.io' };
+export const CANONICAL = 'https://macframes.io/';
 
 export function applyPage(cfg, paths = APPLY_PATHS) {
   const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
@@ -496,7 +497,7 @@ ${ctaBtn()}</div>
 </section>
 </main>
 ${footer('by Jon Mac', `<a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`)}`;
-  return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS, script: APPLY_JS + MEDIA_JS + VSL_JS });
+  return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS, script: APPLY_JS + MEDIA_JS + VSL_JS, canonical: CANONICAL });
 }
 
 export function bookedPage(cfg, paths = APPLY_PATHS) {

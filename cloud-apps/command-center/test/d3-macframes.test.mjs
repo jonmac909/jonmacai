@@ -106,5 +106,5 @@ test('shell: #macframes asks for one ticket and replaces the tab once, however o
 
 test('menu: MacFrames sits after Hyper; jonmac.ai/macframes (the Skool link) keeps its one route', () => {
   assert.match(read('../public/d3/index.html'), /Hyper<\/a>\n<a href="#macframes" data-nav="macframes">.*MacFrames<\/a>\n<a href="#personal"/);
-  assert.equal(read('../wrangler.jsonc').match(/macframes/g).length, 1);
+  assert.equal(read('../wrangler.jsonc').match(/jonmac\.ai\/macframes/g).length, 1); // macframes.io is its own custom domain
 });

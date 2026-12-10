@@ -14,7 +14,8 @@ const ROOT = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '
 const PUB = join(ROOT, 'public');
 const BASE = 'https://jonmac.ai';
 const ASSETS = { fetch: async (req) => { const d = join(PUB, new URL(req.url).pathname); return existsSync(d) ? new Response(readFileSync(d), { headers: { 'Content-Type': 'image/png' } }) : new Response('nf', { status: 404 }); } };
-const call = (path, env = { DB: sqliteD1(), ASSETS }) => routeB2B(new Request(`${BASE}${path}`), env, undefined, new URL(`${BASE}${path}`));
+import { b2bCall } from './mfsite.mjs';
+const call = (path, env = { DB: sqliteD1(), ASSETS }) => b2bCall(BASE, path, undefined, env);
 const DARK = '/apply/brand/macframes-logo-dark.png';
 const LIGHT = '/apply/brand/macframes-logo-light.png';
 const FAV = '<link rel="icon" type="image/png" sizes="32x32" href="/apply/brand/macframes-icon-32.png"><link rel="apple-touch-icon" sizes="180x180" href="/apply/brand/macframes-icon-180.png">';

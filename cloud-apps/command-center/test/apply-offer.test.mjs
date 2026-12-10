@@ -8,7 +8,8 @@ import { routeB2B, sampleSvg, Q5 } from '../src/b2b.js';
 import { demoPage } from '../src/b2b_pages.js';
 
 const BASE = 'https://jonmac.ai';
-const get = (env, path) => routeB2B(new Request(`${BASE}${path}`), env, undefined, new URL(`${BASE}${path}`));
+import { b2bCall } from './mfsite.mjs';
+const get = (env, path) => b2bCall(BASE, path, undefined, env);
 const BANNED = ['7,800', '7800', '15,000', '25,000', '997', '1,500', '39/mo', '39/month', '250/mo', '5/video', '18k', '10k-', '10k–', '/mo', 'per month', 'checkout'];
 
 export function priceProblems(html) {
@@ -77,7 +78,7 @@ test('every CTA says Book a Call; every button goes to the booking form under th
   const { slug } = await pub.json();
   const demo = await (await routeB2B(new Request(`${BASE}/demo/${slug}`, { headers: { 'User-Agent': 'curl/8' } }), env, undefined, new URL(`${BASE}/demo/${slug}`))).text();
   const dl = [...demo.matchAll(/<a class="btn[^"]*" href="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(dl.length, 2); for (const l of dl) assert.match(l, /^\/apply\?lead=.*#apply$/, 'demo CTA lands on the booking card');
+  assert.equal(dl.length, 2); for (const l of dl) assert.match(l, /^https:\/\/macframes\.io\/\?lead=.*#apply$/, 'demo CTA lands on the booking card on macframes.io');
   const s = await pages({ BOOKING_URL: 'https://cal.com/jon/call' });
   const links = [...s.apply.matchAll(/<a class="(btn[^"]*|hb)" href="([^"]+)"/g)].map((m) => m[2]);
   assert.ok(links.length >= 4); for (const l of links) assert.equal(l, '#qualify', 'the form comes first even with BOOKING_URL set');

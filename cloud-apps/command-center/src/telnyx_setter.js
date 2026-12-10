@@ -124,7 +124,7 @@ export function buildInstructions(persona = 'Emily') {
     'Booking: use check_cal_availability to find open times and book_cal_call to book the time the person picks. If a tool says the calendar is not connected, offer to text the booking link with send_sms_link. send_sms_link only texts the number on file for this lead: never ask for, repeat back or accept another phone number, email or link.',
     'If the person asks not to be called or texted again, first use the do_not_contact tool, then say sorry, tell them they will not be contacted again, and end the call. If you reach voicemail, end the call without leaving a message.',
     '',
-    'MacFrames, as described on jonmac.ai/apply:',
+    'MacFrames, as described on macframes.io:',
     'Your first Shorts and Longs go live in 7 days, with a Comment-to-DM lead engine and 4 months of hands-on support.',
     ...GET.map(([t, d]) => `- ${spoken(t)}: ${spoken(d)}`),
     'Your 4 months:',
