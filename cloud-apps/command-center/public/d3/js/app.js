@@ -11,6 +11,7 @@ import { renderMoney } from './money.js';
 import { threadClick } from './thread.js';
 import { renderHyper, openHyper } from './hyper.js';
 import { renderMacframes, openMacframes } from './macframes.js';
+import { renderViralview, openViralview } from './viralview.js';
 import { MC_ORIGIN, isMcPage, renderMc, mcTheme } from './moneyclaw.js';
 import { renderBluesky } from './bluesky.js';
 import { renderBudget, budgetClick, budgetTravel } from './budget.js';
@@ -31,6 +32,7 @@ import { renderHome, homeClick, homeChange, homeInput, homeSubmit, homeKeep, hom
 // Expenses and P&L frame MoneyClaw's own pages (moneyclaw.js); Budget is drawn here (budget.js).
 const PAGES = { home: 'Goals', factory: 'Factory', track: 'Track', review: 'Review', hyper: 'Hyper', macframes: 'MacFrames', personal: 'Personal', money: 'Money', budget: 'Budget', expenses: 'Expenses', pnl: 'P&L', bluesky: 'Bluesky', gemini: 'Gemini', cards: 'Cards', eos: 'EOS' };
 PAGES['track-old'] = 'Track (old)'; // the old Track page (track-legacy.js), linked from Track v2
+PAGES.viralview = 'ViralView'; // the redesigned MacFrames UI preview at viralview.jonmac.ai, not in the menu (viralview.js)
 PAGES['track-mockup'] = 'Track mock-up'; // preview only, not in the menu (track-mockup.js, card t_b35664e7bb4f4dd5)
 // The old Track page's own renderer and sort state, loaded from /dashboard the first time #track-old opens.
 const OLD_TRACK = '/dashboard/js/pages/track.js';
@@ -143,6 +145,11 @@ function render() {
   if (p === 'macframes') { // drawn once: a redraw would ask for another ticket
     if (S.signedOut) { main.innerHTML = `${headerOnly(S.d2, 'MacFrames')}${note}`; return; }
     if (!main.querySelector?.('#mfNote')) { main.innerHTML = renderMacframes(S.d2); openMacframes(main, getJson); }
+    return;
+  }
+  if (p === 'viralview') { // drawn once: a redraw would ask for another ticket
+    if (S.signedOut) { main.innerHTML = `${headerOnly(S.d2, 'ViralView')}${note}`; return; }
+    if (!main.querySelector?.('#vvNote')) { main.innerHTML = renderViralview(S.d2); openViralview(main, getJson); }
     return;
   }
   if (p === 'budget') { main.innerHTML = S.signedOut ? `${headerOnly(S.d2, 'Budget')}${note}` : `${note}${renderBudget(S.d2, S.budget, S.ui)}`; return; }
