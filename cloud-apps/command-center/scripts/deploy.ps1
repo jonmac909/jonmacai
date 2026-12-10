@@ -1,4 +1,4 @@
-﻿# Production deploy of jonmac-command-center from a clean checkout of current origin/main.
+# Production deploy of jonmac-command-center from a clean checkout of current origin/main.
 # Sets the version tag to the commit, then checks https://jonmac.ai/dash/version shows that commit; rolls back if not.
 # Needs CLOUDFLARE_API_TOKEN in the environment. Run from cloud-apps\command-center.
 # Holds the shared deploy lock (DEPLOY_LOCK_PATH, default D:\AgentTeam\tmp\helpers\jonmacai-deploy.lock) for the
