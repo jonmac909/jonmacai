@@ -1,7 +1,20 @@
 // Server-rendered HTML for the review portal. Client behaviour lives in public/app.js.
 const STATUS_LABEL = { needs_review: "Needs review", changes_requested: "Changes requested", approved: "Approved" };
 // Drawing colours, the only ones the Worker stores (parseDrawing).
-export const INK = { "#ff3b30": "Red", "#ffcc00": "Yellow", "#34c759": "Green", "#0a84ff": "Blue", "#ffffff": "White" };
+// The drawing palette on the page (Jon via Neon, 2026-12-10): red (default), yellow, green, white.
+export const PALETTE = { "#ef4444": "Red", "#facc15": "Yellow", "#22c55e": "Green", "#ffffff": "White" };
+// Every colour a stored drawing may use: the palette plus the first palette's colours, so older drawings stay valid.
+export const INK = { ...PALETTE, "#ff3b30": "Red", "#ffcc00": "Yellow", "#34c759": "Green", "#0a84ff": "Blue" };
+
+// Ours only (Jon via Neon, 2026-12-10): the page shows just our player, full width and centred, when the version is
+// QC-only, or has no distinct original (no source video and no source text, or a source that is our own file).
+// showOriginal (?original=1) keeps the side by side for a QC check of a remake. Keyed on data, never on slug names.
+export function oursOnly({ qcOnly = false, sourceKey = null, videoKey = null, sourceText = null, showOriginal = false } = {}) {
+  if (showOriginal && (sourceKey ? sourceKey !== videoKey : Boolean(sourceText))) return false;
+  if (qcOnly) return true;
+  if (sourceKey) return sourceKey === videoKey;
+  return !sourceText;
+}
 
 export const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -227,7 +240,8 @@ const groupNav = (nav, prefix) => `<nav class="group-nav" aria-label="${escapeHt
 // gate.qcOnly: QC hasn't passed this version, so the page says so and has no status buttons. Approve stays (Jon, 2026-11-17: Approve on every review page).
 // gate.nav: Back / Next when the slug is in a review group.
 export function renderVideo(video, versions, channelName, submissions = [], prefix = "", gate = {}) {
-  const data = JSON.stringify({ slug: video.slug, duration: video.duration, chapters: video.chapters, status: video.status, sync: video.sync, submissions, qcOnly: Boolean(gate.qcOnly),
+  const solo = Boolean(gate.oursOnly);
+  const data = JSON.stringify({ slug: video.slug, duration: video.duration, chapters: video.chapters, status: video.status, sync: video.sync, submissions, qcOnly: Boolean(gate.qcOnly), oursOnly: solo,
     base: `${prefix}/review`, api: `${prefix}/api/review`, dashboard: Boolean(prefix) })
     .replace(/</g, "\\u003c");
   const versionLinks = versions.length > 1 ? `<nav class="version-nav" aria-label="Versions">${versions.map((v) =>
@@ -235,7 +249,7 @@ export function renderVideo(video, versions, channelName, submissions = [], pref
       ? `<span class="current">${escapeHtml(v.version)}</span>`
       : `<a href="${prefix}/review/${escapeHtml(v.slug)}">${escapeHtml(v.version)}</a>`).join("")}${prefix ? ""
       : `<a class="compare-link" href="/review/${escapeHtml(video.slug)}/compare">Compare versions</a>`}</nav>` : "";
-  const sourceText = video.source_url || !video.source_text ? "" : sanitizeSourceHtml(video.source_text);
+  const sourceText = solo || video.source_url || !video.source_text ? "" : sanitizeSourceHtml(video.source_text);
   const statusButtons = Object.entries(STATUS_LABEL).map(([value, label]) =>
     `<button type="button" class="status-btn" data-status="${value}" aria-pressed="${video.status === value}">${label}</button>`).join("");
   return layout(`${channelName} · ${video.title} ${video.version}`, `<main class="watch">
@@ -245,7 +259,8 @@ export function renderVideo(video, versions, channelName, submissions = [], pref
     ${versionLinks}
   </header>
   ${qcOnlyNote(gate, 'id="qc-only"')}
-  ${video.source_url ? `<div class="duo" id="duo">
+  ${solo ? `<figure class="pane solo" id="ours-solo" data-ours-only="1"><figcaption>Ours</figcaption>
+    ${ours(video)}</figure>` : video.source_url ? `<div class="duo" id="duo">
     <figure class="pane"><figcaption>Source <span class="muted" id="source-audio">muted</span></figcaption>
       <div class="frame"${frameStyle(video.source_w, video.source_h)}><video id="source-player" controls playsinline webkit-playsinline muted preload="metadata"
         src="${escapeHtml(video.source_url)}#t=0.001" aria-label="Source video"></video></div>
@@ -286,13 +301,16 @@ export function renderVideo(video, versions, channelName, submissions = [], pref
         <button type="button" class="link" id="stamp-now">use current time</button>
       </div>
       <div class="tools">
-        <button type="button" id="draw" aria-pressed="false">Draw on frame</button>
+        <button type="button" id="draw" aria-pressed="false">Draw / Annotate</button>
         <span class="ink-tools" id="ink-tools" hidden>
-          <span class="seg" role="group" aria-label="Shape">${["Pen", "Arrow", "Box"].map((t, i) =>
-            `<button type="button" data-tool="${t.toLowerCase()}" aria-pressed="${i === 0}">${t}</button>`).join("")}</span>
-          <span class="seg" role="group" aria-label="Colour">${Object.entries(INK).map(([c, name], i) =>
+          <span class="seg" role="group" aria-label="Shape">${[["pen", "Pen"], ["arrow", "Arrow"], ["box", "Rectangle"]].map(([t, label], i) =>
+            `<button type="button" data-tool="${t}" aria-pressed="${i === 0}">${label}</button>`).join("")}</span>
+          <span class="seg" role="group" aria-label="Colour">${Object.entries(PALETTE).map(([c, name], i) =>
             `<button type="button" class="swatch" data-color="${c}" style="--ink:${c}" aria-label="${name}" aria-pressed="${i === 0}"></button>`).join("")}</span>
           <button type="button" id="ink-undo">Undo</button>
+          <button type="button" id="ink-clear">Clear</button>
+          <button type="button" class="primary" id="ink-done">Done</button>
+          <button type="button" id="ink-cancel">Cancel</button>
         </span>
         <button type="button" id="voice" hidden>Record voice</button>
         <span class="muted" id="voice-status" role="status"></span>

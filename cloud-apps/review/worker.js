@@ -4,7 +4,7 @@
 // jonmac.ai/dashboard/review serves these same pages under the dashboard sign-in (see caller()).
 // DASHBOARD (service binding to the dashboard Worker, same REVIEW_API_TOKEN) posts Jon's Approve and Submit changes to the
 // video's card and reads which versions QC passed (cloud-apps/command-center/src/reviewhook.js).
-import { INK, openVideos, renderCompare, renderGate, renderGroup, renderIndex, renderMultiCompare, renderVideo, sanitizeSourceHtml, stem } from "./pages.js";
+import { INK, openVideos, oursOnly, renderCompare, renderGate, renderGroup, renderIndex, renderMultiCompare, renderVideo, sanitizeSourceHtml, stem } from "./pages.js";
 import { buildFixBrief, normalizeChanges } from "./public/compare-core.js";
 import { parseCsvTokens, resolveCompareRequest, sanitizeCompareNext } from "./public/multi-compare-core.js";
 
@@ -31,6 +31,13 @@ const VOICE = {
   "audio/ogg": { ext: "ogg", ok: (b) => String.fromCharCode(...b.subarray(0, 4)) === "OggS" },
 };
 const VOICE_MAX = 5 * 1024 * 1024;
+// The annotated frame of a drawing (the paused frame with the strokes burnt in), as the page's canvas makes it.
+const IMAGE = {
+  "image/jpeg": { ext: "jpg", ok: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  "image/png": { ext: "png", ok: (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
+};
+const IMAGE_MAX = 3 * 1024 * 1024;
+const clockMS = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 const DASHBOARD_HOOK = "https://jonmac.ai/dashboard/api/review-hook";
 const TASK_ID = /^t_[0-9a-f]{16}$/;
 const enc = new TextEncoder();
@@ -75,7 +82,7 @@ export function byteRange(value, size) {
 }
 
 // A drawing as the client sends it, checked and rewritten: 1 to 50 shapes (a pen has 2 to 1000 points,
-// an arrow or a box exactly 2, at most 5000 in all), one of the five colours, every coordinate 0 to 1
+// an arrow or a box exactly 2, at most 5000 in all), one of the palette colours (INK), every coordinate 0 to 1
 // rounded to 4 places. Anything else throws, so nothing unchecked is stored or drawn.
 export function parseDrawing(value) {
   if (value == null || value === "") return null;
@@ -94,7 +101,7 @@ export function parseDrawing(value) {
   const out = shapes.map((s) => {
     const max = s?.tool === "pen" ? 1000 : 2;
     if (!TOOLS.includes(s?.tool) || !Object.hasOwn(INK, s.color) || !Array.isArray(s.points) || s.points.length < 2 || s.points.length > max) {
-      throw new RangeError("each shape must be a pen, arrow or box in one of the five colours");
+      throw new RangeError("each shape must be a pen, arrow or box in one of the palette colours");
     }
     total += s.points.length;
     return { tool: s.tool, color: s.color, points: s.points.map((p) => {
@@ -229,6 +236,9 @@ function publicComment(row, base) {
     sent: Boolean(row.submission_id), submission_id: row.submission_id || null,
     drawing, transcript: row.transcript || null,
     audio_url: row.audio_key ? `${base}/api/review/${row.slug}/comments/${row.id}/audio` : null,
+    // The annotated frame (paused frame + drawing) and where it is: at_sec seconds, at as M:SS.
+    image_url: row.image_key ? `${base}/api/review/${row.slug}/comments/${row.id}/image` : null,
+    at_sec: row.t, at: clockMS(row.t),
   };
 }
 
@@ -545,7 +555,11 @@ async function pages(request, env, url) {
   const page = { ...publicVideo(row, who.prefix), source_text: row.source_text || null };
   if (!seen(slug) && page.status === "needs_review") page.status = "qc_only";
   return html(renderVideo(page, versions.filter((v) => v.slug === slug || seen(v.slug)), channel?.name || row.channel, submissions,
-    who.prefix, { qcOnly: !seen(slug), qcUnknown: visible === null, nav: inGroup && groupNav(inGroup, slug) }));
+    who.prefix, { qcOnly: !seen(slug), qcUnknown: visible === null, nav: inGroup && groupNav(inGroup, slug),
+      // Ours only (Jon via Neon, 2026-12-10): a QC-only version, or one with no distinct original, shows just our player.
+      // ?original=1 brings the original back for a QC check of a remake.
+      oursOnly: oursOnly({ qcOnly: !seen(slug), sourceKey: row.source_key, videoKey: row.video_key, sourceText: row.source_text,
+        showOriginal: url.searchParams.get("original") === "1" }) }));
 }
 
 // Standalone multi-video compare (/review/compare?v=... and /review/compare/<preset>).
@@ -888,8 +902,8 @@ async function api(request, env, url) {
   // (a voice note). Text may be empty when there is a drawing or a voice note.
   if (id === undefined && method === "POST") {
     const form = /^multipart\/form-data\b/i.test(request.headers.get("Content-Type") || "");
-    const fields = form ? await readForm(request, VOICE_MAX + 65536) : null;
-    if (fields === null && form) return fail(413, "Voice notes are limited to 5 MB");
+    const fields = form ? await readForm(request, VOICE_MAX + IMAGE_MAX + 65536) : null;
+    if (fields === null && form) return fail(413, "Voice notes are limited to 5 MB and frame images to 3 MB");
     const body = form ? fields && Object.fromEntries(["author", "t", "text", "drawing"].map((k) => [k, fields.get(k) ?? undefined])) : await readJson(request);
     if (!body) return fail(400, "send JSON with author, t and text");
     const author = text(body.author, 60);
@@ -905,9 +919,20 @@ async function api(request, env, url) {
     if (!author) return fail(400, "author is required");
     if (!note && !drawing && !file) return fail(400, "text is required");
     if (!Number.isFinite(t) || t < 0 || t > maxT) return fail(400, "t must be seconds within the video");
+    // The annotated frame goes only with its drawing (the vector JSON is always stored as well).
+    const image = typeof fields?.get("image") === "object" ? fields.get("image") : null;
+    const imageType = String(image?.type || "").split(";")[0].trim().toLowerCase();
+    let imageBytes = null;
+    if (image) {
+      if (!drawing) return fail(400, "an annotated frame needs its drawing");
+      if (!Object.hasOwn(IMAGE, imageType)) return fail(415, "A frame image must be image/jpeg or image/png");
+      if (!image.size || image.size > IMAGE_MAX) return fail(413, "Frame images are limited to 3 MB");
+      imageBytes = new Uint8Array(await image.arrayBuffer());
+      if (!IMAGE[imageType].ok(imageBytes)) return fail(415, "That file is not the image type it says it is");
+    }
     const comment = {
       id: crypto.randomUUID(), slug, author, t: Math.round(t * 1000) / 1000, text: note, created_at: now(), resolved: 0,
-      drawing: drawing ? JSON.stringify(drawing) : null, audio_key: null, audio_type: null,
+      drawing: drawing ? JSON.stringify(drawing) : null, audio_key: null, audio_type: null, image_key: null, image_type: null,
     };
     if (file) {
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -916,9 +941,26 @@ async function api(request, env, url) {
       comment.audio_type = type;
       await env.MEDIA.put(comment.audio_key, bytes, { httpMetadata: { contentType: type } });
     }
-    await env.DB.prepare("INSERT INTO comments (id, slug, author, t, text, created_at, resolved, drawing, audio_key, audio_type) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)")
-      .bind(comment.id, slug, author, comment.t, note, comment.created_at, comment.drawing, comment.audio_key, comment.audio_type).run();
+    if (imageBytes) {
+      comment.image_key = `review/${slug}/frames/${comment.id}.${IMAGE[imageType].ext}`;
+      comment.image_type = imageType;
+      await env.MEDIA.put(comment.image_key, imageBytes, { httpMetadata: { contentType: imageType } });
+    }
+    try {
+      await env.DB.prepare("INSERT INTO comments (id, slug, author, t, text, created_at, resolved, drawing, audio_key, audio_type, image_key, image_type) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)")
+        .bind(comment.id, slug, author, comment.t, note, comment.created_at, comment.drawing, comment.audio_key, comment.audio_type, comment.image_key, comment.image_type).run();
+    } catch (error) { // no comment row: leave no orphan media behind
+      const orphans = [comment.audio_key, comment.image_key].filter(Boolean);
+      if (orphans.length) await env.MEDIA.delete(orphans).catch(() => {});
+      throw error;
+    }
     return json({ comment: publicComment(comment, base) }, 201);
+  }
+
+  // GET /api/review/<slug>/comments/<id>/image: the annotated frame (paused frame + drawing) of a comment.
+  if (id !== undefined && action === "image" && (method === "GET" || method === "HEAD")) {
+    const shot = await env.DB.prepare("SELECT image_key, image_type FROM comments WHERE id = ? AND slug = ?").bind(id, slug).first();
+    return shot?.image_key ? streamMedia(request, env, shot.image_key, shot.image_type) : fail(404, "no_frame_image");
   }
 
   // GET /api/review/<slug>/comments/<id>/audio: the voice note, with byte ranges (Safari plays audio by range).
@@ -956,9 +998,10 @@ async function api(request, env, url) {
 
   if (id !== undefined && action === undefined && method === "DELETE") {
     if (!agent) return fail(403, "agent_token_required");
-    const voice = await env.DB.prepare("SELECT audio_key FROM comments WHERE id = ? AND slug = ?").bind(id, slug).first();
+    const voice = await env.DB.prepare("SELECT audio_key, image_key FROM comments WHERE id = ? AND slug = ?").bind(id, slug).first();
     const result = await env.DB.prepare("DELETE FROM comments WHERE id = ? AND slug = ?").bind(id, slug).run();
-    if (voice?.audio_key) await env.MEDIA.delete(voice.audio_key).catch((err) => console.error("voice note delete", err)); // the comment is gone either way
+    const files = [voice?.audio_key, voice?.image_key].filter(Boolean);
+    if (files.length) await env.MEDIA.delete(files).catch((err) => console.error("comment media delete", err)); // the comment is gone either way
     return result.meta.changes ? json({ deleted: id }) : fail(404, "comment_not_found");
   }
 
@@ -1081,7 +1124,8 @@ async function nextVersion(request, env, url, slug) {
 // DELETE /api/review/<slug> (agent token only): removes a test or mistaken video with its comments,
 // submissions and media; an auto-created channel left empty goes too (the seeded seven stay).
 async function deleteVideo(env, row) {
-  const voices = (await env.DB.prepare("SELECT audio_key FROM comments WHERE slug = ? AND audio_key IS NOT NULL").bind(row.slug).all()).results;
+  const voices = (await env.DB.prepare("SELECT audio_key FROM comments WHERE slug = ? AND audio_key IS NOT NULL UNION ALL SELECT image_key FROM comments WHERE slug = ? AND image_key IS NOT NULL")
+    .bind(row.slug, row.slug).all()).results;
   await env.DB.batch([
     env.DB.prepare("UPDATE submissions SET result_slug = NULL WHERE result_slug = ?").bind(row.slug),
     env.DB.prepare("DELETE FROM submissions WHERE slug = ?").bind(row.slug),
