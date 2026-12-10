@@ -232,7 +232,8 @@ export function optOutKind(text) {
 export const isStart = (text) => /^(start|unstop|resume)[\s.!]*$/i.test(norm(text));
 const UNCLEAR = /\?|\$|\b(price|pricing|cost|costs|how much|pay|paid|payment|refund|money|reschedul\w*|resched|move|change|cancel\w*|different time|another time|other time|can'?t make|cannot make|won'?t make|not available|busy|who is this|who'?s this|who are you|what is this|scam|spam|wtf|fuck\w*|shit|damn|angry|annoy\w*|lawyer|sue|robot|real person|human|call me)\b/i;
 // Links are removed first: share links carry "?si=", "watch?v=" and words like "pay" in their paths.
-export const stripLinks = (text) => norm(text).replace(/\bhttps?:\/\/\S+/gi, ' ').replace(new RegExp(`\\b(?:www\\.)?[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:${'com|ai|io|net|org|co|me|ly|tv|app|ca|us|uk|be|biz|info|store|shop|site|online|page|link|xyz|studio|media|agency'})\\b\\S*`, 'gi'), ' ').replace(/@[A-Za-z0-9._-]+/g, ' ');
+const keepQ = (m) => (m.endsWith('?') ? ' ?' : ' '); // "did you see mysite.com?" is still a question
+export const stripLinks = (text) => norm(text).replace(/\bhttps?:\/\/\S+/gi, keepQ).replace(new RegExp(`\\b(?:www\\.)?[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:${'com|ai|io|net|org|co|me|ly|tv|app|ca|us|uk|be|biz|info|store|shop|site|online|page|link|xyz|studio|media|agency'})\\b\\S*`, 'gi'), keepQ).replace(/@[A-Za-z0-9._-]+/g, ' ');
 export const isUnclear = (text) => UNCLEAR.test(stripLinks(text));
 const ACK_W = "ok|okay|k|kk|will do|sure|sounds good|perfect|great|cool|got it|thanks|thank you|thx|ty|yes|yep|yeah|yup|awesome|done|see you|see you then|see you there|talk then|talk soon|appreciate it|nice|amazing|sweet";
 const DONE_W = `${ACK_W}|that'?s it|thats it|that is it|that'?s all|thats all|that is all|that'?s everything|that'?s about it|nope|no|nah|nothing|nothing else|none|all good|all set|just that|just those|just this|only that|only those|here you go|here it is|here`;

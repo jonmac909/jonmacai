@@ -10,7 +10,7 @@ import { signSession, COOKIE } from '../src/auth.js';
 import { inWindow } from '../src/telnyx_setter.js';
 import {
   timing, burstTexts, spacing, burstStart, smsOnBooked, deliverLead, sendDueSms, optOutKind, extractLinks, pickBooking, decide,
-  areaCodeTz, leadTz, dayName, timeShort, channelsText, STOP_FOOTER, BURST_GAPS_MS, MAX_REPLY_TURNS, OUR_NUMBER,
+  areaCodeTz, leadTz, isUnclear, dayName, timeShort, channelsText, STOP_FOOTER, BURST_GAPS_MS, MAX_REPLY_TURNS, OUR_NUMBER,
 } from '../src/sms_flow.js';
 import { renderSmsThread, renderSettings } from '../public/d3/js/b2b.js';
 
@@ -236,6 +236,8 @@ test('inbound links: URLs and handles saved to the lead links (same table as /bo
   const r3 = await say(env3, l3.phone, 'https://youtu.be/abc123?si=XyZ and https://www.instagram.com/dana?igsh=pay1');
   assert.equal(r3.reply, 2, 'share links get the normal reply');
   assert.deepEqual(extractLinks('email me at dana@x.com'), []);
+  assert.ok(isUnclear('did you see mysite.com?'), 'a question after a link is still a question');
+  assert.ok(!isUnclear('https://youtu.be/abc?si=x'));
   assert.deepEqual(extractLinks('my yt is @danafit'), ['https://www.youtube.com/@danafit']);
 });
 
