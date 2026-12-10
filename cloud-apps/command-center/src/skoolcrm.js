@@ -1,7 +1,7 @@
 // /track Leads (one row per email), CSV export, and the email preview page. Signed-in only (routed from skool.js).
 import { hiddenLead, isTestLink } from './trackfilter.js'; // team, bot and test sign-ups are hidden (Jon 2026-11-26)
 import { EMAILS, SEQUENCE_DAYS, renderEmail, PRICE_LINE } from './skoolmail.js';
-import { TEST_TO, DEFAULT_BUSINESS, ADDRESS_PLACEHOLDER } from './skoolseq.js';
+import { TEST_TO, DEFAULT_BUSINESS } from './skoolseq.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -115,7 +115,7 @@ export function leadsPage(data, { q = '', f = 'all' } = {}) {
 // ---- email preview + switch + test ----
 export function emailsPage({ on, keySet, addressSet, business, sample, origin, testTo = TEST_TO }) {
   const mails = EMAILS.map((e) => {
-    const m = renderEmail(e.day, { title: sample.title, slug: sample.slug, unsubUrl: `${origin}/track/unsub?e=person%40example.com&t=preview`, business, address: addressSet ? '(your address)' : ADDRESS_PLACEHOLDER });
+    const m = renderEmail(e.day, { title: sample.title, slug: sample.slug, unsubUrl: `${origin}/track/unsub?e=person%40example.com&t=preview`, business });
     return `<div class="sub">Day ${e.day}: ${esc(m.subject)}</div><div class="mail">${m.html.replace(/^<!doctype html><html><body[^>]*>/, '').replace(/<\/body><\/html>$/, '')}</div>
 <details><summary>Plain text version</summary><pre>${esc(m.text)}</pre></details>`;
   }).join('\n');

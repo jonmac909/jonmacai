@@ -26,7 +26,7 @@ Resend webhook: `POST /track/api/resend` (Svix signature, secret `RESEND_WEBHOOK
 
 ## Before Jon switches it on
 1. Worker secrets: `RESEND_API_KEY` (a key allowed to send from the sender domain), `RESEND_WEBHOOK_SECRET`. In Resend add a webhook to `https://jonmac.ai/track/api/resend` for email.opened, email.bounced, email.complained.
-2. Vars: `SKOOL_ADDRESS` (the real mailing address; real sends stay paused while it is unset or `[ADDRESS]`), optional `SKOOL_FROM` (default `Jon Mac <support@viralview.io>`), `SKOOL_BUSINESS` (default Ecomm House Inc.), `SKOOL_REPLY_TO` (default jon@thejonmac.com).
+2. Vars: `SKOOL_ADDRESS` (the real mailing address; real sends stay paused while it is unset or `[ADDRESS]`; the email footer always prints `POSTAL_ADDRESS` from src/skoolmail.js, 2475 Dobbin Rd, West Kelowna, BC V4T 2E9), optional `SKOOL_FROM` (default `Jon Mac <support@viralview.io>`), `SKOOL_BUSINESS` (default Ecomm House Inc.), `SKOOL_REPLY_TO` (default jon@thejonmac.com).
 3. Read the 7 emails on `/track/emails` and check the price line (`PRICE_LINE` in `skoolmail.js`) against the Skool page.
 4. The pop-over does not tell visitors they will get emails. Jon decides whether to add a line (consent rules, for example CASL for Canadians).
 
