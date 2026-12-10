@@ -81,3 +81,19 @@ test('static assets: studio WebPs and Poppins come from ASSETS with a cache head
   assert.equal((await get(env, '/apply/fonts/other.woff2')).status, 404);
   assert.equal(seen.length, 2);
 });
+
+test('review fixes: booked page without a pre-call video shows the studio, never points at a missing video; with one it shows it', () => {
+  const none = bookedPage({});
+  assert.match(none, /data-showcase/); assert.doesNotMatch(none, /watch this 2-minute|Watch the 2-minute|In the video/i);
+  const withVid = bookedPage({ PRECALL_VIDEO_URL: 'https://youtu.be/abcdefghijk' });
+  assert.match(withVid, /youtube-nocookie\.com\/embed\/abcdefghijk/); assert.match(withVid, /Watch the 2-minute pre-call video/); assert.doesNotMatch(withVid, /data-showcase/);
+});
+
+test('review fixes: asset 304 revalidation passes through; proof caption follows EXAMPLE_URLS', async () => {
+  const env = { DB: sqliteD1(), ASSETS: { fetch: async () => new Response(null, { status: 304 }) } };
+  assert.equal((await get(env, '/apply/img/studio-outliers-1440.webp')).status, 304);
+  const { applyPage } = await import('../src/b2b_pages.js');
+  assert.match(applyPage({}), /2 Longs and 2 Shorts from Jon's own channels/);
+  const ex = applyPage({ EXAMPLE_URLS: 'https://youtu.be/abcdefghijk' });
+  assert.doesNotMatch(ex, /from Jon's own channels/); assert.match(ex, /Examples made in MacFrames/);
+});

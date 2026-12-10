@@ -74,6 +74,14 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:10px 8px;
 .tl li{position:relative;padding:0 0 18px 46px}.tl li:before{counter-increment:s;content:counter(s);position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;background:var(--blue-soft);border:1px solid rgba(59,130,246,0.5);color:var(--blue-text);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600}
 .ticks{list-style:none;margin:0;padding:0}.ticks li{position:relative;padding-left:28px;margin:0 0 9px}
 .ticks li:before{content:'';position:absolute;left:3px;top:.5em;width:12px;height:7px;border-left:2.5px solid var(--blue-text);border-bottom:2.5px solid var(--blue-text);transform:rotate(-45deg)}
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;margin:0 auto 14px;max-width:680px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
+.tab{min-height:48px;padding:6px 8px;border:0;border-radius:10px;background:transparent;color:var(--muted);font:600 13px/1.25 var(--font);cursor:pointer;text-align:center}
+.tab:hover{color:var(--ink)}.tab[aria-selected=true]{background:var(--blue);color:#fff}
+.panel{margin:0}.panel[hidden]{display:none}
+.shot{aspect-ratio:16/9}.shot img{width:100%;height:100%;object-fit:cover;object-position:top left}
+.badge{position:absolute;top:12px;right:12px;z-index:2;display:inline-flex;align-items:center;gap:7px;padding:6px 13px;border-radius:999px;background:var(--blue);color:#fff;font-size:12px;font-weight:600;line-height:1.2;box-shadow:0 4px 16px rgba(37,99,235,0.45)}
+.badge:before{content:'';width:7px;height:7px;border-radius:50%;background:#fff}
+.panel figcaption{margin-top:12px;font-size:14.5px;color:var(--muted);text-align:center}
 .ticks.no li:before{left:4px;top:.45em;width:12px;height:12px;border:0;transform:none;background:linear-gradient(45deg,transparent 43%,#8A8A93 43%,#8A8A93 57%,transparent 57%),linear-gradient(-45deg,transparent 43%,#8A8A93 43%,#8A8A93 57%,transparent 57%)}
 `;
 
@@ -139,10 +147,10 @@ function proofVideos(cfg) {
   const ex = String(cfg.EXAMPLE_URLS || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   if (ex.length) {
     const tiles = ex.slice(0, 4).map((u, i) => exampleTile(u, ['Long clip', 'Short', 'Short', 'Packaging grid'][i])).filter(Boolean);
-    if (tiles.length) return `<div class="grid g2">${tiles.join('')}</div>`;
+    if (tiles.length) return `<p class="lead">Examples made in MacFrames. Tap a video to play it here.</p><div class="grid g2">${tiles.join('')}</div>`;
   }
   const longs = PROOF_VIDEOS.filter((v) => !v.short); const shorts = PROOF_VIDEOS.filter((v) => v.short);
-  return `<div class="grid g2">${longs.map(videoCard).join('')}</div><div class="shorts">${shorts.map(videoCard).join('')}</div>`;
+  return `<p class="lead">2 Longs and 2 Shorts from Jon's own channels. Tap a video to play it here.</p><div class="grid g2">${longs.map(videoCard).join('')}</div><div class="shorts">${shorts.map(videoCard).join('')}</div>`;
 }
 
 // Shared by /apply and /apply/booked: showcase tabs + click-to-play video cards.
@@ -160,14 +168,6 @@ const APPLY_CSS = `
 .hero{padding-top:clamp(28px,6vw,60px);text-align:center}
 .kicker{display:inline-block;padding:6px 14px;border-radius:999px;background:var(--blue-soft);color:var(--blue-text);border:1px solid rgba(59,130,246,0.35);font-size:13px;font-weight:600;margin:0 0 16px}
 .stage{max-width:960px;margin:0 auto;text-align:left}
-.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;margin:0 auto 14px;max-width:680px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
-.tab{min-height:48px;padding:6px 8px;border:0;border-radius:10px;background:transparent;color:var(--muted);font:600 13px/1.25 var(--font);cursor:pointer;text-align:center}
-.tab:hover{color:var(--ink)}.tab[aria-selected=true]{background:var(--blue);color:#fff}
-.panel{margin:0}.panel[hidden]{display:none}
-.shot{aspect-ratio:16/9}.shot img{width:100%;height:100%;object-fit:cover;object-position:top left}
-.badge{position:absolute;top:12px;right:12px;z-index:2;display:inline-flex;align-items:center;gap:7px;padding:6px 13px;border-radius:999px;background:var(--blue);color:#fff;font-size:12px;font-weight:600;line-height:1.2;box-shadow:0 4px 16px rgba(37,99,235,0.45)}
-.badge:before{content:'';width:7px;height:7px;border-radius:50%;background:#fff}
-.panel figcaption{margin-top:12px;font-size:14.5px;color:var(--muted);text-align:center}
 .qual{max-width:680px;margin:0 auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:clamp(20px,5vw,32px)}
 .qual h2{margin:0 0 16px}
 .steps{display:flex;gap:6px;margin:0 0 22px}.steps i{flex:1;height:4px;border-radius:4px;background:var(--bubble)}.steps i.on{background:var(--blue)}
@@ -253,6 +253,7 @@ form.addEventListener('click',function(e){var b=e.target.closest('[data-go]');if
 const opt = (name, value, label = value) => `<label class="opt"><input type="radio" name="${esc(name)}" value="${esc(value)}"><span>${esc(label)}</span></label>`;
 const nav = (back, go, label = 'Continue') => `<p class="err" role="alert"></p><div class="row">${back ? `<button type="button" class="btn ghost" data-go="back" data-to="${back}">Back</button>` : '<span></span>'}<button type="button" class="btn" data-go="${go}">${label}</button></div>`;
 
+// Role ranges and the "$18k–$30k/mo traditional team vs ~$250/mo" line are Neon's figures (apply-mobile-1210 brief, 12-10).
 const ROLES = [
   ['Outlier & Trend Strategist', '$3k–$5k/mo'], ['Retention Scriptwriter', '$4k–$6k/mo'], ['Filming & Audio', '$2k–$4k/mo'],
   ['Motion Graphics & Editor', '$5k–$8k/mo'], ['Thumbnail Designer', '$2k–$3k/mo'], ['Channel & Attribution Manager', '$2k–$3k/mo'],
@@ -347,7 +348,6 @@ ${nav('q5', 'finish', 'Show the calendar')}</div>
 </section>
 <section class="wrap" id="proof">
 <p class="eyebrow center">Live proof</p><h2>Real videos made in MacFrames</h2>
-<p class="lead">2 Longs and 2 Shorts from Jon's own channels. Tap a video to play it here.</p>
 ${proofVideos(cfg)}
 </section>
 <section class="wrap" id="how">
@@ -394,26 +394,31 @@ ${footer('MacFrames by Jon Mac', `<a href="/apply/spec">ROI &amp; Install Spec</
 }
 
 export function bookedPage(cfg) {
+  // With no pre-call video set, the page shows the live studio screenshots and drops every line that points at a video.
+  const vid = videoSlot(cfg.PRECALL_VIDEO_URL, 'The 2-minute pre-call video');
+  const top = vid
+    ? `<p class="sub">Please watch this 2-minute pre-call video before the call.</p></section>
+<section style="padding-top:0">${vid}
+<div class="card" style="margin-top:16px"><h3>In the video</h3><ol class="sm" style="margin:0;padding-left:20px">
+<li>How realistic the 60s HeyGen + Cartesia output looks (with a 20-sec clip)</li><li>You own all APIs (~$250/mo)</li><li>The exact investment range: $10k Founding / $15k Core / $25k VIP</li></ol></div></section>`
+    : `<p class="sub">Before we talk, take a look inside the live MacFrames studio.</p></section>
+<section style="padding-top:0">${showcase()}</section>`;
   const body = `${header()}
 <main class="wrap narrow">
 <section><p class="eyebrow center">You are booked</p><h1>Your call is booked. One last step before we talk.</h1>
-<p class="sub">Please watch this 2-minute pre-call video before the call.</p></section>
-<section style="padding-top:0">${videoSlot(cfg.PRECALL_VIDEO_URL, 'The 2-minute pre-call video')}
-<div class="card" style="margin-top:16px"><h3>In the video</h3><ol class="sm" style="margin:0;padding-left:20px">
-<li>How realistic the 60s HeyGen + Cartesia output looks (with a 20-sec clip)</li><li>You own all APIs (~$250/mo)</li><li>The exact investment range: $10k Founding / $15k Core / $25k VIP</li></ol></div></section>
+${top}
 <section style="padding-top:0"><div class="card"><p class="eyebrow">Download</p><h2>MacFrames ROI &amp; Install Spec</h2><p class="mut">One page: what gets installed, the unit economics, the 14-day install and the investment.</p>
 <div class="row" style="justify-content:flex-start"><a class="btn" href="/apply/spec?print=1" target="_blank" rel="noopener">Download the 1-page spec (PDF)</a><a class="btn ghost" href="/apply/spec">View it</a></div></div></section>
 <section style="padding-top:0"><div class="card"><p class="eyebrow">Before the call</p><h2>Calendar checklist</h2>
 <ul class="tl" style="counter-reset:s">
 <li><h3>Accept the calendar invite</h3><p class="mut sm">It has the call link.</p></li>
-<li><h3>Watch the 2-minute pre-call video</h3><p class="mut sm">Above on this page.</p></li>
-<li><h3>Skim the 1-page ROI &amp; Install Spec</h3><p class="mut sm">So we can use the call on your channel.</p></li>
+${vid ? '<li><h3>Watch the 2-minute pre-call video</h3><p class="mut sm">Above on this page.</p></li>\n' : ''}<li><h3>Skim the 1-page ROI &amp; Install Spec</h3><p class="mut sm">So we can use the call on your channel.</p></li>
 <li><h3>Reply YES to the confirmation email</h3><p class="mut sm">It arrives 24 hours before the call.</p></li>
 <li><h3>Keep your phone handy</h3><p class="mut sm">A short SMS reminder comes 2 hours before.</p></li>
 <li><h3>Join from a computer</h3><p class="mut sm">You will see the studio run live on outliers from your niche.</p></li>
 </ul></div></section>
 </main>${footer('MacFrames by Jon Mac')}`;
-  return shell('You are booked · MacFrames', body);
+  return shell('You are booked · MacFrames', body, { script: vid ? '' : MEDIA_JS });
 }
 
 const SPEC_CSS = `
