@@ -87,11 +87,12 @@ test('foreign lock: waits, then aborts non-zero; file untouched (even if stale)'
 
 test('foreign lock released while waiting: the waiter then deploys', { skip: !isWin && 'needs Windows PowerShell' }, async () => {
   const s = setup();
-  // Holder A takes the lock and keeps it 3 s; B (owner jobB, different) must wait, then run.
-  const [a, b] = await Promise.all([
-    run(s, { owner: 'jobA', body: `Start-Sleep -Seconds 3; Add-Content '${s.log}' 'A'`, name: 'a' }),
-    new Promise((r) => setTimeout(r, 1200)).then(() => run(s, { owner: 'jobB', body: `Add-Content '${s.log}' 'B'`, name: 'b' })),
-  ]);
+  // Holder A takes the lock and keeps it 3 s; B (owner jobB, different) starts only once A holds it, waits, then runs.
+  const inA = join(s.dir, 'a-holds.txt');
+  const pa = run(s, { owner: 'jobA', body: `Set-Content '${inA}' x; Start-Sleep -Seconds 3; Add-Content '${s.log}' 'A'`, name: 'a' });
+  for (let i = 0; i < 300 && !existsSync(inA); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(existsSync(inA), 'A never took the lock');
+  const [a, b] = await Promise.all([pa, run(s, { owner: 'jobB', body: `Add-Content '${s.log}' 'B'`, name: 'b' })]);
   assert.equal(a.status, 0, a.out);
   assert.equal(b.status, 0, b.out);
   assert.deepEqual(readFileSync(s.log, 'utf8').trim().split(/\r?\n/), ['A', 'B']);
@@ -127,6 +128,35 @@ test('two deploy.ps1 runs with the SAME owner still take turns (no false re-entr
   assert.equal(existsSync(s.lock), false);
 });
 
+test('hand-taken owner lock: two same-owner deploy.ps1 runs inside it still take turns', { skip: !isWin && 'needs Windows PowerShell' }, async () => {
+  const s = setup();
+  const held = 'jobR 2026-12-10T16:00:00Z';
+  writeFileSync(s.lock, held);
+  const body = (tag) => `Add-Content '${s.log}' 'start ${tag}'; Start-Sleep -Seconds 3; Add-Content '${s.log}' 'end ${tag}'`;
+  const [a, b] = await Promise.all([
+    run(s, { owner: 'jobR', body: body('A'), name: 'a' }),
+    run(s, { owner: 'jobR', body: body('B'), name: 'b' }),
+  ]);
+  assert.equal(a.status, 0, a.out);
+  assert.equal(b.status, 0, b.out);
+  const lines = readFileSync(s.log, 'utf8').trim().split(/\r?\n/);
+  const f = lines[0].slice(-1), o = f === 'A' ? 'B' : 'A';
+  assert.deepEqual(lines, [`start ${f}`, `end ${f}`, `start ${o}`, `end ${o}`]);
+  assert.equal(readFileSync(s.lock, 'utf8'), held, 'hand lock left for its helper');
+  assert.equal(existsSync(s.lock + '.run'), false);
+});
+
+test('lock left by a killed run: abort says its pid is not running, file untouched', { skip: !isWin && 'needs Windows PowerShell' }, async () => {
+  const s = setup();
+  const held = 'jobK 2026-12-01T00:00:00Z (deploy.ps1 pid 4294967)';
+  writeFileSync(s.lock, held);
+  const r = await run(s, { owner: 'jobK', body: `Add-Content '${s.log}' 'DEPLOYED'`, wait: 2 });
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /pid\s+4294967\s+is\s+not\s+running/);
+  assert.equal(existsSync(s.log), false);
+  assert.equal(readFileSync(s.lock, 'utf8'), held);
+});
+
 test('release retries while another process briefly holds the lock open', { skip: !isWin && 'needs Windows PowerShell' }, async () => {
   const s = setup();
   const ready = join(s.dir, 'ready.txt');
@@ -158,6 +188,7 @@ test('failure inside the deploy still releases the lock and exits non-zero', { s
   assert.match(r.out, /wrangler boom/);
   assert.equal(readFileSync(s.log, 'utf8').trim(), 'ran');
   assert.equal(existsSync(s.lock), false);
+  assert.equal(existsSync(s.lock + '.run'), false);
 });
 
 test('DEPLOY_OWNER with a space is refused before touching the lock', { skip: !isWin && 'needs Windows PowerShell' }, async () => {

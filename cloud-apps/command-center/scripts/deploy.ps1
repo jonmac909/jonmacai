@@ -8,7 +8,7 @@ param([string]$Base = 'https://jonmac.ai')
 # Runs $Body while holding the deploy lock. The lock file is created atomically (CreateNew) and holds
 # "<owner> <utc time> (deploy.ps1 pid N)" (no owner: "deploy.ps1 pid N <utc time>"). An unmarked lock (no
 # "deploy.ps1 pid" part) whose first word equals $env:DEPLOY_OWNER was taken by hand by that helper: it counts
-# as ours and is used, but left for that helper to release. Any other lock, including one made by another
+# as ours and is used, but left for that helper to release. (A user-set DEPLOY_LOCK_PATH must not end in ".run".) Any other lock, including one made by another
 # deploy.ps1 run with the same owner: wait, re-trying, then abort. A lock is never deleted unless its content
 # is exactly what this call wrote, even if it looks stale.
 function Invoke-WithDeployLock {
@@ -62,7 +62,9 @@ function Invoke-WithDeployLock {
       if ($Owner -and $held -and (($held -split '\s+')[0] -ceq $Owner) -and $held -notmatch 'deploy\.ps1 pid \d+') { $reentrant = $true; break }
     }
     if ((Get-Date) -ge $deadline) {
-      throw "deploy lock $LockPath still held by '$held' (age ${age}s) after ${WaitSeconds}s: not deploying. If its owner is dead, that owner (or Ana) must clear it; this script never deletes a lock it does not own."
+      $dead = ''
+      if ($held -match 'deploy\.ps1 pid (\d+)' -and -not (Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue)) { $dead = " Its deploy.ps1 pid $($Matches[1]) is not running (that run was killed)." }
+      throw "deploy lock $LockPath still held by '$held' (age ${age}s) after ${WaitSeconds}s: not deploying.$dead If its owner is dead, that owner (or Ana) must clear it; this script never deletes a lock it does not own."
     }
     if ($exists -and (Test-Path -LiteralPath $LockPath)) {
       Write-Host "deploy lock held by '$held' (age ${age}s); re-trying in ${PollSeconds}s"
@@ -71,7 +73,10 @@ function Invoke-WithDeployLock {
   }
   if ($reentrant) { Write-Host "deploy lock already held by owner '$Owner': using it (not releasing it)" }
   try {
-    & $Body
+    # A second, script-only lock "<lock>.run" (never re-entrant) makes deploy.ps1 runs take turns even when a
+    # helper's hand-taken lock lets several runs of the same owner in, or is dropped while a run is going.
+    if ($LockPath.EndsWith('.run')) { & $Body }
+    else { Invoke-WithDeployLock -Body $Body -LockPath "$LockPath.run" -Owner $Owner -WaitSeconds $WaitSeconds -PollSeconds $PollSeconds }
   } finally {
     if ($mine) {
       $cur = $null
