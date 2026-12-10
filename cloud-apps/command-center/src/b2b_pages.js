@@ -645,7 +645,8 @@ export const SPEEDS = ['1', '1.25', '1.5', '2'];
 export function bookedCal() {
   var TITLE = 'Strategy call with Jon (MacFrames)', MIN = 30;
   var ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})$/;
-  var MEET = /^https:\/\/[A-Za-z0-9.-]+\.[A-Za-z]{2,}(:\d{2,5})?(\/[^\s<>"'`\\]*)?$/;
+  // meeting link: https, ASCII only, on a known video host (a crafted /booked link can't brand someone else's link as ours)
+  var MEET = /^https:\/\/([A-Za-z0-9-]+\.)*(cal\.com|meet\.google\.com|zoom\.us|teams\.microsoft\.com|daily\.co|whereby\.com)(\/[!#-;=?-~]*)?$/;
   function parse(start, end, meet) {
     if (typeof start !== 'string' || start.length > 40 || !ISO.test(start)) return null;
     var a = Date.parse(start); if (isNaN(a)) return null;
@@ -793,7 +794,8 @@ legend{font-weight:700;font-size:15px;padding:0;margin:0 0 10px}
 .gopt .gd{color:var(--muted);font-size:13px;line-height:1.4}
 .gopt:hover{border-color:var(--opt-hover)}
 .gopt:has(input:checked){border-color:var(--blue);background:var(--blue-soft);box-shadow:0 0 0 1px var(--blue)}
-.gopt:has(input:focus-visible){outline:2px solid var(--blue-text);outline-offset:2px}
+.gopt:focus-within{outline:2px solid var(--blue-text);outline-offset:2px}
+@supports selector(:has(a)){.gopt:focus-within{outline:0}.gopt:has(input:focus-visible){outline:2px solid var(--blue-text);outline-offset:2px}}
 .btn.full{width:100%;margin-top:4px}
 .err{color:var(--err);font-size:14px;margin:0 0 10px}.err:empty{display:none}
 .okbox{background:var(--ok-bg);border:1px solid var(--ok-line);border-radius:12px;padding:18px;text-align:center}
@@ -811,7 +813,10 @@ legend{font-weight:700;font-size:15px;padding:0;margin:0 0 10px}
 `;
 
 const PRECALL_LINKS_MAX_UI = 10; // = PRECALL_LINKS_MAX in b2b.js
+// wrangler bundles with esbuild keepNames, which adds __name(fn, "name") calls inside bookedCal; the shim keeps its
+// .toString() copy runnable in the browser (review 2026-12-10).
 const BOOKED_JS = `
+var __name=window.__name||function(f){return f};
 window.mfCal=(${bookedCal.toString()})();
 (function(){
 var box=document.querySelector('[data-provider]'),sp=document.querySelector('.speed');

@@ -62,7 +62,8 @@ test('planted: Google Calendar link and .ics are a correct 30-minute event, meet
   assert.ok(ics.startsWith('BEGIN:VCALENDAR\r\nVERSION:2.0\r\n') && ics.endsWith('END:VCALENDAR\r\n'));
   for (const l of ['DTSTART:20261212T020000Z', 'DTEND:20261212T023000Z', 'SUMMARY:Strategy call with Jon (MacFrames)', 'LOCATION:https://app.cal.com/video/abc123']) assert.ok(ics.includes(`\r\n${l}\r\n`), l);
   assert.ok(ics.split('\r\n').every((l) => l.length <= 75), 'lines folded at 75');
-  for (const bad of ['javascript:alert(1)', 'http://x.test/a', 'https://x.test/"><script>', 'https://no-tld']) assert.equal(C.parse(START, '', bad).meet, '', bad);
+  for (const bad of ['javascript:alert(1)', 'http://x.test/a', 'https://x.test/"><script>', 'https://no-tld', 'https://evil.example/join', 'https://cal.com.evil.example/x', 'https://zoom.us/j/1 2', 'https://meet.google.com/ä']) assert.equal(C.parse(START, '', bad).meet, '', bad);
+  for (const ok of ['https://app.cal.com/video/abc', 'https://meet.google.com/abc-defg-hij', 'https://us02web.zoom.us/j/123?pwd=x']) assert.equal(C.parse(START, '', ok).meet, ok, ok);
   const noMeet = C.ics(C.parse(START), new Date(0));
   assert.doesNotMatch(noMeet, /LOCATION/); assert.match(noMeet, /Cal\.com confirmation email/);
   // page wiring: the Google button gets the link; iCal/Outlook downloads a text/calendar Blob
@@ -176,4 +177,14 @@ test('planted: a jonmac.ai/review/media THANKS_VSL_URL plays through macframes.i
   await db.prepare('UPDATE b2b_config SET value = ? WHERE key = ?').bind(VSL, 'THANKS_VSL_URL').run();
   assert.match(await (await mf({ DB: db }, '/booked')).text(), /<video src="https:\/\/jonmac\.ai\/review\/media\/macframes-thanks-v1\/video\.mp4\?v=video-mxi35o4tf129f9#t=0\.1"/);
   assert.equal((await mf({ DB: db }, '/booked/video.mp4')).status, 404);
+});
+
+test('planted: the page script survives the bundler (esbuild keepNames adds __name calls to bookedCal)', async () => {
+  const html = await (await mf({ DB: sqliteD1() }, '/booked')).text();
+  // what wrangler's esbuild keepNames does to the function's source: __name(fn, "name") calls; no __name exists in a browser
+  const bundled = html.replace('function parse(start, end, meet) {', '__name(parse, "parse");\n  function parse(start, end, meet) {');
+  assert.notEqual(bundled, html, 'injection point found');
+  const p = runPage(bundled, `?start=${encodeURIComponent(START)}`);
+  assert.match(p.get('bkh').textContent, /^Your call with Jon is /, 'script ran past mfCal');
+  assert.equal(typeof p.get('pf').on.submit, 'function', 'Step 3 form handler attached (no GET fallback)');
 });
