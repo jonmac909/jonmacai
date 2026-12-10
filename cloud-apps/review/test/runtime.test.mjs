@@ -391,7 +391,7 @@ test("comments: create, time order, open filter, resolve and reopen, via cookie 
   const listed = await (await fetchApp("/api/review/mina-1-v8/comments?status=open", { headers: agent })).json();
   assert.deepEqual(listed.comments.map((c) => c.text), ["early note", "later note"]);
   const first = listed.comments[0];
-  assert.deepEqual(Object.keys(first).sort(), ["audio_url", "author", "created_at", "drawing", "id", "resolved", "resolved_at", "resolved_by", "sent", "slug", "submission_id", "t", "text", "transcript"]);
+  assert.deepEqual(Object.keys(first).sort(), ["at", "at_sec", "audio_url", "author", "created_at", "drawing", "id", "image_url", "resolved", "resolved_at", "resolved_by", "sent", "slug", "submission_id", "t", "text", "transcript"]);
   assert.deepEqual([first.audio_url, first.drawing, first.transcript], [null, null, null]);
 
   const resolved = await (await fetchApp(`/api/review/mina-1-v8/comments/${first.id}/resolve`, jsonInit("POST", { by: "video-agent" }))).json();
@@ -652,7 +652,7 @@ test("voice notes: webm, mp4 or ogg up to 5 MB, checked by first bytes; ranged p
     await response.arrayBuffer();
   }
   const huge = await fetchApp("/api/review/mina-1-v8/comments", {
-    method: "POST", headers: { ...reviewer, "Content-Type": "multipart/form-data; boundary=x" }, body: new Uint8Array(6 * 1024 * 1024),
+    method: "POST", headers: { ...reviewer, "Content-Type": "multipart/form-data; boundary=x" }, body: new Uint8Array(9 * 1024 * 1024), // past 5 MB voice + 3 MB frame image
   });
   assert.equal(huge.status, 413, "reading stops past the limit");
   await huge.arrayBuffer();

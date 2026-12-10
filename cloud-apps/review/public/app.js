@@ -164,13 +164,15 @@
     }, 500);
   }
 
-  // Drawing on the paused frame: pen, arrow or box in five colours, with undo. Points are 0..1 across the video
-  // picture (not the letterboxed player), so a drawing lines up at any size. It is saved with the next comment;
-  // a saved one shows over ours from its comment's time for HOLD seconds, and while paused there.
+  // Drawing on the paused frame (Frame.io style): pen, arrow or rectangle in four colours, with undo, clear, done and
+  // cancel. Turning drawing on or starting a stroke pauses ours at that exact time, which becomes the comment's time.
+  // Points are 0..1 across the video picture (not the letterboxed player), so a drawing lines up at any size. It is
+  // saved with the next comment as vector JSON plus the paused frame with the drawing burnt in (an image), when the
+  // browser lets the page read the frame; otherwise the vector drawing alone. A saved drawing shows over ours while
+  // paused at its comment's time (clicking its card seeks there) and hides as soon as playback resumes.
   const ink = $("ink");
   const pen = ink.getContext("2d");
-  const HOLD = 2;
-  let drawMode = false, tool = "pen", color = "#ff3b30", shapes = [], live = null, overlay = null;
+  let drawMode = false, tool = "pen", color = "#ef4444", shapes = [], live = null, overlay = null;
   const clamp = (n) => Math.round(Math.min(1, Math.max(0, n)) * 1e4) / 1e4;
   function picture() {
     const w = player.clientWidth, h = player.clientHeight;
@@ -178,21 +180,21 @@
     const s = Math.min(w / vw, h / vh);
     return { x: player.clientLeft + (w - vw * s) / 2, y: player.clientTop + (h - vh * s) / 2, w: vw * s, h: vh * s };
   }
-  function stroke(shape, box) {
+  function stroke(shape, box, ctx = pen) {
     const at = ([x, y]) => [box.x + x * box.w, box.y + y * box.h];
     const a = at(shape.points[0]), b = at(shape.points[shape.points.length - 1]);
-    pen.strokeStyle = shape.color;
-    pen.lineWidth = Math.max(2, box.w / 250);
-    pen.lineCap = pen.lineJoin = "round";
-    if (shape.tool === "box") { pen.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); return; }
-    pen.beginPath();
-    pen.moveTo(...a);
-    for (const p of shape.points.slice(1)) pen.lineTo(...at(p));
+    ctx.strokeStyle = shape.color;
+    ctx.lineWidth = Math.max(2, box.w / 250);
+    ctx.lineCap = ctx.lineJoin = "round";
+    if (shape.tool === "box") { ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); return; }
+    ctx.beginPath();
+    ctx.moveTo(...a);
+    for (const p of shape.points.slice(1)) ctx.lineTo(...at(p));
     if (shape.tool === "arrow") {
-      const angle = Math.atan2(b[1] - a[1], b[0] - a[0]), head = pen.lineWidth * 5;
-      for (const turn of [-0.5, 0.5]) { pen.moveTo(...b); pen.lineTo(b[0] - head * Math.cos(angle + turn), b[1] - head * Math.sin(angle + turn)); }
+      const angle = Math.atan2(b[1] - a[1], b[0] - a[0]), head = ctx.lineWidth * 5;
+      for (const turn of [-0.5, 0.5]) { ctx.moveTo(...b); ctx.lineTo(b[0] - head * Math.cos(angle + turn), b[1] - head * Math.sin(angle + turn)); }
     }
-    pen.stroke();
+    ctx.stroke();
   }
   function paint() {
     const dpr = window.devicePixelRatio || 1;
@@ -200,18 +202,28 @@
     if (ink.width !== w || ink.height !== h) { ink.width = w; ink.height = h; }
     pen.setTransform(dpr, 0, 0, dpr, 0, 0);
     pen.clearRect(0, 0, w, h);
+    if (!player.paused && !drawMode) return; // playback hides every drawing
     const draft = live ? [...shapes, live] : shapes;
     const box = picture();
     for (const shape of drawMode || draft.length ? draft : overlay?.drawing?.shapes || []) stroke(shape, box);
   }
-  function showAt(time) {
-    const hit = comments.find((c) => c.drawing && time >= c.t - 0.1 && time < c.t + HOLD) || null;
-    if (hit !== overlay) { overlay = hit; paint(); }
+  // Paused on a drawn comment's time: show its drawing (the clicked one first).
+  function showAt(time, pick = null) {
+    const near = (c) => c.drawing && Math.abs(time - c.t) < 0.05;
+    const hit = player.paused ? (pick && near(pick) ? pick : overlay && near(overlay) ? overlay : comments.find(near) || null) : null;
+    if (hit !== overlay) overlay = hit;
+    paint();
+  }
+  // Pause ours where it is; that moment is the comment's time.
+  function holdFrame() {
+    if (!player.paused) player.pause();
+    setStamp(player.currentTime);
   }
   new ResizeObserver(paint).observe(player);
   player.addEventListener("loadedmetadata", paint);
-  player.addEventListener("timeupdate", () => showAt(player.currentTime));
-  player.addEventListener("seeked", () => showAt(player.currentTime));
+  player.addEventListener("play", () => { if (drawMode) setDrawMode(false); overlay = null; paint(); });
+  player.addEventListener("pause", () => showAt(player.currentTime));
+  player.addEventListener("seeked", () => showAt(player.currentTime, overlay));
   const pointAt = (event) => {
     const r = ink.getBoundingClientRect(), box = picture();
     return [clamp((event.clientX - r.left - box.x) / box.w), clamp((event.clientY - r.top - box.y) / box.h)];
@@ -219,6 +231,7 @@
   ink.addEventListener("pointerdown", (event) => {
     if (!drawMode || shapes.length >= 50) return;
     event.preventDefault();
+    if (!player.paused) holdFrame();
     ink.setPointerCapture(event.pointerId);
     const p = pointAt(event);
     live = { tool, color, points: [p, p] };
@@ -236,15 +249,18 @@
   ink.addEventListener("pointercancel", finish);
   function setDrawMode(on) {
     drawMode = on;
-    if (on) player.pause();
+    if (on) holdFrame();
     ink.classList.toggle("on", on);
     $("draw").setAttribute("aria-pressed", String(on));
-    $("draw").textContent = on ? "Done drawing" : shapes.length ? "Edit drawing" : "Draw on frame";
+    $("draw").textContent = on ? "Drawing…" : shapes.length ? "Edit drawing" : "Draw / Annotate";
     $("ink-tools").hidden = !on;
     paint();
   }
   $("draw").addEventListener("click", () => setDrawMode(!drawMode));
   $("ink-undo").addEventListener("click", () => { shapes.pop(); paint(); });
+  $("ink-clear").addEventListener("click", () => { shapes = []; paint(); });
+  $("ink-done").addEventListener("click", () => setDrawMode(false));
+  $("ink-cancel").addEventListener("click", () => { shapes = []; live = null; setDrawMode(false); });
   $("ink-tools").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-tool], button[data-color]");
     if (!button) return;
@@ -252,7 +268,30 @@
     if (key === "tool") tool = button.dataset.tool; else color = button.dataset.color;
     for (const b of $("ink-tools").querySelectorAll(`button[data-${key}]`)) b.setAttribute("aria-pressed", String(b === button));
   });
-
+  // The paused frame with the drawing burnt in, as a JPEG at the video's own size (at most 1280 wide). Null when the
+  // frame can't be read (not loaded yet, or a host that taints the canvas): the comment then keeps the vector drawing only.
+  async function flatten(drawn) {
+    try {
+      if (!player.videoWidth || player.readyState < 2) return null;
+      const scale = Math.min(1, 1280 / player.videoWidth);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(player.videoWidth * scale);
+      canvas.height = Math.round(player.videoHeight * scale);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(player, 0, 0, canvas.width, canvas.height);
+      const box = { x: 0, y: 0, w: canvas.width, h: canvas.height };
+      for (const shape of drawn) stroke(shape, box, ctx);
+      return await new Promise((done) => canvas.toBlob((blob) => done(blob), "image/jpeg", 0.85));
+    } catch {
+      return null;
+    }
+  }
+  // A comment card's thumbnail or "Show drawing": seek to its time and show its drawing over the paused frame.
+  function showComment(c) {
+    seek(c.t);
+    overlay = c;
+    showAt(player.currentTime, c);
+  }
   // Voice notes: MediaRecorder, up to 2 minutes. iPhone Safari records mp4/AAC; others webm or ogg Opus.
   // The note goes up with the next comment; GPU1 transcribes it (scripts/review_voice.mjs).
   const VOICE_TYPES = ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
@@ -343,7 +382,20 @@
         drew.type = "button";
         drew.className = "drew";
         drew.textContent = "Show drawing";
-        drew.addEventListener("click", () => seek(c.t));
+        drew.addEventListener("click", () => showComment(c));
+        if (c.image_url) {
+          const shot = document.createElement("button");
+          shot.type = "button";
+          shot.className = "shot";
+          shot.title = `Show the annotated frame at ${fmt(c.t)}`;
+          const img = document.createElement("img");
+          img.src = c.image_url;
+          img.loading = "lazy";
+          img.alt = `Annotated frame at ${fmt(c.t)}`;
+          shot.append(img);
+          shot.addEventListener("click", () => showComment(c));
+          extras.push(shot);
+        }
         extras.push(drew);
       }
       if (c.audio_url) {
@@ -513,15 +565,18 @@
     if (!text && !shapes.length && !voice) { status.textContent = "Type, draw or record a change note first."; $("note").focus(); return; }
     if (recorder) { status.textContent = "Stop the recording first."; return; }
     const drawing = shapes.length ? { v: 1, shapes } : null;
+    $("submit").disabled = true;
+    status.textContent = "Saving…";
+    // The frame on screen is the comment's frame only while paused at its time (drawing mode keeps it there).
+    const frame = drawing && player.paused && Math.abs(player.currentTime - stamp) < 0.05 ? await flatten(shapes) : null;
     let body = JSON.stringify({ author, t: stamp, text, ...(drawing ? { drawing } : {}) });
-    if (voice) {
+    if (voice || frame) {
       body = new FormData();
       for (const [key, value] of Object.entries({ author, t: stamp, text })) body.append(key, String(value));
       if (drawing) body.append("drawing", JSON.stringify(drawing));
-      body.append("audio", voice.blob, `voice.${VOICE_EXT[voice.type] || "m4a"}`);
+      if (frame) body.append("image", frame, "frame.jpg");
+      if (voice) body.append("audio", voice.blob, `voice.${VOICE_EXT[voice.type] || "m4a"}`);
     }
-    $("submit").disabled = true;
-    status.textContent = "Saving…";
     try {
       const { comment, wakes } = await call("/comments", { method: "POST", body });
       comments = [...comments, comment].sort((a, b) => a.t - b.t || a.created_at.localeCompare(b.created_at));
@@ -530,7 +585,7 @@
       voice = null;
       showVoice();
       setDrawMode(false);
-      status.textContent = `Saved at ${fmt(comment.t)}.${wakes ? ` Telling ${wakes}.` : ""}`;
+      status.textContent = `Saved at ${fmt(comment.t)}.${drawing && !comment.image_url ? " Drawing saved without the frame image." : ""}${wakes ? ` Telling ${wakes}.` : ""}`;
       showName();
       render();
     } catch (error) {
