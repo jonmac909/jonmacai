@@ -16,18 +16,26 @@ export const ALL_STAGES = [...STAGES, 'Closed Lost'];
 const RANK = Object.fromEntries(ALL_STAGES.map((s, i) => [s, i]));
 RANK['Closed Lost'] = -1; // off the pipeline: never counts as reaching a step
 
-export const BANDS = { under_15k: 'downsell', '15k_30k': 'waitlist', '30k_100k': 'qualified', '100k_plus': 'qualified' };
-export const BAND_LABELS = { under_15k: 'Under $15k/mo', '15k_30k': '$15k-$30k/mo', '30k_100k': '$30k-$100k/mo', '100k_plus': '$100k+/mo' };
+// Step 2 of /apply (Jon 12-10, no money figures on the page): the fit question from his offer doc.
+// The old revenue bands stay valid for the CRM API and existing rows.
+export const FIT_ANSWERS = [
+  ['fit_system', 'I want steady video and inbound leads from a system my team runs'],
+  ['fit_diy', 'I love building this kind of thing myself'],
+  ['fit_custom', 'I need custom software outside video and social lead capture'],
+];
+export const BANDS = { under_15k: 'downsell', '15k_30k': 'waitlist', '30k_100k': 'qualified', '100k_plus': 'qualified', fit_system: 'qualified', fit_diy: 'downsell', fit_custom: 'downsell' };
+export const BAND_LABELS = { under_15k: 'Under $15k/mo', '15k_30k': '$15k-$30k/mo', '30k_100k': '$30k-$100k/mo', '100k_plus': '$100k+/mo', fit_system: 'Fit: wants a system their team runs', fit_diy: 'Not a fit: builds it themselves', fit_custom: 'Not a fit: needs custom software' };
 export const Q3 = ['$0', '$2k-$5k', '$5k-$15k', '$15k+'];
 export const Q4 = ['No time to film', 'Slow/expensive editors', 'Views not turning into sales', 'Want multiple channels'];
-export const Q5 = ['Yes, ready now', 'Within 30 days', 'Just browsing'];
+// "When do you want your AI Content Machine live?" (replaces the old investment question, Jon 12-10).
+export const Q5 = ['In the next 7 days', 'Within 30 days', 'In 1–3 months', 'Just exploring'];
 
 export const CONFIG_KEYS = [
   { key: 'VSL_URL', label: '4-min VSL video', help: 'YouTube, Loom or .mp4 link. Empty shows a calm placeholder on /apply.', kind: 'url' },
   { key: 'PRECALL_VIDEO_URL', label: '2-min pre-call video', help: 'YouTube, Loom or .mp4 link for /apply/booked.', kind: 'url' },
   { key: 'BOOKING_URL', label: 'Booking link (Cal.com or Calendly)', help: 'Empty: qualified leads are saved and told we will text them a time.', kind: 'url' },
   { key: 'STRIPE_PAYMENT_LINKS', label: 'Stripe payment links', help: 'One per line: label | https://buy.stripe.com/...', kind: 'lines' },
-  { key: 'SKOOL_URL', label: 'AI Video Lab (Skool) link', help: 'Where under-$15k applicants are sent.', kind: 'url' },
+  { key: 'SKOOL_URL', label: 'AI Video Lab (Skool) link', help: 'Where not-fit applicants are sent.', kind: 'url' },
   { key: 'EXAMPLE_URLS', label: 'Proof clips on /apply', help: 'Up to 4 links, one per line: 1 Long clip, 2 Shorts, 1 packaging grid (YouTube, Loom, .mp4 or image).', kind: 'lines' },
   { key: 'RESEND_FROM', label: 'Reminder email sender', help: 'e.g. Jon Mac <jon@yourdomain.com> (domain verified in Resend).', kind: 'text' },
   { key: 'TWILIO_FROM', label: 'Reminder SMS sender number', help: 'Twilio number in +1... form.', kind: 'text' },
@@ -266,7 +274,7 @@ async function applyFinish(db, body, cfg, nowIso) {
   if (!row || !row.edit_key || !timingSafeEqualString(row.edit_key, key) || row.tier !== 'qualified') return json({ ok: false, error: 'not_found' }, 404);
   const f = { video_spend: String(body.video_spend || ''), bottleneck: String(body.bottleneck || ''), readiness: String(body.readiness || ''), phone: String(body.phone || '').replace(/[^\d+]/g, '').slice(0, 20) };
   const bad = [];
-  if (!Q3.includes(f.video_spend)) bad.push('video_spend');
+  if (f.video_spend && !Q3.includes(f.video_spend)) bad.push('video_spend'); // optional: /apply no longer asks it
   if (!Q4.includes(f.bottleneck)) bad.push('bottleneck');
   if (!Q5.includes(f.readiness)) bad.push('readiness');
   if (!/^\+?\d{7,15}$/.test(f.phone)) bad.push('phone');
@@ -417,7 +425,7 @@ async function logView(env, page, request) {
   try { await fetch(env.B2B_VIEW_ALERT_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); } catch (err) { console.error('b2b view alert', err.message); }
 }
 
-const SAMPLE_THUMBS = [['#111111', '#F7F7F6', 'Sample concept 1', 'The $20k/mo video team I replaced'], ['#F7F7F6', '#111111', 'Sample concept 2', '14 days to a private AI studio'], ['#1F5FD6', '#FFFFFF', 'Sample concept 3', '~$5 a video, no filming']];
+const SAMPLE_THUMBS = [['#111111', '#F7F7F6', 'Sample concept 1', 'The video team I replaced with AI'], ['#F7F7F6', '#111111', 'Sample concept 2', '7 days to my first AI videos'], ['#1F5FD6', '#FFFFFF', 'Sample concept 3', 'No filming, no editing']];
 export function sampleSvg(n) {
   const [bg, fg, tag, line] = SAMPLE_THUMBS[n - 1];
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720"><rect width="1280" height="720" fill="${bg}"/><rect x="40" y="40" width="1200" height="640" fill="none" stroke="${fg}" stroke-opacity=".25" stroke-width="4" rx="24"/><text x="80" y="140" fill="${fg}" font-family="Helvetica, Arial, sans-serif" font-size="40" opacity=".7">${tag} (example)</text><text x="80" y="400" fill="${fg}" font-family="Helvetica, Arial, sans-serif" font-size="58" font-weight="700">${line}</text></svg>`;

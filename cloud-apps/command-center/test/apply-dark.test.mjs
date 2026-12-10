@@ -53,20 +53,19 @@ test('dark + blue design on /apply, /apply/booked, /apply/spec, /demo/* and 404'
   assert.equal(specPage(), pages.spec); assert.equal(bookedPage({}), pages.booked);
 });
 
-test('/apply follows the section order and content of the 12-10 steer', async () => {
+test('/apply follows the section order and content of the 12-10 offer doc steer', async () => {
   const h = await (await get({ DB: sqliteD1() }, '/apply')).text();
-  const order = ['class="hdr"', '<h1>Install Your Own Private AI YouTube &amp; Reels Studio in 14 Days.</h1>', 'data-showcase', 'id="apply"', 'id="proof"', 'id="how"', 'id="replaces"', 'id="fit"', 'id="compare"', 'id="tiers"', 'id="faq"', 'class="foot"'];
+  const order = ['class="hdr"', '<h1>I Install My AI Content Machine Inside Your Business.</h1>', 'data-showcase', 'class="cred"', 'id="proof"', 'id="get"', 'id="months"', 'id="guarantee"', 'id="fit"', 'id="compare"', 'id="faq"', 'id="apply"', 'class="foot"'];
   let at = -1; for (const s of order) { const i = h.indexOf(s); assert.ok(i > at, `${s} in order`); at = i; }
-  assert.match(h, /<p class="sub">Daily Shorts \+ weekly Long videos at ~\$5\/video in API costs, without filming or paying a \$15k\/mo agency\.<\/p>/);
-  for (const a of ['#how', '#compare', '#faq', '#apply']) assert.ok(h.includes(`href="${a}"`), `header anchor ${a}`);
+  assert.match(h, /<p class="sub">Your first Shorts and Longs go live in 7 days &mdash; with a Comment-to-DM lead engine and 4 months of hands-on support\.<\/p>/);
+  for (const a of ['#get', '#months', '#faq', '#apply']) assert.ok(h.includes(`href="${a}"`), `header anchor ${a}`);
   assert.equal((h.match(/<tbody>[\s\S]*?<\/tbody>/)[0].match(/<tr>/g) || []).length, 8, '8 compare rows');
-  assert.equal((h.match(/class="day"/g) || []).length, 4, '4 timeline cards');
-  assert.equal((h.match(/class="card tier/g) || []).length, 3); assert.match(h, /card tier pop[\s\S]*?Core B2B Studio/);
-  assert.equal((h.match(/class="card role"/g) || []).length, 6);
-  assert.equal((h.match(/<details>/g) || []).length, 5);
+  assert.equal((h.match(/class="day"/g) || []).length, 4, '4 month cards');
+  assert.equal((h.match(/<li><b>/g) || []).length, 5, '5 credibility items');
+  assert.equal((h.match(/<div class="card( bonus)?"><h3>/g) || []).length, 9, '9 what-you-get cards');
+  assert.equal((h.match(/<details>/g) || []).length, 8);
   assert.equal((h.match(/class="vplay"/g) || []).length, PROOF_VIDEOS.length);
   assert.equal((h.match(/role="tab"/g) || []).length, STUDIO_SHOTS.length);
-  assert.ok(h.includes('data-go="q2">Get started<'));
   assert.ok(h.includes('class="logo"><span class="m" aria-hidden="true">M</span>MacFrames<'), 'MacFrames wordmark (macframes.ai does not resolve)');
 });
 

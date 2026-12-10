@@ -78,7 +78,7 @@ test('demo page: noindex header + meta, unknown slug 404, human view logs once, 
     const page = await bot.text();
     assert.match(page, /<meta name="robots" content="noindex, nofollow">/);
     assert.match(page, /Built for Mike @ Acme Founders/);
-    assert.match(page, /Book Your 20-Min Live Walkthrough/);
+    assert.match(page, /Book a Call/);
     assert.ok(page.includes(`lead=${lead_id}`), 'CTA carries the lead id (no booking URL set)');
     assert.equal((await rows(env, 'SELECT * FROM b2b_demo_views')).length, 0, 'bot view not logged');
     await call(env, `/demo/${slug}`, { headers: { 'User-Agent': HUMAN_UA, Cookie: 'jm_team=1' } });
@@ -120,9 +120,9 @@ test('apply: revenue gate routes all 4 bands, saves every submit, booking URL ca
   await env.DB.prepare("INSERT INTO b2b_config (key, value, updated_at) VALUES ('BOOKING_URL', 'https://cal.com/jonmac/demo', 'x')").run();
   const vid = 'a'.repeat(32);
   const s = await (await call(env, '/api/b2b/apply', post({ ...base, email: 'q@ann.test', revenue: '100k_plus' }, { Cookie: `jm_vid=${vid}`, 'CF-Connecting-IP': '198.51.100.50' }))).json();
-  const bad = await call(env, '/api/b2b/apply', post({ step: 'finish', lead_id: s.lead_id, edit_key: 'f'.repeat(32), video_spend: '$0', bottleneck: 'No time to film', readiness: 'Yes, ready now', phone: '+16045551234' }));
+  const bad = await call(env, '/api/b2b/apply', post({ step: 'finish', lead_id: s.lead_id, edit_key: 'f'.repeat(32), video_spend: '$0', bottleneck: 'No time to film', readiness: 'Within 30 days', phone: '+16045551234' }));
   assert.equal(bad.status, 404, 'wrong edit key cannot update a lead');
-  const f = await (await call(env, '/api/b2b/apply', post({ step: 'finish', lead_id: s.lead_id, edit_key: s.edit_key, video_spend: '$5k-$15k', bottleneck: 'No time to film', readiness: 'Yes, ready now', phone: '+1 604 555 1234' }))).json();
+  const f = await (await call(env, '/api/b2b/apply', post({ step: 'finish', lead_id: s.lead_id, edit_key: s.edit_key, video_spend: '$5k-$15k', bottleneck: 'No time to film', readiness: 'Within 30 days', phone: '+1 604 555 1234' }))).json();
   assert.equal(f.screen, 'booking');
   const u = new URL(f.booking_url);
   assert.equal(u.searchParams.get('metadata[lead_id]'), s.lead_id);
@@ -263,9 +263,9 @@ test('pages: /apply placeholder when no VSL, booked + spec render, other paths a
   assert.equal(a.status, 200);
   const t = await a.text();
   assert.match(t, /data-showcase/); assert.doesNotMatch(t, /coming soon/i); assert.doesNotMatch(t, /<iframe src=/);
-  assert.match(t, /Install Your Own Private AI YouTube &amp; Reels Studio in 14 Days/);
+  assert.match(t, /I Install My AI Content Machine Inside Your Business\./);
   assert.match(await (await call(env, '/apply/booked')).text(), /Calendar checklist/);
-  assert.match(await (await call(env, '/apply/spec')).text(), /MacFrames ROI &amp; Install Spec/);
+  assert.match(await (await call(env, '/apply/spec')).text(), /MacFrames 1-page spec/);
   assert.equal((await call(env, '/apply/nope')).status, 404);
   assert.equal(await routeB2B(new Request(`${BASE}/robots.txt`), env, undefined, new URL(`${BASE}/robots.txt`)), null, 'robots.txt stays the main site file');
   assert.equal(await routeB2B(new Request(`${BASE}/dash/`), env, undefined, new URL(`${BASE}/dash/`)), null, 'other paths are not ours');
@@ -329,7 +329,7 @@ test('apply never edits an existing lead: a second submit with the same email is
   assert.equal(after.name, first.name); assert.equal(after.company, first.company); assert.equal(after.tier, first.tier); assert.equal(after.edit_key, null);
   assert.equal(after.stage, 'Applied');
   const q = await (await call(env, '/api/b2b/apply', post({ step: 'start', name: 'A', email: 'z@z.test', company: 'Z', revenue: '30k_100k' }, { 'CF-Connecting-IP': '198.51.100.77' }))).json();
-  await call(env, '/api/b2b/apply', post({ step: 'finish', lead_id: q.lead_id, edit_key: q.edit_key, video_spend: '$0', bottleneck: 'No time to film', readiness: 'Yes, ready now', phone: '+16045550000' }));
+  await call(env, '/api/b2b/apply', post({ step: 'finish', lead_id: q.lead_id, edit_key: q.edit_key, video_spend: '$0', bottleneck: 'No time to film', readiness: 'Within 30 days', phone: '+16045550000' }));
   const q2 = await (await call(env, '/api/b2b/apply', post({ step: 'start', name: 'B', email: 'z@z.test', company: 'Z2', revenue: '30k_100k' }, { 'CF-Connecting-IP': '198.51.100.78' }))).json();
   assert.notEqual(q2.lead_id, q.lead_id);
   assert.equal((await rows(env, 'SELECT phone, company FROM b2b_leads WHERE id = ?', q.lead_id))[0].phone, '+16045550000');
