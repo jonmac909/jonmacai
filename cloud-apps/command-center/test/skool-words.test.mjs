@@ -330,7 +330,7 @@ test('watchigai (t_db73daa86711447a): 302s with campaign watch, but watch is nev
   assert.match((await taken.json()).error, /watchigai is already a built-in short link/);
   assert.equal((await go(e, '/watchigai', { auth: null })).status, 302);
   const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
-  assert.ok(cfg.includes('"pattern": "jonmac.ai/watchigai",'), 'exact route for watchigai');
+  assert.ok(cfg.includes('"pattern": "jonmac.ai/watchigai*",'), 'watchigai* route (query-string links), never watch*');
   assert.ok(!/"jonmac\.ai\/watch\*"/.test(cfg) && !/"jonmac\.ai\/watch"/.test(cfg) && !/"jonmac\.ai\/watch\/\*"/.test(cfg), 'no route that catches /watch');
 });
 
