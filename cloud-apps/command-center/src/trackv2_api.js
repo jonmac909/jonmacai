@@ -543,7 +543,7 @@ export async function untrackedLinks(db) {
   for (const ext of PIECE_LINKS) if (!pieces.some((p) => p.platform === 'web' && p.external_id === ext && safeTarget(p.target_url))) out.push(ext);
   return out.sort();
 }
-const PIECE_LINKS = ['agenthq', 'call', 'chat', 'dfy', 'hq', 'skool']; // jonmac.ai/agenthq (migration 0054), jonmac.ai/call (0067), jonmac.ai/chat (0056), jonmac.ai/dfy (0066), jonmac.ai/hq (0048) and jonmac.ai/skool (0050): web pieces, clicks in tr_clicks
+const PIECE_LINKS = ['agenthq', 'call', 'chat', 'checkout', 'dfy', 'hq', 'skool']; // jonmac.ai/agenthq (migration 0054), jonmac.ai/call (0067), jonmac.ai/chat (0056), jonmac.ai/checkout (0068), jonmac.ai/dfy (0066), jonmac.ai/hq (0048) and jonmac.ai/skool (0050): web pieces, clicks in tr_clicks
 
 // How each of a platform's sales was tied to a piece, and the ones no piece claims (src/trackv2_match.js). pre: what
 // platformView / pieceView already read ({ all, links, loose, own }), so nothing is read twice.
