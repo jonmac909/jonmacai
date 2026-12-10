@@ -63,7 +63,7 @@ test('lock holds owner + UTC time while the deploy runs', { skip: !isWin && 'nee
   const s = setup();
   const r = await run(s, { owner: 'jobC', body: `Copy-Item '${s.lock}' '${s.log}'` });
   assert.equal(r.status, 0, r.out);
-  assert.match(readFileSync(s.log, 'utf8'), /^jobC \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.match(readFileSync(s.log, 'utf8'), /^jobC \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(deploy\.ps1 pid \d+\)$/);
   const r2 = await run(s, { body: `Copy-Item '${s.lock}' '${s.log}'`, name: 'noowner' });
   assert.equal(r2.status, 0, r2.out);
   assert.match(readFileSync(s.log, 'utf8'), /^deploy\.ps1 pid \d+ \d{4}-/);
@@ -109,6 +109,38 @@ test('owner match (helper took the lock by hand): runs, and leaves that lock for
   const r2 = await run(s, { owner: 'job', body: `Add-Content '${s.log}' 'WRONG'`, wait: 2, name: 'prefix' });
   assert.notEqual(r2.status, 0);
   assert.doesNotMatch(readFileSync(s.log, 'utf8'), /WRONG/);
+});
+
+test('two deploy.ps1 runs with the SAME owner still take turns (no false re-entry)', { skip: !isWin && 'needs Windows PowerShell' }, async () => {
+  const s = setup();
+  const body = (tag) => `Add-Content '${s.log}' 'start ${tag}'; Start-Sleep -Seconds 3; Add-Content '${s.log}' 'end ${tag}'`;
+  const [a, b] = await Promise.all([
+    run(s, { owner: 'jobS', body: body('A'), name: 'a' }),
+    run(s, { owner: 'jobS', body: body('B'), name: 'b' }),
+  ]);
+  assert.equal(a.status, 0, a.out);
+  assert.equal(b.status, 0, b.out);
+  const lines = readFileSync(s.log, 'utf8').trim().split(/\r?\n/);
+  const f = lines[0].slice(-1), o = f === 'A' ? 'B' : 'A';
+  assert.deepEqual(lines, [`start ${f}`, `end ${f}`, `start ${o}`, `end ${o}`]);
+  assert.doesNotMatch(a.out + b.out, /using it \(not releasing it\)/);
+  assert.equal(existsSync(s.lock), false);
+});
+
+test('release retries while another process briefly holds the lock open', { skip: !isWin && 'needs Windows PowerShell' }, async () => {
+  const s = setup();
+  const ready = join(s.dir, 'ready.txt');
+  const holder = join(s.dir, 'holder.ps1');
+  // Opens the lock without FileShare.Delete for 2 s, like an AV scanner or a naive reader, then exits by itself.
+  writeFileSync(holder, `$f = [IO.File]::Open('${s.lock}', 'Open', 'Read', 'Read'); Set-Content '${ready}' x; Start-Sleep -Seconds 2; $f.Dispose()`);
+  const body = `Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','${holder}' | Out-Null
+$t = 0; while (-not (Test-Path '${ready}') -and $t -lt 100) { Start-Sleep -Milliseconds 100; $t++ }
+Add-Content '${s.log}' 'deployed'`;
+  const r = await run(s, { owner: 'jobH', body });
+  assert.equal(r.status, 0, r.out);
+  assert.ok(existsSync(ready), 'holder never opened the lock');
+  assert.doesNotMatch(r.out, /could not be deleted/);
+  assert.equal(existsSync(s.lock), false);
 });
 
 test('release only by owner: a lock replaced during the deploy is left in place', { skip: !isWin && 'needs Windows PowerShell' }, async () => {

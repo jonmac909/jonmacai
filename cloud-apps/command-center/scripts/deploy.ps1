@@ -6,9 +6,11 @@
 param([string]$Base = 'https://jonmac.ai')
 
 # Runs $Body while holding the deploy lock. The lock file is created atomically (CreateNew) and holds
-# "<owner> <utc time>". A lock whose first word equals $env:DEPLOY_OWNER counts as ours (a helper that took it
-# by hand); it is used but left for that helper to release. Any other lock: wait, re-trying, then abort.
-# A lock is never deleted unless its content is exactly what this call wrote, even if it looks stale.
+# "<owner> <utc time> (deploy.ps1 pid N)" (no owner: "deploy.ps1 pid N <utc time>"). An unmarked lock (no
+# "deploy.ps1 pid" part) whose first word equals $env:DEPLOY_OWNER was taken by hand by that helper: it counts
+# as ours and is used, but left for that helper to release. Any other lock, including one made by another
+# deploy.ps1 run with the same owner: wait, re-trying, then abort. A lock is never deleted unless its content
+# is exactly what this call wrote, even if it looks stale.
 function Invoke-WithDeployLock {
   param(
     [Parameter(Mandatory)][scriptblock]$Body,
@@ -18,46 +20,69 @@ function Invoke-WithDeployLock {
     [int]$PollSeconds = 15
   )
   if ($Owner -and $Owner -match '\s') { throw "DEPLOY_OWNER must be one word (no spaces): '$Owner'" }
-  $me = if ($Owner) { $Owner } else { "deploy.ps1 pid $PID" }
+  $readLock = {   # read without blocking the holder's delete
+    $s = [IO.File]::Open($LockPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try { (New-Object IO.StreamReader($s)).ReadToEnd().Trim() } finally { $s.Dispose() }
+  }
   $dir = Split-Path -Parent $LockPath
   if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
   $deadline = (Get-Date).AddSeconds($WaitSeconds)
   $mine = $null      # exact content we wrote, set only when we created the file
   $reentrant = $false
   while ($true) {
-    $content = "$me $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))"
+    $stamp = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $content = if ($Owner) { "$Owner $stamp (deploy.ps1 pid $PID)" } else { "deploy.ps1 pid $PID $stamp" }
+    $exists = $false
     try {
       $fs = [IO.File]::Open($LockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read)
       try {
         $bytes = [Text.Encoding]::UTF8.GetBytes($content)
         $fs.Write($bytes, 0, $bytes.Length)
-      } finally { $fs.Dispose() }
+        $fs.Flush()
+      } catch {
+        $fs.Dispose(); $fs = $null
+        Remove-Item -LiteralPath $LockPath -Force -ErrorAction SilentlyContinue   # we created it and could not fill it
+        throw
+      } finally { if ($fs) { $fs.Dispose() } }
       $mine = $content
       break
-    } catch [IO.IOException] {
-      if (-not (Test-Path -LiteralPath $LockPath)) { throw }   # not "already exists": a real I/O error
+    } catch [IO.IOException], [UnauthorizedAccessException] {
+      $ex = $_.Exception; while ($ex.InnerException) { $ex = $ex.InnerException }
+      $code = $ex.HResult -band 0xFFFF
+      if ($code -eq 80 -or $code -eq 183) { $exists = $true }             # ERROR_FILE_EXISTS / ERROR_ALREADY_EXISTS
+      elseif (Test-Path -LiteralPath $LockPath) { $exists = $true }       # sharing violation / delete pending: held
+      elseif ($code -ne 32 -and $code -ne 5) { throw }                    # gone again: retry; anything else is real
     }
     $held = $null; $age = '?'
-    try {
-      $held = ([IO.File]::ReadAllText($LockPath)).Trim()
-      $age = [int]((Get-Date).ToUniversalTime() - (Get-Item -LiteralPath $LockPath).LastWriteTimeUtc).TotalSeconds
-    } catch { }   # being written or just released: treat as held this round
-    if ($Owner -and $null -ne $held -and (($held -split '\s+')[0] -ceq $Owner)) { $reentrant = $true; break }
+    if ($exists) {
+      try {
+        $held = & $readLock
+        $age = [int]((Get-Date).ToUniversalTime() - (Get-Item -LiteralPath $LockPath).LastWriteTimeUtc).TotalSeconds
+      } catch { }   # being written or just released: decided below / next round
+      if ($Owner -and $held -and (($held -split '\s+')[0] -ceq $Owner) -and $held -notmatch 'deploy\.ps1 pid \d+') { $reentrant = $true; break }
+    }
     if ((Get-Date) -ge $deadline) {
       throw "deploy lock $LockPath still held by '$held' (age ${age}s) after ${WaitSeconds}s: not deploying. If its owner is dead, that owner (or Ana) must clear it; this script never deletes a lock it does not own."
     }
-    Write-Host "deploy lock held by '$held' (age ${age}s); re-trying in ${PollSeconds}s"
-    Start-Sleep -Seconds $PollSeconds
+    if ($exists -and (Test-Path -LiteralPath $LockPath)) {
+      Write-Host "deploy lock held by '$held' (age ${age}s); re-trying in ${PollSeconds}s"
+      Start-Sleep -Seconds $PollSeconds
+    } else { Start-Sleep -Milliseconds 200 }   # released just now: try again at once
   }
   if ($reentrant) { Write-Host "deploy lock already held by owner '$Owner': using it (not releasing it)" }
   try {
     & $Body
   } finally {
     if ($mine) {
-      $now = $null
-      try { $now = ([IO.File]::ReadAllText($LockPath)).Trim() } catch { }
-      if ($now -ceq $mine) { Remove-Item -LiteralPath $LockPath -Force }
-      else { Write-Warning "deploy lock $LockPath no longer holds our owner line (now '$now'): left in place" }
+      $cur = $null
+      try { $cur = & $readLock } catch { }
+      if ($cur -ceq $mine) {
+        $gone = $false
+        for ($i = 0; $i -lt 20 -and -not $gone; $i++) {
+          try { Remove-Item -LiteralPath $LockPath -Force -ErrorAction Stop; $gone = $true } catch { Start-Sleep -Milliseconds 500 }
+        }
+        if (-not $gone) { Write-Warning "deploy lock $LockPath could not be deleted (in use for 10s); it holds '$mine' and must be cleared by hand" }
+      } else { Write-Warning "deploy lock $LockPath no longer holds our owner line (now '$cur'): left in place" }
     }
   }
 }
