@@ -187,7 +187,7 @@ test('webhook: verify handshake, signature check, delivery status by wamid, STOP
   await answer(e, { email: 'ann@mail.co', first_name: 'Ann', whatsapp: '7605550142' });
   const post = (obj, sig) => { const raw = JSON.stringify(obj); return go(e, '/track/api/wa-webhook', { method: 'POST', raw, headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sig ?? `sha256=${createHmac('sha256', 'app-secret').update(raw).digest('hex')}` } }); };
   const wrap = (value) => ({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value }] }] });
-  assert.equal((await post(wrap({ statuses: [{ id: 'wamid.1', status: 'delivered' }] }), 'sha256=00')).status, 401);
+  assert.equal((await post(wrap({ statuses: [{ id: 'wamid.1', status: 'delivered' }] }), 'sha256=00')).status, 403);
   assert.equal((await rows(e))[0].delivery, null);
   assert.equal((await post(wrap({ statuses: [{ id: 'wamid.1', status: 'delivered' }] }))).status, 200);
   assert.equal((await rows(e))[0].delivery, 'delivered');

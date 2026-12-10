@@ -6,8 +6,10 @@
 //   per normalized number (migration 0070).
 // - Send: from the intake request via ctx.waitUntil, no cron. Only when skool_settings wa_autosend = 'on', wa_template is set and
 //   the secrets WA_TOKEN + WA_PHONE_NUMBER_ID exist. Default OFF: rows stay pending. wa_test_numbers (optional, comma list):
-//   when set, only those numbers are sent to. One message per number ever; a failure is retried once, then marked failed.
-// - Webhook /track/api/wa-webhook: Meta's verify handshake (WA_VERIFY_TOKEN), X-Hub-Signature-256 (WA_APP_SECRET when set),
+//   when set, only those numbers are sent to. One message per person ever (same email or number; atomic claim); a failure
+//   is retried once, then marked failed. A row stuck in 'sending' past STUCK_MS is swept to failed, never resent.
+// - Webhook /track/api/wa-webhook: Meta's verify handshake (WA_VERIFY_TOKEN), X-Hub-Signature-256 (WA_APP_SECRET required:
+//   unset means every POST is refused, 403),
 //   delivery status by wamid, STOP/unsubscribe -> opted_out (never messaged again).
 // - /dash/whatsapp: the signed-in daily list. Rows marked existing (members from before) are listed only, never sent to.
 import { readSession, timingSafeEqualString } from './auth.js';
@@ -71,13 +73,54 @@ export function sendState(env, s) {
   return { on, secrets, template: s.wa_template || '', lang: s.wa_template_lang || 'en', version: s.wa_graph_version || GRAPH_VERSION, tests, live: on && secrets && Boolean(s.wa_template) };
 }
 
+// One person = same email (any case) or same number. BLOCK: a row in one of these states means the person was (or may have
+// been) messaged, opted out or is from before.
+const BLOCK = "('existing', 'sent', 'opted_out', 'sending', 'failed')";
+function samePerson(email, number) {
+  const sql = `((?1 <> '' AND lower(o.email) = lower(?1)) OR (?2 <> '' AND o.number = ?2))`;
+  return { sql, binds: [String(email || ''), number || ''] };
+}
+// Rows from before keep only the raw answer text (number NULL), e.g. "WhatsApp: (760) 555-0142" or "+44 (0)7911 123456".
+// Each phone-looking run in it, digits only (a "(0)" trunk and leading 00/0 dropped), matches +<d> when it equals d or is
+// its last 9+ digits (the national number). These rows are static, so a check before the atomic claim is enough.
+export function rawMatchesNumber(raw, number) {
+  const d = String(number || '').slice(1);
+  if (!d) return false;
+  for (const run of String(raw || '').replace(/\(0\)/g, '').split(/\s*[/,;|]\s*|\s{2,}|or/i).flatMap((part) => part.match(/\+?\d[\d\s().\-]{5,}\d/g) || [])) {
+    const all = run.replace(/\D/g, '');
+    for (const x of new Set([all, all.replace(/^00/, ''), all.replace(/^0+/, '')])) if (x.length >= 7 && (x === d || (x.length >= 9 && d.endsWith(x)))) return true;
+  }
+  return false;
+}
+async function rawOnlySeen(env, number) {
+  if (!number) return null;
+  const r = await env.DB.prepare(`SELECT id, status, raw FROM wa_contacts WHERE number IS NULL AND raw IS NOT NULL AND status IN ${BLOCK}`).all(); // all of them: a cap could miss an old member
+  const hit = (r.results || []).find((x) => rawMatchesNumber(x.raw, number));
+  return hit ? { id: hit.id, status: hit.status } : null;
+}
+
+// A row left in 'sending' (the worker died mid-send) is swept to 'failed' after STUCK_MS, never back to pending: Meta may
+// already have delivered the message before the worker died, so a retry could message the person twice. Failed rows are
+// listed on /dash/whatsapp for a look. A live send keeps updated_at fresh (each attempt) and ends well inside a minute.
+export const STUCK_MS = 10 * 60_000;
+export async function sweepStuck(env, nowMs) {
+  try {
+    const r = await env.DB.prepare("UPDATE wa_contacts SET status = 'failed', last_error = 'stuck in sending (worker stopped); not resent, may have been delivered', updated_at = ? WHERE status = 'sending' AND updated_at < ?")
+      .bind(iso(nowMs), iso(nowMs - STUCK_MS)).run();
+    return r.meta?.changes || 0;
+  } catch (err) { console.error('wa sweep', err.message); return 0; }
+}
+
 // Store one intake. Returns { id, status } of the row, or null when nothing is stored. Schedules the send (if allowed).
 export async function waIntake(env, ctx, { raw, country, name, email, nowMs }) {
   if (!raw) return null;
   const { number } = normalizeWhatsApp(raw, country);
   const at = iso(nowMs);
-  if (email) { // one message per person: a member already messaged, opted out or from before is never added again
-    const seen = await env.DB.prepare("SELECT id, status FROM wa_contacts WHERE email = ? AND status IN ('existing', 'sent', 'opted_out') LIMIT 1").bind(email).first();
+  await sweepStuck(env, nowMs);
+  if (email || number) { // one message per person: by email or by number, a person already handled is never added again
+    const p = samePerson(email, number);
+    const seen = await env.DB.prepare(`SELECT o.id, o.status FROM wa_contacts o WHERE o.status IN ${BLOCK} AND ${p.sql} LIMIT 1`).bind(...p.binds).first()
+      || await rawOnlySeen(env, number);
     if (seen) return seen;
   }
   await env.DB.prepare('INSERT OR IGNORE INTO wa_contacts (number, raw, name, email, country, status, attempts, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)')
@@ -112,10 +155,16 @@ async function postTemplate(env, st, row) {
 export async function trySend(env, id, nowMs, { sleep = (ms) => new Promise((r) => setTimeout(r, ms)), retryMs = RETRY_MS } = {}) {
   const st = sendState(env, await settings(env));
   if (!st.live) return 'off';
-  const row = await env.DB.prepare('SELECT id, number, name, status FROM wa_contacts WHERE id = ?').bind(id).first();
+  await sweepStuck(env, nowMs);
+  const row = await env.DB.prepare('SELECT id, number, name, email, status FROM wa_contacts WHERE id = ?').bind(id).first();
   if (!row || row.status !== 'pending' || !row.number) return 'skip';
   if (st.tests.length && !st.tests.includes(row.number)) return 'not-test';
-  const claim = await env.DB.prepare("UPDATE wa_contacts SET status = 'sending', updated_at = ? WHERE id = ? AND status = 'pending'").bind(iso(nowMs), id).run();
+  // Atomic per-person claim: one conditional UPDATE (D1 runs statements one at a time), so of two same-moment sends for one
+  // person (same row, or two rows with the same email or number) only the first flips to 'sending'; the other changes 0 rows.
+  if (await rawOnlySeen(env, row.number)) return 'skip';
+  const p = samePerson(row.email, row.number);
+  const claim = await env.DB.prepare(`UPDATE wa_contacts SET status = 'sending', updated_at = ?3 WHERE id = ?4 AND status = 'pending' AND NOT EXISTS (SELECT 1 FROM wa_contacts o WHERE o.id <> ?4 AND o.status IN ${BLOCK} AND ${p.sql})`)
+    .bind(...p.binds, iso(nowMs), id).run();
   if (!claim.meta?.changes) return 'skip';
   let res;
   for (let i = 0; i < 2; i++) {
@@ -138,7 +187,7 @@ async function hmacHex(secret, text) {
 }
 const STOP = /^\s*(stop|stop all|unsubscribe|cancel|end|quit|opt[\s-]?out)\s*[.!]*\s*$/i;
 
-// GET/POST /track/api/wa-webhook (Meta). Public; GET needs the verify token, POST the app signature when WA_APP_SECRET is set.
+// GET/POST /track/api/wa-webhook (Meta). Public; GET needs the verify token, POST a valid app signature (WA_APP_SECRET).
 export async function handleWaWebhook(request, env, nowMs) {
   const plain = (body, status = 200) => new Response(body, { status, headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' } });
   if (request.method === 'GET') {
@@ -148,10 +197,10 @@ export async function handleWaWebhook(request, env, nowMs) {
   }
   if (request.method !== 'POST') return plain('Method not allowed', 405);
   const text = await request.text().catch(() => '');
-  if (env.WA_APP_SECRET) {
-    const sig = request.headers.get('X-Hub-Signature-256') || '';
-    if (!sig.startsWith('sha256=') || !timingSafeEqualString(sig.slice(7).toLowerCase(), await hmacHex(env.WA_APP_SECRET, text))) return plain('Bad signature', 401);
-  }
+  // Fail closed: without WA_APP_SECRET no POST can be verified, so every POST is refused (403), as is a missing or bad signature.
+  if (!env.WA_APP_SECRET) return plain('Forbidden', 403);
+  const sig = request.headers.get('X-Hub-Signature-256') || '';
+  if (!sig.startsWith('sha256=') || !timingSafeEqualString(sig.slice(7).toLowerCase(), await hmacHex(env.WA_APP_SECRET, text))) return plain('Forbidden', 403);
   let b; try { b = JSON.parse(text); } catch { return plain('Bad JSON', 400); }
   const at = iso(nowMs);
   for (const e of Array.isArray(b?.entry) ? b.entry : []) for (const c of Array.isArray(e?.changes) ? e.changes : []) {
