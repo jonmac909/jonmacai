@@ -424,13 +424,14 @@ test('review fixes: old reminder SMS needs consent and no STOP, at queue time an
   assert.equal((await rows(env, "SELECT error FROM b2b_reminders WHERE lead_id = ? AND channel = 'sms'", l2.id))[0].error, 'opted out');
 });
 
-test('review fixes: book_cal_call only on a call we placed; Calendly reschedule cancel does not wipe the new booking', async () => {
+// 2026-12-10: inbound calls may book too (test/telnyx-inbound-book.test.mjs); any event type but the 30 min one is refused.
+test('review fixes: book_cal_call refuses a non-30-min event type; Calendly reschedule cancel does not wipe the new booking', async () => {
   const env = makeEnv({ CALCOM_API_KEY: 'cal-key' });
   await setCfg(env, { ...READY, CALCOM_EVENT_TYPE_ID: '123' });
   await addLead(env);
   noNetwork();
   const j = await (await call(env, '/api/b2b/telnyx/tools/book_cal_call', tool({ start: daysAhead(2) }))).json();
-  assert.equal(j.reason, 'not_our_call');
+  assert.equal(j.reason, 'event_type_locked');
   assert.equal(calls.length, 0);
   // Calendly: invitee.canceled with rescheduled=true is ignored by the cancel path
   const env2 = makeEnv({ CALENDLY_SIGNING_KEY: 'cly' });
