@@ -125,7 +125,7 @@ ${canonical ? `<link rel="canonical" href="${canonical}"><meta property="og:url"
 // The light theme shows the black-wordmark copy (LOGO_LIGHT) instead; CSS picks one by data-theme, the other is display:none.
 export const LOGO_DARK = '/apply/brand/macframes-logo-dark.png';
 export const LOGO_LIGHT = '/apply/brand/macframes-logo-light.png';
-const logoImg = (h) => { const w = Math.round(493 * h / 128); return `<img class="lg-d" src="${LOGO_DARK}" alt="MacFrames" width="${w}" height="${h}"><img class="lg-l" src="${LOGO_LIGHT}" alt="MacFrames" width="${w}" height="${h}">`; };
+const logoImg = (h) => { const w = Math.round(493 * h / 128); return `<img class="lg-d" src="${LOGO_DARK}" alt="MacFrames" width="${w}" height="${h}"><img class="lg-l" src="${LOGO_LIGHT}" alt="MacFrames" width="${w}" height="${h}" loading="lazy">`; };
 const header = (right = '', cls = '') => `<header class="hdr${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="logo">${logoImg(30)}</span>${right}</div></header>`;
 const footer = (text, links = '', cls = '') => `<footer class="foot${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="flogo">${logoImg(20)}<span>${text}</span></span>${links ? `<span>${links}</span>` : ''}${themeSwitch()}</div></footer>`;
 
@@ -250,7 +250,7 @@ html[data-theme=light] .vsl{border-color:var(--line)}
 .fld>label,.fld legend{display:block;margin:0 0 6px;font-weight:600;font-size:14.5px;padding:0}
 fieldset.fld{border:0;padding:0;min-width:0}
 input[type=text],input[type=email],input[type=tel]{width:100%;min-height:50px;padding:12px 14px;border:1px solid var(--line);border-radius:11px;font:16px var(--font);font-size:16px;background:var(--card);color:var(--ink)}
-input::placeholder{color:var(--ph);opacity:1}
+input::placeholder{color:var(--ph)}html[data-theme=light] input::placeholder{opacity:1}
 input[type=text]:focus,input[type=email]:focus,input[type=tel]:focus{border-color:var(--blue-hover);outline:2px solid var(--blue-text);outline-offset:1px}
 input[aria-invalid=true]{border-color:var(--err)}
 .yn{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -333,9 +333,11 @@ window.mfBook=function(url,lead,opt){
  var s=D.querySelector('script[src="${CAL_EMBED_SRC}"]');if(s)s.addEventListener('error',function(){ready=false;fallback()});
  var w=box.querySelector('.calwait');
  ns("inline",{elementOrSelector:"#calInline",calLink:link,config:cfg});
- ns("ui",{theme:th,hideEventTypeDetails:false,layout:"month_view",cssVarsPerTheme:{dark:{"cal-brand":"#2563EB","cal-brand-emphasis":"#3B82F6","cal-brand-text":"#FFFFFF","cal-bg":"#111113","cal-bg-muted":"#0A0A0A","cal-border":"#34343B"},light:{"cal-brand":"#2563EB","cal-brand-emphasis":"#1D4ED8","cal-brand-text":"#FFFFFF","cal-bg":"#FFFFFF","cal-bg-muted":"#F5F6F8","cal-border":"#DADDE3"}}});
+ var UI=function(t){return {theme:t,hideEventTypeDetails:false,layout:"month_view",cssVarsPerTheme:{dark:{"cal-brand":"#2563EB","cal-brand-emphasis":"#3B82F6","cal-brand-text":"#FFFFFF","cal-bg":"#111113","cal-bg-muted":"#0A0A0A","cal-border":"#34343B"},light:{"cal-brand":"#2563EB","cal-brand-emphasis":"#1D4ED8","cal-brand-text":"#FFFFFF","cal-bg":"#FFFFFF","cal-bg-muted":"#F5F6F8","cal-border":"#DADDE3"}}}};
+ ns("ui",UI(th));
  // Cal.com ignores a later ui({theme}) on an open inline calendar, so a switch re-renders it in the new theme (prefill kept).
- if(W.addEventListener)W.addEventListener("mf-theme",function(){var t=TH();if(t===th||done)return;th=t;cfg=Object.assign({},cfg,{theme:t});box.innerHTML='';ns("inline",{elementOrSelector:"#calInline",calLink:link,config:cfg});ns("ui",{theme:t})});
+ // One handler per page (a second mfBook call replaces it). ready resets and the fallback timer re-arms for the new render.
+ if(W.addEventListener){if(W.__mfCalTheme)W.removeEventListener("mf-theme",W.__mfCalTheme);W.__mfCalTheme=function(){var t=TH();if(t===th||done)return;th=t;cfg=Object.assign({},cfg,{theme:t});ready=false;box.innerHTML='';box.hidden=false;fb.hidden=true;W.setTimeout(fallback,opt.timeout||15000);ns("inline",{elementOrSelector:"#calInline",calLink:link,config:cfg});ns("ui",UI(t))};W.addEventListener("mf-theme",W.__mfCalTheme)}
  ns("on",{action:"linkReady",callback:function(){ready=true;if(w&&w.parentNode)w.parentNode.removeChild(w);box.hidden=false;fb.hidden=true}});
  ns("on",{action:"linkFailed",callback:function(){ready=false;fallback()}});
  ns("on",{action:"bookingSuccessfulV2",callback:booked});
@@ -793,7 +795,7 @@ const SPEC_CSS = `
 .sheet{max-width:820px;margin:32px auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:clamp(20px,5vw,36px)}
 .sheet h1{font-size:clamp(26px,5vw,32px);margin:0 0 8px;text-align:left}.sheet h2{font-size:18px;margin:20px 0 6px}.sheet p,.sheet li,.sheet td{font-size:14.5px}
 .sheet ul{margin:0;padding-left:18px}
-@media print{@page{size:letter;margin:12mm}:root,html[data-theme]{--bg:#fff;--surface:#fff;--card:#fff;--line:#d4d4d8;--ink:#111;--muted:#52525b;--blue-text:#1d4ed8;color-scheme:light}body{background:#fff;color:#111}.noprint{display:none!important}.sheet{border:0;padding:0;margin:0;max-width:none}.sheet h1{font-size:24px}.sheet p,.sheet li,.sheet td{font-size:11.5px}.sheet h2{font-size:14px;margin:10px 0 4px}td,th{padding:5px 6px}}
+@media print{@page{size:letter;margin:12mm}:root,html[data-theme]{--bg:#fff;--surface:#fff;--card:#fff;--line:#d4d4d8;--ink:#111;--muted:#52525b;--blue-text:#1d4ed8;color-scheme:light}html[data-theme] body,body{background:#fff;color:#111}.sheet,.card{box-shadow:none!important}.noprint{display:none!important}.sheet{border:0;padding:0;margin:0;max-width:none}.sheet h1{font-size:24px}.sheet p,.sheet li,.sheet td{font-size:11.5px}.sheet h2{font-size:14px;margin:10px 0 4px}td,th{padding:5px 6px}}
 `;
 export function specPage(paths = APPLY_PATHS) {
   const body = `${header('<button class="btn" type="button" onclick="window.print()" style="width:auto">Download PDF</button>', 'noprint')}

@@ -20,8 +20,8 @@ const DARK = '/apply/brand/macframes-logo-dark.png';
 const LIGHT = '/apply/brand/macframes-logo-light.png';
 const FAV = '<link rel="icon" type="image/png" sizes="32x32" href="/apply/brand/macframes-icon-32.png"><link rel="apple-touch-icon" sizes="180x180" href="/apply/brand/macframes-icon-180.png">';
 // Light theme (2026-12-10): each logo slot has the dark logo plus the black-wordmark copy, CSS shows one by data-theme.
-const HDR = `<span class="logo"><img class="lg-d" src="${DARK}" alt="MacFrames" width="116" height="30"><img class="lg-l" src="${LIGHT}" alt="MacFrames" width="116" height="30"></span>`;
-const FOOT = `<span class="flogo"><img class="lg-d" src="${DARK}" alt="MacFrames" width="77" height="20"><img class="lg-l" src="${LIGHT}" alt="MacFrames" width="77" height="20">`;
+const HDR = `<span class="logo"><img class="lg-d" src="${DARK}" alt="MacFrames" width="116" height="30"><img class="lg-l" src="${LIGHT}" alt="MacFrames" width="116" height="30" loading="lazy"></span>`;
+const FOOT = `<span class="flogo"><img class="lg-d" src="${DARK}" alt="MacFrames" width="77" height="20"><img class="lg-l" src="${LIGHT}" alt="MacFrames" width="77" height="20" loading="lazy">`;
 const png = (rel) => { const b = readFileSync(join(PUB, rel)); assert.equal(b.toString('latin1', 1, 4), 'PNG'); return { w: b.readUInt32BE(16), h: b.readUInt32BE(20), colorType: b[25] }; };
 
 const DEMO = { slug: 'logo-test', company: 'Acme', first_name: 'Ann', niche: 'Fitness', hook: 'h', script: 's', video_url: '', thumb_titles: [], is_test: 1 };
