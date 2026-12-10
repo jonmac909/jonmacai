@@ -270,8 +270,9 @@ async function trackerLinks(db) {
   }
   // The one-word video links count the same way, one row per platform variant (neon, neonx, ...), under its own slug.
   const words = await loadWords(db); // the seed plus registered words (skool_words)
+  // ?.: an account-only word (ACCOUNT_ONLY_WORDS, e.g. watch) has variants but is not in words.
   for (const [slug, s] of Object.entries(variantsOf(words))) {
-    if (!L.some((l) => l.slug === slug)) L.push({ slug, title: s.title, youtube_url: words[s.word].youtube_url || null, created_at: '', capture: 1, platform: s.platform });
+    if (!L.some((l) => l.slug === slug)) L.push({ slug, title: s.title, youtube_url: words[s.word]?.youtube_url || null, created_at: '', capture: 1, platform: s.platform });
   }
   return { L, testSlugs };
 }

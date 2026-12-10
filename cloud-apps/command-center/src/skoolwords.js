@@ -10,7 +10,7 @@ import { GROUP_CODE } from './skoolsource.js';
 import { syncScannerFlags } from './trackfilter.js';
 import {
   WORD_RE, SHORT_LINKS, suffixesOf, SOCIAL_SLUGS, SHORT_PLATFORMS, IG_ACCOUNT_SUFFIXES, OTHER_ROUTES, HOST, SCRIPT,
-  loadWords, videoLinks, listRoutes, slugRefusal, ensureSlugRoute, wordPattern,
+  loadWords, videoLinks, listRoutes, variantsOf, slugRefusal, ensureSlugRoute, wordPattern,
 } from './skoolroutes.js';
 
 const ALL_SUFFIXES = [...Object.keys(SHORT_PLATFORMS), ...Object.keys(IG_ACCOUNT_SUFFIXES)];
@@ -46,8 +46,10 @@ export async function wordRefusal(env, word, words, routes) {
   }
   const under = routeUnder(routes, word);
   if (under) return `"${word}" would cover another app on jonmac.ai (${under})`;
+  const accountOnly = variantsOf({}); // only the ACCOUNT_ONLY_WORDS links (watchigai), which no skool_words row holds
   for (const suffix of Object.keys(suffixesOf(word))) {
     const slug = word + suffix;
+    if (Object.hasOwn(accountOnly, slug)) return `jonmac.ai/${slug} is already a built-in short link`;
     if (env.DB && await env.DB.prepare('SELECT 1 FROM skool_links WHERE slug = ?').bind(slug).first()) return `jonmac.ai/${slug} is already a /track link`;
     const why = await slugRefusal(env, slug, routes);
     if (why) return why;

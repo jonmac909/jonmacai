@@ -126,11 +126,20 @@
     { "pattern": "jonmac.ai/tt*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/x*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/youtube*", "zone_name": "jonmac.ai" },
+    // Account-link-only words (src/skoolroutes.js ACCOUNT_ONLY_WORDS): one exact route per link, never <word>*, so jonmac.ai/watch
+    // (Viral View, another worker) and every other /watch... path stay where they are.
+    { "pattern": "jonmac.ai/watchigai", "zone_name": "jonmac.ai" },
     // One-word video links (src/skoolroutes.js SHORT_LINKS): wildcard like the social ones; other paths under the word pass to the main site.
     // More words are data, not code: POST https://jonmac.ai/track/api/words (src/skoolwords.js) stores them in D1 skool_words and makes their
     // jonmac.ai/<word>* route by API (re-made after each deploy). Secret LINK_REGISTER_TOKEN = D:\AgentTeam\secrets\link-register.token on GPU1.
     // Registered words are also checked in below (scripts/word-routes.mjs --write, run by deploy.ps1) so a deploy never drops them.
     { "pattern": "jonmac.ai/neon*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/blender*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/collage*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/council*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/home*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/plugins*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/trace*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/afternoon*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/artemis*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/dots*", "zone_name": "jonmac.ai" },

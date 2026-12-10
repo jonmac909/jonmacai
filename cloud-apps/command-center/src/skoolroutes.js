@@ -28,12 +28,21 @@ export const SHORT_PLATFORMS = { '': ['youtube', 'YouTube'], x: ['x', 'X'], li: 
 // Plus a word's Instagram link for one account's comment DM (t_79df0d2d752b40cc), e.g. jonmac.ai/vaultigdaily = @jonmacdaily:
 // same Skool tags as <word>ig, its own Track row (POST /track/api/words ties it, also for a word already registered).
 export const IG_ACCOUNT_SUFFIXES = { igreels: 'Instagram @jonmacreels', igdaily: 'Instagram @jonmacdaily', igai: 'Instagram @jonmac.ai' };
-export const WORD_IG_ACCOUNTS = { designrepos: ['igreels'], vault: ['igdaily'], videorepos: ['igai'], uncensored: ['igdaily'], animrepos: ['igreels'], secondbrain: ['igdaily'], textcad: ['igdaily'], motionrepos: ['igai'], faceless: ['igai'], animate: ['igreels'], editor: ['igreels'] };
+export const WORD_IG_ACCOUNTS = { designrepos: ['igreels'], vault: ['igdaily'], videorepos: ['igai'], uncensored: ['igdaily'], animrepos: ['igreels'], secondbrain: ['igdaily'], textcad: ['igdaily'], motionrepos: ['igai'], faceless: ['igai'], animate: ['igreels'], editor: ['igreels'], collage: ['igreels'], style: ['igreels'], blender: ['igreels'], trace: ['igai'], watch: ['igai'] };
 export const suffixesOf = (word) => ({ ...SHORT_PLATFORMS, ...Object.fromEntries((WORD_IG_ACCOUNTS[word] || []).map((s) => [s, ['instagram', IG_ACCOUNT_SUFFIXES[s]]])) });
+// Account-link-only words (t_db73daa86711447a): the bare word is another app's page (jonmac.ai/watch = Viral View), so the word
+// is never registered (no jonmac.ai/<word>* route, no <word>/x/li/fb/ig/tt links). Only its WORD_IG_ACCOUNTS links exist, each
+// with its own exact route in wrangler.jsonc (jonmac.ai/watchigai). { word: { title } }, title = the video.
+export const ACCOUNT_ONLY_WORDS = { watch: { title: 'Give Claude eyes' } };
 // slug -> { word, platform, title (for /track), video (the video's own title, for the emails) }
-export const variantsOf = (words) => Object.fromEntries(Object.entries(words).flatMap(([word, s]) =>
-  Object.entries(suffixesOf(word)).map(([suffix, [platform, name]]) => [word + suffix, { word, platform, title: `${s.title} - ${name}`, video: s.title }])));
-export const SHORT_VARIANTS = variantsOf(SHORT_LINKS);
+// accountOnly: also the ACCOUNT_ONLY_WORDS links (watchigai), tied to Track by migration 0063. SHORT_VARIANTS stays the seed only.
+const variant = (word, s, suffix, [platform, name]) => [word + suffix, { word, platform, title: `${s.title} - ${name}`, video: s.title }];
+export const variantsOf = (words, accountOnly = true) => Object.fromEntries([
+  ...(accountOnly ? Object.entries(ACCOUNT_ONLY_WORDS) : []).filter(([word]) => !Object.hasOwn(words, word)).flatMap(([word, s]) =>
+    (WORD_IG_ACCOUNTS[word] || []).map((suffix) => variant(word, s, suffix, ['instagram', IG_ACCOUNT_SUFFIXES[suffix]]))),
+  ...Object.entries(words).flatMap(([word, s]) => Object.entries(suffixesOf(word)).map(([suffix, p]) => variant(word, s, suffix, p))),
+]);
+export const SHORT_VARIANTS = variantsOf(SHORT_LINKS, false);
 // A video's six links: { youtube: 'https://jonmac.ai/neon', x: 'https://jonmac.ai/neonx', ... }. words = the merged list (loadWords).
 export const videoLinks = (word, words = SHORT_LINKS) => Object.hasOwn(words, word)
   ? Object.fromEntries(Object.entries(SHORT_PLATFORMS).map(([suffix, [platform]]) => [platform, `https://${HOST}/${word}${suffix}`])) : null;
@@ -57,7 +66,7 @@ export async function loadWords(db) { return (await readWords(db)).words; }
 // Per request: the words and their variants, read from D1 once.
 const perRequest = new WeakMap();
 export async function shortWords(request, env) {
-  if (!env?.DB) return { words: SHORT_LINKS, variants: SHORT_VARIANTS };
+  if (!env?.DB) return { words: SHORT_LINKS, variants: variantsOf(SHORT_LINKS) };
   if (request && perRequest.has(request)) return perRequest.get(request);
   const p = readWords(env.DB).then(({ words, failed }) => ({ words, variants: variantsOf(words), failed }));
   if (request) perRequest.set(request, p);

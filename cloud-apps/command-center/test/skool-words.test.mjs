@@ -295,3 +295,41 @@ test('editor (remake-16, @jonmacreels): /editorigreels 302s to Skool with instag
   const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
   assert.ok(cfg.includes('"jonmac.ai/editor*"'), 'wrangler.jsonc route for editor');
 });
+
+test('backlog DMs (t_db73daa86711447a): collage/style/blender igreels and trace igai 302 to Skool with their own campaign', async () => {
+  const e = env({ APEX: apex([]) });
+  for (const [word, sfx] of [['collage', 'igreels'], ['style', 'igreels'], ['blender', 'igreels'], ['trace', 'igai']]) {
+    assert.equal((await reg(e, { word, title: `${word} reel` })).status, 201, word);
+    const r = await go(e, `/${word}${sfx}`, { auth: null });
+    assert.equal(r.status, 302, word + sfx);
+    const u = new URL(r.headers.get('Location'));
+    assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/about', word + sfx);
+    assert.deepEqual(Object.fromEntries(u.searchParams), { utm_source: 'instagram', utm_medium: 'video', utm_campaign: word }, word + sfx);
+    assert.equal(await clicks(e, word + sfx), 1, word + sfx);
+    assert.equal((await go(e, `/${word}ig`, { auth: null })).status, 302, word + 'ig still works');
+  }
+});
+
+test('watchigai (t_db73daa86711447a): 302s with campaign watch, but watch is never a word: no /watch link, no watch* route', async () => {
+  const e = env({ APEX: apex(['/watch']) });
+  const r = await go(e, '/watchigai', { auth: null });
+  assert.equal(r.status, 302);
+  const u = new URL(r.headers.get('Location'));
+  assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/about');
+  assert.deepEqual(Object.fromEntries(u.searchParams), { utm_source: 'instagram', utm_medium: 'video', utm_campaign: 'watch' });
+  assert.equal(await clicks(e, 'watchigai'), 1);
+  const row = (await trackerData(e.DB)).rows.find((x) => x.slug === 'watchigai'); // /track lists it (and does not throw on a word outside skool_words)
+  assert.equal(row?.title, 'Give Claude eyes - Instagram @jonmac.ai');
+  // Viral View owns jonmac.ai/watch: this worker never answers it (nor watch/x, watchig, ...), and registering watch stays refused.
+  for (const p of ['/watch', '/watch/', '/watchx', '/watchig', '/watchigreels', '/watch/abc']) assert.equal((await go(e, p, { auth: null })).status, 404, p);
+  const no = await reg(e, { word: 'watch', title: 'Give Claude eyes' });
+  assert.equal(no.status, 409);
+  // A word whose own link would be watchigai is refused too (it would take the link over with utm_source=youtube).
+  const taken = await reg(e, { word: 'watchigai', title: 'Takeover' });
+  assert.equal(taken.status, 409);
+  assert.match((await taken.json()).error, /watchigai is already a built-in short link/);
+  assert.equal((await go(e, '/watchigai', { auth: null })).status, 302);
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.ok(cfg.includes('"pattern": "jonmac.ai/watchigai",'), 'exact route for watchigai');
+  assert.ok(!/"jonmac\.ai\/watch\*"/.test(cfg) && !/"jonmac\.ai\/watch"/.test(cfg) && !/"jonmac\.ai\/watch\/\*"/.test(cfg), 'no route that catches /watch');
+});

@@ -19,6 +19,7 @@ const M0050 = readFileSync(new URL('../migrations/0050_track_all_short_links.sql
 const M0051 = readFileSync(new URL('../migrations/0051_track_ig2_link.sql', import.meta.url), 'utf8'); // /ig2, landed on main first
 const M0055 = readFileSync(new URL('../migrations/0055_track_ig_account_links.sql', import.meta.url), 'utf8'); // the four extra Instagram accounts
 const M0057 = readFileSync(new URL('../migrations/0057_track_igreels_link.sql', import.meta.url), 'utf8'); // /igreels, @jonmacreels
+const M0063 = readFileSync(new URL('../migrations/0063_track_watchigai_link.sql', import.meta.url), 'utf8'); // /watchigai, @jonmac.ai (account-only word watch)
 const GEMINI_TO = 'https://www.skool.com/jonmac/about?utm_source=youtube&utm_medium=video&utm_campaign=gemini'; // as live 12-01
 const apex = { async fetch() { return new Response('apex', { status: 404 }); } };
 
@@ -77,10 +78,10 @@ test('/gemini logs a Track click for yt-200 and 302s to https://www.skool.com/jo
 
 test('migration 0050 ties every built-in and registered link, /skool logs a Track click, and running it twice changes nothing', async () => {
   const { db, env } = await live();
-  db.sqlite.exec(M0050); db.sqlite.exec(M0051); db.sqlite.exec(M0055); db.sqlite.exec(M0057);
+  db.sqlite.exec(M0050); db.sqlite.exec(M0051); db.sqlite.exec(M0055); db.sqlite.exec(M0057); db.sqlite.exec(M0063);
   const count = async () => (await db.prepare('SELECT (SELECT COUNT(*) FROM tr_pieces) p, (SELECT COUNT(*) FROM tr_slug_pieces) s').first());
   const once = await count();
-  db.sqlite.exec(M0050); db.sqlite.exec(M0051); db.sqlite.exec(M0055); db.sqlite.exec(M0057);
+  db.sqlite.exec(M0050); db.sqlite.exec(M0051); db.sqlite.exec(M0055); db.sqlite.exec(M0057); db.sqlite.exec(M0063);
   assert.deepEqual(await count(), once);
   assert.deepEqual(await untrackedLinks(db), []);
   assert.equal((await health(env)).untracked_links, 0);
@@ -104,7 +105,7 @@ test('/skool without its piece (before 0050) still forwards to the same place, j
 
 test('planted: a link written with no tie is flagged by the health check the same day; tying it clears the flag', async () => {
   const { db, env } = await live();
-  db.sqlite.exec(M0050); db.sqlite.exec(M0055); db.sqlite.exec(M0057);
+  db.sqlite.exec(M0050); db.sqlite.exec(M0055); db.sqlite.exec(M0057); db.sqlite.exec(M0063);
   await db.prepare('INSERT INTO skool_links (slug, title, youtube_url, created_at, capture) VALUES (?, ?, ?, ?, 1)').bind('sneaky', 'Untracked video', null, new Date().toISOString()).run();
   let h = await health(env);
   assert.equal(h.untracked_links, 1);
@@ -191,7 +192,7 @@ test('planted: a real GET /gemini still 302s when click logging throws (sync and
 // 0051 (/ig2) landed on main before 0050: either order, with or without a real reel, ends with /ig and /ig2 both tracked,
 // one Instagram link piece per account, nothing flagged, and a re-run changes nothing.
 test('0050 and 0051 in either order: /ig and /ig2 both tracked, one IG row per account, nothing untracked', async () => {
-  for (const order of [[M0050, M0051, M0055, M0057], [M0051, M0050, M0055, M0057]]) for (const reel of [false, true]) {
+  for (const order of [[M0050, M0051, M0055, M0057, M0063], [M0051, M0050, M0055, M0057, M0063]]) for (const reel of [false, true]) {
     const how = `${order[0] === M0050 ? '0050 then 0051' : '0051 then 0050'}${reel ? ', with a real reel' : ''}`;
     const { db, env } = await live();
     if (reel) await db.prepare("INSERT INTO tr_pieces (platform, external_id, title, url, tags, created_at, updated_at) VALUES ('ig', '18120333755327632', 'A reel', 'https://www.instagram.com/reel/x/', '{}', 'x', 'x')").run();
