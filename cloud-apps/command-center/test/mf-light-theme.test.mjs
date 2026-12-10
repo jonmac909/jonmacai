@@ -126,3 +126,10 @@ test('the inline Cal.com calendar gets theme light or dark from the saved choice
   assert.equal(inl[1].config.name, 'QC Test', 'prefill kept'); assert.equal(inl[1].elementOrSelector, '#calInline');
   h.fire(); assert.equal(h.calls.filter((c) => c[0] === 'ui').length, 2, 'no repeat for the same theme');
 });
+test('/booked (4-step page): its own components read the theme tokens, and the video placeholder turns light', async () => {
+  const h = (await docs()).booked;
+  const css = h.slice(h.indexOf('<style>'), h.indexOf('</style>'));
+  for (const re of [/\.stp input::placeholder\{color:var\(--ph\)\}/, /\.gopt:hover\{border-color:var\(--opt-hover\)\}/, /\.err\{color:var\(--err\)/, /\.okbox\{background:var\(--ok-bg\);border:1px solid var\(--ok-line\)/,
+    /html\[data-theme=light\] \.tph\{background:radial-gradient/, /\.stp\{background:var\(--surface\)/, /\.gopt\{[^}]*background:var\(--card\)/]) assert.match(css, re);
+  for (const lit of ['#F87171', '#8B8B94', '#52525B', 'rgba(74,222,128']) assert.ok(!css.replace(/:root\{[^}]*\}/, '').replace(/html\[data-theme=light\]\{[^}]*\}/, '').includes(lit), `no dark literal ${lit}`);
+});
