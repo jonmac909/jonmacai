@@ -12,7 +12,18 @@ const UR = 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+03
 const FONTS = [400, 600, 700].map((w) => `@font-face{font-family:Poppins;font-style:normal;font-weight:${w};font-display:swap;src:url(/apply/fonts/poppins-${w}.woff2) format('woff2');unicode-range:${UR}}`).join('');
 
 const CSS = `${FONTS}
-:root{--bg:#0A0A0A;--surface:#111113;--card:#1D1D21;--bubble:#26262B;--line:#34343B;--ink:#F5F5F7;--muted:#A1A1AA;--blue:#2563EB;--blue-hover:#3B82F6;--blue-text:#60A5FA;--blue-soft:rgba(37,99,235,0.14);--r:14px;--pad:clamp(20px,5vw,32px);--font:Poppins,system-ui,-apple-system,'Segoe UI',sans-serif;color-scheme:dark}
+:root{--bg:#0A0A0A;--surface:#111113;--card:#1D1D21;--bubble:#26262B;--line:#34343B;--ink:#F5F5F7;--muted:#A1A1AA;--blue:#2563EB;--blue-hover:#3B82F6;--blue-text:#60A5FA;--blue-soft:rgba(37,99,235,0.14);--r:14px;--pad:clamp(20px,5vw,32px);--font:Poppins,system-ui,-apple-system,'Segoe UI',sans-serif;color-scheme:dark;
+--glow:rgba(37,99,235,0.16);--glow2:rgba(37,99,235,0.22);--hdr-bg:rgba(10,10,10,0.88);--ph:#8B8B94;--err:#F87171;--opt-hover:#52525B;--ok-bg:rgba(74,222,128,0.08);--ok-line:rgba(74,222,128,0.3);--x-mark:#8A8A93;--warn-bg:rgba(251,191,36,0.1);--warn-line:rgba(251,191,36,0.35);--warn-ink:#FCD34D;--frame-shadow:0 0 0 1px rgba(59,130,246,0.18),0 0 48px rgba(37,99,235,0.22);--vsl-shadow:0 0 0 1px rgba(59,130,246,0.14),0 0 44px rgba(37,99,235,0.2)}
+/* Light theme (Jon 2026-12-10): same layout, only the tokens change. Dark stays the default; the footer toggle saves "mf-theme". */
+html[data-theme=light]{--bg:#F5F6F8;--surface:#FFFFFF;--card:#FFFFFF;--bubble:#EEF0F4;--line:#DADDE3;--ink:#111318;--muted:#52525B;--blue:#2563EB;--blue-hover:#1D4ED8;--blue-text:#1D4ED8;--blue-soft:rgba(37,99,235,0.08);color-scheme:light;
+--glow:rgba(37,99,235,0.09);--glow2:rgba(37,99,235,0.10);--hdr-bg:rgba(255,255,255,0.9);--ph:#6B6B76;--err:#B91C1C;--opt-hover:#A1A1AA;--ok-bg:rgba(22,163,74,0.07);--ok-line:rgba(22,163,74,0.35);--x-mark:#71717A;--warn-bg:#FFFBEB;--warn-line:#FCD34D;--warn-ink:#92400E;--frame-shadow:0 0 0 1px rgba(37,99,235,0.12),0 12px 32px rgba(15,23,42,0.10);--vsl-shadow:0 0 0 1px rgba(37,99,235,0.12),0 12px 32px rgba(15,23,42,0.12)}
+html[data-theme=light] .card,html[data-theme=light] .qual,html[data-theme=light] .vcard,html[data-theme=light] .faq .qa,html[data-theme=light] .cmp,html[data-theme=light] .sheet{box-shadow:0 1px 2px rgba(15,23,42,0.05)}
+html[data-theme=light] body{background:radial-gradient(ellipse at top,var(--glow),transparent 60%) top center/100% 1100px no-repeat,var(--bg)}
+.lg-l{display:none!important}html[data-theme=light] .lg-d{display:none!important}html[data-theme=light] .lg-l{display:block!important}
+.thm{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--surface)}
+.thm button{min-height:34px;min-width:58px;padding:4px 14px;border:0;border-radius:999px;background:transparent;color:var(--muted);font:600 13px/1 var(--font);cursor:pointer}
+.thm button:hover{color:var(--ink)}.thm button[aria-pressed=true]{background:var(--blue);color:#fff}
+.thm button:focus-visible{outline:2px solid var(--blue-text);outline-offset:2px}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 body{margin:0;background:radial-gradient(ellipse at top,rgba(37,99,235,0.16),transparent 60%) top center/100% 1100px no-repeat,var(--bg);color:var(--ink);font:400 16px/1.6 var(--font);overflow-wrap:anywhere;-webkit-font-smoothing:antialiased}
 a{color:var(--blue-text)}img,video,iframe{max-width:100%;display:block}
@@ -20,7 +31,7 @@ a{color:var(--blue-text)}img,video,iframe{max-width:100%;display:block}
 .vh{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .wrap{width:100%;max-width:1240px;margin-inline:auto;padding-inline:clamp(20px,5vw,32px)}
 .narrow{max-width:calc(680px + 2 * var(--pad))}
-.hdr{position:sticky;top:0;z-index:20;background:rgba(10,10,10,0.88);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.hdr{position:sticky;top:0;z-index:20;background:var(--hdr-bg);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
 .hdr .wrap{height:72px;display:flex;align-items:center;justify-content:space-between;gap:16px}
 .logo{display:inline-flex;align-items:center;flex-shrink:0;text-decoration:none}
 .logo img{display:block;height:30px;width:auto}
@@ -57,7 +68,7 @@ input,select,textarea,button{font-size:16px;font-family:inherit}
 @media(max-width:759px){.btn{width:100%}.row{flex-wrap:nowrap}.row .btn{width:auto;flex:1 1 0}.row>span:empty{display:none}}
 .tag{display:inline-block;font-size:12px;font-weight:600;padding:4px 12px;border-radius:999px;background:var(--bubble);color:var(--ink);border:1px solid var(--line)}
 .tag.blue{background:var(--blue);border-color:var(--blue);color:#fff}
-.frame{position:relative;border-radius:var(--r);overflow:hidden;border:1px solid var(--line);background:var(--surface);box-shadow:0 0 0 1px rgba(59,130,246,0.18),0 0 48px rgba(37,99,235,0.22)}
+.frame{position:relative;border-radius:var(--r);overflow:hidden;border:1px solid var(--line);background:var(--surface);box-shadow:var(--frame-shadow)}
 .video{position:relative;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#000}
 .frame .video{border-radius:0}
 .video.v916{aspect-ratio:9/16}
@@ -76,22 +87,47 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:10px 8px;
 .tl li{position:relative;padding:0 0 18px 46px}.tl li:before{counter-increment:s;content:counter(s);position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;background:var(--blue-soft);border:1px solid rgba(59,130,246,0.5);color:var(--blue-text);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600}
 .ticks{list-style:none;margin:0;padding:0}.ticks li{position:relative;padding-left:28px;margin:0 0 9px}
 .ticks li:before{content:'';position:absolute;left:3px;top:.5em;width:12px;height:7px;border-left:2.5px solid var(--blue-text);border-bottom:2.5px solid var(--blue-text);transform:rotate(-45deg)}
-.ticks.no li:before{left:4px;top:.45em;width:12px;height:12px;border:0;transform:none;background:linear-gradient(45deg,transparent 43%,#8A8A93 43%,#8A8A93 57%,transparent 57%),linear-gradient(-45deg,transparent 43%,#8A8A93 43%,#8A8A93 57%,transparent 57%)}
+.ticks.no li:before{left:4px;top:.45em;width:12px;height:12px;border:0;transform:none;background:linear-gradient(45deg,transparent 43%,var(--x-mark) 43%,var(--x-mark) 57%,transparent 57%),linear-gradient(-45deg,transparent 43%,var(--x-mark) 43%,var(--x-mark) 57%,transparent 57%)}
 `;
 
+// Light / dark theme (Jon 2026-12-10). One localStorage key for every page; no saved choice = dark (prefers-color-scheme
+// is ignored on purpose). THEME_HEAD runs in <head> before the CSS paints, so a saved "light" never flashes dark first.
+export const THEME_KEY = 'mf-theme';
+export const THEME_COLOR = { dark: '#0A0A0A', light: '#F5F6F8' };
+export const THEME_HEAD = `(function(){var t='dark';try{if(localStorage.getItem('${THEME_KEY}')==='light')t='light'}catch(e){}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='light'?'${THEME_COLOR.light}':'${THEME_COLOR.dark}'})();`;
+// Footer switch: two buttons with aria-pressed. A change saves the key, swaps data-theme, and fires "mf-theme" on window
+// (the inline Cal.com calendar listens). Other open tabs follow through the storage event.
+export const THEME_JS = `
+(function(){
+var K='${THEME_KEY}',R=document.documentElement;
+function cur(){return R.getAttribute('data-theme')==='light'?'light':'dark'}
+function sync(){var t=cur();[].forEach.call(document.querySelectorAll('[data-theme-set]'),function(b){b.setAttribute('aria-pressed',String(b.getAttribute('data-theme-set')===t))})}
+function apply(t,save){t=t==='light'?'light':'dark';var was=cur();R.setAttribute('data-theme',t);var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='light'?'${THEME_COLOR.light}':'${THEME_COLOR.dark}';
+ if(save){try{localStorage.setItem(K,t)}catch(e){}}sync();if(t!==was){try{window.dispatchEvent(new CustomEvent('mf-theme',{detail:t}))}catch(e){}}}
+window.mfTheme={key:K,get:cur,set:function(t){apply(t,true)}};
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-theme-set]');if(b)apply(b.getAttribute('data-theme-set'),true)});
+window.addEventListener('storage',function(e){if(e.key===K)apply(e.newValue,false)});
+sync();
+})();
+`;
+const themeSwitch = () => `<span class="thm" role="group" aria-label="Color theme"><button type="button" data-theme-set="light" aria-pressed="false">Light</button><button type="button" data-theme-set="dark" aria-pressed="true">Dark</button></span>`;
+
 const shell = (title, body, { extraCss = '', script = '', robots = 'noindex, nofollow', canonical = '' } = {}) => `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="${robots}"><title>${esc(title)}</title><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#0A0A0A">
+<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="${robots}"><title>${esc(title)}</title><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="${THEME_COLOR.dark}">
+<script id="mf-theme-boot">${THEME_HEAD}</script>
 <link rel="icon" type="image/png" sizes="32x32" href="/apply/brand/macframes-icon-32.png"><link rel="apple-touch-icon" sizes="180x180" href="/apply/brand/macframes-icon-180.png">
 <link rel="preload" href="/apply/fonts/poppins-600.woff2" as="font" type="font/woff2" crossorigin>
-${canonical ? `<link rel="canonical" href="${canonical}"><meta property="og:url" content="${canonical}">\n` : ''}<style>${CSS}${extraCss}</style></head><body>${body}${script ? `<script>${script}</script>` : ''}</body></html>`;
+${canonical ? `<link rel="canonical" href="${canonical}"><meta property="og:url" content="${canonical}">\n` : ''}<style>${CSS}${extraCss}</style></head><body>${body}<script>${THEME_JS}${script}</script></body></html>`;
 
 // Official MacFrames logo (Jon, 2026-12-10, from macframes-logos-nb3/font-2.png): 3 blue frames + white wordmark,
 // shown at 30px (header) / 20px (footer), so it stays crisp on 2x screens (493x128 web copy of Neon's export in Shared/macframes-brand-logo). width/height set so nothing shifts while it loads.
+// The light theme shows the black-wordmark copy (LOGO_LIGHT) instead; CSS picks one by data-theme, the other is display:none.
 export const LOGO_DARK = '/apply/brand/macframes-logo-dark.png';
-const logoImg = (h) => `<img src="${LOGO_DARK}" alt="MacFrames" width="${Math.round(493 * h / 128)}" height="${h}">`;
+export const LOGO_LIGHT = '/apply/brand/macframes-logo-light.png';
+const logoImg = (h) => { const w = Math.round(493 * h / 128); return `<img class="lg-d" src="${LOGO_DARK}" alt="MacFrames" width="${w}" height="${h}"><img class="lg-l" src="${LOGO_LIGHT}" alt="MacFrames" width="${w}" height="${h}">`; };
 const header = (right = '', cls = '') => `<header class="hdr${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="logo">${logoImg(30)}</span>${right}</div></header>`;
-const footer = (text, links = '') => `<footer class="foot"><div class="wrap"><span class="flogo">${logoImg(20)}<span>${text}</span></span>${links ? `<span>${links}</span>` : ''}</div></footer>`;
+const footer = (text, links = '', cls = '') => `<footer class="foot${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="flogo">${logoImg(20)}<span>${text}</span></span>${links ? `<span>${links}</span>` : ''}${themeSwitch()}</div></footer>`;
 
 // A video slot: YouTube, Loom or MP4 from config, else '' (the caller shows the studio showcase instead).
 export function videoSlot(url, label) {
@@ -190,7 +226,8 @@ const APPLY_CSS = `
 .hero{padding-top:clamp(28px,5vw,48px);padding-bottom:clamp(20px,3vw,28px);text-align:center}
 .hero h1{font-weight:700;max-width:1200px;margin-inline:auto}
 .hero .sub{max-width:1000px}
-.vsl{position:relative;width:100%;aspect-ratio:16/9;border-radius:14px;overflow:hidden;border:1px solid #34343B;background:#0B0B0F;box-shadow:0 0 0 1px rgba(59,130,246,0.14),0 0 44px rgba(37,99,235,0.2)}
+.vsl{position:relative;width:100%;aspect-ratio:16/9;border-radius:14px;overflow:hidden;border:1px solid #34343B;background:#0B0B0F;box-shadow:var(--vsl-shadow)}
+html[data-theme=light] .vsl{border-color:var(--line)}
 .vsl iframe,.vsl video{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
 .vsl-ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;cursor:pointer;background:radial-gradient(ellipse 60% 70% at 50% 42%,rgba(37,99,235,0.18),transparent 70%),linear-gradient(160deg,#16161B 0%,#0E0E12 55%,#09090B 100%);-webkit-tap-highlight-color:transparent}
 .vsl-ph:focus-visible{outline:2px solid var(--blue-text);outline-offset:-4px;border-radius:12px}
@@ -213,24 +250,24 @@ const APPLY_CSS = `
 .fld>label,.fld legend{display:block;margin:0 0 6px;font-weight:600;font-size:14.5px;padding:0}
 fieldset.fld{border:0;padding:0;min-width:0}
 input[type=text],input[type=email],input[type=tel]{width:100%;min-height:50px;padding:12px 14px;border:1px solid var(--line);border-radius:11px;font:16px var(--font);font-size:16px;background:var(--card);color:var(--ink)}
-input::placeholder{color:#8B8B94}
+input::placeholder{color:var(--ph);opacity:1}
 input[type=text]:focus,input[type=email]:focus,input[type=tel]:focus{border-color:var(--blue-hover);outline:2px solid var(--blue-text);outline-offset:1px}
-input[aria-invalid=true]{border-color:#F87171}
+input[aria-invalid=true]{border-color:var(--err)}
 .yn{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .opt{display:flex;gap:12px;align-items:center;min-height:50px;padding:12px 16px;border:1px solid var(--line);border-radius:11px;background:var(--card);cursor:pointer;font-weight:500}
-.opt:hover{border-color:#52525B}
+.opt:hover{border-color:var(--opt-hover)}
 .opt input{width:20px;height:20px;accent-color:#2563EB;flex:none;margin:0}
 .opt:has(input:checked){border-color:var(--blue);background:var(--blue-soft);box-shadow:0 0 0 1px var(--blue)}
 .opt:has(input:focus-visible){outline:2px solid var(--blue-text);outline-offset:2px}
 .consent{display:flex;gap:12px;align-items:flex-start;font-size:14.5px;line-height:1.5;cursor:pointer;margin:0}
 .consent input{width:20px;height:20px;margin:2px 0 0;flex:none;accent-color:#2563EB}
 .fine{font-size:12.5px;line-height:1.5;color:var(--muted);margin:6px 0 18px 32px}
-.ferr{color:#F87171;font-size:14px;margin:6px 0 0}.ferr:empty{margin:0}
-.err{color:#F87171;font-size:14px;margin:0 0 10px}.err:empty{display:none}
+.ferr{color:var(--err);font-size:14px;margin:6px 0 0}.ferr:empty{margin:0}
+.err{color:var(--err);font-size:14px;margin:0 0 10px}.err:empty{display:none}
 .qual .btn{width:100%}
 .hp{position:absolute!important;left:-10000px!important;width:1px;height:1px;overflow:hidden}
 .screen[hidden]{display:none}
-.done{background:rgba(74,222,128,0.08);border:1px solid rgba(74,222,128,0.3);border-radius:11px;padding:18px}
+.done{background:var(--ok-bg);border:1px solid var(--ok-line);border-radius:11px;padding:18px}
 .book{width:100%;height:720px;border:1px solid var(--line);border-radius:11px;background:#fff}
 .qual.wide{max-width:1040px}
 .calbox{width:100%;min-height:420px;overflow:hidden;border-radius:11px;background:var(--surface)}
@@ -264,7 +301,7 @@ input[aria-invalid=true]{border-color:#F87171}
 .faq h3 button[aria-expanded=true]:after{content:'\\2212'}
 .faq h3 button:focus-visible{outline:2px solid var(--blue-text);outline-offset:2px}
 .faq .ans{padding:0 20px 18px;color:var(--muted)}.faq .ans p{margin:0}
-.final .card{text-align:center;background:radial-gradient(ellipse at top,rgba(37,99,235,0.22),transparent 70%),var(--surface);padding:clamp(28px,6vw,56px) clamp(20px,5vw,40px)}
+.final .card{text-align:center;background:radial-gradient(ellipse at top,var(--glow2),transparent 70%),var(--surface);padding:clamp(28px,6vw,56px) clamp(20px,5vw,40px)}
 .final .card h2{text-align:center}
 .final .card p{color:var(--muted);margin:0}
 `;
@@ -382,7 +419,7 @@ const COMPARE = [
   'Built-in Comment-to-DM lead engine', 'Multi-AI Token-Saver Router', 'Live VA handoff training & 4 months support', 'No forever monthly agency retainer',
 ];
 const YES = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3B82F6" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="vh">Yes</span>';
-const NO = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A8A93" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="vh">No</span>';
+const NO = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="color:var(--x-mark)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="vh">No</span>';
 
 export const GUARANTEE = 'If your studio, token-saver router, DM flows and videos are not installed and running to spec, we keep working free until they are, and add 30 extra days of support.';
 export const DISCLAIMER = 'We don’t promise views or income. Nobody honest can. (Timeline assumes you finish the intake form, connect your tool accounts and reply to approvals within 48 business hours.)';
@@ -752,7 +789,7 @@ const SPEC_CSS = `
 .sheet{max-width:820px;margin:32px auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:clamp(20px,5vw,36px)}
 .sheet h1{font-size:clamp(26px,5vw,32px);margin:0 0 8px;text-align:left}.sheet h2{font-size:18px;margin:20px 0 6px}.sheet p,.sheet li,.sheet td{font-size:14.5px}
 .sheet ul{margin:0;padding-left:18px}
-@media print{@page{size:letter;margin:12mm}:root{--bg:#fff;--surface:#fff;--card:#fff;--line:#d4d4d8;--ink:#111;--muted:#52525b;--blue-text:#1d4ed8;color-scheme:light}body{background:#fff;color:#111}.noprint{display:none!important}.sheet{border:0;padding:0;margin:0;max-width:none}.sheet h1{font-size:24px}.sheet p,.sheet li,.sheet td{font-size:11.5px}.sheet h2{font-size:14px;margin:10px 0 4px}td,th{padding:5px 6px}}
+@media print{@page{size:letter;margin:12mm}:root,html[data-theme]{--bg:#fff;--surface:#fff;--card:#fff;--line:#d4d4d8;--ink:#111;--muted:#52525b;--blue-text:#1d4ed8;color-scheme:light}body{background:#fff;color:#111}.noprint{display:none!important}.sheet{border:0;padding:0;margin:0;max-width:none}.sheet h1{font-size:24px}.sheet p,.sheet li,.sheet td{font-size:11.5px}.sheet h2{font-size:14px;margin:10px 0 4px}td,th{padding:5px 6px}}
 `;
 export function specPage(paths = APPLY_PATHS) {
   const body = `${header('<button class="btn" type="button" onclick="window.print()" style="width:auto">Download PDF</button>', 'noprint')}
@@ -768,6 +805,7 @@ export function specPage(paths = APPLY_PATHS) {
 <h2>The 120-day guarantee</h2><p>${esc(GUARANTEE)}</p><p class="mut sm">${esc(DISCLAIMER)}</p>
 <h2>Next step</h2><p><a href="${paths.home}#apply">${CTA_TEXT}</a> at ${paths.label}.</p>
 </main></div>
+${footer('by Jon Mac', '', 'noprint')}
 <script>if(new URLSearchParams(location.search).get('print')==='1')addEventListener('load',function(){setTimeout(function(){window.print()},300)});</script>`;
   return shell('MacFrames 1-page spec', body, { extraCss: SPEC_CSS });
 }
@@ -778,7 +816,7 @@ const DEMO_CSS = `
 .outlier{display:grid;gap:16px}@media(min-width:760px){.outlier{grid-template-columns:280px 1fr;align-items:start}}
 .hook{font-size:18px;line-height:1.5;border-left:3px solid var(--blue);padding:4px 0 4px 16px;margin:0 0 16px;white-space:pre-line}
 .bul{margin:0;padding-left:20px}.bul li{margin:0 0 8px}
-.banner{background:rgba(251,191,36,0.1);border:1px solid rgba(251,191,36,0.35);color:#FCD34D;border-radius:11px;padding:10px 14px;font-size:14px;margin:0 0 16px}
+.banner{background:var(--warn-bg);border:1px solid var(--warn-line);color:var(--warn-ink);border-radius:11px;padding:10px 14px;font-size:14px;margin:0 0 16px}
 .eyebrow.tl0{text-align:left}
 `;
 const safeImg = (u) => (typeof u === 'string' && (/^https:\/\//.test(u) || /^\/demo\/i\//.test(u)) ? u : null);
