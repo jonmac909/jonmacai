@@ -111,6 +111,8 @@
     { "pattern": "jonmac.ai/join*", "zone_name": "jonmac.ai" },
     // Unlisted /vca page (t_8b251a89b3fe46f2): clone of the One Peak Creative VCA page in public/vca, noindex; other paths under it pass to the main site.
     { "pattern": "jonmac.ai/vca*", "zone_name": "jonmac.ai" },
+    // Unlisted MacFrames UI mockup test preview (Jon 2026-12-10): static copy in public/mf, noindex; other paths under it pass to the main site.
+    { "pattern": "jonmac.ai/mf*", "zone_name": "jonmac.ai" },
     // Skool tracker links at the root (Jon 2026-11-21): one route per slug, the apex site owns every other path
     { "pattern": "jonmac.ai/ai-agents-hacking", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/astra-seedance", "zone_name": "jonmac.ai" },
