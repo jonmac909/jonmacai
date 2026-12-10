@@ -17,6 +17,8 @@ import { FILE_PREFIX, serveProofFile, uploadProofFile } from './prooffiles.js';
 import { MONITOR, handleMonitor } from './monitor.js';
 import { handleTwilioAnswer, ROUTE as TWILIO_ANSWER } from './twilioanswer.js';
 import { signupRoute, SIGNUP_PATHS } from './signup.js';
+// Root tracker links whose wrangler.jsonc route is <slug>* (so ?utm_source= links reach us); other paths under them pass to the main site.
+const WIDE_SLUG_ROUTES = ['ai-agents-hacking', 'astra-seedance', 'astra-ugc-ads', 'astra62-test', 'fable52-motion', 'jonmacbiz', 'macframes', 'mythos52', 'watchigai'];
 import { routeB2B, sendDueReminders } from './b2b.js';
 
 export { CallRelay } from './call.js';
@@ -275,7 +277,7 @@ export default {
         if (known || dbDown) return skoolRedirect(request, env, ctx);
       }
       // The built-in routes are wildcards (jonmac.ai/x* so /x?fbclid=1 reaches us); any other path under them is the main site's, unchanged.
-      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'join', 'vca', 'mf', 'hq', 'agenthq', 'chat', 'dfy', 'call', 'checkout', 'threads', 'resources', 'r/', ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
+      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'join', 'vca', 'mf', 'hq', 'agenthq', 'chat', 'dfy', 'call', 'checkout', 'threads', 'resources', 'r/', 'apply', ...WIDE_SLUG_ROUTES, ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
         try { return await env.APEX.fetch(request); } catch (err) { console.error('apex pass-through', err.message); return new Response('Bad gateway', { status: 502 }); }
       }
       return new Response('Not found', { status: 404 });

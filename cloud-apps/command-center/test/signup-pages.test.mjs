@@ -115,8 +115,8 @@ test('protected links are unchanged: /macframes and a one-word video link still 
   assert.equal(apex, 2);
 });
 
-test('wrangler routes: wildcards for the three pages, /macframes route untouched', () => {
+test('wrangler routes: wildcards for the three pages, /macframes route is macframes* (query-string links)', () => {
   const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
   for (const p of ['free*', 'waitlist*', 'sponsor*']) assert.ok(cfg.includes(`"jonmac.ai/${p}"`), p);
-  assert.ok(cfg.includes('{ "pattern": "jonmac.ai/macframes", "zone_name": "jonmac.ai" }'));
+  assert.ok(cfg.includes('{ "pattern": "jonmac.ai/macframes*", "zone_name": "jonmac.ai" }'));
 });

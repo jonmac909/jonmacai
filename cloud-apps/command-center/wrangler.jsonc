@@ -114,26 +114,26 @@
     { "pattern": "jonmac.ai/vca*", "zone_name": "jonmac.ai" },
     // Unlisted MacFrames UI mockup test preview (Jon 2026-12-10): static copy in public/mf, noindex; other paths under it pass to the main site.
     { "pattern": "jonmac.ai/mf*", "zone_name": "jonmac.ai" },
-    // Skool tracker links at the root (Jon 2026-11-21): one route per slug, the apex site owns every other path
-    { "pattern": "jonmac.ai/ai-agents-hacking", "zone_name": "jonmac.ai" },
-    { "pattern": "jonmac.ai/astra-seedance", "zone_name": "jonmac.ai" },
-    { "pattern": "jonmac.ai/astra-ugc-ads", "zone_name": "jonmac.ai" },
-    { "pattern": "jonmac.ai/astra62-test", "zone_name": "jonmac.ai" },
+    // Skool tracker links at the root (Jon 2026-11-21): one route per slug, <slug>* so ?utm_source=/?fbclid= links reach us (an exact pattern also matches the query string); other paths under the slug pass to the main site.
+    { "pattern": "jonmac.ai/ai-agents-hacking*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/astra-seedance*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/astra-ugc-ads*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/astra62-test*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/claude-editing", "zone_name": "jonmac.ai" },
-    { "pattern": "jonmac.ai/fable52-motion", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/fable52-motion*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/fb*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/ig*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/ig-affiliate-page", "zone_name": "jonmac.ai" },
-    { "pattern": "jonmac.ai/jonmacbiz", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/jonmacbiz*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/li*", "zone_name": "jonmac.ai" },
-    { "pattern": "jonmac.ai/macframes", "zone_name": "jonmac.ai" },
-    { "pattern": "jonmac.ai/mythos52", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/macframes*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/mythos52*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/tt*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/x*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/youtube*", "zone_name": "jonmac.ai" },
-    // Account-link-only words (src/skoolroutes.js ACCOUNT_ONLY_WORDS): one exact route per link, never <word>*, so jonmac.ai/watch
+    // Account-link-only words (src/skoolroutes.js ACCOUNT_ONLY_WORDS): one route per full link (watchigai*), never <word>*, so jonmac.ai/watch
     // (Viral View, another worker) and every other /watch... path stay where they are.
-    { "pattern": "jonmac.ai/watchigai", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/watchigai*", "zone_name": "jonmac.ai" },
     // One-word video links (src/skoolroutes.js SHORT_LINKS): wildcard like the social ones; other paths under the word pass to the main site.
     // More words are data, not code: POST https://jonmac.ai/track/api/words (src/skoolwords.js) stores them in D1 skool_words and makes their
     // jonmac.ai/<word>* route by API (re-made after each deploy). Secret LINK_REGISTER_TOKEN = D:\AgentTeam\secrets\link-register.token on GPU1.
@@ -251,8 +251,8 @@
     { "pattern": "jonmac.ai/lucyqa*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/reanimate*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/skills*", "zone_name": "jonmac.ai" },
-    { "pattern": "jonmac.ai/apply", "zone_name": "jonmac.ai" },
-    { "pattern": "jonmac.ai/apply/*", "zone_name": "jonmac.ai" },
+    // apply* not apply: an exact route also matches the query string, so /apply?utm_source=x went to the main site's 404 (t_3e346234dc2f4791).
+    { "pattern": "jonmac.ai/apply*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/demo/*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/api/b2b/*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/track", "zone_name": "jonmac.ai" },
