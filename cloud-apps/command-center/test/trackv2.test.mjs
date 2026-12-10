@@ -41,7 +41,7 @@ test('/go/<code> redirects 302 with UTM tags, logs the click and sets the jm_vid
   const r = await visit(env, link.path, { Referer: 'https://www.youtube.com/watch?v=abcdefghijk' });
   assert.equal(r.status, 302);
   const to = new URL(r.headers.get('Location'));
-  assert.equal(to.origin + to.pathname, 'https://www.skool.com/jonmac/about');
+  assert.equal(to.origin + to.pathname, 'https://www.skool.com/jonmac/plans');
   assert.equal(to.searchParams.get('ref'), '1');
   assert.equal(to.searchParams.get('utm_source'), 'yt');
   assert.equal(to.searchParams.get('utm_medium'), 'social');

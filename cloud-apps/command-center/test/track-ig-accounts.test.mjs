@@ -39,7 +39,7 @@ for (const [slug, handle] of Object.entries(ACCOUNTS)) {
     const r = await go(env, `/${slug}?fbclid=1`);
     assert.equal(r.status, 302);
     const to = new URL(r.headers.get('Location'));
-    assert.equal(to.origin + to.pathname, 'https://www.skool.com/jonmac/about');
+    assert.equal(to.origin + to.pathname, 'https://www.skool.com/jonmac/plans');
     assert.deepEqual(Object.fromEntries(to.searchParams), { utm_source: 'instagram', utm_medium: 'social', utm_campaign: handle });
     assert.equal((await go(env, `/${slug}/`)).status, 302, 'trailing slash is the same link');
     assert.deepEqual(await rows(db, 'SELECT slug, COUNT(*) n FROM skool_clicks GROUP BY slug'), [{ slug, n: 2 }], 'stored under its own slug only');

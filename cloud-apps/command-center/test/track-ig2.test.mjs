@@ -30,7 +30,7 @@ test('/ig2 opens the same lander as /ig with its own utm (instagram / jonmacoffi
     const r = await go(env, `/${slug}`);
     assert.equal(r.status, 302, slug);
     const to = new URL(r.headers.get('Location'));
-    assert.equal(to.origin + to.pathname, 'https://www.skool.com/jonmac/about', slug);
+    assert.equal(to.origin + to.pathname, 'https://www.skool.com/jonmac/plans', slug);
     assert.deepEqual(Object.fromEntries(to.searchParams), { utm_source: 'instagram', utm_medium: 'social', utm_campaign: campaign }, slug);
   }
   const n = (s) => env.DB.prepare('SELECT COUNT(*) n FROM skool_clicks WHERE slug = ?').bind(s).first().then((x) => x.n);
