@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS b2b_setter_jobs (
   status TEXT NOT NULL DEFAULT 'queued',
   telnyx_event_id TEXT,
   cancel_seq INTEGER NOT NULL DEFAULT 0,
+  telnyx_assistant_id TEXT,
   outcome TEXT,
   error TEXT,
   created_at TEXT NOT NULL,

@@ -534,3 +534,18 @@ test('ordering: a booking cancel between the supersede step and the flow start s
   assert.equal((await setterMissed(env, job.id, lead.id)).reason, 'cancelled');
   assert.equal(calls.length, 0);
 });
+
+test('cancel uses the assistant each event was created under, even after the assistant ID changes', async () => {
+  const env = makeEnv();
+  await setCfg(env, READY);
+  const lead = await addLead(env);
+  stubFetch();
+  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(5)));
+  await setCfg(env, { TELNYX_ASSISTANT_ID: 'assistant-new999' });
+  calls = [];
+  const raw = JSON.stringify({ data: { id: 'm-stop', event_type: 'message.received', payload: { from: { phone_number: LEAD_PHONE }, text: 'STOP' } } });
+  await call(env, '/api/b2b/telnyx/events', post(raw, signed(raw)));
+  const dels = calls.filter((c) => c.method === 'DELETE');
+  assert.ok(dels.length >= 4);
+  assert.ok(dels.every((d) => d.url.includes(`/ai/assistants/${READY.TELNYX_ASSISTANT_ID}/`)), 'old assistant id');
+});
