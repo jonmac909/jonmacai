@@ -24,24 +24,24 @@ test('page: noindex, urgent bar, H1 and the 4 steps in order with the exact brie
   const t = txt(h);
   assert.match(h, /<meta name="robots" content="noindex, nofollow">/);
   assert.ok(t.includes('<div class="urgent" role="status">Important: your call is booked, but not confirmed yet. Complete the 4 steps below.</div>'));
-  assert.ok(t.indexOf('class="urgent"') < t.indexOf('class="hdr"'), 'bar on top');
-  assert.ok(t.includes("<h1>Your call with Jon's team is booked</h1>"));
-  const steps = [...t.matchAll(/<span class="sn">(Step \d)<\/span><h2 id="s\dh">([^<]+)<\/h2>/g)].map((m) => `${m[1]}: ${m[2]}`);
+  assert.ok(t.indexOf('class="urgent"') < t.indexOf('class="bk-top"'), 'bar on top');
+  assert.ok(t.includes('<h1 id="bkh">Your strategy call with Jon is booked</h1>'));
+  const steps = [...t.matchAll(/<h2 class="sh" id="s\dh"><span class="sn">(Step \d)<\/span> ([^<]+)<\/h2>/g)].map((m) => `${m[1]}: ${m[2]}`);
   assert.deepEqual(steps, ['Step 1: Watch this video', 'Step 2: Add the call to your calendar and invite anyone who decides with you',
-    'Step 3: Send us 3 questions and grade your content system', 'Step 4: Watch these videos so you show up prepared']);
+    'Step 3: Send us 3 questions and grade your business', 'Step 4: Watch these videos so you show up prepared']);
   for (const s of [
-    'Google may send the invite as "Invitation from an unknown sender". Open it, click Add to calendar, then Yes.',
+    "Google may send the invite as 'Invitation from an unknown sender'. Open it, click Add to calendar, then Yes.",
     'To invite someone, open the event in your calendar and add their email under Add guests.',
-    '<p class="hl"><b>Before your call:</b> Join from a computer, somewhere quiet, with your camera on, not while driving. Plan for 30 minutes. If someone decides with you, like a partner, add them to the invite.</p>',
-    "Add 3 questions you want answered on our call, then rate 4 areas of your content system so Jon's team starts the call with what matters most to you.",
+    '<p class="note"><b>Before your call:</b> Join from a computer, somewhere quiet, with your camera on, not while driving. Plan for 30 minutes. If someone decides with you, like a partner, add them to the invite.</p>',
+    "Add 3 questions you want answered on our call, then rate 4 areas of your content system so Jon starts the call with what matters most to you.",
     '<legend>3 questions you want answered on our call</legend>', 'Grade 4 areas of your content system today',
-    '>Send my answers</button>', "<p>Thanks. Jon's team will review these before your call.</p>", '>Change my answers</button>',
-    '<h2 id="lh">Share your channel or content links for your call</h2>',
+    '>Send my answers</button>', '<p>Thanks. Jon will review these before your call.</p>', '>Change my answers</button>',
+    '<h2 id="lh">Share your channels / content</h2>',
     "If you haven't shared your links yet, send them at least 24 hours before our call so we can review your channel before we meet.",
     '>+ Add another link</button>', '>Send links</button>', "<p>Got it. We'll review these before your call.</p>", '>Add more links</button>',
   ]) assert.ok(t.includes(s), s);
   assert.equal((h.match(/name="q[123]"/g) || []).length, 3);
-  assert.match(h, /class="foot"[\s\S]*macframes-logo-dark\.png/, 'MacFrames footer with the logo');
+  assert.match(h, /class="foot bkf"[\s\S]*macframes-logo-dark\.png/,'MacFrames footer with the logo');
   assert.match(h, /href="\/apply\/brand\/macframes-icon-32\.png"/, 'favicon');
   assert.deepEqual(priceProblems(h), []);
   assert.doesNotThrow(() => new Function(h.match(/<script>([\s\S]*?)<\/script>/)[1]));
@@ -49,26 +49,26 @@ test('page: noindex, urgent bar, H1 and the 4 steps in order with the exact brie
 
 test('Step 3 grades: 4 areas x Good / OK / Needs work with the exact descriptions', async () => {
   const t = txt(await page());
-  const areas = [...t.matchAll(/<legend>(\d\. [^<]+)<\/legend><div class="g3">([\s\S]*?)<\/div><\/fieldset>/g)].map((m) => [m[1], [...m[2].matchAll(/value="(\w+)"><span class="gl">([^<]+)<\/span><span class="gd">([^<]+)<\/span>/g)].map((x) => `${x[1]}|${x[2]}|${x[3]}`)]);
+  const areas = [...t.matchAll(/<legend>([^<]+)<\/legend><div class="gt">([\s\S]*?)<\/div><\/fieldset>/g)].map((m) => [m[1], [...m[2].matchAll(/value="(\w+)"><span class="gl"><span class="dot d-\w+" aria-hidden="true"><\/span>([^<]+)<\/span><span class="gd">([^<]+)<\/span>/g)].map((x) => `${x[1]}|${x[2]}|${x[3]}`)]);
   assert.deepEqual(areas, [
-    ['1. Publishing consistency', ['good|Good|We publish Shorts and Longs every week on schedule.', 'ok|OK|We post when we find time.', 'needs_work|Needs work|Months go by or we stopped posting.']],
-    ['2. Hours spent filming & editing', ['good|Good|Under 2 hours a week.', 'ok|OK|5–10 hours a week.', 'needs_work|Needs work|It feels like a full-time job for me or my team.']],
-    ['3. Turning views into booked calls', ['good|Good|Automated DM funnel brings leads every week.', 'ok|OK|Bio links or manual DMs only.', "needs_work|Needs work|Views don't turn into calls."]],
-    ['4. Knowing what topics will perform', ['good|Good|Backed by live niche outlier data.', 'ok|OK|Rough gut feel.', 'needs_work|Needs work|Guessing from scratch every week.']],
+    ['Publishing consistency', ['good|Good|We publish Shorts and Longs every week on schedule.', 'ok|OK|We post when we find time.', 'needs_work|Needs work|Months go by or we stopped posting.']],
+    ['Hours spent filming & editing', ['good|Good|Under 2 hours a week.', 'ok|OK|5–10 hours a week.', 'needs_work|Needs work|It feels like a full-time job for me or my team.']],
+    ['Turning views into booked calls', ['good|Good|Automated DM funnel brings leads every week.', 'ok|OK|Bio links or manual DMs only.', "needs_work|Needs work|Views don't turn into calls."]],
+    ['Knowing what topics will perform', ['good|Good|Backed by live niche outlier data.', 'ok|OK|Rough gut feel.', 'needs_work|Needs work|Guessing from scratch every week.']],
   ]);
 });
 
 test('Step 1: blank THANKS_VSL_URL = dark placeholder; the setting is read per request; YouTube/Vimeo/mp4 get 1x-2x, Loom none', async () => {
   const db = sqliteD1(); const env = { DB: db };
   let h = await page(env);
-  const s1 = (x) => x.match(/<section class="stp" id="step-1"[\s\S]*?<\/section>/)[0];
+  const s1 = (x) => x.match(/<section class="bs" id="step-1"[\s\S]*?<\/section>/)[0];
   assert.match(s1(h), /data-vsl="placeholder"/); assert.ok(s1(h).includes('Watch your 2-minute call prep video — coming right up'));
   assert.doesNotMatch(s1(h), /class="speed"/);
   await db.prepare("INSERT INTO b2b_config (key, value, updated_at) VALUES ('THANKS_VSL_URL', 'https://youtu.be/abcdefghijk', 'x')").run();
   h = await page(env);
   assert.match(s1(h), /data-provider="youtube"><iframe src="https:\/\/www\.youtube-nocookie\.com\/embed\/abcdefghijk\?[^"]*enablejsapi=1/);
   assert.deepEqual([...s1(h).matchAll(/data-rate="([\d.]+)"/g)].map((m) => m[1]), ['1', '1.25', '1.5', '2']);
-  assert.match(pages.thanksVsl('https://example.com/v/prep.mp4'), /data-provider="mp4"><video src="https:\/\/example\.com\/v\/prep\.mp4"[\s\S]*class="speed"/);
+  assert.match(pages.thanksVsl('https://example.com/v/prep.mp4'), /data-provider="mp4"><video src="https:\/\/example\.com\/v\/prep\.mp4#t=0\.1"[\s\S]*class="speed"/);
   assert.match(pages.thanksVsl('https://vimeo.com/123456789'), /data-provider="vimeo"><iframe src="https:\/\/player\.vimeo\.com\/video\/123456789\?api=1"[\s\S]*class="speed"/);
   const loom = pages.thanksVsl('https://www.loom.com/share/0123456789abcdef0123456789abcdef');
   assert.match(loom, /data-provider="loom"/); assert.doesNotMatch(loom, /class="speed"/);
@@ -80,7 +80,7 @@ test('Step 1: blank THANKS_VSL_URL = dark placeholder; the setting is read per r
 
 test('Step 4: Jon\'s 4 showcase videos as playable click-to-play cards in a 2-column grid; list is data-driven', async () => {
   const h = await page();
-  const s4 = h.match(/<section class="stp" id="step-4"[\s\S]*?<\/section>/)[0];
+  const s4 = h.match(/<section class="bs" id="step-4"[\s\S]*?<\/section>/)[0];
   assert.deepEqual([...s4.matchAll(/data-yt="([\w-]+)"/g)].map((m) => m[1]), pages.PROOF_VIDEOS.map((v) => v.id));
   assert.match(h, /@media\(min-width:760px\)\{\.vgrid\{grid-template-columns:repeat\(2/);
   assert.match(h, /var b=e\.target\.closest&&e\.target\.closest\('\.vplay'\)/, 'same click-to-play player script');

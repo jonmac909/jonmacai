@@ -321,7 +321,12 @@ window.mfBook=function(url,lead,opt){
  try{u=new URL(url)}catch(e){u=new URL(BOOK_DEFAULT)}
  fl.href=u.toString();
  function fallback(){if(ready||done)return;box.hidden=true;fb.hidden=false}
- function booked(){if(done)return;done=true;W.location.href=${JSON.stringify(BOOKED_URL)}+(lead?'?lead='+encodeURIComponent(lead):'')}
+ // v2: the booking's start/end (ISO) and the meeting link, when the event has them, ride along for display on /booked only.
+ function okT(s){return typeof s==='string'&&s.length<=40&&/^\\d{4}-\\d{2}-\\d{2}T/.test(s)&&!isNaN(Date.parse(s))}
+ function booked(e){if(done)return;done=true;var d=(e&&e.detail&&e.detail.data)||{},b=d.booking||{},s=d.startTime||b.startTime||'',en=d.endTime||b.endTime||'',mt=d.videoCallUrl||(b.metadata&&b.metadata.videoCallUrl)||'',p=[];
+  if(lead)p.push('lead='+encodeURIComponent(lead));if(okT(s))p.push('start='+encodeURIComponent(s));if(okT(en))p.push('end='+encodeURIComponent(en));
+  if(typeof mt==='string'&&mt.length<=300&&/^https:\\/\\/[^\\s"'<>]+$/.test(mt))p.push('meet='+encodeURIComponent(mt));
+  W.location.href=${JSON.stringify(BOOKED_URL)}+(p.length?'?'+p.join('&'):'')}
  var ft=W.setTimeout(fallback,opt.timeout||15000);
  if(!/(^|\\.)cal\\.com$/.test(u.hostname)){var f=D.createElement('iframe'),eu=new URL(u.toString());if(/calendly\\.com$/.test(eu.hostname))eu.searchParams.set('embed_domain',W.location.hostname);
   f.className='book';f.title='Book a call';f.src=eu.toString();f.onload=function(){ready=true};box.innerHTML='';box.appendChild(f);return}
@@ -583,34 +588,49 @@ ${footer('by Jon Mac', `<a href="${paths.spec}">1-page spec</a> &middot; <a href
   return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS, script: BOOK_JS + APPLY_JS + MEDIA_JS + VSL_JS, canonical: CANONICAL });
 }
 
-// ---- macframes.io/booked: the 4-step thank-you page after booking (Jon 2026-12-10, card t_a22587f7cc79496c) ----
-// Structure follows the askmyalpha thank-you page (urgent bar, steps, prep form, videos, links); every word is from the
-// card brief. Step 1 video = THANKS_VSL_URL (read per request), Step 3 + links post to /api/b2b/precall, Step 4 videos =
-// BOOKED_VIDEO_URLS or Jon's 4 showcase videos (same click-to-play players and sources as macframes.io).
+// ---- macframes.io/booked: the 4-step thank-you page after booking (Jon 2026-12-10, cards t_a22587f7cc79496c + v2 redesign) ----
+// v2 (Jon 12-10 "heres what I want our thank you page to look like"): the reference's hierarchy (accent bar, centered logo +
+// headline, "Step N" titles joined by round arrow connectors, white walkthrough cards, one elevated Step 3 card, framed
+// video cards, links card, minimal footer) in MacFrames dark/light tokens. Step 1 video = THANKS_VSL_URL (read per request),
+// Step 3 + links post to /api/b2b/precall, Step 4 videos = BOOKED_VIDEO_URLS or Jon's 4 showcase videos. The booking time
+// comes only from ?start= (ISO, sent by the Cal.com bookingSuccessful handler in BOOK_JS) and is used for display and the
+// calendar buttons only; nothing about it is trusted or stored.
 export const BOOKED_COPY = {
   urgent: 'Important: your call is booked, but not confirmed yet. Complete the 4 steps below.',
-  h1: 'Your call with Jon\'s team is booked',
+  h1: 'Your strategy call with Jon is booked',
+  h1Time: 'Your call with Jon is ',
   s1: 'Watch this video',
   vslPlaceholder: 'Watch your 2-minute call prep video — coming right up',
+  sound: 'Click for sound',
   s2: 'Add the call to your calendar and invite anyone who decides with you',
-  s2a: 'Google may send the invite as "Invitation from an unknown sender". Open it, click Add to calendar, then Yes.',
+  s2google: 'Add to Google Calendar',
+  s2ics: 'Add to iCal / Outlook',
+  s2none: 'Your calendar invite is in your email from Cal.com.',
+  s2a: 'Google may send the invite as \'Invitation from an unknown sender\'. Open it, click Add to calendar, then Yes.',
   s2b: 'To invite someone, open the event in your calendar and add their email under Add guests.',
   s2check: 'Join from a computer, somewhere quiet, with your camera on, not while driving. Plan for 30 minutes. If someone decides with you, like a partner, add them to the invite.',
-  s3: 'Send us 3 questions and grade your content system',
-  s3sub: 'Add 3 questions you want answered on our call, then rate 4 areas of your content system so Jon\'s team starts the call with what matters most to you.',
+  s3: 'Send us 3 questions and grade your business',
+  s3sub: 'Add 3 questions you want answered on our call, then rate 4 areas of your content system so Jon starts the call with what matters most to you.',
   s3q: '3 questions you want answered on our call',
   s3grade: 'Grade 4 areas of your content system today',
   s3send: 'Send my answers',
-  s3done: 'Thanks. Jon\'s team will review these before your call.',
+  s3done: 'Thanks. Jon will review these before your call.',
   s3change: 'Change my answers',
   s4: 'Watch these videos so you show up prepared',
-  links: 'Share your channel or content links for your call',
+  links: 'Share your channels / content',
   linksSub: 'If you haven\'t shared your links yet, send them at least 24 hours before our call so we can review your channel before we meet.',
+  linksPh: 'Paste a link to your YouTube channel, Instagram, or website',
   linksAdd: '+ Add another link',
   linksSend: 'Send links',
   linksDone: 'Got it. We\'ll review these before your call.',
   linksMore: 'Add more links',
 };
+export const QUESTION_PH = [
+  'Question 1: e.g. What would you automate first?',
+  'Question 2: e.g. Will the edits keep my style?',
+  'Question 3: e.g. Who runs it after setup?',
+];
+// The 4 grade areas (keys stored in b2b_precall.grades_json; labels shown in /dash/b2b from GRADE_AREAS in b2b.js).
 export const GRADES = [
   ['publishing', 'Publishing consistency', ['We publish Shorts and Longs every week on schedule.', 'We post when we find time.', 'Months go by or we stopped posting.']],
   ['hours', 'Hours spent filming & editing', ['Under 2 hours a week.', '5–10 hours a week.', 'It feels like a full-time job for me or my team.']],
@@ -620,24 +640,72 @@ export const GRADES = [
 const GRADE_LEVELS = [['good', 'Good'], ['ok', 'OK'], ['needs_work', 'Needs work']];
 export const SPEEDS = ['1', '1.25', '1.5', '2'];
 
-// Step 1 player: provider-aware so the speed selector can drive it. Loom has no speed API: no selector.
+// Booking time helpers, shipped to the browser as window.mfCal (bookedCal.toString()) and imported by the tests as-is.
+// parse(): ISO start only (Cal.com startTime), year 2024-2100; the event is always 30 minutes; meet: https link or ''.
+export function bookedCal() {
+  var TITLE = 'Strategy call with Jon (MacFrames)', MIN = 30;
+  var ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})$/;
+  // meeting link: https, ASCII only, on a known video host (a crafted /booked link can't brand someone else's link as ours)
+  var MEET = /^https:\/\/([A-Za-z0-9-]+\.)*(cal\.com|meet\.google\.com|zoom\.us|teams\.microsoft\.com|daily\.co|whereby\.com)(\/[!#-;=?-~]*)?$/;
+  function parse(start, end, meet) {
+    if (typeof start !== 'string' || start.length > 40 || !ISO.test(start)) return null;
+    var a = Date.parse(start); if (isNaN(a)) return null;
+    var y = new Date(a).getUTCFullYear(); if (y < 2024 || y > 2100) return null;
+    return { start: new Date(a), end: new Date(a + MIN * 60000), meet: typeof meet === 'string' && meet.length <= 300 && MEET.test(meet) ? meet : '' };
+  }
+  function headline(d, tz) {
+    var o = { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true, timeZoneName: 'short' }, p = {};
+    if (tz) o.timeZone = tz;
+    new Intl.DateTimeFormat('en-US', o).formatToParts(d).forEach(function (x) { p[x.type] = x.value; });
+    return ('Your call with Jon is ' + p.weekday + ', ' + p.month + ' ' + p.day + ' at ' + p.hour + ':' + p.minute + ' ' + (p.dayPeriod || '') + ' ' + (p.timeZoneName || '')).replace(/\s+/g, ' ').trim();
+  }
+  function z(d) { return d.toISOString().replace(/\.\d{3}/, '').replace(/[-:]/g, ''); }
+  function details(r) { return 'Your strategy call with Jon from MacFrames (30 minutes).\n' + (r.meet ? 'Join: ' + r.meet : 'The join link is in your Cal.com confirmation email.'); }
+  function google(r) {
+    return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(TITLE) + '&dates=' + z(r.start) + '/' + z(r.end) +
+      '&details=' + encodeURIComponent(details(r)) + (r.meet ? '&location=' + encodeURIComponent(r.meet) : '');
+  }
+  function ie(s) { return String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n'); }
+  function fold(l) { var o = ''; while (l.length > 74) { o += l.slice(0, 74) + '\r\n '; l = l.slice(74); } return o + l; }
+  function ics(r, now) {
+    var L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//MacFrames//Booked call//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'BEGIN:VEVENT',
+      'UID:mf-call-' + z(r.start) + '@macframes.io', 'DTSTAMP:' + z(now || new Date()), 'DTSTART:' + z(r.start), 'DTEND:' + z(r.end),
+      'SUMMARY:' + ie(TITLE), 'DESCRIPTION:' + ie(details(r))];
+    if (r.meet) L.push('LOCATION:' + ie(r.meet), 'URL:' + r.meet);
+    L.push('END:VEVENT', 'END:VCALENDAR');
+    return L.map(fold).join('\r\n') + '\r\n';
+  }
+  return { parse: parse, headline: headline, google: google, ics: ics, title: TITLE, minutes: MIN };
+}
+
+const SND = '<svg width="14" height="14" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg>';
+const soundBadge = (cls = '') => `<span class="snd${cls}" aria-hidden="true">${SND}${esc(BOOKED_COPY.sound)}</span>`;
+const BIG_PLAY = '<span class="vsl-play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span>';
+
+// Step 1 player: provider-aware so the speed selector can drive it. MP4: a muted preview starts (not with reduced motion
+// or Save-Data); the center play button / "Click for sound" restarts it from 0 with sound and native controls.
+// Loom has no speed API: no selector.
 export function thanksVsl(url) {
   const e = videoEmbed(url);
   const title = 'Your 2-minute call prep video';
   const speed = `<div class="speed" role="group" aria-label="Playback speed">${SPEEDS.map((s, i) => `<button type="button" data-rate="${s}" aria-pressed="${i === 0}">${s}x</button>`).join('')}</div>`;
-  if (e?.kind === 'video') return `<div class="vsl" data-provider="mp4"><video src="${esc(e.src)}" controls playsinline preload="metadata" title="${esc(title)}"></video></div>${speed}`;
+  if (e?.kind === 'video') {
+    const src = e.src.includes('#') ? e.src : `${e.src}#t=0.1`;
+    return `<div class="vsl" data-provider="mp4"><video src="${esc(src)}" muted playsinline preload="metadata" title="${esc(title)}"></video><button type="button" class="vsnd" aria-label="Play the call prep video with sound">${soundBadge()}${BIG_PLAY}</button></div>${speed}`;
+  }
   if (e?.kind === 'iframe') {
     const yt = /youtube-nocookie\.com\/embed\//.test(e.src); const vm = /player\.vimeo\.com\//.test(e.src);
     const src = yt ? `${e.src}&enablejsapi=1&playsinline=1&origin=${encodeURIComponent('https://macframes.io')}` : vm ? `${e.src}${e.src.includes('?') ? '&' : '?'}api=1` : e.src;
     return `<div class="vsl" data-provider="${yt ? 'youtube' : vm ? 'vimeo' : 'loom'}"><iframe src="${esc(src)}" title="${esc(title)}" allow="${esc(VSL_ALLOW)}" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>${yt || vm ? speed : ''}`;
   }
-  return `<div class="vsl" data-vsl="placeholder"><div class="vsl-ph tph"><span class="vsl-play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span><p>${esc(BOOKED_COPY.vslPlaceholder)}</p></div></div>`;
+  return `<div class="vsl" data-vsl="placeholder"><div class="vsl-ph tph">${BIG_PLAY}<p>${esc(BOOKED_COPY.vslPlaceholder)}</p></div></div>`;
 }
 
-// Step 4 tile: the same click-to-play YouTube player as macframes.io, in a uniform 16:9 frame (Shorts letterboxed).
+// Step 4 tile: a framed card (title header + 16:9 player), the same click-to-play YouTube player as macframes.io (Shorts letterboxed).
 function prepCard(v) {
   const kind = v.short ? 'Short' : 'Long';
-  return `<figure class="vcard"><div class="video"><button type="button" class="vplay" data-yt="${esc(v.id)}" aria-label="Play: ${esc(v.title || kind)}"><img src="https://i.ytimg.com/vi/${esc(v.id)}/hqdefault.jpg" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"${v.short ? ' style="object-fit:contain"' : ''}>${PLAY}</button></div><figcaption>${v.title ? `<b>${esc(v.title)}</b><br>` : ''}<span class="mut">${esc([kind, v.channel].filter(Boolean).join(' · '))}</span></figcaption></figure>`;
+  const head = v.title || v.channel || kind;
+  return `<figure class="vcard pcard"><figcaption class="pch">${esc(head)}${v.title ? `<span class="mut">${esc([kind, v.channel].filter(Boolean).join(' · '))}</span>` : ''}</figcaption><div class="video"><button type="button" class="vplay" data-yt="${esc(v.id)}" aria-label="Play: ${esc(head)}"><img src="https://i.ytimg.com/vi/${esc(v.id)}/hqdefault.jpg" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"${v.short ? ' style="object-fit:contain"' : ''}>${soundBadge(' sm')}${PLAY}</button></div></figure>`;
 }
 export function prepVideos(cfg) {
   const urls = String(cfg.BOOKED_VIDEO_URLS || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 12);
@@ -645,56 +713,111 @@ export function prepVideos(cfg) {
     const id = ytId(u);
     if (id) return prepCard({ id, short: /\/shorts\//.test(u), title: '', channel: `Video ${i + 1}` });
     const slot = videoSlot(u, `Video ${i + 1}`);
-    return slot ? `<figure class="vcard">${slot}</figure>` : '';
+    return slot ? `<figure class="vcard pcard"><figcaption class="pch">${esc(`Video ${i + 1}`)}</figcaption>${slot}</figure>` : '';
   }).filter(Boolean);
   return (tiles.length ? tiles : PROOF_VIDEOS.map(prepCard)).join('');
 }
 
+// Step 2 walkthrough cards: HTML/CSS drawings of Google's UI (white in both themes). Placeholder names and example.com
+// style addresses only; no screenshots, no Google logos. role="img" + aria-label so screen readers get one sentence.
+const HIT = (t) => `<span class="mk-hit">${t}</span>`;
+const MOCK_MAIL = `<div class="mock" role="img" aria-label="Example Gmail invite: click Add to calendar, then Yes."><div class="mk-ban"><b>This event isn't in your calendar yet</b><span>You haven't interacted with invites@example.com before. Do you want to automatically add this and future invitations from them to your calendar?</span>${HIT('Add to calendar')}</div><div class="mk-body"><p class="mk-l">When</p><p>Thursday, Dec 17 · 2pm – 2:30pm (your time zone)</p><p class="mk-l">Guests</p><p>MacFrames · <span class="mk-m">organizer</span></p><p>you@yourbusiness.com</p><p class="mk-a">View all guest info</p><p class="mk-l">Reply <span class="mk-m">for you@yourbusiness.com</span></p><div class="mk-rsvp">${HIT('Yes')}<span>No</span><span>Maybe</span><span>More options</span></div></div></div>`;
+const MOCK_CAL = `<div class="mock" role="img" aria-label="Example Google Calendar event: add their email under Add guests."><div class="mk-cal"><p class="mk-t">Strategy call with Jon (MacFrames)</p><p class="mk-m">Thursday, December 17 · 2:00pm – 2:30pm</p><div class="mk-cols"><div class="mk-left"><div class="mk-tabs"><span class="on">Event details</span><span>Find a time</span></div><p class="mk-in">Video call link</p><p class="mk-in">Add description</p></div><div class="mk-right"><div class="mk-tabs"><span class="on">Guests</span><span>Rooms</span></div><p class="mk-add">${HIT('Add guests')}</p><p class="mk-m">3 guests</p><p class="mk-g"><i style="background:#2563EB">M</i>MacFrames <span class="mk-m">· organizer</span></p><p class="mk-g"><i style="background:#0B7A43">Y</i>you@yourbusiness.com</p><p class="mk-g"><i style="background:#8E24AA">P</i>partner@yourbusiness.com</p><span class="mk-save">Save</span></div></div></div></div>`;
+
+const ARROW = '<div class="arw" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg></div>';
+const stepH = (n, id, text) => `<h2 class="sh" id="${id}"><span class="sn">Step ${n}</span> ${esc(text)}</h2>`;
+
 const BOOKED_CSS = `
-.urgent{background:#2563EB;color:#fff;text-align:center;font-weight:600;font-size:14.5px;line-height:1.45;padding:10px 16px}
-.bk{max-width:calc(960px + 2 * var(--pad))}
-.bk h1{margin:clamp(24px,5vw,40px) 0 8px}
-.stp{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:clamp(18px,4.5vw,32px);margin:0 0 20px}
-.stp>h2{text-align:left;font-size:clamp(20px,3.6vw,26px);margin:0 0 10px}
-.sn{display:inline-block;font-size:12.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--blue-text);background:var(--blue-soft);border:1px solid rgba(59,130,246,0.5);border-radius:999px;padding:4px 12px;margin:0 0 10px}
-.vsl{position:relative;width:100%;aspect-ratio:16/9;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#0B0B0F}
+:root{--el:#17171B;--el-line:#2C2C33;--el-shadow:0 1px 0 rgba(255,255,255,0.04) inset,0 18px 40px rgba(0,0,0,0.5);--tile:#111113;--fld:#0E0E11;--mock-shadow:0 14px 36px rgba(0,0,0,0.55)}
+html[data-theme=light]{--el:#FFFFFF;--el-line:#E3E5EA;--el-shadow:0 1px 2px rgba(15,23,42,0.06),0 14px 34px rgba(15,23,42,0.08);--tile:#FFFFFF;--fld:#FFFFFF;--mock-shadow:0 1px 2px rgba(15,23,42,0.06),0 12px 28px rgba(15,23,42,0.10)}
+.urgent{background:#2563EB;color:#fff;text-align:center;font-weight:600;font-size:14px;line-height:1.45;padding:9px 16px}
+.bk{max-width:calc(940px + 2 * var(--pad));padding-bottom:12px}
+.bk-top{display:flex;justify-content:center;padding:clamp(18px,4vw,26px) 0 0}.bk-top img{height:30px;width:auto}
+.bk h1{font-size:clamp(24px,4.4vw,31px);margin:clamp(14px,3vw,20px) auto 0;max-width:940px}
+.bs{margin:0;padding:0;scroll-margin-top:16px}
+.sh{font-size:clamp(22px,3.6vw,29px);line-height:1.25;margin:clamp(18px,3vw,26px) auto 18px;max-width:860px}
+#s2h{max-width:600px}
+.sn{color:var(--blue-text);margin-right:.3em;white-space:nowrap}
+.arw{width:42px;height:42px;border-radius:50%;background:#2563EB;display:flex;align-items:center;justify-content:center;margin:clamp(26px,4vw,36px) auto 0;box-shadow:0 0 0 6px var(--blue-soft)}
+.vsl{position:relative;width:100%;aspect-ratio:16/9;border-radius:16px;overflow:hidden;border:1px solid rgba(59,130,246,0.45);background:#0B0B0F;box-shadow:var(--vsl-shadow)}
 .vsl iframe,.vsl video{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
+.vsnd{position:absolute;inset:0;width:100%;height:100%;padding:0;margin:0;border:0;background:rgba(0,0,0,0.12);cursor:pointer;display:flex;align-items:center;justify-content:center}
+.vsnd:hover .vsl-play{transform:scale(1.06)}.vsnd:focus-visible{outline:3px solid var(--blue-text);outline-offset:-3px}
+.snd{position:absolute;top:12px;right:12px;z-index:2;display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:#2563EB;color:#fff;font:600 12.5px/1.2 var(--font);box-shadow:0 4px 16px rgba(0,0,0,0.35)}
+.snd.sm{top:10px;right:10px;padding:4px 10px;font-size:11px}.snd.sm svg{width:11px;height:11px}
 .tph{position:absolute;inset:0;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;padding:16px;text-align:center;background:radial-gradient(ellipse 60% 70% at 50% 42%,rgba(37,99,235,0.18),transparent 70%),linear-gradient(160deg,#16161B 0%,#0E0E12 55%,#09090B 100%)}
-.tph p{margin:0;color:var(--muted);font-weight:600;font-size:clamp(14px,2.2vw,17px)}
-html[data-theme=light] .bk .vsl{background:#EEF2F9}html[data-theme=light] .tph{background:radial-gradient(ellipse 60% 70% at 50% 42%,rgba(37,99,235,0.12),transparent 70%),linear-gradient(160deg,#F8FAFF 0%,#EEF2F9 100%)}
-.vsl-play{width:clamp(56px,9vw,76px);height:clamp(56px,9vw,76px);border-radius:50%;background:#2563EB;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 8px rgba(37,99,235,0.16)}
+.tph p{margin:0;color:#C4C4CC;font-weight:600;font-size:clamp(14px,2.2vw,17px)}
+html[data-theme=light] .bk .vsl{background:#EEF2F9}html[data-theme=light] .tph{background:radial-gradient(ellipse 60% 70% at 50% 42%,rgba(37,99,235,0.12),transparent 70%),linear-gradient(160deg,#F8FAFF 0%,#EEF2F9 100%)}html[data-theme=light] .tph p{color:var(--muted)}
+.vsl-play{width:clamp(56px,9vw,76px);height:clamp(56px,9vw,76px);border-radius:50%;background:#2563EB;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 8px rgba(37,99,235,0.22);transition:transform .15s}
 .vsl-play svg{width:38%;height:38%;margin-left:6%}
-.speed{display:flex;gap:8px;justify-content:center;margin:12px 0 0}.speed[hidden]{display:none}
+.speed{display:flex;gap:8px;justify-content:center;margin:14px 0 0}.speed[hidden]{display:none}
 .speed button{min-width:56px;min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:600 14px var(--font);cursor:pointer}
 .speed button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
-.ul2{margin:0 0 14px;padding-left:20px}.ul2 li{margin:0 0 8px}
-.hl{background:var(--blue-soft);border:1px solid rgba(59,130,246,0.55);border-radius:12px;padding:14px 18px;margin:0}
-.hl b{color:var(--blue-text)}
-.fld{margin:0 0 16px}fieldset{border:0;padding:0;margin:0 0 18px;min-width:0}
-legend{font-weight:600;font-size:15px;padding:0;margin:0 0 8px}
-.stp input[type=text],.stp input[type=url]{width:100%;min-height:50px;padding:12px 14px;margin:0 0 10px;border:1px solid var(--line);border-radius:11px;font:16px var(--font);background:var(--card);color:var(--ink)}
-.stp input::placeholder{color:var(--ph)}html[data-theme=light] .stp input::placeholder{opacity:1}
-.stp input[type=text]:focus,.stp input[type=url]:focus{border-color:var(--blue-hover);outline:2px solid var(--blue-text);outline-offset:1px}
-.gh{font-size:17px;margin:22px 0 12px}
-.g3{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
-@media(min-width:760px){.g3{grid-template-columns:repeat(3,minmax(0,1fr))}}
-.gopt{position:relative;display:flex;flex-direction:column;gap:4px;padding:14px 16px 14px 46px;border:1px solid var(--line);border-radius:11px;background:var(--card);cursor:pointer;min-height:64px}
-.gopt input{position:absolute;left:16px;top:17px;width:20px;height:20px;margin:0;accent-color:#2563EB}
-.gopt .gl{font-weight:700}.gopt .gd{color:var(--muted);font-size:14px;line-height:1.45}
+.calb{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin:0 0 22px}.calb[hidden],.calnone[hidden]{display:none}
+.calb .btn{min-width:min(100%,250px)}
+.calnone{text-align:center;color:var(--muted);margin:0 0 22px}
+.cap{text-align:center;color:var(--muted);font-size:15px;max-width:640px;margin:0 auto 14px}
+.mock{max-width:560px;margin:0 auto 26px;background:#fff;color:#202124;border:1px solid #E3E5EA;border-radius:14px;padding:clamp(12px,3vw,18px);box-shadow:var(--mock-shadow);font:400 12.5px/1.45 Arial,Helvetica,sans-serif;text-align:left;overflow:hidden}
+.mock p{margin:0}
+.mk-ban{background:#F1F3F4;border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.mk-ban span:not(.mk-hit){color:#3C4043}
+.mk-hit{display:inline-block;border:2px solid #2563EB;border-radius:7px;padding:2px 9px;color:#1A56DB;font-weight:700;background:#fff;box-shadow:0 0 0 3px rgba(37,99,235,0.15)}
+.mk-body{border:1px solid #E3E5EA;border-radius:10px;margin-top:12px;padding:12px 14px}
+.mk-l{font-weight:700;margin-top:10px!important}.mk-l:first-child{margin-top:0!important}.mk-m{color:#70757A}.mk-a{color:#1A73E8;font-weight:600}
+.mk-rsvp{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.mk-rsvp span:not(.mk-hit){border:1px solid #DADCE0;border-radius:7px;padding:2px 10px;color:#3C4043}
+.mk-cal .mk-t{font-size:16px;border-bottom:2px solid #1A73E8;padding-bottom:4px;margin-bottom:6px}
+.mk-cols{display:grid;grid-template-columns:1.1fr 1fr;gap:16px;margin-top:10px}
+.mk-tabs{display:flex;gap:12px;border-bottom:1px solid #E3E5EA;margin-bottom:10px;font-size:11.5px;color:#70757A}.mk-tabs span{padding-bottom:4px}.mk-tabs .on{color:#1A73E8;border-bottom:2px solid #1A73E8}
+.mk-in{background:#F1F3F4;border-radius:4px;padding:6px 8px;margin-bottom:8px!important;color:#5F6368}
+.mk-add{margin-bottom:8px!important}.mk-add .mk-hit{display:block}
+.mk-g{display:flex;align-items:center;gap:6px;margin-top:5px!important}.mk-g i{flex-shrink:0;width:18px;height:18px;border-radius:50%;color:#fff;font:700 10px/18px Arial,sans-serif;text-align:center;font-style:normal}
+.mk-save{display:inline-block;margin-top:10px;background:#1A73E8;color:#fff;border-radius:999px;padding:3px 14px;font-weight:700}
+@media(max-width:480px){.mk-left{display:none}.mk-cols{grid-template-columns:minmax(0,1fr)}.ecard input::placeholder{font-size:14px}}
+.note{max-width:720px;margin:4px auto 0;text-align:center;color:var(--ink)}
+.note b{font-weight:700}
+.sub3{text-align:center;color:var(--muted);max-width:660px;margin:-4px auto 20px}
+.ecard{max-width:640px;margin:0 auto;background:var(--el);border:1px solid var(--el-line);border-radius:18px;padding:clamp(16px,4vw,26px);box-shadow:var(--el-shadow)}
+.fld{margin:0 0 16px}fieldset{border:0;padding:0;margin:0 0 16px;min-width:0}
+legend{font-weight:700;font-size:15px;padding:0;margin:0 0 10px}
+.ecard input[type=text],.ecard input[type=url]{width:100%;min-height:50px;padding:12px 14px;margin:0 0 10px;border:1px solid var(--line);border-radius:11px;font:16px var(--font);font-size:16px;background:var(--fld);color:var(--ink)}
+.ecard input::placeholder{color:var(--ph)}
+.ecard input[type=text]:focus,.ecard input[type=url]:focus{border-color:var(--blue-hover);outline:2px solid var(--blue-text);outline-offset:1px}
+.ecard input[aria-invalid=true]{border-color:var(--err)}
+.gh{font-size:17px;font-weight:700;margin:8px 0 14px;text-align:left}
+.grade legend{font-size:14.5px;margin-bottom:8px}
+.gt{display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:560px){.gt{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.gopt{position:relative;display:flex;flex-direction:column;gap:3px;padding:12px 12px;border:1px solid var(--line);border-radius:11px;background:var(--tile);cursor:pointer;min-height:56px}
+.gopt input{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}
+.gopt .gl{display:flex;align-items:center;gap:7px;font-weight:700;font-size:14px}
+.dot{flex-shrink:0;width:11px;height:11px;border-radius:50%}.d-good{background:#22C55E}.d-ok{background:#EAB308}.d-needs_work{background:#EF4444}
+.gopt .gd{color:var(--muted);font-size:13px;line-height:1.4}
 .gopt:hover{border-color:var(--opt-hover)}
 .gopt:has(input:checked){border-color:var(--blue);background:var(--blue-soft);box-shadow:0 0 0 1px var(--blue)}
-.gopt:has(input:focus-visible){outline:2px solid var(--blue-text);outline-offset:2px}
+.gopt:focus-within{outline:2px solid var(--blue-text);outline-offset:2px}
+@supports selector(:has(a)){.gopt:focus-within{outline:0}.gopt:has(input:focus-visible){outline:2px solid var(--blue-text);outline-offset:2px}}
+.btn.full{width:100%;margin-top:4px}
 .err{color:var(--err);font-size:14px;margin:0 0 10px}.err:empty{display:none}
-.okbox{background:var(--ok-bg);border:1px solid var(--ok-line);border-radius:11px;padding:18px}
+.okbox{background:var(--ok-bg);border:1px solid var(--ok-line);border-radius:12px;padding:18px;text-align:center}
 .okbox p{margin:0 0 12px;font-weight:600}.okbox[hidden],form[hidden]{display:none}
-.acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-.vgrid{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+.lnkadd{display:inline-block;min-height:40px;padding:6px 0;margin:0 0 8px;border:0;background:none;color:var(--blue-text);font:700 14px var(--font);cursor:pointer}.lnkadd[hidden]{display:none}
+.vgrid{display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
 @media(min-width:760px){.vgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.vgrid .vplay img{background:#000}
+.pcard{background:var(--el);border:1px solid var(--el-line);border-radius:16px;padding:0 12px 12px;box-shadow:var(--el-shadow)}
+.pch{padding:14px 6px 12px;text-align:center;font-weight:600;font-size:15px;line-height:1.35}.pch .mut{display:block;font-weight:400;font-size:12.5px;margin-top:2px}
+.pcard .video{border-radius:10px}.vgrid .vplay img{background:#000}
+.lsec{margin-top:clamp(40px,7vw,64px)}
+.lsec h2{font-size:clamp(24px,4.4vw,34px);margin-bottom:8px}
+.lsub{text-align:center;color:var(--muted);max-width:600px;margin:0 auto 20px}
+.bkf .wrap{flex-direction:column;align-items:center;text-align:center;gap:14px}
 `;
 
 const PRECALL_LINKS_MAX_UI = 10; // = PRECALL_LINKS_MAX in b2b.js
+// wrangler bundles with esbuild keepNames, which adds __name(fn, "name") calls inside bookedCal; the shim keeps its
+// .toString() copy runnable in the browser (review 2026-12-10).
 const BOOKED_JS = `
+var __name=window.__name||function(f){return f};
+window.mfCal=(${bookedCal.toString()})();
 (function(){
 var box=document.querySelector('[data-provider]'),sp=document.querySelector('.speed');
 if(box&&sp){var pv=box.getAttribute('data-provider'),m=box.querySelector('video,iframe');
@@ -706,7 +829,18 @@ if(box&&sp){var pv=box.getAttribute('data-provider'),m=box.querySelector('video,
   if(!d)return;if(d.event==='error'&&d.data&&d.data.method==='setPlaybackRate'){sp.hidden=true}else if(d.method==='setPlaybackRate'){sp.hidden=false}})}
  sp.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-rate]');if(!b)return;rate(Number(b.getAttribute('data-rate')));[].forEach.call(sp.querySelectorAll('[data-rate]'),function(x){x.setAttribute('aria-pressed',String(x===b))})});
 }
+var vb=document.querySelector('.vsnd');
+if(vb){var vv=vb.parentNode.querySelector('video'),RM=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches,SD=navigator.connection&&navigator.connection.saveData;
+ function pl(){var p=vv.play();if(p&&p.catch)p.catch(function(){})}
+ if(!RM&&!SD){vv.muted=true;vv.loop=true;pl()}
+ vb.addEventListener('click',function(){vv.loop=false;vv.muted=false;try{vv.currentTime=0}catch(e){}vv.controls=true;pl();vb.remove();vv.focus()});
+}
 var q=new URLSearchParams(location.search);
+var bt=window.mfCal.parse(q.get('start'),q.get('end'),q.get('meet'));
+if(bt){var hh=document.getElementById('bkh');if(hh)hh.textContent=window.mfCal.headline(bt.start);
+ document.getElementById('calNone').hidden=true;document.getElementById('calBtns').hidden=false;document.getElementById('calG').href=window.mfCal.google(bt);
+ document.getElementById('calI').addEventListener('click',function(){var u=URL.createObjectURL(new Blob([window.mfCal.ics(bt)],{type:'text/calendar;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='macframes-strategy-call.ics';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},5000)});
+}
 function pick(){for(var i=0;i<arguments.length;i++){var v=q.get(arguments[i]);if(v)return v.slice(0,254)}return ''}
 var cx={lead:pick('lead','lead_id','metadata[lead_id]'),email:pick('email','attendee_email','attendeeEmail'),ref:pick('uid','bookingUid','booking_uid','bookingId')};
 if(!/^l_[0-9a-f]{16}$/.test(cx.lead))cx.lead='';
@@ -719,7 +853,7 @@ function post(body,again){body.lead=cx.lead||st.lead||'';body.email=cx.email;bod
   if(j.ok){st.id=j.id;st.key=j.key;if(cx.lead)st.lead=cx.lead;if(cx.email)st.email=cx.email.toLowerCase();keep()}return j})}
 function bad(j){return j._s===429?'Too many tries from this connection. Please wait a bit and try again.':'Something went wrong. Please check your answers and try again.'}
 function done(f,d,on){f.hidden=on;d.hidden=!on;if(on){var p=d.querySelector('p');p.setAttribute('tabindex','-1');p.focus({preventScroll:false})}}
-var pf=document.getElementById('pf'),pd=document.getElementById('pfDone'),pe=pf.querySelector('.err'),AR=['publishing','hours','calls','topics'];
+var pf=document.getElementById('pf'),pd=document.getElementById('pfDone'),pe=pf.querySelector('.err'),AR=${JSON.stringify(GRADES.map(([k]) => k))};
 function fill(a){if(!a)return;[0,1,2].forEach(function(i){pf.elements['q'+(i+1)].value=(a.questions||[])[i]||''});AR.forEach(function(k){var r=pf.querySelector('input[name="'+k+'"][value="'+((a.grades||{})[k]||'x')+'"]');if(r)r.checked=true})}
 if(st.answers){fill(st.answers);pf.hidden=true;pd.hidden=false}
 pf.addEventListener('submit',function(e){e.preventDefault();pe.textContent='';var qs=[1,2,3].map(function(i){return pf.elements['q'+i].value.trim().slice(0,500)}),g={},miss=[];
@@ -729,9 +863,9 @@ pf.addEventListener('submit',function(e){e.preventDefault();pe.textContent='';va
  var b=pf.querySelector('[type=submit]');b.disabled=true;
  post({kind:'answers',questions:qs,grades:g}).then(function(j){b.disabled=false;if(!j.ok){pe.textContent=bad(j);return}st.answers={questions:qs,grades:g};keep();done(pf,pd,true)}).catch(function(){b.disabled=false;pe.textContent='Network problem. Please try again.'})});
 document.getElementById('pfEdit').addEventListener('click',function(){fill(st.answers);pd.hidden=true;pf.hidden=false;pf.elements.q1.focus()});
-var lf=document.getElementById('lf'),ld=document.getElementById('lfDone'),le=lf.querySelector('.err'),list=document.getElementById('lfList'),add=document.getElementById('lfAdd'),MAX=${PRECALL_LINKS_MAX_UI};
+var lf=document.getElementById('lf'),ld=document.getElementById('lfDone'),le=lf.querySelector('.err'),list=document.getElementById('lfList'),add=document.getElementById('lfAdd'),MAX=${PRECALL_LINKS_MAX_UI},PH=${JSON.stringify(BOOKED_COPY.linksPh)};
 function ins(){return list.querySelectorAll('input')}
-function row(v){var n=ins().length;if(n>=MAX)return null;var d=document.createElement('div'),id='lk-'+n;d.innerHTML='<label class="vh" for="'+id+'">Link '+(n+1)+'</label><input type="url" id="'+id+'" name="link" inputmode="url" maxlength="500" autocomplete="url" placeholder="https://youtube.com/@yourchannel">';var i=d.querySelector('input');i.value=v||'';list.appendChild(d);add.hidden=ins().length>=MAX;return i}
+function row(v){var n=ins().length;if(n>=MAX)return null;var d=document.createElement('div'),id='lk-'+n;d.innerHTML='<label class="vh" for="'+id+'">Link '+(n+1)+'</label><input type="url" id="'+id+'" name="link" inputmode="url" maxlength="500" autocomplete="url">';var i=d.querySelector('input');i.placeholder=PH;i.value=v||'';list.appendChild(d);add.hidden=ins().length>=MAX;return i}
 function setRows(ls){list.innerHTML='';(ls&&ls.length?ls:['']).slice(0,MAX).forEach(function(v){row(v)});add.hidden=ins().length>=MAX}
 function norm(v){v=v.trim();var l=v.toLowerCase();if(v&&l.indexOf('http://')!==0&&l.indexOf('https://')!==0)v='https://'+v;return v}
 function okUrl(v){try{var u=new URL(v);return(u.protocol==='https:'||u.protocol==='http:')&&u.hostname.indexOf('.')>0&&v.length<=500}catch(e){return false}}
@@ -750,45 +884,58 @@ document.getElementById('lfMore').addEventListener('click',function(){setRows(st
 export function bookedPage(cfg, paths = APPLY_PATHS) {
   const c = BOOKED_COPY;
   const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
-  const grades = GRADES.map(([k, label, desc], n) => `<fieldset class="grade"><legend>${n + 1}. ${esc(label)}</legend><div class="g3">${GRADE_LEVELS.map(([v, lab], i) => `<label class="gopt"><input type="radio" name="${k}" value="${v}"><span class="gl">${lab}</span><span class="gd">${esc(desc[i])}</span></label>`).join('')}</div></fieldset>`).join('\n');
+  const grades = GRADES.map(([k, label, desc]) => `<fieldset class="grade"><legend>${esc(label)}</legend><div class="gt">${GRADE_LEVELS.map(([v, lab], i) => `<label class="gopt"><input type="radio" name="${k}" value="${v}"><span class="gl"><span class="dot d-${v}" aria-hidden="true"></span>${lab}</span><span class="gd">${esc(desc[i])}</span></label>`).join('')}</div></fieldset>`).join('\n');
   const body = `<div class="urgent" role="status">${esc(c.urgent)}</div>
-${header()}
 <main class="wrap bk">
-<h1>${esc(c.h1)}</h1>
-<section class="stp" id="step-1" aria-labelledby="s1h"><span class="sn">Step 1</span><h2 id="s1h">${esc(c.s1)}</h2>
+<div class="bk-top">${logoImg(30)}</div>
+<h1 id="bkh">${esc(c.h1)}</h1>
+<section class="bs" id="step-1" aria-labelledby="s1h">${stepH(1, 's1h', c.s1)}
 ${thanksVsl(cfg.THANKS_VSL_URL)}
 </section>
-<section class="stp" id="step-2" aria-labelledby="s2h"><span class="sn">Step 2</span><h2 id="s2h">${esc(c.s2)}</h2>
-<ul class="ul2"><li>${esc(c.s2a)}</li><li>${esc(c.s2b)}</li></ul>
-<p class="hl"><b>Before your call:</b> ${esc(c.s2check)}</p>
+${ARROW}
+<section class="bs" id="step-2" aria-labelledby="s2h">${stepH(2, 's2h', c.s2)}
+<div class="calb" id="calBtns" hidden><a class="btn" id="calG" href="https://calendar.google.com/calendar/" target="_blank" rel="noopener">${esc(c.s2google)}</a><button type="button" class="btn" id="calI">${esc(c.s2ics)}</button></div>
+<p class="calnone" id="calNone">${esc(c.s2none)}</p>
+<p class="cap">${esc(c.s2a)}</p>
+${MOCK_MAIL}
+<p class="cap">${esc(c.s2b)}</p>
+${MOCK_CAL}
+<p class="note"><b>Before your call:</b> ${esc(c.s2check)}</p>
 </section>
-<section class="stp" id="step-3" aria-labelledby="s3h"><span class="sn">Step 3</span><h2 id="s3h">${esc(c.s3)}</h2>
-<p class="mut">${esc(c.s3sub)}</p>
+${ARROW}
+<section class="bs" id="step-3" aria-labelledby="s3h">${stepH(3, 's3h', c.s3)}
+<p class="sub3">${esc(c.s3sub)}</p>
+<div class="ecard">
 <form id="pf" novalidate>
 <fieldset><legend>${esc(c.s3q)}</legend>
-${[1, 2, 3].map((i) => `<label class="vh" for="q${i}">Question ${i}</label><input type="text" id="q${i}" name="q${i}" maxlength="500" placeholder="Question ${i}">`).join('\n')}
+${QUESTION_PH.map((ph, i) => `<label class="vh" for="q${i + 1}">Question ${i + 1}</label><input type="text" id="q${i + 1}" name="q${i + 1}" maxlength="500" placeholder="${esc(ph)}">`).join('\n')}
 </fieldset>
 <h3 class="gh">${esc(c.s3grade)}</h3>
 ${grades}
 <p class="err" role="alert"></p>
-<button type="submit" class="btn">${esc(c.s3send)}</button>
+<button type="submit" class="btn full">${esc(c.s3send)}</button>
 </form>
 <div class="okbox" id="pfDone" hidden><p>${esc(c.s3done)}</p><button type="button" class="btn ghost" id="pfEdit">${esc(c.s3change)}</button></div>
+</div>
 </section>
-<section class="stp" id="step-4" aria-labelledby="s4h"><span class="sn">Step 4</span><h2 id="s4h">${esc(c.s4)}</h2>
+${ARROW}
+<section class="bs" id="step-4" aria-labelledby="s4h">${stepH(4, 's4h', c.s4)}
 <div class="vgrid">${prepVideos(cfg)}</div>
 </section>
-<section class="stp" id="links" aria-labelledby="lh"><h2 id="lh">${esc(c.links)}</h2>
-<p class="mut">${esc(c.linksSub)}</p>
+<section class="bs lsec" id="links" aria-labelledby="lh"><h2 id="lh">${esc(c.links)}</h2>
+<p class="lsub">${esc(c.linksSub)}</p>
+<div class="ecard">
 <form id="lf" novalidate>
-<div id="lfList"><div><label class="vh" for="lk-0">Link 1</label><input type="url" id="lk-0" name="link" inputmode="url" maxlength="500" autocomplete="url" placeholder="https://youtube.com/@yourchannel"></div></div>
+<div id="lfList"><div><label class="vh" for="lk-0">Link 1</label><input type="url" id="lk-0" name="link" inputmode="url" maxlength="500" autocomplete="url" placeholder="${esc(c.linksPh)}"></div></div>
+<button type="button" class="lnkadd" id="lfAdd">${esc(c.linksAdd)}</button>
 <p class="err" role="alert"></p>
-<div class="acts"><button type="button" class="btn ghost" id="lfAdd">${esc(c.linksAdd)}</button><button type="submit" class="btn">${esc(c.linksSend)}</button></div>
+<button type="submit" class="btn full">${esc(c.linksSend)}</button>
 </form>
 <div class="okbox" id="lfDone" hidden><p>${esc(c.linksDone)}</p><button type="button" class="btn ghost" id="lfMore">${esc(c.linksMore)}</button></div>
+</div>
 </section>
 </main>
-${footer('by Jon Mac', `<a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`)}`;
+${footer('by Jon Mac', `<a href="https://macframes.io/">macframes.io</a> &middot; <a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`, 'bkf')}`;
   return shell('Your call is booked · MacFrames', body, { extraCss: BOOKED_CSS, script: BOOKED_JS + MEDIA_JS });
 }
 

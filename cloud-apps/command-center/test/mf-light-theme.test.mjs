@@ -129,7 +129,8 @@ test('the inline Cal.com calendar gets theme light or dark from the saved choice
 test('/booked (4-step page): its own components read the theme tokens, and the video placeholder turns light', async () => {
   const h = (await docs()).booked;
   const css = h.slice(h.indexOf('<style>'), h.indexOf('</style>'));
-  for (const re of [/\.stp input::placeholder\{color:var\(--ph\)\}/, /\.gopt:hover\{border-color:var\(--opt-hover\)\}/, /\.err\{color:var\(--err\)/, /\.okbox\{background:var\(--ok-bg\);border:1px solid var\(--ok-line\)/,
-    /html\[data-theme=light\] \.tph\{background:radial-gradient/, /\.stp\{background:var\(--surface\)/, /\.gopt\{[^}]*background:var\(--card\)/]) assert.match(css, re);
+  // v2 layout (Jon's reference, 2026-12-10): .ecard / .gopt tiles / .pcard read the elevated-surface tokens
+  for (const re of [/\.ecard input::placeholder\{color:var\(--ph\)\}/, /\.gopt:hover\{border-color:var\(--opt-hover\)\}/, /\.err\{color:var\(--err\)/, /\.okbox\{background:var\(--ok-bg\);border:1px solid var\(--ok-line\)/,
+    /html\[data-theme=light\] \.tph\{background:radial-gradient/, /\.ecard\{[^}]*background:var\(--el\)/, /\.gopt\{[^}]*background:var\(--tile\)/, /html\[data-theme=light\]\{--el:#FFFFFF;/]) assert.match(css, re);
   for (const lit of ['#F87171', '#8B8B94', '#52525B', 'rgba(74,222,128']) assert.ok(!css.replace(/:root\{[^}]*\}/, '').replace(/html\[data-theme=light\]\{[^}]*\}/, '').includes(lit), `no dark literal ${lit}`);
 });
