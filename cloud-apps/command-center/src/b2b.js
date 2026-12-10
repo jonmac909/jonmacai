@@ -1,0 +1,724 @@
+// MacFrames B2B funnel (card t_0c46d691255e42dd; spec: macframes-leadgen-funnel-build-plan.md components 1, 2, 5, 6).
+// Public: /apply (6-step qualifier), /apply/booked, /apply/spec (printable ROI & Install Spec), /demo/<slug> (noindex
+// prospect pages with view tracking), /robots.txt (the main site's file plus Disallow: /demo/).
+// API: POST /api/b2b/apply (the form), POST|GET /api/b2b/demos (Bearer B2B_PUBLISH_TOKEN), webhooks /api/b2b/webhooks/
+// calcom|calendly|stripe (signed; unset secret = 503, bad signature = 401), CRM data /api/b2b/crm* and the page /dash/b2b
+// (dashboard session). Tables: migrations/0065_b2b_funnel.sql. Non-secret settings live in b2b_config (CRM Settings panel).
+// Nothing is ever sent unless b2b_config SEND_ENABLED = '1' and the send keys exist (sendDueReminders).
+import { readSession, timingSafeEqualString } from './auth.js';
+import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './trackfilter.js';
+import { readVid } from './trackv2.js';
+import { applyPage, bookedPage, specPage, demoPage, notFoundPage } from './b2b_pages.js';
+
+export const STAGES = ['New Lead', 'Demo Sent', 'Demo Viewed', 'Applied', 'Call Booked', 'Showed', 'Closed Won'];
+export const ALL_STAGES = [...STAGES, 'Closed Lost'];
+const RANK = Object.fromEntries(ALL_STAGES.map((s, i) => [s, i]));
+RANK['Closed Lost'] = -1; // off the pipeline: never counts as reaching a step
+
+export const BANDS = { under_15k: 'downsell', '15k_30k': 'waitlist', '30k_100k': 'qualified', '100k_plus': 'qualified' };
+export const BAND_LABELS = { under_15k: 'Under $15k/mo', '15k_30k': '$15k-$30k/mo', '30k_100k': '$30k-$100k/mo', '100k_plus': '$100k+/mo' };
+export const Q3 = ['$0', '$2k-$5k', '$5k-$15k', '$15k+'];
+export const Q4 = ['No time to film', 'Slow/expensive editors', 'Views not turning into sales', 'Want multiple channels'];
+export const Q5 = ['Yes, ready now', 'Within 30 days', 'Just browsing'];
+
+export const CONFIG_KEYS = [
+  { key: 'VSL_URL', label: '4-min VSL video', help: 'YouTube, Loom or .mp4 link. Empty shows a calm placeholder on /apply.', kind: 'url' },
+  { key: 'PRECALL_VIDEO_URL', label: '2-min pre-call video', help: 'YouTube, Loom or .mp4 link for /apply/booked.', kind: 'url' },
+  { key: 'BOOKING_URL', label: 'Booking link (Cal.com or Calendly)', help: 'Empty: qualified leads are saved and told we will text them a time.', kind: 'url' },
+  { key: 'STRIPE_PAYMENT_LINKS', label: 'Stripe payment links', help: 'One per line: label | https://buy.stripe.com/...', kind: 'lines' },
+  { key: 'SKOOL_URL', label: 'AI Income Lab (Skool) link', help: 'Where under-$15k applicants are sent.', kind: 'url' },
+  { key: 'EXAMPLE_URLS', label: 'Proof clips on /apply', help: 'Up to 4 links, one per line: 1 Long clip, 2 Shorts, 1 packaging grid (YouTube, Loom, .mp4 or image).', kind: 'lines' },
+  { key: 'RESEND_FROM', label: 'Reminder email sender', help: 'e.g. Jon Mac <jon@yourdomain.com> (domain verified in Resend).', kind: 'text' },
+  { key: 'TWILIO_FROM', label: 'Reminder SMS sender number', help: 'Twilio number in +1... form.', kind: 'text' },
+  { key: 'SEND_ENABLED', label: 'Send reminders', help: 'Off by default. On sends real reminder emails and SMS when the keys exist.', kind: 'bool' },
+];
+export const CONFIG_DEFAULTS = {
+  VSL_URL: '', PRECALL_VIDEO_URL: '', BOOKING_URL: '', STRIPE_PAYMENT_LINKS: '', SKOOL_URL: 'https://www.skool.com/jonmac',
+  EXAMPLE_URLS: '', RESEND_FROM: '', TWILIO_FROM: '', SEND_ENABLED: '0',
+};
+
+const NOINDEX = 'noindex, nofollow';
+const HTML_HEADERS = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': NOINDEX, 'Referrer-Policy': 'strict-origin-when-cross-origin', 'X-Content-Type-Options': 'nosniff' };
+const MAX_JSON = 64 * 1024;
+const MAX_PUBLISH = 8 * 1024 * 1024; // three base64 thumbnails
+const MAX_IMAGE = 2 * 1024 * 1024;
+const RATE_MAX = 5; // /apply starts per IP per 10 minutes
+const RATE_WINDOW_MS = 10 * 60 * 1000;
+const ALERT_EVERY_MS = 60 * 60 * 1000;
+const SIG_TOLERANCE_S = 300;
+
+export const iso = (ms = Date.now()) => new Date(ms).toISOString();
+const json = (body, status = 200, extra = {}) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Robots-Tag': NOINDEX, ...extra } });
+const html = (body, status = 200, extra = {}) => new Response(body, { status, headers: { ...HTML_HEADERS, ...extra } });
+const randHex = (bytes) => [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const B32 = 'abcdefghjkmnpqrstuvwxyz23456789';
+const randSuffix = (n = 8) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => B32[b % B32.length]).join('');
+export const newLeadId = () => `l_${randHex(8)}`;
+const clip = (s, n) => (s == null ? null : String(s).trim().slice(0, n) || null);
+const lower = (s) => (s ? String(s).trim().toLowerCase() : null);
+
+// ---- config ----
+export async function readConfig(db) {
+  const out = { ...CONFIG_DEFAULTS };
+  if (!db) return out;
+  try {
+    const { results } = await db.prepare('SELECT key, value FROM b2b_config').all();
+    for (const r of results || []) if (r.key in CONFIG_DEFAULTS && r.value != null) out[r.key] = String(r.value);
+  } catch { /* before the migration: defaults */ }
+  if (!out.SKOOL_URL) out.SKOOL_URL = CONFIG_DEFAULTS.SKOOL_URL;
+  return out;
+}
+
+export function httpsUrl(u) {
+  try { const x = new URL(String(u || '').trim()); return x.protocol === 'https:' && !x.username && !x.password ? x : null; } catch { return null; }
+}
+
+// Validate one config value; returns [ok, normalised].
+export function checkConfig(key, value) {
+  const spec = CONFIG_KEYS.find((k) => k.key === key);
+  if (!spec) return [false];
+  const v = String(value ?? '').trim();
+  if (spec.kind === 'bool') return [v === '1' || v === '0' || v === '', v === '1' ? '1' : '0'];
+  if (v.length > 4000) return [false];
+  if (spec.kind === 'url') return v === '' ? [true, ''] : (httpsUrl(v) ? [true, v] : [false]);
+  if (key === 'STRIPE_PAYMENT_LINKS') {
+    const lines = v.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    return [lines.every((l) => parsePayLine(l)), lines.join('\n')];
+  }
+  if (key === 'EXAMPLE_URLS') {
+    const lines = v.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    return [lines.length <= 4 && lines.every((l) => httpsUrl(l)), lines.join('\n')];
+  }
+  if (key === 'TWILIO_FROM') return [v === '' || /^\+[1-9]\d{6,14}$/.test(v), v];
+  return [!/[\r\n]/.test(v), v];
+}
+function parsePayLine(l) {
+  const i = l.lastIndexOf('|');
+  const label = i > 0 ? l.slice(0, i).trim() : '';
+  const url = httpsUrl(i > 0 ? l.slice(i + 1) : l);
+  return url ? { label: label || url.hostname, url: url.toString() } : null;
+}
+export const paymentLinks = (cfg) => String(cfg.STRIPE_PAYMENT_LINKS || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map(parsePayLine).filter(Boolean);
+
+// ---- video embeds: YouTube, Loom, MP4 (else null = placeholder) ----
+export function videoEmbed(raw) {
+  const u = httpsUrl(raw);
+  if (!u) return null;
+  const host = u.hostname.replace(/^www\.|^m\./, '');
+  let id = null;
+  if (host === 'youtu.be') id = u.pathname.slice(1).split('/')[0];
+  else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+    id = u.searchParams.get('v') || (/^\/(?:embed|shorts|live)\/([\w-]{6,20})/.exec(u.pathname) || [])[1];
+  }
+  if (id && /^[\w-]{6,20}$/.test(id)) return { kind: 'iframe', src: `https://www.youtube-nocookie.com/embed/${id}?rel=0&modestbranding=1` };
+  if (host === 'loom.com') {
+    const m = /^\/(?:share|embed)\/([0-9a-f]{20,40})/i.exec(u.pathname);
+    if (m) return { kind: 'iframe', src: `https://www.loom.com/embed/${m[1]}` };
+  }
+  if (/\.mp4$/i.test(u.pathname)) return { kind: 'video', src: u.toString() };
+  if (/\.(png|jpe?g|webp|gif)$/i.test(u.pathname)) return { kind: 'image', src: u.toString() };
+  return null;
+}
+
+// ---- booking URL with lead id, UTMs, partner ref and Track click id ----
+const UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
+export function bookingUrl(base, lead) {
+  const u = httpsUrl(base);
+  if (!u) return null;
+  const host = u.hostname.replace(/^www\./, '');
+  const set = (k, v) => { if (v != null && v !== '') u.searchParams.set(k, String(v)); };
+  if (host === 'calendly.com' || host.endsWith('.calendly.com')) {
+    set('name', lead.name); set('email', lead.email);
+    for (const k of UTM) set(k, lead[k]);
+    set('salesforce_uuid', lead.id); // Calendly passes it back as tracking.salesforce_uuid
+    if (!lead.utm_content) set('utm_content', `ref:${lead.ref || '-'}|cid:${lead.click_id || '-'}`);
+    return u.toString();
+  }
+  if (host === 'cal.com' || host.endsWith('.cal.com')) {
+    set('name', lead.name); set('email', lead.email);
+    set('metadata[lead_id]', lead.id);
+    for (const k of UTM) { set(k, lead[k]); set(`metadata[${k}]`, lead[k]); }
+    set('metadata[ref]', lead.ref); set('metadata[click_id]', lead.click_id); set('metadata[v]', lead.v);
+    return u.toString();
+  }
+  set('lead_id', lead.id);
+  for (const k of UTM) set(k, lead[k]);
+  set('ref', lead.ref); set('click_id', lead.click_id); set('v', lead.v);
+  return u.toString();
+}
+
+// ---- small helpers ----
+async function sha256Hex(s) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+async function hmacHexRaw(secret, msg) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(msg));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+async function readBody(request, max) {
+  const len = Number(request.headers.get('Content-Length') || 0);
+  if (len > max) return { tooBig: true };
+  const text = await request.text();
+  if (text.length > max) return { tooBig: true };
+  return { text };
+}
+function parseJson(text) { try { const v = JSON.parse(text); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; } }
+const clientIp = (request) => request.headers.get('CF-Connecting-IP') || '';
+// Automatic stage moves only go forward; Closed Lost and Closed Won are left alone.
+export function forwardStage(current, next) {
+  if (!current) return next;
+  if (current === 'Closed Lost' || current === 'Closed Won') return current;
+  return (RANK[next] ?? -1) > (RANK[current] ?? -1) ? next : current;
+}
+export function sourceOf(l) {
+  if (l.ref) return 'Partner';
+  const s = String(l.utm_source || '').toLowerCase();
+  if (/youtube|^yt$/.test(s)) return 'YouTube';
+  if (/^x$|twitter/.test(s)) return 'X';
+  if (/waitlist|email|newsletter/.test(s)) return 'Waitlist';
+  if (/instagram|^ig$/.test(s)) return 'Instagram';
+  if (/linkedin|^li$/.test(s)) return 'LinkedIn';
+  if (/sniper|demo|outbound/.test(s)) return 'Sniper';
+  if (l.v) return 'YouTube';
+  return s ? s.slice(0, 40) : 'Direct';
+}
+
+async function setStage(db, leadId, next, nowIso, extra = {}) {
+  const row = await db.prepare('SELECT stage FROM b2b_leads WHERE id = ?').bind(leadId).first();
+  if (!row) return null;
+  const stage = forwardStage(row.stage, next);
+  const cols = Object.keys(extra);
+  await db.prepare(`UPDATE b2b_leads SET stage = ?, stage_at = CASE WHEN stage = ? THEN stage_at ELSE ? END, updated_at = ?${cols.map((c) => `, ${c} = COALESCE(${c}, ?)`).join('')} WHERE id = ?`)
+    .bind(stage, stage, nowIso, nowIso, ...cols.map((c) => extra[c]), leadId).run();
+  return stage;
+}
+
+// ---- /api/b2b/apply ----
+const ATTR = [...UTM, 'ref', 'v', 'click_id'];
+function attribution(body, request) {
+  const a = {};
+  for (const k of ATTR) a[k] = clip(body[k], 120);
+  if (a.ref) a.ref = a.ref.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 60) || null;
+  if (a.v) a.v = a.v.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 60) || null;
+  const vid = readVid(request);
+  if (!a.click_id && vid) a.click_id = vid; // Track's visitor id (jm_vid) stands in when the link carried no click id
+  a.visitor_id = vid;
+  a.landing = clip(body.landing, 300);
+  a.referrer = clip(body.referrer, 300);
+  return a;
+}
+const EMAIL_RE = /^[^\s@<>"']{1,64}@[^\s@<>"']{1,190}\.[a-z]{2,24}$/i;
+
+export async function applyApi(request, env) {
+  if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405, { Allow: 'POST' });
+  if (!env.DB) return json({ ok: false, error: 'not_configured' }, 503);
+  const { text, tooBig } = await readBody(request, MAX_JSON);
+  if (tooBig) return json({ ok: false, error: 'too_large' }, 413);
+  const body = parseJson(text);
+  if (!body) return json({ ok: false, error: 'invalid_json' }, 400);
+  const now = Date.now(); const nowIso = iso(now);
+  const cfg = await readConfig(env.DB);
+  if (body.step === 'finish') return applyFinish(env.DB, body, cfg, nowIso);
+  // step 'start': Q1 + Q2
+  const band = String(body.revenue || '');
+  const tier = BANDS[band];
+  const lead = {
+    name: clip(body.name, 120), email: lower(clip(body.email, 254)), company: clip(body.company, 200),
+    social_url: clip(body.social_url, 300),
+  };
+  const bad = [];
+  if (!lead.name) bad.push('name');
+  if (!lead.email || !EMAIL_RE.test(lead.email)) bad.push('email');
+  if (!lead.company) bad.push('company');
+  if (!tier) bad.push('revenue');
+  if (bad.length) return json({ ok: false, error: 'invalid', fields: bad }, 400);
+  if (String(body.website_hp || '').trim()) return json({ ok: true, tier, lead_id: null, next: nextFor(tier, cfg) }); // honeypot: looks fine, saves nothing
+  const ipHash = await sha256Hex(`b2b|${clientIp(request)}`);
+  const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM b2b_leads WHERE ip_hash = ? AND updated_at >= ?').bind(ipHash, iso(now - RATE_WINDOW_MS)).first();
+  if ((recent?.n || 0) >= RATE_MAX) return json({ ok: false, error: 'rate_limited' }, 429, { 'Retry-After': '600' });
+  const a = attribution(body, request);
+  const website = /^https?:\/\//i.test(lead.company || '') ? lead.company : null;
+  const editKey = randHex(16);
+  const existing = await env.DB.prepare('SELECT id, stage FROM b2b_leads WHERE email = ? ORDER BY created_at DESC LIMIT 1').bind(lead.email).first();
+  let id;
+  if (existing) {
+    id = existing.id;
+    const stage = forwardStage(existing.stage, 'Applied');
+    await env.DB.prepare(`UPDATE b2b_leads SET updated_at = ?, stage = ?, stage_at = CASE WHEN stage = ? THEN stage_at ELSE ? END,
+      name = ?, company = ?, website = COALESCE(?, website), social_url = COALESCE(?, social_url), revenue_band = ?, tier = ?, ip_hash = ?, edit_key = ?,
+      ${ATTR.map((k) => `${k} = COALESCE(${k}, ?)`).join(', ')}, visitor_id = COALESCE(visitor_id, ?), landing = COALESCE(landing, ?), referrer = COALESCE(referrer, ?),
+      source = COALESCE(source, ?) WHERE id = ?`)
+      .bind(nowIso, stage, stage, nowIso, lead.name, lead.company, website, lead.social_url, band, tier, ipHash, editKey,
+        ...ATTR.map((k) => a[k]), a.visitor_id, a.landing, a.referrer, sourceOf(a), id).run();
+  } else {
+    id = newLeadId();
+    await env.DB.prepare(`INSERT INTO b2b_leads (id, created_at, updated_at, stage, stage_at, name, email, company, website, social_url, revenue_band, tier,
+      source, ${ATTR.join(', ')}, visitor_id, landing, referrer, ip_hash, edit_key) VALUES (?, ?, ?, 'Applied', ?, ?, ?, ?, ?, ?, ?, ?, ?, ${ATTR.map(() => '?').join(', ')}, ?, ?, ?, ?, ?)`)
+      .bind(id, nowIso, nowIso, nowIso, lead.name, lead.email, lead.company, website, lead.social_url, band, tier, sourceOf(a),
+        ...ATTR.map((k) => a[k]), a.visitor_id, a.landing, a.referrer, ipHash, editKey).run();
+  }
+  return json({ ok: true, lead_id: id, edit_key: tier === 'qualified' ? editKey : undefined, tier, next: nextFor(tier, cfg) });
+}
+function nextFor(tier, cfg) {
+  if (tier === 'downsell') return { screen: 'downsell', skool_url: httpsUrl(cfg.SKOOL_URL)?.toString() || CONFIG_DEFAULTS.SKOOL_URL };
+  if (tier === 'waitlist') return { screen: 'waitlist' };
+  return { screen: 'questions' };
+}
+async function applyFinish(db, body, cfg, nowIso) {
+  const id = String(body.lead_id || '');
+  const key = String(body.edit_key || '');
+  if (!/^l_[0-9a-f]{16}$/.test(id) || !/^[0-9a-f]{32}$/.test(key)) return json({ ok: false, error: 'invalid', fields: ['lead_id'] }, 400);
+  const row = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(id).first();
+  if (!row || !row.edit_key || !timingSafeEqualString(row.edit_key, key) || row.tier !== 'qualified') return json({ ok: false, error: 'not_found' }, 404);
+  const f = { video_spend: String(body.video_spend || ''), bottleneck: String(body.bottleneck || ''), readiness: String(body.readiness || ''), phone: String(body.phone || '').replace(/[^\d+]/g, '').slice(0, 20) };
+  const bad = [];
+  if (!Q3.includes(f.video_spend)) bad.push('video_spend');
+  if (!Q4.includes(f.bottleneck)) bad.push('bottleneck');
+  if (!Q5.includes(f.readiness)) bad.push('readiness');
+  if (!/^\+?\d{7,15}$/.test(f.phone)) bad.push('phone');
+  if (bad.length) return json({ ok: false, error: 'invalid', fields: bad }, 400);
+  await db.prepare('UPDATE b2b_leads SET video_spend = ?, bottleneck = ?, readiness = ?, phone = ?, updated_at = ? WHERE id = ?')
+    .bind(f.video_spend, f.bottleneck, f.readiness, f.phone, nowIso, id).run();
+  const lead = { ...row, ...f };
+  const url = bookingUrl(cfg.BOOKING_URL, lead);
+  return json({ ok: true, lead_id: id, booking_url: url, screen: url ? 'booking' : 'we_will_text' });
+}
+
+// ---- publish API: POST /api/b2b/demos, GET /api/b2b/demos/<slug> ----
+async function bearerOk(request, env) {
+  const m = /^Bearer\s+(\S+)$/i.exec(request.headers.get('Authorization') || '');
+  return !!m && timingSafeEqualString(m[1], env.B2B_PUBLISH_TOKEN);
+}
+export const slugify = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{1,78}[a-z0-9])$/;
+export const SAMPLE_SLUG = 'sample-preview';
+const IMG_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/svg+xml': 'svg' };
+
+export function validateDemo(b) {
+  const bad = [];
+  const str = (k, n, req) => { const v = b[k]; if (v == null || v === '') { if (req) bad.push(k); return null; } if (typeof v !== 'string' || v.length > n) { bad.push(k); return null; } return v.trim(); };
+  const d = {
+    name: str('name', 120, true), company: str('company', 160, true), first_name: str('first_name', 60, false),
+    email: str('email', 254, false), website: str('website', 300, false), social_url: str('social_url', 300, false),
+    revenue_band: str('revenue_band', 20, false), source: str('source', 40, false), ref: str('ref', 60, false),
+    hook: str('hook', 1200, true), note: str('note', 400, false), slug: str('slug', 80, false),
+  };
+  if (d.email && !EMAIL_RE.test(d.email)) bad.push('email');
+  if (d.revenue_band && !BANDS[d.revenue_band]) bad.push('revenue_band');
+  for (const k of ['website', 'social_url']) if (d[k] && !httpsUrl(d[k])) bad.push(k);
+  const o = b.outlier;
+  if (!o || typeof o !== 'object' || typeof o.title !== 'string' || !o.title.trim() || o.title.length > 200) bad.push('outlier.title');
+  else {
+    d.outlier = { title: o.title.trim(), channel: typeof o.channel === 'string' ? o.channel.slice(0, 120) : null, views: o.views == null ? null : String(o.views).slice(0, 40), why: typeof o.why === 'string' ? o.why.slice(0, 400) : null, url: null, thumbnail_url: null };
+    if (o.url) { if (httpsUrl(o.url)) d.outlier.url = httpsUrl(o.url).toString(); else bad.push('outlier.url'); }
+    if (o.thumbnail_url) { if (httpsUrl(o.thumbnail_url)) d.outlier.thumbnail_url = httpsUrl(o.thumbnail_url).toString(); else bad.push('outlier.thumbnail_url'); }
+  }
+  if (!Array.isArray(b.thumbnails) || b.thumbnails.length < 1 || b.thumbnails.length > 3) bad.push('thumbnails');
+  else {
+    d.thumbnails = b.thumbnails.map((t, i) => {
+      const title = typeof t?.title === 'string' ? t.title.slice(0, 120) : null;
+      if (typeof t?.url === 'string' && httpsUrl(t.url)) return { url: httpsUrl(t.url).toString(), title };
+      const m = typeof t?.data === 'string' ? /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(t.data) : null;
+      if (m && m[2].length * 0.75 <= MAX_IMAGE) return { data: m[2], type: m[1], title };
+      bad.push(`thumbnails[${i}]`);
+      return null;
+    });
+  }
+  if (!Array.isArray(b.bullets) || b.bullets.length !== 5 || b.bullets.some((x) => typeof x !== 'string' || !x.trim() || x.length > 300)) bad.push('bullets');
+  else d.bullets = b.bullets.map((x) => x.trim());
+  if (b.built_minutes != null) { const n = Number(b.built_minutes); if (Number.isInteger(n) && n > 0 && n < 1000) d.built_minutes = n; else bad.push('built_minutes'); }
+  d.is_test = b.is_test === true ? 1 : 0;
+  if (d.slug && d.slug !== SAMPLE_SLUG && !SLUG_RE.test(d.slug)) bad.push('slug');
+  return { d, bad };
+}
+
+export async function demosApi(request, env, path) {
+  if (!env.B2B_PUBLISH_TOKEN) return json({ ok: false, error: 'not_configured' }, 503);
+  if (!(await bearerOk(request, env))) return json({ ok: false, error: 'unauthorized' }, 401, { 'WWW-Authenticate': 'Bearer' });
+  if (!env.DB) return json({ ok: false, error: 'not_configured' }, 503);
+  const origin = new URL(request.url).origin;
+  if (request.method === 'GET') {
+    const slug = decodeURIComponent(path.replace(/^\/demos\/?/, ''));
+    if (!slug) return json({ ok: false, error: 'not_found' }, 404);
+    const p = await env.DB.prepare('SELECT p.slug, p.lead_id, p.views, p.first_viewed_at, p.last_viewed_at, p.updated_at, l.stage FROM b2b_demo_pages p LEFT JOIN b2b_leads l ON l.id = p.lead_id WHERE p.slug = ?').bind(slug).first();
+    if (!p) return json({ ok: false, error: 'not_found' }, 404);
+    return json({ ok: true, slug: p.slug, url: `${origin}/demo/${p.slug}`, lead_id: p.lead_id, stage: p.stage, views: p.views, first_viewed_at: p.first_viewed_at, last_viewed_at: p.last_viewed_at, updated_at: p.updated_at });
+  }
+  if (request.method !== 'POST' || path !== '/demos') return json({ ok: false, error: 'method' }, 405, { Allow: 'GET, POST' });
+  const { text, tooBig } = await readBody(request, MAX_PUBLISH);
+  if (tooBig) return json({ ok: false, error: 'too_large' }, 413);
+  const body = parseJson(text);
+  if (!body) return json({ ok: false, error: 'invalid_json' }, 400);
+  const { d, bad } = validateDemo(body);
+  if (bad.length) return json({ ok: false, error: 'invalid', fields: bad }, 400);
+  if (d.thumbnails.some((t) => t.data) && !env.UPLOADS) return json({ ok: false, error: 'invalid', fields: ['thumbnails'], detail: 'base64 images need storage; send https image URLs' }, 400);
+  const db = env.DB; const nowIso = iso();
+  const email = lower(d.email);
+  // Idempotent: same slug (exact, as returned before) or same lead email updates that page.
+  let page = d.slug ? await db.prepare('SELECT slug, lead_id FROM b2b_demo_pages WHERE slug = ?').bind(d.slug).first() : null;
+  let lead = page?.lead_id ? await db.prepare('SELECT id, stage FROM b2b_leads WHERE id = ?').bind(page.lead_id).first() : null;
+  if (!lead && email) lead = await db.prepare('SELECT id, stage FROM b2b_leads WHERE email = ? ORDER BY created_at DESC LIMIT 1').bind(email).first();
+  if (!page && lead) page = await db.prepare('SELECT slug, lead_id FROM b2b_demo_pages WHERE lead_id = ? ORDER BY created_at DESC LIMIT 1').bind(lead.id).first();
+  const created = !page;
+  const slug = page?.slug || (d.slug === SAMPLE_SLUG ? SAMPLE_SLUG : `${slugify(d.slug || d.company) || 'demo'}-${randSuffix(8)}`);
+  const leadId = lead?.id || newLeadId();
+  const source = d.source || 'Sniper';
+  if (lead) {
+    await db.prepare(`UPDATE b2b_leads SET updated_at = ?, name = ?, company = ?, email = COALESCE(email, ?), website = COALESCE(?, website), social_url = COALESCE(?, social_url),
+      revenue_band = COALESCE(?, revenue_band), ref = COALESCE(ref, ?), source = COALESCE(source, ?) WHERE id = ?`)
+      .bind(nowIso, d.name, d.company, email, d.website, d.social_url, d.revenue_band, d.ref, source, leadId).run();
+    await setStage(db, leadId, 'Demo Sent', nowIso);
+  } else {
+    await db.prepare(`INSERT INTO b2b_leads (id, created_at, updated_at, stage, stage_at, name, email, company, website, social_url, revenue_band, source, ref, utm_source, is_test)
+      VALUES (?, ?, ?, 'Demo Sent', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sniper', ?)`)
+      .bind(leadId, nowIso, nowIso, nowIso, d.name, email, d.company, d.website, d.social_url, d.revenue_band, source, d.ref, d.is_test).run();
+  }
+  const thumbs = [];
+  for (let i = 0; i < d.thumbnails.length; i++) {
+    const t = d.thumbnails[i];
+    if (t.url) { thumbs.push({ url: t.url, title: t.title }); continue; }
+    const ext = IMG_TYPES[t.type];
+    const key = `b2b/demo/${slug}/${i + 1}-${randSuffix(6)}.${ext}`;
+    const bytes = Uint8Array.from(atob(t.data), (c) => c.charCodeAt(0));
+    await env.UPLOADS.put(key, bytes, { httpMetadata: { contentType: t.type } });
+    thumbs.push({ url: `/demo/i/${key.slice('b2b/demo/'.length)}`, title: t.title });
+  }
+  const firstName = d.first_name || String(d.name).split(/\s+/)[0];
+  if (created) {
+    await db.prepare(`INSERT INTO b2b_demo_pages (slug, lead_id, created_at, updated_at, first_name, company, built_minutes, outlier_json, thumbs_json, hook, bullets_json, note, is_test)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(slug, leadId, nowIso, nowIso, firstName, d.company, d.built_minutes ?? null, JSON.stringify(d.outlier), JSON.stringify(thumbs), d.hook, JSON.stringify(d.bullets), d.note, d.is_test).run();
+  } else {
+    await db.prepare(`UPDATE b2b_demo_pages SET lead_id = ?, updated_at = ?, first_name = ?, company = ?, built_minutes = ?, outlier_json = ?, thumbs_json = ?, hook = ?, bullets_json = ?, note = ?, is_test = ? WHERE slug = ?`)
+      .bind(leadId, nowIso, firstName, d.company, d.built_minutes ?? null, JSON.stringify(d.outlier), JSON.stringify(thumbs), d.hook, JSON.stringify(d.bullets), d.note, d.is_test, slug).run();
+  }
+  return json({ ok: true, slug, url: `${origin}/demo/${slug}`, lead_id: leadId, created }, created ? 201 : 200);
+}
+
+// ---- /demo/<slug> ----
+export function isHumanView(request) {
+  const ua = request.headers.get('User-Agent') || '';
+  if (!ua || isBotUA(ua) || CRAWLER_UA_RE.test(ua) || isPrefetch(request)) return false;
+  if (hasTeamCookie(request) || isTeamIp(clientIp(request))) return false;
+  return true;
+}
+async function logView(env, page, request) {
+  const db = env.DB; const now = Date.now(); const nowIso = iso(now);
+  await db.prepare('INSERT INTO b2b_demo_views (slug, lead_id, at, country, ua, referrer, visitor_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(page.slug, page.lead_id, nowIso, request.cf?.country || null, (request.headers.get('User-Agent') || '').slice(0, 300), (request.headers.get('Referer') || '').slice(0, 300) || null, readVid(request)).run();
+  await db.prepare('UPDATE b2b_demo_pages SET views = views + 1, first_viewed_at = COALESCE(first_viewed_at, ?), last_viewed_at = ? WHERE slug = ?').bind(nowIso, nowIso, page.slug).run();
+  if (page.lead_id) await setStage(db, page.lead_id, 'Demo Viewed', nowIso);
+  if (!env.B2B_VIEW_ALERT_URL || !httpsUrl(env.B2B_VIEW_ALERT_URL)) return;
+  // At most one alert per slug per hour: claim the slot first so two quick opens send one alert.
+  const claim = await db.prepare('UPDATE b2b_demo_pages SET last_alert_at = ? WHERE slug = ? AND (last_alert_at IS NULL OR last_alert_at < ?)').bind(nowIso, page.slug, iso(now - ALERT_EVERY_MS)).run();
+  if (!claim?.meta?.changes) return;
+  const lead = page.lead_id ? await db.prepare('SELECT name, company, revenue_band, email FROM b2b_leads WHERE id = ?').bind(page.lead_id).first() : null;
+  const band = BAND_LABELS[lead?.revenue_band] || null;
+  const who = `${lead?.name || page.first_name || 'A prospect'}${lead?.company || page.company ? ` (${[lead?.company || page.company, band].filter(Boolean).join(', ')})` : ''}`;
+  const origin = new URL(request.url).origin;
+  const payload = { type: 'b2b_demo_view', text: `${who} just opened their custom MacFrames demo page`, slug: page.slug, url: `${origin}/demo/${page.slug}`, lead_id: page.lead_id, name: lead?.name || page.first_name || null, company: lead?.company || page.company || null, revenue_band: lead?.revenue_band || null, views: (page.views || 0) + 1, first_view: !page.first_viewed_at, at: nowIso, is_test: !!page.is_test };
+  try { await fetch(env.B2B_VIEW_ALERT_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); } catch (err) { console.error('b2b view alert', err.message); }
+}
+
+async function demoRoute(request, env, ctx, path) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': NOINDEX } });
+  const img = /^\/i\/([a-z0-9-]{3,80}\/[1-3]-[a-z0-9]{6}\.(png|jpg|webp))$/.exec(path);
+  if (img) {
+    const obj = env.UPLOADS ? await env.UPLOADS.get(`b2b/demo/${img[1]}`) : null;
+    if (!obj) return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': NOINDEX } });
+    return new Response(obj.body, { headers: { 'Content-Type': obj.httpMetadata?.contentType || 'image/png', 'Cache-Control': 'public, max-age=86400', 'X-Robots-Tag': NOINDEX, 'X-Content-Type-Options': 'nosniff' } });
+  }
+  const m = /^\/([a-z0-9][a-z0-9-]{1,78}[a-z0-9])\/?$/.exec(path);
+  const page = m && env.DB ? await env.DB.prepare('SELECT * FROM b2b_demo_pages WHERE slug = ?').bind(m[1]).first().catch(() => null) : null;
+  if (!page) return html(notFoundPage(), 404);
+  const cfg = await readConfig(env.DB);
+  const lead = page.lead_id ? await env.DB.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(page.lead_id).first() : null;
+  const cta = bookingUrl(cfg.BOOKING_URL, { ...(lead || {}), id: page.lead_id, utm_source: lead?.utm_source || 'demo', utm_medium: lead?.utm_medium || 'demo-page', utm_campaign: lead?.utm_campaign || page.slug })
+    || `/apply?lead=${encodeURIComponent(page.lead_id || '')}&utm_source=demo&utm_campaign=${encodeURIComponent(page.slug)}`;
+  if (request.method === 'GET' && isHumanView(request)) {
+    const p = logView(env, page, request).catch((err) => console.error('b2b view', err.message));
+    if (ctx?.waitUntil) ctx.waitUntil(p); else await p;
+  }
+  return html(demoPage(page, cta));
+}
+
+// ---- webhooks ----
+export async function verifyCalcom(secret, raw, header) {
+  const sig = String(header || '').trim().replace(/^sha256=/, '');
+  return !!sig && timingSafeEqualString(sig.toLowerCase(), await hmacHexRaw(secret, raw));
+}
+// Calendly and Stripe: "t=<unix>,v1=<hex>[,v1=...]" over `${t}.${body}`, within 5 minutes.
+export async function verifyTimestamped(secret, raw, header, nowS = Math.floor(Date.now() / 1000)) {
+  const parts = String(header || '').split(',').map((p) => p.trim().split('='));
+  const t = parts.find(([k]) => k === 't')?.[1];
+  const sigs = parts.filter(([k]) => k === 'v1').map(([, v]) => String(v || '').toLowerCase());
+  if (!t || !/^\d{9,11}$/.test(t) || !sigs.length || Math.abs(nowS - Number(t)) > SIG_TOLERANCE_S) return false;
+  const expect = await hmacHexRaw(secret, `${t}.${raw}`);
+  return sigs.some((s) => timingSafeEqualString(s, expect));
+}
+
+const fmtCall = (isoT) => { const t = Date.parse(isoT || ''); return Number.isFinite(t) ? new Date(t).toLocaleString('en-US', { timeZone: 'America/Vancouver', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) : 'the booked time'; };
+export function reminderRows(lead, booking, nowMs, origin) {
+  const name = (lead?.name || booking.name || '').split(/\s+/)[0] || 'there';
+  const company = lead?.company || 'your company';
+  const niche = lead?.company || 'your niche';
+  const when = fmtCall(booking.start);
+  const startMs = Date.parse(booking.start || '');
+  const join = booking.join_url || '[Zoom link]';
+  const email = lead?.email || booking.email || null;
+  const phone = lead?.phone || null;
+  const rows = [
+    { kind: 'T+0', channel: 'email', due: nowMs, to: email, subject: 'Your MacFrames live demo is booked',
+      body: `Hi ${name},\n\nYour 20-min live MacFrames walkthrough is booked for ${when}.\n\nBefore the call, please watch the 2-minute pre-call video and skim the 1-page MacFrames ROI & Install Spec:\n${origin}/apply/booked\n${origin}/apply/spec\n\nJon` },
+    { kind: 'T-24h', channel: 'email', due: Number.isFinite(startMs) ? startMs - 24 * 3600e3 : null, to: email, subject: 'Our call tomorrow',
+      body: `Hi ${name},\n\nPrepping 3 live outliers from ${niche} for our call tomorrow at ${when}. Reply 'YES' to confirm we're still on.\n\nJon` },
+    { kind: 'T-2h', channel: 'sms', due: Number.isFinite(startMs) ? startMs - 2 * 3600e3 : null, to: phone, subject: null,
+      body: `Hey ${name}, Jon here — excited to walk you through the live MacFrames demo for ${company} in 2 hours. Zoom link: ${join}` },
+  ];
+  return rows.map((r) => ({ ...r, due_at: iso(r.due ?? nowMs) }));
+}
+
+async function logEvent(db, provider, eventId, type, leadId, status, summary) {
+  const r = await db.prepare('INSERT OR IGNORE INTO b2b_webhook_log (provider, event_id, event_type, received_at, lead_id, status, summary) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(provider, eventId, type, iso(), leadId, status, summary ? String(summary).slice(0, 300) : null).run();
+  return !!r?.meta?.changes;
+}
+async function findLead(db, id, email) {
+  if (id && /^l_[0-9a-f]{16}$/.test(id)) { const r = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(id).first(); if (r) return r; }
+  if (email) return db.prepare('SELECT * FROM b2b_leads WHERE email = ? ORDER BY created_at DESC LIMIT 1').bind(lower(email)).first();
+  return null;
+}
+async function bookingBooked(db, provider, eventId, type, booking, origin) {
+  const nowMs = Date.now(); const nowIso = iso(nowMs);
+  let lead = await findLead(db, booking.lead_id, booking.email);
+  if (!lead && booking.email) {
+    const id = newLeadId();
+    await db.prepare(`INSERT INTO b2b_leads (id, created_at, updated_at, stage, stage_at, name, email, source, ${UTM.join(', ')}, ref, click_id) VALUES (?, ?, ?, 'Call Booked', ?, ?, ?, ?, ${UTM.map(() => '?').join(', ')}, ?, ?)`)
+      .bind(id, nowIso, nowIso, nowIso, clip(booking.name, 120), lower(booking.email), provider === 'calcom' ? 'Cal.com' : 'Calendly', ...UTM.map((k) => clip(booking[k], 120)), clip(booking.ref, 60), clip(booking.click_id, 120)).run();
+    lead = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(id).first();
+  }
+  // claim the event first: a retried delivery stops here
+  if (!(await logEvent(db, provider, eventId, type, lead?.id || null, 'ok', `booking ${booking.uid} at ${booking.start || '?'}`))) return json({ ok: true, duplicate: true });
+  if (!lead) return json({ ok: true, lead_id: null, note: 'no lead matched' });
+  await setStage(db, lead.id, 'Call Booked', nowIso, { booked_at: nowIso, call_at: booking.start || null });
+  if (booking.start) await db.prepare('UPDATE b2b_leads SET call_at = ? WHERE id = ?').bind(booking.start, lead.id).run();
+  const stmts = reminderRows(lead, booking, nowMs, origin).map((r) => db.prepare(`INSERT OR IGNORE INTO b2b_reminders (lead_id, booking_uid, kind, channel, due_at, call_at, to_addr, subject, body, status, created_at, is_test)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`).bind(lead.id, `${provider}:${booking.uid}`, r.kind, r.channel, r.due_at, booking.start || null, r.to, r.subject, r.body, nowIso, lead.is_test || 0));
+  await db.batch(stmts);
+  return json({ ok: true, lead_id: lead.id, stage: 'Call Booked', reminders: 3 });
+}
+
+async function webhookRoute(request, env, provider) {
+  if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405, { Allow: 'POST' });
+  const secret = { calcom: env.CALCOM_WEBHOOK_SECRET, calendly: env.CALENDLY_SIGNING_KEY, stripe: env.STRIPE_WEBHOOK_SECRET }[provider];
+  if (!secret || !env.DB) return json({ ok: false, error: 'not_configured' }, 503);
+  const { text: raw, tooBig } = await readBody(request, 512 * 1024);
+  if (tooBig) return json({ ok: false, error: 'too_large' }, 413);
+  const ok = provider === 'calcom' ? await verifyCalcom(secret, raw, request.headers.get('X-Cal-Signature-256'))
+    : await verifyTimestamped(secret, raw, request.headers.get(provider === 'stripe' ? 'Stripe-Signature' : 'Calendly-Webhook-Signature'));
+  if (!ok) return json({ ok: false, error: 'bad_signature' }, 401);
+  const ev = parseJson(raw);
+  if (!ev) return json({ ok: false, error: 'invalid_json' }, 400);
+  const db = env.DB; const origin = new URL(request.url).origin;
+  if (provider === 'calcom') {
+    const type = String(ev.triggerEvent || '');
+    const p = ev.payload || {};
+    const eventId = `${type}:${p.uid || p.bookingId || ''}:${p.rescheduleUid || ''}`;
+    if (type !== 'BOOKING_CREATED' && type !== 'BOOKING_RESCHEDULED') { await logEvent(db, provider, eventId, type, null, 'ignored', null); return json({ ok: true, ignored: type }); }
+    const md = p.metadata || {}; const att = (p.attendees || [])[0] || {};
+    return bookingBooked(db, provider, eventId, type, { uid: String(p.uid || p.bookingId || eventId), start: p.startTime || null, email: att.email || p.responses?.email?.value || null, name: att.name || null,
+      lead_id: md.lead_id, join_url: md.videoCallUrl || p.videoCallData?.url || (typeof p.location === 'string' && /^https:/.test(p.location) ? p.location : null),
+      ...Object.fromEntries(UTM.map((k) => [k, md[k]])), ref: md.ref, click_id: md.click_id }, origin);
+  }
+  if (provider === 'calendly') {
+    const type = String(ev.event || '');
+    const p = ev.payload || {};
+    const eventId = `${type}:${p.uri || ''}`;
+    if (type !== 'invitee.created') { await logEvent(db, provider, eventId, type, null, 'ignored', null); return json({ ok: true, ignored: type }); }
+    const tr = p.tracking || {}; const se = p.scheduled_event || {};
+    return bookingBooked(db, provider, eventId, type, { uid: String(p.uri || eventId), start: se.start_time || null, email: p.email || null, name: p.name || null,
+      lead_id: tr.salesforce_uuid, join_url: se.location?.join_url || null, ...Object.fromEntries(UTM.map((k) => [k, tr[k]])) }, origin);
+  }
+  // stripe
+  const type = String(ev.type || '');
+  const eventId = String(ev.id || '');
+  if (!eventId) return json({ ok: false, error: 'invalid', fields: ['id'] }, 400);
+  if (type !== 'checkout.session.completed') { await logEvent(db, provider, eventId, type, null, 'ignored', null); return json({ ok: true, ignored: type }); }
+  const s = ev.data?.object || {};
+  const email = s.customer_details?.email || s.customer_email || null;
+  const nowIso = iso();
+  let lead = await findLead(db, s.client_reference_id || s.metadata?.lead_id, email);
+  if (!lead && email) {
+    const id = newLeadId();
+    await db.prepare("INSERT INTO b2b_leads (id, created_at, updated_at, stage, stage_at, name, email, source) VALUES (?, ?, ?, 'New Lead', ?, ?, ?, 'Stripe')").bind(id, nowIso, nowIso, nowIso, clip(s.customer_details?.name, 120), lower(email)).run();
+    lead = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(id).first();
+  }
+  if (!(await logEvent(db, provider, eventId, type, lead?.id || null, 'ok', `session ${s.id || '?'} ${s.amount_total ?? '?'} ${s.currency || ''}`))) return json({ ok: true, duplicate: true });
+  const dealId = `d_${randHex(8)}`;
+  const ins = await db.prepare(`INSERT OR IGNORE INTO b2b_deals (id, lead_id, status, amount_cents, currency, stripe_session_id, email, source, ref, v, created_at, closed_at, is_test)
+    VALUES (?, ?, 'won', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(dealId, lead?.id || null, Number.isFinite(s.amount_total) ? s.amount_total : null, s.currency || null, s.id || eventId, lower(email),
+    lead ? sourceOf(lead) : null, lead?.ref || null, lead?.v || null, nowIso, nowIso, lead?.is_test || 0).run();
+  if (!ins?.meta?.changes) return json({ ok: true, duplicate: true });
+  if (lead) {
+    await db.prepare("UPDATE b2b_leads SET stage = 'Closed Won', stage_at = ?, won_at = COALESCE(won_at, ?), updated_at = ? WHERE id = ?").bind(nowIso, nowIso, nowIso, lead.id).run();
+  }
+  const items = ['Client Intake Form', 'Kickoff booking link', 'Recording Cheat Sheet PDF', 'Notify Jon + Onboarding Engineer to spin up the server'];
+  await db.prepare("INSERT OR IGNORE INTO b2b_onboarding (lead_id, deal_id, day, status, items_json, created_at, is_test) VALUES (?, ?, 'Day-0', 'queued', ?, ?, ?)")
+    .bind(lead?.id || null, dealId, JSON.stringify(items), nowIso, lead?.is_test || 0).run();
+  return json({ ok: true, lead_id: lead?.id || null, deal_id: dealId, stage: 'Closed Won' });
+}
+
+// ---- reminder sender (cron): does nothing unless SEND_ENABLED = '1' AND the keys exist ----
+export function sendReady(env, cfg) {
+  return {
+    enabled: cfg.SEND_ENABLED === '1',
+    email_ready: !!(env.RESEND_API_KEY && cfg.RESEND_FROM),
+    sms_ready: !!(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && cfg.TWILIO_FROM),
+  };
+}
+export async function sendDueReminders(env, nowMs = Date.now(), doFetch = fetch) {
+  if (!env.DB) return { sent: 0, skipped: 'no_db' };
+  const cfg = await readConfig(env.DB);
+  const ready = sendReady(env, cfg);
+  if (!ready.enabled || (!ready.email_ready && !ready.sms_ready)) return { sent: 0, skipped: 'off' };
+  const { results } = await env.DB.prepare("SELECT * FROM b2b_reminders WHERE status = 'queued' AND due_at <= ? AND is_test = 0 ORDER BY due_at LIMIT 20").bind(iso(nowMs)).all();
+  let sent = 0;
+  for (const r of results || []) {
+    let status = 'sent'; let error = null;
+    const callMs = Date.parse(r.call_at || '');
+    try {
+      if (Number.isFinite(callMs) && callMs < nowMs) { status = 'skipped'; error = 'call time passed'; }
+      else if (!r.to_addr) { status = 'skipped'; error = 'no address'; }
+      else if (r.channel === 'email' && ready.email_ready) {
+        const res = await doFetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: cfg.RESEND_FROM, to: [r.to_addr], subject: r.subject || 'MacFrames call', text: r.body }) });
+        if (!res.ok) { status = 'failed'; error = `resend ${res.status}`; }
+      } else if (r.channel === 'sms' && ready.sms_ready) {
+        const form = new URLSearchParams({ To: r.to_addr, From: cfg.TWILIO_FROM, Body: r.body });
+        const res = await doFetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(env.TWILIO_ACCOUNT_SID)}/Messages.json`, { method: 'POST', headers: { Authorization: `Basic ${btoa(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`)}`, 'Content-Type': 'application/x-www-form-urlencoded' }, body: form.toString() });
+        if (!res.ok) { status = 'failed'; error = `twilio ${res.status}`; }
+      } else continue; // that channel is not set up yet: stays queued
+    } catch (err) { status = 'failed'; error = String(err.message).slice(0, 200); }
+    await env.DB.prepare('UPDATE b2b_reminders SET status = ?, sent_at = ?, error = ? WHERE id = ?').bind(status, iso(nowMs), error, r.id).run();
+    if (status === 'sent') sent++;
+  }
+  return { sent };
+}
+
+// ---- CRM (dashboard session) ----
+async function crmData(db, withTest, env) {
+  const cfg = await readConfig(db);
+  const { results: rows } = await db.prepare(`SELECT l.*, p.slug AS demo_slug, p.views AS demo_views,
+      (SELECT SUM(amount_cents) FROM b2b_deals d WHERE d.lead_id = l.id AND d.status = 'won') AS deal_cents
+    FROM b2b_leads l LEFT JOIN b2b_demo_pages p ON p.slug = (SELECT slug FROM b2b_demo_pages WHERE lead_id = l.id ORDER BY created_at DESC LIMIT 1)
+    ${withTest ? '' : 'WHERE l.is_test = 0'} ORDER BY l.created_at DESC LIMIT 1000`).all();
+  const leads = (rows || []).map(({ edit_key, ip_hash, ...l }) => ({ ...l, demo_url: l.demo_slug ? `/demo/${l.demo_slug}` : null }));
+  const counts = Object.fromEntries(ALL_STAGES.map((s) => [s, 0]));
+  const reached = Object.fromEntries(STAGES.map((s) => [s, 0]));
+  for (const l of leads) {
+    counts[l.stage] = (counts[l.stage] || 0) + 1;
+    const r = RANK[l.stage];
+    for (const st of STAGES) if (RANK[st] <= r) reached[st]++; // at or past this step
+  }
+  const conversion = STAGES.slice(1).map((to, i) => { const from = STAGES[i]; return { from, to, pct: reached[from] ? Math.round((reached[to] / reached[from]) * 1000) / 10 : null }; });
+  const group = (keyOf) => {
+    const m = new Map();
+    for (const l of leads) {
+      const k = keyOf(l); if (!k) continue;
+      const g = m.get(k) || { key: k, leads: 0, qualified: 0, booked: 0, won: 0 };
+      g.leads++; if (l.tier === 'qualified') g.qualified++; if (l.booked_at || RANK[l.stage] >= RANK['Call Booked']) g.booked++; if (l.stage === 'Closed Won') g.won++;
+      m.set(k, g);
+    }
+    return [...m.values()].sort((a, b) => b.leads - a.leads);
+  };
+  const totals = { leads: leads.length, qualified: leads.filter((l) => l.tier === 'qualified').length, booked: leads.filter((l) => l.booked_at || RANK[l.stage] >= RANK['Call Booked']).length, won: counts['Closed Won'], won_cents: leads.reduce((s, l) => s + (Number(l.deal_cents) || 0), 0) };
+  return { ok: true, stages: STAGES, all_stages: ALL_STAGES, counts, reached, conversion, totals, leads,
+    attribution: { source: group((l) => l.source || sourceOf(l)), v: group((l) => l.v), ref: group((l) => l.ref) },
+    config: cfg, config_keys: CONFIG_KEYS, payment_links: paymentLinks(cfg), send: sendReady(env, cfg) };
+}
+async function crmApi(request, env, path) {
+  if (!(await readSession(request, env))) return json({ ok: false, error: 'signed_out' }, 401);
+  if (!env.DB) return json({ ok: false, error: 'not_configured' }, 503);
+  const db = env.DB;
+  if (path === '/crm' && request.method === 'GET') return json(await crmData(db, new URL(request.url).searchParams.get('test') === '1', env));
+  if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405);
+  if (!/^application\/json\b/i.test(request.headers.get('Content-Type') || '')) return json({ ok: false, error: 'content_type' }, 415);
+  const { text, tooBig } = await readBody(request, MAX_JSON);
+  if (tooBig) return json({ ok: false, error: 'too_large' }, 413);
+  const body = parseJson(text);
+  if (!body) return json({ ok: false, error: 'invalid_json' }, 400);
+  const nowIso = iso();
+  if (path === '/crm/lead') {
+    const lead = await db.prepare('SELECT id FROM b2b_leads WHERE id = ?').bind(String(body.id || '')).first();
+    if (!lead) return json({ ok: false, error: 'not_found' }, 404);
+    if (body.stage != null && !ALL_STAGES.includes(body.stage)) return json({ ok: false, error: 'invalid', fields: ['stage'] }, 400);
+    if (body.notes != null && (typeof body.notes !== 'string' || body.notes.length > 4000)) return json({ ok: false, error: 'invalid', fields: ['notes'] }, 400);
+    if (body.showed === true) await db.prepare("UPDATE b2b_leads SET stage = CASE WHEN stage IN ('Closed Won') THEN stage ELSE 'Showed' END, stage_at = ?, showed_at = COALESCE(showed_at, ?), updated_at = ? WHERE id = ?").bind(nowIso, nowIso, nowIso, lead.id).run();
+    if (body.stage) await db.prepare(`UPDATE b2b_leads SET stage = ?, stage_at = ?, updated_at = ?${body.stage === 'Showed' ? ', showed_at = COALESCE(showed_at, ?)' : body.stage === 'Closed Won' ? ', won_at = COALESCE(won_at, ?)' : ''} WHERE id = ?`)
+      .bind(...[body.stage, nowIso, nowIso, ...(body.stage === 'Showed' || body.stage === 'Closed Won' ? [nowIso] : []), lead.id]).run();
+    if (body.notes != null) await db.prepare('UPDATE b2b_leads SET notes = ?, updated_at = ? WHERE id = ?').bind(body.notes, nowIso, lead.id).run();
+    const { edit_key, ip_hash, ...out } = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(lead.id).first();
+    return json({ ok: true, lead: out });
+  }
+  if (path === '/crm/config') {
+    const values = body.values && typeof body.values === 'object' ? body.values : null;
+    if (!values) return json({ ok: false, error: 'invalid', fields: ['values'] }, 400);
+    const bad = []; const stmts = [];
+    for (const [k, v] of Object.entries(values)) {
+      const [ok, norm] = checkConfig(k, v);
+      if (!ok) { bad.push(k); continue; }
+      stmts.push(db.prepare('INSERT INTO b2b_config (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at').bind(k, norm, nowIso));
+    }
+    if (bad.length) return json({ ok: false, error: 'invalid', fields: bad }, 400);
+    if (stmts.length) await db.batch(stmts);
+    return json({ ok: true, config: await readConfig(db) });
+  }
+  return json({ ok: false, error: 'not_found' }, 404);
+}
+
+// ---- robots.txt: the main site's file plus Disallow: /demo/ ----
+export const DEMO_DISALLOW = '\n# Private prospect demo pages\nUser-agent: *\nDisallow: /demo/\n';
+async function robots(request, env) {
+  let text = '';
+  let headers = { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' };
+  try {
+    if (env.APEX) {
+      const r = await env.APEX.fetch(request);
+      if (r.ok) { text = await r.text(); const ct = r.headers.get('Content-Type'); if (ct) headers['Content-Type'] = ct; }
+    }
+  } catch (err) { console.error('robots apex', err.message); }
+  if (/^\s*Disallow:\s*\/demo\/?\s*$/im.test(text)) return new Response(text, { headers });
+  return new Response(`${text.replace(/\s*$/, '\n')}${DEMO_DISALLOW}`.replace(/^\n+/, ''), { headers });
+}
+
+// Entry from worker.js: a Response for every path this module owns, else null.
+export async function routeB2B(request, env, ctx, url) {
+  const p = url.pathname;
+  if (p === '/robots.txt') return robots(request, env);
+  if (p === '/apply' || p === '/apply/' || p === '/apply/booked' || p === '/apply/booked/' || p === '/apply/spec' || p === '/apply/spec/') {
+    if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': NOINDEX } });
+    const cfg = await readConfig(env.DB);
+    if (p.startsWith('/apply/booked')) return html(bookedPage(cfg));
+    if (p.startsWith('/apply/spec')) return html(specPage());
+    return html(applyPage(cfg));
+  }
+  if (p.startsWith('/apply/')) return html(notFoundPage(), 404);
+  if (p.startsWith('/demo/')) return demoRoute(request, env, ctx, p.slice('/demo'.length));
+  if (p === '/demo') return html(notFoundPage(), 404);
+  if (p.startsWith('/api/b2b/')) {
+    const rest = p.slice('/api/b2b'.length);
+    try {
+      if (rest === '/apply') return await applyApi(request, env);
+      if (rest === '/demos' || rest.startsWith('/demos/')) return await demosApi(request, env, rest);
+      const wh = /^\/webhooks\/(calcom|calendly|stripe)$/.exec(rest);
+      if (wh) return await webhookRoute(request, env, wh[1]);
+      if (rest === '/crm' || rest.startsWith('/crm/')) return await crmApi(request, env, rest);
+    } catch (err) {
+      console.error('b2b api', rest, err.message);
+      return json({ ok: false, error: 'server_error' }, 500);
+    }
+    return json({ ok: false, error: 'not_found' }, 404);
+  }
+  return null;
+}
