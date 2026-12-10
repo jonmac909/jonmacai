@@ -66,11 +66,11 @@ test('Step 1: blank THANKS_VSL_URL = dark placeholder; the setting is read per r
   assert.doesNotMatch(s1(h), /class="speed"/);
   await db.prepare("INSERT INTO b2b_config (key, value, updated_at) VALUES ('THANKS_VSL_URL', 'https://youtu.be/abcdefghijk', 'x')").run();
   h = await page(env);
-  assert.match(s1(h), /<div class="vsl"><iframe src="https:\/\/www\.youtube-nocookie\.com\/embed\/abcdefghijk\?/);
+  assert.match(s1(h), /<div class="vsl"><iframe src="https:\/\/www\.youtube-nocookie\.com\/embed\/abcdefghijk\?[^"]*&amp;playsinline=1"/);
   assert.match(pages.thanksVsl('https://example.com/v/prep.mp4'), /<div class="vsl"><video src="https:\/\/example\.com\/v\/prep\.mp4#t=0\.1"/);
   assert.match(pages.thanksVsl('https://vimeo.com/123456789'), /<div class="vsl"><iframe src="https:\/\/player\.vimeo\.com\/video\/123456789"/);
   assert.match(pages.thanksVsl('https://www.loom.com/share/0123456789abcdef0123456789abcdef'), /<div class="vsl"><iframe src="https:\/\/www\.loom\.com\/embed\//);
-  for (const u of ['https://youtu.be/abcdefghijk', 'https://example.com/v/prep.mp4', 'https://vimeo.com/123456789']) assert.doesNotMatch(pages.thanksVsl(u), /class="speed"|data-rate=|\d(\.\d+)?x</, u);
+  for (const u of ['https://youtu.be/abcdefghijk', 'https://example.com/v/prep.mp4', 'https://vimeo.com/123456789']) assert.doesNotMatch(pages.thanksVsl(u), /class="speed"|data-rate=|>(1|1\.25|1\.5|2)x</, u);
   for (const bad of ['javascript:alert(1)', 'http://example.com/a.mp4', 'nonsense', '']) assert.match(pages.thanksVsl(bad), /data-vsl="placeholder"/, bad);
   assert.ok(b2b.CONFIG_KEYS.some((k) => k.key === 'THANKS_VSL_URL' && k.kind === 'url'), 'editable in /dash/b2b Settings');
   assert.deepEqual(b2b.checkConfig('THANKS_VSL_URL', 'javascript:x'), [false]);

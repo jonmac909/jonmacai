@@ -553,7 +553,7 @@ ${footer('by Jon Mac', `<a href="${paths.spec}">1-page spec</a> &middot; <a href
 // ---- macframes.io/booked: the 4-step thank-you page after booking (Jon 2026-12-10, cards t_a22587f7cc79496c + v2 redesign) ----
 // v2 (Jon 12-10 "heres what I want our thank you page to look like"): the reference's hierarchy (accent bar, centered logo +
 // headline, "Step N" titles joined by round arrow connectors, white walkthrough cards, one elevated Step 3 card, framed
-// video cards, links card, minimal footer) in MacFrames dark/light tokens. Step 1 video = THANKS_VSL_URL (read per request),
+// video cards, links card, minimal footer) in MacFrames dark tokens. Step 1 video = THANKS_VSL_URL (read per request),
 // Step 3 + links post to /api/b2b/precall, Step 4 videos = BOOKED_VIDEO_URLS or Jon's 4 showcase videos. The booking time
 // comes only from ?start= (ISO, sent by the Cal.com bookingSuccessful handler in BOOK_JS) and is used for display and the
 // calendar buttons only; nothing about it is trusted or stored.
@@ -653,7 +653,9 @@ export function thanksVsl(url) {
     return `<div class="vsl"><video src="${esc(src)}" muted playsinline preload="metadata" title="${esc(title)}"></video><button type="button" class="vsnd" aria-label="Play the call prep video with sound">${soundBadge()}${BIG_PLAY}</button></div>`;
   }
   if (e?.kind === 'iframe') {
-    return `<div class="vsl"><iframe src="${esc(e.src)}" title="${esc(title)}" allow="${esc(VSL_ALLOW)}" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`;
+    // playsinline keeps a YouTube Step 1 video in the page on iPhone (not fullscreen).
+    const src = /youtube-nocookie\.com\/embed\//.test(e.src) ? `${e.src}&playsinline=1` : e.src;
+    return `<div class="vsl"><iframe src="${esc(src)}" title="${esc(title)}" allow="${esc(VSL_ALLOW)}" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`;
   }
   return `<div class="vsl" data-vsl="placeholder"><div class="vsl-ph tph">${BIG_PLAY}<p>${esc(BOOKED_COPY.vslPlaceholder)}</p></div></div>`;
 }
