@@ -324,6 +324,11 @@ test('watchigai (t_db73daa86711447a): 302s with campaign watch, but watch is nev
   for (const p of ['/watch', '/watch/', '/watchx', '/watchig', '/watchigreels', '/watch/abc']) assert.equal((await go(e, p, { auth: null })).status, 404, p);
   const no = await reg(e, { word: 'watch', title: 'Give Claude eyes' });
   assert.equal(no.status, 409);
+  // A word whose own link would be watchigai is refused too (it would take the link over with utm_source=youtube).
+  const taken = await reg(e, { word: 'watchigai', title: 'Takeover' });
+  assert.equal(taken.status, 409);
+  assert.match((await taken.json()).error, /watchigai is already a built-in short link/);
+  assert.equal((await go(e, '/watchigai', { auth: null })).status, 302);
   const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
   assert.ok(cfg.includes('"pattern": "jonmac.ai/watchigai",'), 'exact route for watchigai');
   assert.ok(!/"jonmac\.ai\/watch\*"/.test(cfg) && !/"jonmac\.ai\/watch"/.test(cfg) && !/"jonmac\.ai\/watch\/\*"/.test(cfg), 'no route that catches /watch');
