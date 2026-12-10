@@ -416,7 +416,11 @@ export const CONSENT_FINE = 'Msg & data rates may apply. Calls may use an AI ass
 
 const field = (name, label, type, extra = '') => `<div class="fld"><label for="f-${name}">${label}</label><input type="${type}" id="f-${name}" name="${name}" required aria-describedby="e-${name}" ${extra}><p class="ferr" id="e-${name}" aria-live="polite"></p></div>`;
 
-export function applyPage(cfg) {
+// Page links per host: jonmac.ai serves the funnel under /apply, macframes.io at its root (src/b2b.js macframesSite).
+export const APPLY_PATHS = { home: '/apply', booked: '/apply/booked', spec: '/apply/spec', label: 'jonmac.ai/apply' };
+export const MF_PATHS = { home: '/', booked: '/booked', spec: '/spec', label: 'macframes.io' };
+
+export function applyPage(cfg, paths = APPLY_PATHS) {
   const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
   const navHtml = `<nav class="nav" aria-label="Page"><a class="nl" href="#how-it-works">How it works</a><a class="nl" href="#compare">Compare</a><a class="nl" href="#questions">Questions</a><a class="hb" href="#qualify">${CTA_TEXT}</a></nav>`;
   const faqs = [...FAQS, ['Who is this for?', `Founders, creators and teams serious about building a brand, channel or business with video, who want steady video and inbound leads without spending 20 hours a week editing, and a system they own (not another course or forever agency retainer). You will want a VA or team member who can run it by Month 3. Love building this yourself? <a href="${skool}" rel="noopener">AI Video Lab on Skool</a> is a better fit. Need custom software outside video and social lead capture? This is not it.`, true]];
@@ -491,11 +495,11 @@ ${ctaBtn()}
 ${ctaBtn()}</div>
 </section>
 </main>
-${footer('by Jon Mac', `<a href="/apply/spec">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`)}`;
+${footer('by Jon Mac', `<a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`)}`;
   return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS, script: APPLY_JS + MEDIA_JS + VSL_JS });
 }
 
-export function bookedPage(cfg) {
+export function bookedPage(cfg, paths = APPLY_PATHS) {
   // With no pre-call video set, the page shows the live studio screenshots and drops every line that points at a video.
   const vid = videoSlot(cfg.PRECALL_VIDEO_URL, 'The 2-minute pre-call video');
   const top = vid
@@ -508,7 +512,7 @@ export function bookedPage(cfg) {
 <section><p class="eyebrow center">You are booked</p><h1>Your call is booked. One last step before we talk.</h1>
 ${top}
 <section style="padding-top:0"><div class="card"><p class="eyebrow">Download</p><h2>MacFrames 1-page spec</h2><p class="mut">One page: what gets installed, your 4 months, what you own after Month 4, and the 120-day guarantee.</p>
-<div class="row" style="justify-content:flex-start"><a class="btn" href="/apply/spec?print=1" target="_blank" rel="noopener">Download the 1-page spec (PDF)</a><a class="btn ghost" href="/apply/spec">View it</a></div></div></section>
+<div class="row" style="justify-content:flex-start"><a class="btn" href="${paths.spec}?print=1" target="_blank" rel="noopener">Download the 1-page spec (PDF)</a><a class="btn ghost" href="${paths.spec}">View it</a></div></div></section>
 <section style="padding-top:0"><div class="card"><p class="eyebrow">Before the call</p><h2>Calendar checklist</h2>
 <ul class="tl" style="counter-reset:s">
 <li><h3>Accept the calendar invite</h3><p class="mut sm">It has the call link.</p></li>
@@ -527,7 +531,7 @@ const SPEC_CSS = `
 .sheet ul{margin:0;padding-left:18px}
 @media print{@page{size:letter;margin:12mm}:root{--bg:#fff;--surface:#fff;--card:#fff;--line:#d4d4d8;--ink:#111;--muted:#52525b;--blue-text:#1d4ed8;color-scheme:light}body{background:#fff;color:#111}.noprint{display:none!important}.sheet{border:0;padding:0;margin:0;max-width:none}.sheet h1{font-size:24px}.sheet p,.sheet li,.sheet td{font-size:11.5px}.sheet h2{font-size:14px;margin:10px 0 4px}td,th{padding:5px 6px}}
 `;
-export function specPage() {
+export function specPage(paths = APPLY_PATHS) {
   const body = `${header('<button class="btn" type="button" onclick="window.print()" style="width:auto">Download PDF</button>', 'noprint')}
 <div class="wrap"><main class="sheet">
 <p class="eyebrow">MacFrames &middot; 1-page spec</p>
@@ -539,7 +543,7 @@ export function specPage() {
 <p class="sm">Your time in Month 1: about 2&ndash;3 hours total.</p>
 <h2>You own it</h2><p>You run everything on your own tool accounts, with zero markup from us. After Month 4 you keep the studio, templates, SOPs and accounts, with no monthly retainer to us.</p>
 <h2>The 120-day guarantee</h2><p>${esc(GUARANTEE)}</p><p class="mut sm">${esc(DISCLAIMER)}</p>
-<h2>Next step</h2><p><a href="/apply#apply">${CTA_TEXT}</a> at jonmac.ai/apply.</p>
+<h2>Next step</h2><p><a href="${paths.home}#apply">${CTA_TEXT}</a> at ${paths.label}.</p>
 </main></div>
 <script>if(new URLSearchParams(location.search).get('print')==='1')addEventListener('load',function(){setTimeout(function(){window.print()},300)});</script>`;
   return shell('MacFrames 1-page spec', body, { extraCss: SPEC_CSS });
@@ -586,6 +590,6 @@ ${sample ? '<p class="banner">Sample page: every name, video and number below is
   return shell(`Built for ${page.first_name || ''} @ ${page.company || ''} · MacFrames`, body, { extraCss: DEMO_CSS });
 }
 
-export function notFoundPage() {
-  return shell('Not found', `${header()}<main class="wrap"><section><h1>Page not found</h1><p class="lead">This page does not exist or is no longer available.</p><p class="cta"><a class="btn" href="/apply">Go to MacFrames</a></p></section></main>`);
+export function notFoundPage(paths = APPLY_PATHS) {
+  return shell('Not found', `${header()}<main class="wrap"><section><h1>Page not found</h1><p class="lead">This page does not exist or is no longer available.</p><p class="cta"><a class="btn" href="${paths.home}">Go to MacFrames</a></p></section></main>`);
 }
