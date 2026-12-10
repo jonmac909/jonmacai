@@ -12,10 +12,13 @@
 // Guardrail (real humans stay): a row with a YouTube referrer or on a YouTube link, an Instagram in-app click from a home or
 // mobile network, one that matches a Skool lead (same link and ip or ua), or a buyer's click (tr_sales visitor_id / matched click) is flagged only for a clear bot reason
 // (bot_ua, fake_ua, bot_ip, datacenter, self_test, sweep, scanner). A burst or publish match on such a row is left kept and listed.
+// Lead, buyer and Instagram in-app clicks are never scanner, burst or publish (flagNeighbours scannerExempt, as Track's read-time
+// scanner rule). A stored scanner flag that no longer matches (posted_at moved, a lead or sale came later) is relabelled to the
+// row's current reason or cleared (is_bot = 0): the only flag this script ever clears.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { clickFlags, flagNeighbours, isTeamRow, rowBotReason, fromYouTube, isDatacenter, ipInList, DATACENTER_IP_PREFIXES } from '../src/trackfilter.js';
+import { flagNeighbours, isTeamRow, rowBotReason, fromYouTube, isDatacenter, ipInList, igInApp, onYouTubeLink, DATACENTER_IP_PREFIXES } from '../src/trackfilter.js';
 import { platformOf } from '../src/skool.js';
 import { variantsOf, SHORT_LINKS } from '../src/skoolroutes.js';
 
@@ -60,13 +63,15 @@ const saleClicks = new Set(T.sales.map((s) => s.matched_click).filter((x) => x !
 const leadKeys = new Set(T.leads.flatMap((l) => [l.ip && `${l.slug}|ip|${l.ip}`, l.ua && `${l.slug}|ua|${l.ua}`].filter(Boolean)));
 const CLEAR = new Set(['bot_ua', 'fake_ua', 'bot_ip', 'datacenter', 'self_test', 'sweep', 'scanner']); // scanner = the read-time rule Track already applied
 const IG_APP = /Instagram/;
+const lead = (table, r) => table === 'skool_clicks' && ((r.ip != null && leadKeys.has(`${r.slug}|ip|${r.ip}`)) || (r.ua != null && leadKeys.has(`${r.slug}|ua|${r.ua}`)));
+const buyer = (table, r) => !!(r.visitor_id && saleVids.has(r.visitor_id)) || saleClicks.has(String(table === 'tr_clicks' ? r.id : -r.id));
 const guardWhy = (table, r, plat) => {
   const w = [];
   if (fromYouTube(r.referrer)) w.push('yt_referrer');
   if (plat === 'yt') w.push('yt_link');
   const dc = r.asn != null || r.as_org != null ? isDatacenter(r.asn, r.as_org) : r.ip != null && ipInList(r.ip, DATACENTER_IP_PREFIXES);
   if (IG_APP.test(r.ua || '') && !dc) w.push('ig_inapp_consumer');
-  if (table === 'skool_clicks' && (leadKeys.has(`${r.slug}|ip|${r.ip}`) || leadKeys.has(`${r.slug}|ua|${r.ua}`))) w.push('lead');
+  if (lead(table, r)) w.push('lead');
   if (r.visitor_id && saleVids.has(r.visitor_id)) w.push('sale_visitor');
   if (saleClicks.has(String(table === 'tr_clicks' ? r.id : -r.id))) w.push('sale_click'); // word-link clicks are stored negated
   return w;
@@ -82,7 +87,14 @@ for (const [table, rows, linkCol] of [['skool_clicks', T.sc, 'slug'], ['tr_click
     if (table === 'tr_clicks') posted.set(link, piecePosted.get(link));
     else { const sp = T.slugpieces.find((s) => s.slug === link); posted.set(link, sp ? piecePosted.get(String(sp.piece_id)) : undefined); }
   }
-  const nb = flagNeighbours(rows.map((r) => ({ ...r, link: r[linkCol], platform: platOf(table, r) })), new Map([...posted].filter(([, v]) => v)));
+  const exempt = (r) => igInApp(r) || lead(table, r) || buyer(table, r);
+  // Track's read-time sweep (reasonSql sweep): buckets over every row of the table with 3+ different links.
+  const sweepKey = (r) => { const at = String(r.at); return r.ip == null && r.ua == null ? `n|${at.slice(0, 17)}${Math.floor(Number(at.slice(17, 19)) / 2)}` : `v|${r.ip ?? ''}|${r.ua ?? ''}|${at.slice(0, 18)}`; };
+  const sweepLinks = new Map();
+  for (const r of rows) { const k = sweepKey(r); if (!sweepLinks.has(k)) sweepLinks.set(k, new Set()); sweepLinks.get(k).add(String(r[linkCol])); }
+  const sweepAll = new Set([...sweepLinks].filter(([, s]) => s.size >= 3).map(([k]) => k));
+  const nb = flagNeighbours(rows.map((r) => ({ ...r, link: r[linkCol], platform: platOf(table, r) })), new Map([...posted].filter(([, v]) => v)),
+    rowBotReason, onYouTubeLink, exempt);
   for (const r of rows) {
     const plat = platOf(table, r);
     const oldTeam = Number(r.team) === 1 ? 1 : 0, oldBot = Number(r.is_bot) === 1 ? 1 : 0;
@@ -93,14 +105,18 @@ for (const [table, rows, linkCol] of [['skool_clicks', T.sc, 'slug'], ['tr_click
       guard.push({ table, id: r.id, at: r.at, link: r[linkCol], plat, reason, guard: g.join('+'), action: CLEAR.has(reason) ? 'flagged' : 'kept', ip: r.ip, ua: (r.ua || '').slice(0, 90), referrer: r.referrer });
       if (!CLEAR.has(reason)) reason = null;
     }
-    const bot = oldBot || (reason ? 1 : 0);
-    const was = oldTeam ? 'team' : oldBot ? `bot:${r.bot_reason}` : 'kept';
-    const now = team ? 'team' : bot ? `bot:${oldBot ? r.bot_reason : reason}` : 'kept';
+    // A stored scanner that no longer matches, or a stored burst / publish on a click that is now a lead, buyer or IG in-app.
+    // Team rows keep their flag; a row Track's read-time sweep drops (it groups every row, team and flagged too) becomes sweep.
+    if (!team && oldBot === 1 && !reason && sweepAll.has(sweepKey(r))) reason = 'sweep';
+    const rescan = !team && oldBot === 1 && reason !== r.bot_reason && (r.bot_reason === 'scanner' || (['burst', 'publish'].includes(r.bot_reason) && exempt(r)));
+    const bot = rescan ? (reason ? 1 : 0) : oldBot || (reason ? 1 : 0);
+    const now = team ? 'team' : bot ? `bot:${oldBot && !rescan ? r.bot_reason : reason}` : 'kept';
     bump(counts, `${table}|${now}`);
     if (now === 'kept') bump(platKept, `${table}|${plat}`);
-    if (team !== oldTeam || bot !== oldBot) {
-      changes.push({ table, id: r.id, plat, at: r.at, old_team: r.team ?? '', old_is_bot: oldBot, new_team: team, new_is_bot: bot, reason: team !== oldTeam ? 'team' : reason });
-      bump(counts, `CHANGED ${table}|${team !== oldTeam ? 'team' : reason}|${plat}`);
+    if (team !== oldTeam || bot !== oldBot || rescan) {
+      const kind = team !== oldTeam ? 'team' : rescan ? `rescan:${r.bot_reason}:${reason || 'clear'}` : reason;
+      changes.push({ table, id: r.id, plat, at: r.at, old_team: r.team ?? '', old_is_bot: oldBot, new_team: team, new_is_bot: bot, reason: kind });
+      bump(counts, `CHANGED ${table}|${kind}|${plat}`);
     }
   }
 }
@@ -116,8 +132,11 @@ for (const [k, ids] of [...groups].sort(([a], [b]) => (a.endsWith('|team') ? -1 
   const [table, reason] = k.split('|');
   for (let i = 0; i < ids.length; i += 200) {
     const list = ids.slice(i, i + 200).join(',');
+    const [, was, re] = reason.startsWith('rescan:') ? reason.split(':') : []; // a stored flag (was): relabel to re, or clear
     sql.push(reason === 'team'
       ? `UPDATE ${table} SET team = 1 WHERE COALESCE(team, 0) = 0 AND id IN (${list});`
+      : re === 'clear' ? `UPDATE ${table} SET is_bot = 0, bot_reason = NULL WHERE bot_reason = '${was}' AND id IN (${list});`
+      : re ? `UPDATE ${table} SET bot_reason = '${re}' WHERE bot_reason = '${was}' AND id IN (${list});`
       : `UPDATE ${table} SET is_bot = 1, bot_reason = '${reason}' WHERE is_bot = 0 AND id IN (${list});`);
   }
 }

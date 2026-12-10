@@ -5,6 +5,7 @@
 // Registration (POST /track/api/words, the /track add-link form) calls ensureTracked first and refuses the link if it fails;
 // the Track health check (GET /dashboard/api/track2/insights) lists any link no piece owns (untracked_links).
 import { createLink, upsertPiece } from './trackv2.js';
+import { syncScannerFlags } from './trackfilter.js';
 
 export const LINK_TARGET = 'https://www.skool.com/jonmac/about'; // where a link-named piece's own /go code sends clicks
 // A piece made for a link with no post of its own: external id "link:<slug>", title "jonmac.ai/<slug>". A real post that
@@ -36,6 +37,7 @@ export async function ensureTracked(db, link, nowMs = Date.now()) {
   if (!piece) piece = await byId(code, PLACEHOLDER + slug) || await upsertPiece(db, { platform: code, external_id: PLACEHOLDER + slug, title: `jonmac.ai/${slug}`, url: `https://jonmac.ai/${slug}` }, nowMs);
   if (!piece.short_code) await createLink(db, piece.id, LINK_TARGET, nowMs);
   await db.prepare('INSERT OR IGNORE INTO tr_slug_pieces (slug, piece_id, created_at) VALUES (?, ?, ?)').bind(slug, piece.id, new Date(nowMs).toISOString()).run();
+  await syncScannerFlags(db, { pieceIds: [piece.id], max: 0 }).catch((err) => console.error('scanner sync', err?.message || err)); // the slug now follows its posted_at
   const tied = await tiedPiece(db, slug, code);
   if (!tied) throw Object.assign(new Error(`jonmac.ai/${slug} is already tied to a piece on another platform`), { status: 409 });
   return tied;

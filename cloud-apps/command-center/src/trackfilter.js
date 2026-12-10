@@ -94,7 +94,7 @@ export function edgeCols(request) {
   };
 }
 // Publish-time link scanners: a click 0 to 10 s after the piece's publish time (tr_pieces.posted_at; a word link through
-// tr_slug_pieces) that did not come from YouTube. Reason "scanner".
+// tr_slug_pieces) that did not come from YouTube and is not a lead, buyer or Instagram in-app click. Reason "scanner".
 export const SCANNER_SECONDS = 10;
 
 // Bot IPs: AI fetchers that send a normal browser user agent, so BOT_UA_RE cannot see them (t_777602d1a68d4169: a Claude
@@ -190,8 +190,9 @@ export function withTeamCookie(request, response) {
 // self_test, publish) are stored by flagNeighbours, run by a small check after each insert (postInsertCheck) and by
 // scripts/botfilter-backfill.mjs over old rows. A flagged click still gets its normal redirect. Nothing is deleted.
 export const KEPT_SQL = 'COALESCE(team, 0) = 0 AND COALESCE(is_bot, 0) = 0';
-// bot_reason values, first match wins: one-row rules, then neighbour rules.
-export const BOT_REASONS = ['bot_ua', 'fake_ua', 'bot_ip', 'datacenter', 'sweep', 'burst', 'self_test', 'scanner', 'publish'];
+// bot_reason values, first match wins: one-row rules, then neighbour rules. scanner comes before burst: it is a read-time
+// rule too, so a click Track drops as scanner is stored as scanner (never as burst, which the backfill guard may keep).
+export const BOT_REASONS = ['bot_ua', 'fake_ua', 'bot_ip', 'datacenter', 'sweep', 'scanner', 'burst', 'self_test', 'publish'];
 // Same link hit by BURST_MIN different visitors within BURST_SECONDS (a publish-time fetcher fleet, each with a fresh
 // cookie): every hit in it without a human sign (humanSignal) is a burst.
 export const BURST_SECONDS = 5;
@@ -212,6 +213,20 @@ export const HUMAN_REFERRER_RE = /(^|\.)youtube\.com|^youtu\.be|(^|\.)instagram\
 export const IN_APP_UA_RE = /FBAN|FBAV|FB_IAB|FBIOS|Instagram|musical_ly|BytedanceWebview|TikTok|LinkedInApp|Twitter|Threads|com\.google\.ios\.youtube|com\.google\.android\.youtube|GSA\//i;
 export const fromYouTube = (ref) => /(^|\.)youtube\.com|^youtu\.be/i.test(String(ref || ''));
 export const humanSignal = (r) => HUMAN_REFERRER_RE.test(String(r.referrer || '')) || IN_APP_UA_RE.test(String(r.ua || ''));
+// Never a scanner (stored or read time) and never a burst or publish: an Instagram in-app click (user agent contains
+// "Instagram"), a Skool lead's click (skool_clicks: a skool_leads row on the same slug with the same ip or the same ua) and a
+// buyer's click (a tr_sales row with the same visitor_id, or matched_click = this click: tr_clicks id, word links -id).
+export const SCANNER_EXEMPT_UA_RE = /instagram/i;
+export const igInApp = (r) => SCANNER_EXEMPT_UA_RE.test(String(r.ua || ''));
+// The same test in SQL; o = the click row's prefix ('skool_clicks.', 'c.').
+export function scannerExemptSql(table, o) {
+  const lead = table === 'skool_clicks'
+    ? ` OR EXISTS (SELECT 1 FROM skool_leads sx_l WHERE sx_l.slug = ${o}slug AND ((NULLIF(sx_l.ip, '') IS NOT NULL AND sx_l.ip = ${o}ip) OR (NULLIF(sx_l.ua, '') IS NOT NULL AND sx_l.ua = ${o}ua)))`
+    : '';
+  const id = table === 'tr_clicks' ? `${o}id` : `-${o}id`;
+  return `(COALESCE(${o}ua, '') LIKE '%instagram%'${lead}`
+    + ` OR EXISTS (SELECT 1 FROM tr_sales sx_s WHERE (${o}visitor_id IS NOT NULL AND sx_s.visitor_id = ${o}visitor_id) OR sx_s.matched_click = ${id}))`;
+}
 
 // Team: the jm_team cookie, a TEAM_IPS address, or YouTube Studio / the dashboard as referrer (stored as team = 1).
 export const TEAM_REFERRER_RE = /^(studio\.youtube\.com|jonmac\.ai\/track|jonmac\.ai\/review)/i;
@@ -237,9 +252,12 @@ const ms = (at) => Date.parse(at);
 // postedAt: Map(link -> posted_at ISO). Team rows and rows already given a one-row reason are skipped (pass rowReason).
 // burst and publish never flag a protected row (default: a click on a YouTube link, row.platform 'youtube' or 'yt': real
 // viewers of a popular video arrive close together; a row with a human sign is never flagged by them either).
-// Returns Map(id -> reason) for sweep, burst, self_test and publish.
+// scannerExempt(row): a lead, buyer or Instagram in-app click (default: Instagram in-app only; the backfill and
+// postInsertCheck pass the lead and buyer lookups): never scanner, burst or publish.
+// Returns Map(id -> reason) for sweep, scanner, burst, self_test and publish (first match wins, in that order).
 export const onYouTubeLink = (r) => r.platform === 'youtube' || r.platform === 'yt';
-export function flagNeighbours(rows, postedAt = new Map(), rowReason = rowBotReason, isProtected = onYouTubeLink) {
+// noScanner: skip the scanner rule only (syncScannerFlags: the read-time SQL decides scanner there).
+export function flagNeighbours(rows, postedAt = new Map(), rowReason = rowBotReason, isProtected = onYouTubeLink, scannerExempt = igInApp, noScanner = false) {
   const out = new Map();
   const live = rows.filter((r) => !isTeamRow(r) && !rowReason(r) && Number.isFinite(ms(r.at)));
   const set = (r, why) => { if (!out.has(r.id)) out.set(r.id, why); };
@@ -254,6 +272,13 @@ export function flagNeighbours(rows, postedAt = new Map(), rowReason = rowBotRea
     buckets.get(k).push(r);
   }
   for (const list of buckets.values()) if (new Set(list.map((r) => String(r.link))).size >= 3) list.forEach((r) => set(r, 'sweep'));
+  // scanner (as clickFilter's scanner): 0..SCANNER_SECONDS after publish, not from YouTube, not exempt (any link).
+  const sinceOf = (r) => { const p = postedAt.get(String(r.link)); return p && Number.isFinite(ms(p)) ? (ms(r.at) - ms(p)) / 1000 : NaN; };
+  for (const r of noScanner ? [] : live) {
+    const d = sinceOf(r);
+    if (d >= 0 && d <= SCANNER_SECONDS && !fromYouTube(r.referrer) && !scannerExempt(r)) set(r, 'scanner');
+  }
+  const guarded = (r) => humanSignal(r) || isProtected(r) || scannerExempt(r);
   // windows: rows sorted by time; every maximal run where last - first <= secs is checked by test(run).
   const windows = (list, secs, test) => {
     const s = [...list].sort((a, b) => ms(a.at) - ms(b.at));
@@ -270,38 +295,106 @@ export function flagNeighbours(rows, postedAt = new Map(), rowReason = rowBotRea
   const byLink = new Map();
   for (const r of live) { const k = String(r.link); if (!byLink.has(k)) byLink.set(k, []); byLink.get(k).push(r); }
   for (const list of byLink.values()) {
-    for (const r of windows(list, BURST_SECONDS, (run) => new Set(run.map(visitor)).size >= BURST_MIN)) if (!humanSignal(r) && !isProtected(r)) set(r, 'burst');
+    for (const r of windows(list, BURST_SECONDS, (run) => new Set(run.map(visitor)).size >= BURST_MIN)) if (!guarded(r)) set(r, 'burst');
   }
   // self_test: legacy rows (no ip, no ua) from Canada, SELF_TEST_MIN+ clicks on 2+ links within SELF_TEST_SECONDS.
   const legacy = live.filter((r) => r.ip == null && r.ua == null && String(r.at) < LEGACY_END && r.country === SELF_TEST_COUNTRY);
   for (const r of windows(legacy, SELF_TEST_SECONDS, (run) => run.length >= SELF_TEST_MIN && new Set(run.map((x) => String(x.link))).size >= 2)) {
     if (!humanSignal(r)) set(r, 'self_test');
   }
-  // scanner: 0..SCANNER_SECONDS after publish and not from YouTube (any link); publish: ..PUBLISH_SECONDS, no human sign.
+  // publish: 0..PUBLISH_SECONDS after publish, no human sign, not protected or exempt.
   for (const r of live) {
-    const p = postedAt.get(String(r.link));
-    if (!p || !Number.isFinite(ms(p))) continue;
-    const d = (ms(r.at) - ms(p)) / 1000;
-    if (d >= 0 && d <= SCANNER_SECONDS && !fromYouTube(r.referrer)) set(r, 'scanner');
-    else if (d >= 0 && d <= PUBLISH_SECONDS && !humanSignal(r) && !isProtected(r)) set(r, 'publish');
+    const d = sinceOf(r);
+    if (d >= 0 && d <= PUBLISH_SECONDS && !guarded(r)) set(r, 'publish');
   }
   return out;
 }
 
-// After a click is stored: run the neighbour rules over the clicks around it (same link or same visitor, last 2 minutes)
-// and flag the ones that now match. Never clears a flag. Errors are logged, never thrown (the redirect is already sent).
-// platform: the clicked link's platform (youtube links are protected, see flagNeighbours).
+// Stored flags follow the read-time scanner rule (reasonSql().scanner, the one source) and the lead / buyer / Instagram
+// exemption (t_9eb850bfd6ec4fbe): flag every unflagged, non-team click the scanner rule matches; re-check a stored scanner
+// flag the rule no longer matches (posted_at set or moved later, a lead or sale came later) and a stored burst or publish
+// flag on a click that is now exempt. A re-checked click is relabelled to its one-row reason or a sweep, burst, self_test or
+// publish match (the link's current posted_at, YouTube links and exempt clicks protected as at insert), else it is cleared
+// (is_bot = 0). Team rows keep their flag. Run where posted_at is written (upsertPiece, ingestPublic) and after each Track
+// collector run (the existing 10-minute cron). Scope (else every click): pieceIds = only these pieces' clicks; piecesSince =
+// clicks of pieces updated since (ISO); recentSince = also clicks from that time on (ISO).
+export const SYNC_RECHECK_MAX = 10; // re-checks per table per run, up to 5 queries each: at most 104 queries a run (the rest on the next run)
+// max: re-checks per table (0 = flag new matches only; repoint / ensureTracked, which can run for many words in one request).
+export async function syncScannerFlags(db, { pieceIds = null, piecesSince = null, recentSince = null, max = SYNC_RECHECK_MAX } = {}) {
+  const out = {};
+  for (const [table, link] of Object.entries(CLICK_TABLES)) {
+    const { scanner, sweep: sweepSql } = reasonSql(table);
+    const inPieces = (sub) => (table === 'tr_clicks' ? `piece_id IN (${sub})` : `slug IN (SELECT slug FROM tr_slug_pieces WHERE piece_id IN (${sub}))`);
+    let scope = '', b = [];
+    if (pieceIds != null) { scope = ` AND ${inPieces('SELECT value FROM json_each(?)')}`; b = [JSON.stringify(pieceIds.map(Number))]; }
+    else if (piecesSince != null) {
+      // recentSince also takes in every buyer's click (tr_sales is small) and every click on a slug with a lead since then.
+      const more = recentSince == null ? '' : ` OR at >= ? OR visitor_id IN (SELECT visitor_id FROM tr_sales WHERE visitor_id IS NOT NULL)`
+        + ` OR ${table === 'tr_clicks' ? 'id' : '-id'} IN (SELECT matched_click FROM tr_sales WHERE matched_click IS NOT NULL)`
+        + (table === 'skool_clicks' ? ' OR slug IN (SELECT slug FROM skool_leads WHERE at >= ?)' : '');
+      scope = ` AND (${inPieces('SELECT id FROM tr_pieces WHERE updated_at >= ?')}${more})`;
+      b = recentSince == null ? [piecesSince] : table === 'skool_clicks' ? [piecesSince, recentSince, recentSince] : [piecesSince, recentSince];
+    }
+    const on = await db.prepare(`UPDATE ${table} SET is_bot = 1, bot_reason = 'scanner' WHERE COALESCE(is_bot, 0) = 0 AND COALESCE(team, 0) = 0${scope} AND ${scanner}`).bind(...b).run();
+    const stale = (await db.prepare(`SELECT id, ${link} AS link, at, ip, ua, referrer, visitor_id, country, team, asn, as_org, is_bot, bot_reason FROM ${table}
+      WHERE is_bot = 1${scope} AND ((bot_reason = 'scanner' AND NOT ${scanner}) OR (bot_reason IN ('burst', 'publish') AND ${scannerExemptSql(table, `${table}.`)}))
+      ORDER BY id LIMIT ?`).bind(...b, max).all()).results || [];
+    let relabelled = 0, cleared = 0;
+    for (const r of stale) {
+      if (isTeamRow(r)) { // Track drops it as team: store team = 1 (stays out of stored kept) and leave the re-check queue
+        await db.prepare(`UPDATE ${table} SET team = 1, is_bot = 0, bot_reason = NULL WHERE id = ? AND bot_reason = ?`).bind(r.id, r.bot_reason).run();
+        cleared++;
+        continue;
+      }
+      const near = await nearClicks(db, table, r);
+      const piece = await linkPiece(db, table, r.link);
+      const exempt = await exemptIds(db, table, near);
+      const protect = (x) => String(x.link) !== String(r.link) || !piece || onYouTubeLink(piece);
+      const posted = new Map(piece?.posted_at ? [[String(r.link), piece.posted_at]] : []);
+      let why = rowBotReason(r) || flagNeighbours(near, posted, rowBotReason, protect, (x) => igInApp(x) || exempt.has(String(x.id)), true).get(r.id) || null;
+      // Track's read-time sweep groups every row (team and flagged ones too): if it drops this click, keep it flagged.
+      if (!why && (await db.prepare(`SELECT ${sweepSql} AS s FROM ${table} WHERE id = ?`).bind(r.id).first())?.s) why = 'sweep';
+      await db.prepare(`UPDATE ${table} SET is_bot = ?, bot_reason = ? WHERE id = ? AND bot_reason = ?`).bind(why ? 1 : 0, why, r.id, r.bot_reason).run();
+      if (why) relabelled++; else cleared++;
+    }
+    out[table] = { flagged: on?.meta?.changes || 0, relabelled, cleared };
+  }
+  return out;
+}
+
+// The piece a link counts on ({ posted_at, platform }), or null.
+const linkPiece = (db, table, key) => (table === 'tr_clicks'
+  ? db.prepare('SELECT posted_at, platform FROM tr_pieces WHERE id = ?').bind(key).first()
+  : db.prepare('SELECT p.posted_at, p.platform FROM tr_slug_pieces s JOIN tr_pieces p ON p.id = s.piece_id WHERE s.slug = ?').bind(key).first());
+// Ids (as text) of the lead, buyer and Instagram in-app clicks among rows (the read-time exemption's own SQL).
+async function exemptIds(db, table, rows) {
+  if (!rows.length) return new Set();
+  return new Set(((await db.prepare(`SELECT id FROM ${table} WHERE id IN (SELECT value FROM json_each(?)) AND ${scannerExemptSql(table, `${table}.`)}`)
+    .bind(JSON.stringify(rows.map((r) => r.id))).all()).results || []).map((r) => String(r.id)));
+}
+
+// The clicks around one click: same link or same visitor (ip + ua), PUBLISH_SECONDS before to PUBLISH_SECONDS after.
+async function nearClicks(db, table, row) {
+  const link = CLICK_TABLES[table], key = row[link] ?? row.link;
+  const t = ms(row.at);
+  return (await db.prepare(`SELECT id, ${link} AS link, at, ip, ua, referrer, visitor_id, country, team, asn, as_org, is_bot FROM ${table}
+    WHERE at >= ? AND at <= ? AND (${link} = ? OR (ip IS ? AND ua IS ?)) ORDER BY id DESC LIMIT 500`)
+    .bind(new Date(t - PUBLISH_SECONDS * 1000).toISOString(), new Date(t + PUBLISH_SECONDS * 1000).toISOString(), key, row.ip ?? null, row.ua ?? null).all()).results || [];
+}
+
+// After a click is stored: run the neighbour rules over the clicks around it (same link or same visitor, 2 minutes either
+// side) and flag the ones that now match. Never clears a flag (syncScannerFlags re-checks). Errors are logged, never thrown
+// (the redirect is already sent). platform: the clicked link's platform (youtube links are protected, see flagNeighbours).
 export async function postInsertCheck(db, table, row, platform = row.platform) {
   try {
     const link = CLICK_TABLES[table];
-    const since = new Date(ms(row.at) - PUBLISH_SECONDS * 1000).toISOString();
-    const near = (await db.prepare(`SELECT id, ${link} AS link, at, ip, ua, referrer, visitor_id, country, team, asn, as_org, is_bot FROM ${table}
-      WHERE at >= ? AND (${link} = ? OR (ip IS ? AND ua IS ?)) ORDER BY id DESC LIMIT 500`).bind(since, row[link], row.ip ?? null, row.ua ?? null).all()).results || [];
-    const posted = table === 'tr_clicks'
-      ? await db.prepare('SELECT posted_at FROM tr_pieces WHERE id = ?').bind(row[link]).first()
-      : await db.prepare('SELECT p.posted_at FROM tr_slug_pieces s JOIN tr_pieces p ON p.id = s.piece_id WHERE s.slug = ?').bind(row[link]).first();
+    const near = await nearClicks(db, table, row);
+    const posted = await linkPiece(db, table, row[link]);
     for (const r of near) if (String(r.link) === String(row[link])) r.platform = platform;
-    const flags = flagNeighbours(near, new Map(posted?.posted_at ? [[String(row[link]), posted.posted_at]] : []));
+    // Lead, buyer and Instagram in-app clicks among them: never scanner, burst or publish (the read-time rule's own SQL).
+    const exempt = await exemptIds(db, table, near);
+    const flags = flagNeighbours(near, new Map(posted?.posted_at ? [[String(row[link]), posted.posted_at]] : []), rowBotReason, onYouTubeLink,
+      (r) => igInApp(r) || exempt.has(String(r.id)));
     const byReason = new Map();
     for (const r of near) {
       const why = flags.get(r.id);
@@ -322,7 +415,8 @@ export async function postInsertCheck(db, table, row, platform = row.platform) {
 //   team_referrer it came from YouTube Studio or the dashboard (old rows with no IP)
 //   sweep         one visitor hit 3+ different links in one 10 s bucket (a link check, never a person)
 //   datacenter    it came from a datacenter network (DATACENTER_ASNS / DATACENTER_ORG_RE; rows from migration 0060 on)
-//   scanner       0 to 10 s after the piece was published, not from YouTube (SCANNER_SECONDS)
+//   scanner       0 to 10 s after the piece was published, not from YouTube (SCANNER_SECONDS), and not a lead, buyer or
+//                 Instagram in-app click (scannerExemptSql)
 //   flagged       stored is_bot = 1 (bot_reason says which rule: BOT_REASONS; migration 0062, t_9eb850bfd6ec4fbe)
 // bot_ua also covers the fake browser user agents (isFakeUA).
 // Link-check sweeps (t_b186ff189c6741d1): one visitor (same ip + ua) hitting 3+ different short links in one 10 s bucket
@@ -341,7 +435,8 @@ export function reasonSql(table = 'skool_clicks', alias = '', hasFlag = true) {
   const a = alias ? `${alias}.` : '';
   const o = `${alias || table}.`; // the click row itself, also from inside a sub-select over other tables
   const fromYt = `(COALESCE(${a}referrer, '') LIKE '%youtube.com%' OR COALESCE(${a}referrer, '') LIKE 'youtu.be%')`;
-  const nearPost = (p) => `${p}.posted_at IS NOT NULL AND (julianday(${o}at) - julianday(${p}.posted_at)) * 86400 BETWEEN 0 AND ${SCANNER_SECONDS}`;
+  // Whole milliseconds, as flagNeighbours (Date.parse): float seconds put an exact +10.000 s on either side.
+  const nearPost = (p) => `${p}.posted_at IS NOT NULL AND CAST(round((julianday(${o}at) - julianday(${p}.posted_at)) * 86400000) AS INTEGER) BETWEEN 0 AND ${SCANNER_SECONDS * 1000}`;
   const posted = table === 'tr_clicks'
     ? `EXISTS (SELECT 1 FROM tr_pieces sp_p WHERE sp_p.id = ${o}piece_id AND ${nearPost('sp_p')})`
     : `EXISTS (SELECT 1 FROM tr_slug_pieces sp_s JOIN tr_pieces sp_p ON sp_p.id = sp_s.piece_id WHERE sp_s.slug = ${o}slug AND ${nearPost('sp_p')})`;
@@ -352,7 +447,7 @@ export function reasonSql(table = 'skool_clicks', alias = '', hasFlag = true) {
     team_referrer: `(${a}referrer IS NOT NULL AND (${teamReferrer(a)}))`,
     sweep: `(${sweepKey(a)}) IN (SELECT ${sweepKey('')} FROM ${table} GROUP BY 1 HAVING COUNT(DISTINCT ${link}) >= 3)`,
     datacenter: `((${a}asn IS NOT NULL AND ${a}asn IN (SELECT value FROM json_each(?))) OR (${a}as_org IS NOT NULL AND ${a}as_org IN (SELECT value FROM json_each(?))))`,
-    scanner: `(NOT ${fromYt} AND ${posted})`,
+    scanner: `(NOT ${fromYt} AND ${posted} AND NOT ${scannerExemptSql(table, o)})`,
     flagged: hasFlag ? `COALESCE(${a}is_bot, 0) = 1` : '0', // before migration 0062: nothing flagged
   };
 }

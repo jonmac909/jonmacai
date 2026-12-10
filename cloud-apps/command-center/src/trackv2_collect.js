@@ -7,7 +7,7 @@
 import { joinedFromRaw } from './skoolsource.js';
 import { cashflowUrl, parseCashflow, CASHFLOW_FIELDS, missingSkoolRenewals, skoolFirstCents, skoolPayments } from './skoolcash.js';
 import { skoolMembers } from './mrr.js';
-import { clickFilter } from './trackfilter.js';
+import { clickFilter, syncScannerFlags } from './trackfilter.js';
 import { attributeSale, createLink, igHandle, PLATFORM_LABEL, platformCode, safeTarget, upsertPiece, WINDOW_DAYS } from './trackv2.js';
 import { pacific } from './channels.js';
 import { addDays, dayStartUtc, matchSale } from './trackv2_api.js';
@@ -1034,6 +1034,8 @@ export async function ingestPublic(env, body, { nowMs = Date.now() } = {}) {
   const db = meter(env.DB, QUERY_BUDGET);
   const counts = { pieces: 0, links: 0, rows: 0 };
   for (const part of chunks(list, 50)) await storeLifetime(db, part, dayOf(nowMs), nowMs, counts);
+  // posted_at written here, outside the cron: the stored scanner flags of the pieces just updated follow it.
+  if (list.length) await syncScannerFlags(env.DB, { piecesSince: iso(nowMs) }).catch((err) => console.error('scanner sync', err?.message || err));
   if (studio) counts.metrics = await studioWrite(meter(env.DB, STUDIO_BUDGET), studio, nowMs, false); // after the pieces: a piece sent in the same body is found
   return counts;
 }
