@@ -1,5 +1,5 @@
 // macframes.io/booked thank-you page (Jon 2026-12-10, card t_a22587f7cc79496c): urgent bar, H1, 4 steps with the exact
-// brief copy, Step 1 video from THANKS_VSL_URL with a speed selector, Step 3 questions + grades and the links card saved
+// brief copy, Step 1 video from THANKS_VSL_URL (1x, no speed selector), Step 3 questions + grades and the links card saved
 // through /api/b2b/precall (validated, capped, rate limited), answers shown in /dash/b2b, noindex, no prices.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -58,7 +58,7 @@ test('Step 3 grades: 4 areas x Good / OK / Needs work with the exact description
   ]);
 });
 
-test('Step 1: blank THANKS_VSL_URL = dark placeholder; the setting is read per request; YouTube/Vimeo/mp4 get 1x-2x, Loom none', async () => {
+test('Step 1: blank THANKS_VSL_URL = dark placeholder; the setting is read per request; YouTube/Vimeo/mp4/Loom players, no speed buttons', async () => {
   const db = sqliteD1(); const env = { DB: db };
   let h = await page(env);
   const s1 = (x) => x.match(/<section class="bs" id="step-1"[\s\S]*?<\/section>/)[0];
@@ -66,12 +66,11 @@ test('Step 1: blank THANKS_VSL_URL = dark placeholder; the setting is read per r
   assert.doesNotMatch(s1(h), /class="speed"/);
   await db.prepare("INSERT INTO b2b_config (key, value, updated_at) VALUES ('THANKS_VSL_URL', 'https://youtu.be/abcdefghijk', 'x')").run();
   h = await page(env);
-  assert.match(s1(h), /data-provider="youtube"><iframe src="https:\/\/www\.youtube-nocookie\.com\/embed\/abcdefghijk\?[^"]*enablejsapi=1/);
-  assert.deepEqual([...s1(h).matchAll(/data-rate="([\d.]+)"/g)].map((m) => m[1]), ['1', '1.25', '1.5', '2']);
-  assert.match(pages.thanksVsl('https://example.com/v/prep.mp4'), /data-provider="mp4"><video src="https:\/\/example\.com\/v\/prep\.mp4#t=0\.1"[\s\S]*class="speed"/);
-  assert.match(pages.thanksVsl('https://vimeo.com/123456789'), /data-provider="vimeo"><iframe src="https:\/\/player\.vimeo\.com\/video\/123456789\?api=1"[\s\S]*class="speed"/);
-  const loom = pages.thanksVsl('https://www.loom.com/share/0123456789abcdef0123456789abcdef');
-  assert.match(loom, /data-provider="loom"/); assert.doesNotMatch(loom, /class="speed"/);
+  assert.match(s1(h), /<div class="vsl"><iframe src="https:\/\/www\.youtube-nocookie\.com\/embed\/abcdefghijk\?/);
+  assert.match(pages.thanksVsl('https://example.com/v/prep.mp4'), /<div class="vsl"><video src="https:\/\/example\.com\/v\/prep\.mp4#t=0\.1"/);
+  assert.match(pages.thanksVsl('https://vimeo.com/123456789'), /<div class="vsl"><iframe src="https:\/\/player\.vimeo\.com\/video\/123456789"/);
+  assert.match(pages.thanksVsl('https://www.loom.com/share/0123456789abcdef0123456789abcdef'), /<div class="vsl"><iframe src="https:\/\/www\.loom\.com\/embed\//);
+  for (const u of ['https://youtu.be/abcdefghijk', 'https://example.com/v/prep.mp4', 'https://vimeo.com/123456789']) assert.doesNotMatch(pages.thanksVsl(u), /class="speed"|data-rate=|\d(\.\d+)?x</, u);
   for (const bad of ['javascript:alert(1)', 'http://example.com/a.mp4', 'nonsense', '']) assert.match(pages.thanksVsl(bad), /data-vsl="placeholder"/, bad);
   assert.ok(b2b.CONFIG_KEYS.some((k) => k.key === 'THANKS_VSL_URL' && k.kind === 'url'), 'editable in /dash/b2b Settings');
   assert.deepEqual(b2b.checkConfig('THANKS_VSL_URL', 'javascript:x'), [false]);

@@ -66,7 +66,7 @@ test('/apply keeps the offer doc content in the askmyalpha 9-section flow (12-10
   assert.equal((h.match(/aria-expanded="true"/g) || []).length, 9, '8 FAQs + Who is this for');
   assert.equal((h.match(/class="vplay"/g) || []).length, PROOF_VIDEOS.length);
   assert.equal((h.match(/role="tab"/g) || []).length, 0, 'no studio tab switcher on /apply');
-  assert.ok(h.includes('<span class="logo"><img class="lg-d" src="/apply/brand/macframes-logo-dark.png" alt="MacFrames" width="116" height="30">'), 'official MacFrames logo in the header');
+  assert.ok(h.includes('<span class="logo"><img src="/apply/brand/macframes-logo-dark.png" alt="MacFrames" width="116" height="30"></span>'), 'official MacFrames logo in the header');
 });
 
 test('static assets: studio WebPs and Poppins come from ASSETS with a cache header; anything else under /apply/ is a 404 page', async () => {
