@@ -221,7 +221,7 @@ export const igInApp = (r) => SCANNER_EXEMPT_UA_RE.test(String(r.ua || ''));
 // The same test in SQL; o = the click row's prefix ('skool_clicks.', 'c.').
 export function scannerExemptSql(table, o) {
   const lead = table === 'skool_clicks'
-    ? ` OR EXISTS (SELECT 1 FROM skool_leads sx_l WHERE sx_l.slug = ${o}slug AND ((sx_l.ip IS NOT NULL AND sx_l.ip = ${o}ip) OR (sx_l.ua IS NOT NULL AND sx_l.ua = ${o}ua)))`
+    ? ` OR EXISTS (SELECT 1 FROM skool_leads sx_l WHERE sx_l.slug = ${o}slug AND ((NULLIF(sx_l.ip, '') IS NOT NULL AND sx_l.ip = ${o}ip) OR (NULLIF(sx_l.ua, '') IS NOT NULL AND sx_l.ua = ${o}ua)))`
     : '';
   const id = table === 'tr_clicks' ? `${o}id` : `-${o}id`;
   return `(COALESCE(${o}ua, '') LIKE '%instagram%'${lead}`
@@ -341,7 +341,11 @@ export async function syncScannerFlags(db, { pieceIds = null, piecesSince = null
       ORDER BY id LIMIT ?`).bind(...b, max).all()).results || [];
     let relabelled = 0, cleared = 0;
     for (const r of stale) {
-      if (isTeamRow(r)) continue; // Track drops team rows anyway (team_ip / team_referrer): keep the flag
+      if (isTeamRow(r)) { // Track drops it as team: store team = 1 (stays out of stored kept) and leave the re-check queue
+        await db.prepare(`UPDATE ${table} SET team = 1, is_bot = 0, bot_reason = NULL WHERE id = ? AND bot_reason = ?`).bind(r.id, r.bot_reason).run();
+        cleared++;
+        continue;
+      }
       const near = await nearClicks(db, table, r);
       const piece = await linkPiece(db, table, r.link);
       const exempt = await exemptIds(db, table, near);

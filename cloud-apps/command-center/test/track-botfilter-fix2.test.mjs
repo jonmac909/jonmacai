@@ -234,3 +234,15 @@ test('review 3 (backfill): a stale scanner that Track still drops as sweep (team
   assert.match(upd, /SET bot_reason = 'sweep' WHERE bot_reason = 'scanner' AND id IN \(1\)/);
   assert.doesNotMatch(upd, /is_bot = 0/);
 });
+test('review 4: stale team-IP rows (team NULL) leave the re-check queue as team = 1, so a human behind them is cleared', async () => {
+  const db = sqliteD1();
+  for (let i = 0; i < 10; i++) await click(db, 'tt', T0 + 1000 + i * 100, { ip: '216.232.165.114', ua: `${UA.win} t${i}`, reason: 'scanner' });
+  await click(db, 'tt', T0 + 8000, { ip: '203.0.113.99', reason: 'scanner' });
+  await wordPiece(db, 'tt', iso(T0 - 3600e3)); // posted_at moved an hour earlier: all 11 stale
+  await TF.syncScannerFlags(db); // 10 re-checks a run: the team rows first
+  await TF.syncScannerFlags(db); // the next run reaches the human (before: team rows stayed first forever)
+  const rows = await all(db);
+  assert.deepEqual(rows.slice(0, 10).map((r) => [r.team, flag(r)]), Array(10).fill([1, 'kept']));
+  assert.equal(flag(rows[10]), 'kept');
+  await sameKept(db);
+});
