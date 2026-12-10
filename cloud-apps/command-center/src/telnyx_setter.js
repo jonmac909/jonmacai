@@ -13,7 +13,7 @@
 // Secrets (Worker only): TELNYX_API_KEY, TELNYX_TOOL_SECRET, TELNYX_PUBLIC_KEY (account Ed25519 key, base64),
 // CALCOM_API_KEY (optional). Tables: migrations/0068_telnyx_setter.sql.
 import { timingSafeEqualString } from './auth.js';
-import { readConfig, bookingUrl, paymentLinks, httpsUrl } from './b2b.js';
+import { readConfig, bookingUrl, paymentLinks, httpsUrl, newLeadId } from './b2b.js';
 import { GET, MONTHS, FAQS, CRED, GUARANTEE, DISCLAIMER, CONSENT_VERSION } from './b2b_pages.js';
 
 export const TELNYX_API = 'https://api.telnyx.com/v2';
@@ -31,6 +31,12 @@ const TEST_CALL_WINDOW_MS = 10 * 60 * 1000;
 const SIG_TOLERANCE_S = 300;
 const SMS_LINK_MAX_PER_DAY = 3;
 const RETRY_GAP_MS = 60 * 60 * 1000;
+// Cal.com "30 min meeting" (slug jonmac). Hard-locked (Jon 2026-12-10: "I only want the 30min connected not the 15"):
+// every Cal.com request uses this id; a b2b_config CALCOM_EVENT_TYPE_ID with any other value refuses all calendar tools.
+export const CALCOM_EVENT_TYPE_30 = '8246369';
+// Bookings the voice tool makes per caller phone per America/Vancouver day, all paths (outbound, inbound known/unknown).
+export const BOOKINGS_PER_PHONE_PER_DAY = 2;
+const BOOKING_DAY_TZ = 'America/Vancouver';
 
 export const SETTER_DEFAULTS = {
   SETTER_ENABLED: '0', SETTER_PERSONA: 'Emily', TELNYX_ASSISTANT_ID: '', TELNYX_FROM: '', TELNYX_MESSAGING_PROFILE_ID: '',
@@ -121,7 +127,8 @@ export function buildInstructions(persona = 'Emily') {
     `The lead's first name is {{lead_first_name}} and their booked call is {{call_time}}. If they confirm, thank them and end the call.`,
     `If anyone asks how much MacFrames is, about money, budget, payment terms or what it takes to join, say exactly: "${PRICE_ANSWER}" Then go back to confirming or booking the strategy call. Never say any number about money.`,
     'Never promise views, income or results: we don\'t promise views or income; nobody honest can. Only use the facts below. If you do not know, say Jon\'s team will cover it on the strategy call.',
-    'Booking: use check_cal_availability to find open times and book_cal_call to book the time the person picks. If a tool says the calendar is not connected, offer to text the booking link with send_sms_link. send_sms_link only texts the number on file for this lead: never ask for, repeat back or accept another phone number, email or link.',
+    'Booking: the strategy call is a 30 minute call. Use check_cal_availability to find open times, offer only times it returns, and use book_cal_call to book the time the person picks. If a tool says the calendar is not connected, offer to text the booking link with send_sms_link. send_sms_link only texts the number on file for this lead: never ask for, repeat back or accept another phone number or link.',
+    'Inbound calls (the person called this number): greet them, say you are Jon Mac\'s AI assistant, and ask how you can help; if they want a strategy call, book the 30 minute call. check_cal_availability tells you if the caller is already on file. If they are not on file, before you use book_cal_call ask for their full name (first and last) and their email address, spell the email back to check it, and pass name and email to book_cal_call with the start time. Never pass a phone number. If book_cal_call asks for details, ask for them and try again. After booking, confirm the day and time back to them and say a confirmation email is on its way. If book_cal_call says it cannot book from this number, read them the open times and ask them to call back from their normal phone number. If it says they already booked today, tell them politely that Jon\'s team will see them at the time already booked.',
     'If the person asks not to be called or texted again, first use the do_not_contact tool, then say sorry, tell them they will not be contacted again, and end the call. If you reach voicemail, end the call without leaving a message.',
     '',
     'MacFrames, as described on macframes.io:',
@@ -142,10 +149,15 @@ export function buildTools(origin = 'https://jonmac.ai') {
     { name: 'Authorization', value: `Bearer {{#integration_secret}}${TOOL_SECRET_ID}{{/integration_secret}}` },
     { name: 'X-Setter-End-User', value: '{{telnyx_end_user_target}}' },
   ];
-  const hook = (name, description, properties, required) => ({ type: 'webhook', webhook: { name, description, url: `${origin}/api/b2b/telnyx/tools/${name}`, method: 'POST', headers, body_parameters: { type: 'object', properties, required } } });
+  // withCaller: Telnyx also fills body field "caller" itself (preset, not the model) as a fallback for the header.
+  const hook = (name, description, properties, required, withCaller = false) => ({ type: 'webhook', webhook: { name, description, url: `${origin}/api/b2b/telnyx/tools/${name}`, method: 'POST', headers, body_parameters: { type: 'object', properties, required }, ...(withCaller ? { preset_body_fields: { caller: '{{telnyx_end_user_target}}' } } : {}) } });
   return [
-    hook('check_cal_availability', 'Find open times for the MacFrames strategy call. Optional day as YYYY-MM-DD.', { day: { type: 'string', description: 'Day to check, YYYY-MM-DD (optional)' } }, []),
-    hook('book_cal_call', 'Book the MacFrames strategy call at one of the exact start times returned by check_cal_availability.', { start: { type: 'string', description: 'Exact start time (ISO 8601) from check_cal_availability' } }, ['start']),
+    hook('check_cal_availability', 'Find open 30 minute times for the MacFrames strategy call, and whether the caller is already on file. Optional day as YYYY-MM-DD.', { day: { type: 'string', description: 'Day to check, YYYY-MM-DD (optional)' } }, [], true),
+    hook('book_cal_call', 'Book the 30 minute MacFrames strategy call at one of the exact start times returned by check_cal_availability. If the caller is not on file, first ask for their full name and email and pass both.', {
+      start: { type: 'string', description: 'Exact start time (ISO 8601) from check_cal_availability' },
+      name: { type: 'string', description: 'Caller\'s full name (first and last), only if they are not on file' },
+      email: { type: 'string', description: 'Caller\'s email address, spelled back and confirmed, only if they are not on file' },
+    }, ['start'], true),
     hook('send_sms_link', 'Text the booking link (or the checkout link) to the phone number on file for this lead. Never pass a phone number or URL.', { link: { type: 'string', enum: ['booking', 'checkout'], description: 'Which link to text' } }, ['link']),
     hook('do_not_contact', 'The person asked not to be called or texted again: stop all calls and texts to them. Call this before ending the call.', { confirm: { type: 'boolean', description: 'Always true' } }, []),
     { type: 'hangup', hangup: { description: 'End the call when the conversation is finished, the person asks to stop, or you reach voicemail.' } },
@@ -387,15 +399,26 @@ async function log(db, kind, leadId, detail) {
 const say = (result, extra = {}) => json({ ok: extra.ok ?? false, result, ...extra });
 const NOT_CONNECTED = 'The live calendar is not connected yet. Offer to text the booking link to the number on file using send_sms_link.';
 const URL_OR_PHONE = /https?:\/\/|www\.|[a-z0-9-]+\.(?:com|ai|io|net|org|co|me|ly)\b|\+?\d[\d\s().-]{6,}\d/i;
-async function calSlots(env, s, fromMs, toMs, tz) {
+async function calSlots(env, fromMs, toMs, tz) {
   const u = new URL('https://api.cal.com/v2/slots');
-  u.searchParams.set('eventTypeId', s.CALCOM_EVENT_TYPE_ID); u.searchParams.set('start', iso(fromMs)); u.searchParams.set('end', iso(toMs)); u.searchParams.set('timeZone', tz);
+  u.searchParams.set('eventTypeId', CALCOM_EVENT_TYPE_30); u.searchParams.set('start', iso(fromMs)); u.searchParams.set('end', iso(toMs)); u.searchParams.set('timeZone', tz);
   const res = await fetch(u.toString(), { headers: { Authorization: `Bearer ${env.CALCOM_API_KEY}`, 'cal-api-version': '2024-09-04' } });
   if (!res.ok) return null;
   const j = await res.json().catch(() => null);
   const out = [];
   for (const list of Object.values(j?.data || {})) for (const x of Array.isArray(list) ? list : []) { const t = Date.parse(x.start || x.time || ''); if (Number.isFinite(t)) out.push(t); }
   return out.sort((a, b) => a - b);
+}
+// Full name as the caller gave it: first and last, letters only (no numbers, links or emails).
+function fullName(v) {
+  const n = String(v ?? '').replace(/\s+/g, ' ').trim();
+  if (n.length < 3 || n.length > 80 || /[\d@:/\\<>{}]/.test(n) || URL_OR_PHONE.test(n)) return null;
+  const parts = n.split(' ').filter((p) => /\p{L}/u.test(p));
+  return parts.length >= 2 ? n : null;
+}
+export function validEmail(v) {
+  const e = String(v ?? '').trim().toLowerCase();
+  return e.length <= 254 && /^[a-z0-9._%+'-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,24}$/.test(e) && !/\.\./.test(e) ? e : null;
 }
 async function toolRoute(request, env, name) {
   if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405);
@@ -407,8 +430,13 @@ async function toolRoute(request, env, name) {
   if (!body) return json({ ok: false, error: 'invalid_json' }, 400);
   const db = env.DB;
   const s = await readSetter(db);
-  // The lead is the person on this call: Telnyx fills X-Setter-End-User from the call itself, never the model.
-  const lead = await leadByPhone(db, request.headers.get('X-Setter-End-User'));
+  // The lead is the person on this call: Telnyx fills X-Setter-End-User (and, for the calendar tools, the preset body
+  // field "caller") from the call itself, never the model. On an inbound call that is the caller ID.
+  const calTool = name === 'check_cal_availability' || name === 'book_cal_call';
+  let caller = e164(request.headers.get('X-Setter-End-User'));
+  if (calTool) { if (!caller) caller = e164(body.caller); delete body.caller; }
+  if (caller && caller === e164(s.TELNYX_FROM)) caller = null; // our own number is never a caller
+  const lead = caller ? await leadByPhone(db, caller) : null;
   const tz = validTz(lead?.tz) || DEFAULT_TZ;
   if (name === 'do_not_contact') {
     if (!lead) return say('Noted. Nobody will contact this number from our list.', { ok: true, lead_id: null });
@@ -444,29 +472,65 @@ async function toolRoute(request, env, name) {
     return r.ok ? say('Done. The link is on its way by text to the number on file.', { ok: true }) : say('The text did not go through. Tell them Jon\'s team will follow up by email.', { reason: 'send_failed' });
   }
   if (!env.CALCOM_API_KEY || !s.CALCOM_EVENT_TYPE_ID) return say(NOT_CONNECTED, { reason: 'calendar_not_connected' });
+  if (String(s.CALCOM_EVENT_TYPE_ID) !== CALCOM_EVENT_TYPE_30) { // only the 30 min call may ever be offered or booked
+    await log(db, 'cal_event_type_refused', lead?.id, 'configured event type is not the 30 min type');
+    return say(NOT_CONNECTED, { reason: 'event_type_locked' });
+  }
   if (name === 'check_cal_availability') {
     const day = /^\d{4}-\d{2}-\d{2}$/.test(String(body.day || '')) ? Date.parse(`${body.day}T00:00:00Z`) : NaN;
     const from = Number.isFinite(day) && day > Date.now() - 24 * 3600e3 ? Math.max(day - 14 * 3600e3, Date.now()) : Date.now();
-    const slots = await calSlots(env, s, from, from + (Number.isFinite(day) ? 36 : 5 * 24) * 3600e3, tz);
+    const slots = await calSlots(env, from, from + (Number.isFinite(day) ? 36 : 5 * 24) * 3600e3, tz);
     if (!slots) return say(NOT_CONNECTED, { reason: 'calendar_error' });
     if (!slots.length) return say('No open times in that range. Offer another day or to text the booking link.');
     const pick = slots.filter((t) => t > Date.now() + 2 * 3600e3).slice(0, 6);
-    return say(`Open times (${tz}): ${pick.map((t) => fmtLocal(t, tz)).join('; ')}`, { ok: true, slots: pick.map((t) => ({ start: iso(t), label: fmtLocal(t, tz) })) });
+    const who = !caller ? ' The caller ID is hidden, so booking needs a call back from their normal phone number.'
+      : lead?.email ? ' The caller is on file: no need to ask for their name or email.'
+        : ' The caller is not on file: before booking, ask for their full name and email.';
+    return say(`Open 30 minute times (${tz}): ${pick.map((t) => fmtLocal(t, tz)).join('; ')}.${who}`, { ok: true, slots: pick.map((t) => ({ start: iso(t), label: fmtLocal(t, tz) })) });
   }
   if (name === 'book_cal_call') {
-    if (!lead || !lead.email) return say('I can\'t find this lead\'s details. Offer to text the booking link instead.', { reason: 'no_lead' });
-    // Only on a call we placed (caller ID can be spoofed on inbound calls): an AI call for this lead was due in the last 2 hours.
-    const ours = await db.prepare("SELECT id FROM b2b_setter_jobs WHERE lead_id = ? AND kind = 'ai_call' AND status IN ('scheduled', 'done', 'missed') AND due_at BETWEEN ? AND ? LIMIT 1").bind(lead.id, iso(Date.now() - 2 * 3600e3), iso(Date.now() + 60e3)).first();
-    if (!ours) return say('I can\'t book from this call. Offer to text the booking link instead.', { reason: 'not_our_call' });
+    // Inbound and outbound calls alike (Jon 2026-12-10). The phone is always the caller ID Telnyx gives, never the model.
+    if (!caller) return say('I can\'t book from a hidden or unknown number. Read them the open times and ask them to call back from their normal phone number to book.', { reason: 'no_caller_id' });
     const t = Date.parse(String(body.start || ''));
     if (!Number.isFinite(t) || t < Date.now()) return say('That time is not valid. Check availability again and pick one of the listed times.');
-    const slots = await calSlots(env, s, t - 3600e3, t + 3600e3, tz);
+    // Who to book: the lead on file for this phone, else the full name + email the caller just gave.
+    const given = { name: fullName(body.name), email: validEmail(body.email) };
+    const name = String(lead?.name || '').trim() || given.name;
+    const email = lead?.email || given.email;
+    if (!name || !email) {
+      const ask = [!name && 'their full name (first and last)', !email && 'their email address (spell it back to check it)'].filter(Boolean).join(' and ');
+      return say(`Before booking, ask for ${ask}, then call book_cal_call again with start, name and email.`, { reason: 'need_details' });
+    }
+    const slots = await calSlots(env, t - 3600e3, t + 3600e3, tz);
     if (!slots) return say(NOT_CONNECTED, { reason: 'calendar_error' });
     if (!slots.includes(t)) return say('That time is no longer open. Check availability again.');
-    const res = await fetch('https://api.cal.com/v2/bookings', { method: 'POST', headers: { Authorization: `Bearer ${env.CALCOM_API_KEY}`, 'cal-api-version': '2024-08-13', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ start: iso(t), eventTypeId: Number(s.CALCOM_EVENT_TYPE_ID), attendee: { name: lead.name || 'Guest', email: lead.email, timeZone: tz }, metadata: { lead_id: lead.id } }) });
-    await log(db, res.ok ? 'cal_booked' : 'cal_book_failed', lead.id, `${res.status}`);
-    return res.ok ? say(`Booked for ${fmtLocal(t, tz)}. A confirmation is on its way.`, { ok: true }) : say('The booking did not go through. Offer to text the booking link instead.', { reason: 'book_failed' });
+    // Rate limit: claim one of today's bookings for this phone in the same statement that counts them (parallel-safe).
+    const dayStart = iso(Math.floor(Date.now() / 60000) * 60000 - localMin(Date.now(), BOOKING_DAY_TZ) * 60000);
+    const claim = await db.prepare("INSERT INTO b2b_setter_log (kind, at, lead_id, detail) SELECT 'cal_booked', ?, ?, ? WHERE (SELECT COUNT(*) FROM b2b_setter_log WHERE kind = 'cal_booked' AND detail = ? AND at >= ?) < ?")
+      .bind(iso(), lead?.id || null, caller, caller, dayStart, BOOKINGS_PER_PHONE_PER_DAY).run();
+    if (!claim?.meta?.changes) return say('This number already booked the most calls allowed for today. Tell them politely that Jon\'s team will see them at the time already booked, and that they can call back tomorrow to change it.', { reason: 'rate_limited' });
+    const claimId = claim.meta.last_row_id;
+    const nowIso = iso();
+    let leadRow = lead;
+    if (!leadRow) { // new caller: attach to a lead with this email, else add an inbound lead so it shows in the CRM
+      leadRow = await db.prepare('SELECT * FROM b2b_leads WHERE email = ? ORDER BY created_at DESC LIMIT 1').bind(email).first();
+      if (leadRow) await db.prepare("UPDATE b2b_leads SET phone = ?, updated_at = ? WHERE id = ? AND (phone IS NULL OR phone = '')").bind(caller, nowIso, leadRow.id).run();
+      else {
+        const id = newLeadId();
+        await db.prepare("INSERT INTO b2b_leads (id, created_at, updated_at, stage, stage_at, name, email, phone, source) VALUES (?, ?, ?, 'New Lead', ?, ?, ?, ?, 'inbound')").bind(id, nowIso, nowIso, nowIso, name, email, caller).run();
+        leadRow = { id };
+      }
+    } else if (!leadRow.email) await db.prepare("UPDATE b2b_leads SET email = ?, updated_at = ? WHERE id = ? AND (email IS NULL OR email = '')").bind(email, nowIso, leadRow.id).run();
+    if (!leadRow.name && name) await db.prepare("UPDATE b2b_leads SET name = ?, updated_at = ? WHERE id = ? AND (name IS NULL OR name = '')").bind(name, nowIso, leadRow.id).run();
+    await db.prepare('UPDATE b2b_setter_log SET lead_id = ? WHERE id = ?').bind(leadRow.id, claimId).run();
+    let res;
+    try {
+      res = await fetch('https://api.cal.com/v2/bookings', { method: 'POST', headers: { Authorization: `Bearer ${env.CALCOM_API_KEY}`, 'cal-api-version': '2024-08-13', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ start: iso(t), eventTypeId: Number(CALCOM_EVENT_TYPE_30), attendee: { name, email, timeZone: tz }, metadata: { lead_id: leadRow.id } }) });
+    } catch { res = { ok: false, status: 0 }; }
+    // a failed booking gives the allowance back (the claim row becomes a failure log row)
+    if (!res.ok) await db.prepare("UPDATE b2b_setter_log SET kind = 'cal_book_failed', detail = ? WHERE id = ?").bind(`${res.status}`, claimId).run();
+    return res.ok ? say(`Booked for ${fmtLocal(t, tz)}. Confirm the day and time back to them; a confirmation email is on its way.`, { ok: true }) : say('The booking did not go through. Offer to text the booking link instead.', { reason: 'book_failed' });
   }
   return json({ ok: false, error: 'not_found' }, 404);
 }
@@ -562,7 +626,7 @@ export async function setterCrm(env, path, body, origin = 'https://jonmac.ai') {
     if ('assistant_id' in body) { const x = String(body.assistant_id || '').trim(); if (x && !/^[A-Za-z0-9_-]{6,80}$/.test(x)) bad.push('assistant_id'); else v.TELNYX_ASSISTANT_ID = x; }
     if ('number' in body) { const x = String(body.number || '').trim(); if (x && !/^\+[1-9]\d{7,14}$/.test(x)) bad.push('number'); else v.TELNYX_FROM = x; }
     if ('messaging_profile_id' in body) { const x = String(body.messaging_profile_id || '').trim(); if (x && !/^[A-Za-z0-9-]{6,80}$/.test(x)) bad.push('messaging_profile_id'); else v.TELNYX_MESSAGING_PROFILE_ID = x; }
-    if ('calcom_event_type_id' in body) { const x = String(body.calcom_event_type_id || '').trim(); if (x && !/^\d{1,12}$/.test(x)) bad.push('calcom_event_type_id'); else v.CALCOM_EVENT_TYPE_ID = x; }
+    if ('calcom_event_type_id' in body) { const x = String(body.calcom_event_type_id || '').trim(); if (x && x !== CALCOM_EVENT_TYPE_30) bad.push('calcom_event_type_id'); else v.CALCOM_EVENT_TYPE_ID = x; } // only the 30 min type
     let persona = null;
     if ('persona' in body) { persona = String(body.persona || '').trim(); if (!PERSONA_RE.test(persona)) bad.push('persona'); }
     if (bad.length) return json({ ok: false, error: 'invalid', fields: bad }, 400);
