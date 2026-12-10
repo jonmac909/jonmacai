@@ -456,9 +456,12 @@ test('review fixes: signed event without an id is still deduplicated; failed can
   await setCfg(env, READY);
   const lead = await addLead(env);
   await env.DB.prepare("INSERT INTO b2b_setter_jobs (lead_id, kind, channel, due_at, status, telnyx_event_id, created_at) VALUES (?, 'sms_24h', 'sms', ?, 'cancel_failed', 'ev_9', 'x')").bind(lead.id, daysAhead(1)).run();
+  await env.DB.prepare("INSERT INTO b2b_setter_jobs (lead_id, kind, channel, due_at, status, telnyx_event_id, created_at) VALUES (?, 'sms_1h', 'sms', ?, 'scheduled', 'ev_new', 'x')").bind(lead.id, daysAhead(2)).run();
   stubFetch();
   const { retryFailedCancels } = await import('../src/telnyx_setter.js');
   assert.equal((await retryFailedCancels(env)).retried, 1);
   assert.equal(calls[0].method, 'DELETE');
-  assert.equal((await rows(env, 'SELECT status FROM b2b_setter_jobs'))[0].status, 'cancelled');
+  assert.equal((await rows(env, 'SELECT status FROM b2b_setter_jobs ORDER BY id'))[0].status, 'cancelled');
+  assert.equal((await rows(env, 'SELECT status FROM b2b_setter_jobs ORDER BY id'))[1].status, 'scheduled', 'a newer booking survives the retry');
+  assert.equal(calls.length, 1);
 });
