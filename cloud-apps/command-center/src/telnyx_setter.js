@@ -210,12 +210,16 @@ export function planJobs(lead, booking, nowMs, tz) {
   }
   return jobs;
 }
+// The funnel pages live on macframes.io (Jon 2026-12-10); jonmac.ai/apply/* only 301s there. Same value as b2b.js MF_SITE
+// (not imported: b2b.js imports this module).
+const MF_SITE = 'https://macframes.io';
+
 export function smsText(kind, lead, booking, persona, tz, origin = 'https://jonmac.ai') {
   const name = String(lead.name || '').split(/\s+/)[0] || 'there';
   const startMs = Date.parse(booking?.start || lead.call_at || '');
   const when = Number.isFinite(startMs) ? fmtLocal(startMs, tz) : 'your booked time';
   const tail = ' Reply STOP to opt out.';
-  if (kind === 'confirm_sms') return `Hi ${name}, this is ${persona}, Jon Mac's AI assistant. Your MacFrames strategy call is booked for ${when}. Prep: ${origin}/apply/booked${tail}`;
+  if (kind === 'confirm_sms') return `Hi ${name}, this is ${persona}, Jon Mac's AI assistant. Your MacFrames strategy call is booked for ${when}. Prep: ${MF_SITE}/booked${tail}`;
   if (kind === 'sms_72h') return `Hi ${name}, ${persona} here (Jon Mac's AI assistant). Your MacFrames strategy call is on ${when}. See you there!${tail}`;
   if (kind === 'sms_24h') return `Hi ${name}, reminder: your MacFrames strategy call with Jon's team is tomorrow, ${when}.${tail}`;
   if (kind === 'sms_1h') return `Hi ${name}, your MacFrames strategy call starts in about 1 hour (${when}). Talk soon!${tail}`;
@@ -234,7 +238,7 @@ async function runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs, seq 
       const when = Number.isFinite(Date.parse(booking.start || '')) ? fmtLocal(Date.parse(booking.start), tz) : 'the booked time';
       const name = String(lead.name || '').split(/\s+/)[0] || 'there';
       const res = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: cfg.RESEND_FROM, to: [lead.email], subject: 'Your MacFrames strategy call is booked', text: `Hi ${name},\n\nYour MacFrames strategy call with Jon's team is booked for ${when}.\n\nBefore the call, please watch the short pre-call video and skim the 1-page spec:\n${origin}/apply/booked\n${origin}/apply/spec\n\nJon Mac's team` }) });
+        body: JSON.stringify({ from: cfg.RESEND_FROM, to: [lead.email], subject: 'Your MacFrames strategy call is booked', text: `Hi ${name},\n\nYour MacFrames strategy call with Jon's team is booked for ${when}.\n\nBefore the call, please watch the short pre-call video and skim the 1-page spec:\n${MF_SITE}/booked\n${MF_SITE}/spec\n\nJon Mac's team` }) });
       return insertJob(db, j, lead.id, bookingUid, res.ok ? 'sent' : 'failed', null, res.ok ? null : `resend ${res.status}`, nowIso);
     }
     if (!telnyxReady(env, s)) return insertJob(db, j, lead.id, bookingUid, 'skipped', null, 'telnyx not set up', nowIso);

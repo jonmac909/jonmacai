@@ -161,3 +161,13 @@ test('demo pages: Book a Call goes to macframes.io when no booking link is set',
   assert.equal(links.length, 2);
   for (const l of links) assert.match(l, new RegExp(`^https://macframes\\.io/\\?lead=[^&]*&amp;utm_source=demo&amp;utm_campaign=${slug}#apply$`));
 });
+
+test('Telnyx setter booking SMS and email link to macframes.io, not jonmac.ai/apply', async () => {
+  const { smsText } = await import('../src/telnyx_setter.js');
+  const s = smsText('confirm_sms', { name: 'Ann Lee', first_name: 'Ann' }, { start: '2026-12-11T18:00:00Z' }, 'Emily', 'America/New_York', 'https://jonmac.ai');
+  assert.match(s, /Prep: https:\/\/macframes\.io\/booked/);
+  assert.doesNotMatch(s, /jonmac\.ai\/apply/);
+  const src = readFileSync(join(ROOT, 'src', 'telnyx_setter.js'), 'utf8');
+  assert.doesNotMatch(src, /\$\{origin\}\/apply\//, 'no origin-based /apply links left');
+  assert.match(src, /\$\{MF_SITE\}\/booked[^`]*\$\{MF_SITE\}\/spec/);
+});
