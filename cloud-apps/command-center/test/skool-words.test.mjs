@@ -286,7 +286,7 @@ test('editor (remake-16, @jonmacreels): /editorigreels 302s to Skool with instag
     const r = await go(e, `/editor${sfx}`, { auth: null });
     assert.equal(r.status, 302, 'editor' + sfx);
     const u = new URL(r.headers.get('Location'));
-    assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/about', 'editor' + sfx);
+    assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/plans', 'editor' + sfx);
     assert.equal(u.searchParams.get('utm_campaign'), 'editor', 'editor' + sfx);
     assert.equal(u.searchParams.get('utm_source'), source, 'editor' + sfx);
     assert.equal(u.searchParams.get('utm_medium'), 'video', 'editor' + sfx);
@@ -303,7 +303,7 @@ test('backlog DMs (t_db73daa86711447a): collage/style/blender igreels and trace 
     const r = await go(e, `/${word}${sfx}`, { auth: null });
     assert.equal(r.status, 302, word + sfx);
     const u = new URL(r.headers.get('Location'));
-    assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/about', word + sfx);
+    assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/plans', word + sfx);
     assert.deepEqual(Object.fromEntries(u.searchParams), { utm_source: 'instagram', utm_medium: 'video', utm_campaign: word }, word + sfx);
     assert.equal(await clicks(e, word + sfx), 1, word + sfx);
     assert.equal((await go(e, `/${word}ig`, { auth: null })).status, 302, word + 'ig still works');
@@ -315,7 +315,7 @@ test('watchigai (t_db73daa86711447a): 302s with campaign watch, but watch is nev
   const r = await go(e, '/watchigai', { auth: null });
   assert.equal(r.status, 302);
   const u = new URL(r.headers.get('Location'));
-  assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/about');
+  assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/plans');
   assert.deepEqual(Object.fromEntries(u.searchParams), { utm_source: 'instagram', utm_medium: 'video', utm_campaign: 'watch' });
   assert.equal(await clicks(e, 'watchigai'), 1);
   const row = (await trackerData(e.DB)).rows.find((x) => x.slug === 'watchigai'); // /track lists it (and does not throw on a word outside skool_words)
@@ -341,7 +341,7 @@ test('r19/r21 DMs (t_dd396d6a8e9e4c1e): upgradeigdaily and capcutigreels 302 to 
     const r = await go(e, `/${word}${sfx}`, { auth: null });
     assert.equal(r.status, 302, word + sfx);
     const u = new URL(r.headers.get('Location'));
-    assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/about', word + sfx);
+    assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/plans', word + sfx);
     assert.deepEqual(Object.fromEntries(u.searchParams), { utm_source: 'instagram', utm_medium: 'video', utm_campaign: word }, word + sfx);
     assert.equal(await clicks(e, word + sfx), 1, word + sfx);
     assert.equal((await go(e, `/${word}ig`, { auth: null })).status, 302, word + 'ig still works');

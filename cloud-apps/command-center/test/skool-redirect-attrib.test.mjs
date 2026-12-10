@@ -30,7 +30,7 @@ test('word link: sets jm_vid, logs visitor and city, saves ?ig= and never forwar
   const r = await visit({ DB: db }, '/neon?ig=@Fan_IG');
   assert.equal(r.status, 302);
   const to = new URL(r.headers.get('Location'));
-  assert.equal(to.origin + to.pathname, 'https://www.skool.com/jonmac/about');
+  assert.equal(to.origin + to.pathname, 'https://www.skool.com/jonmac/plans');
   assert.deepEqual(Object.fromEntries(to.searchParams), { utm_source: 'youtube', utm_medium: 'video', utm_campaign: 'neon' }); // no ig
   const cookie = r.headers.get('Set-Cookie') || '';
   const vid = vidOf(r);

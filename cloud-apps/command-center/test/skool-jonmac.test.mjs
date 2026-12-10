@@ -14,6 +14,7 @@ import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
 
 const NEW_ABOUT = 'https://www.skool.com/jonmac/about';
+const LANDING = 'https://www.skool.com/jonmac/plans'; // where forwards land during the Skool stop-gap (/about is a 403, src/skoolplans.js)
 async function get(e, path, w = worker) {
   const waits = [];
   const r = await w.fetch(new Request(`https://jonmac.ai${path}`, { redirect: 'manual' }), e, { waitUntil: (p) => waits.push(p) });
@@ -26,7 +27,7 @@ async function onNewGroup(e, path, w = worker) {
   assert.equal(r.status, 302, `${path}: status ${r.status}, expected a 302 forward`);
   const to = new URL(r.headers.get('Location'));
   assert.doesNotMatch(to.href, /skool\.com\/ai-ugc/i, `${path}: forwards to the old ai-ugc group ${to.href}`);
-  assert.equal(to.origin + to.pathname, NEW_ABOUT, `${path}: forwards to ${to.href}`);
+  assert.equal(to.origin + to.pathname, LANDING, `${path}: forwards to ${to.href}`);
   assert.ok(to.searchParams.get('utm_source') && to.searchParams.get('utm_medium') && to.searchParams.get('utm_campaign'), `${path}: UTM tags`);
   assert.equal(to.searchParams.has('ref'), false, `${path}: never Skool's affiliate tag`);
   return to;
@@ -74,7 +75,7 @@ test('planted fault: a forward to the old skool.com/ai-ugc fails the check, /jon
   const tags = '?utm_source=youtube&utm_medium=video&utm_campaign=x';
   await assert.rejects(onNewGroup({}, '/neon', fake(`https://www.skool.com/ai-ugc/about${tags}`)), /old ai-ugc group/);
   await assert.rejects(onNewGroup({}, '/neon', fake(`https://www.skool.com/ai-ugc${tags}`)), /old ai-ugc group/);
-  await onNewGroup({}, '/neon', fake(`${NEW_ABOUT}${tags}`));
+  await onNewGroup({}, '/neon', fake(`${LANDING}${tags}`));
 });
 
 // Old link or old name anywhere outside migrations/ (applied history) and this file's history header fails.
