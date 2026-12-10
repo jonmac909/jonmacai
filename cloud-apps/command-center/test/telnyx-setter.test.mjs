@@ -508,9 +508,10 @@ test('cancel during the gap between the step check and the insert: the new job u
   const realFetch = globalThis.fetch;
   let n = 0;
   // the first Telnyx request is in flight when a cancel (e.g. a reschedule of another booking) bumps the counter
-  globalThis.fetch = async (u, i) => { if (++n === 1) env.DB.sqlite.prepare('UPDATE b2b_leads SET setter_cancel_seq = setter_cancel_seq + 1').run(); return realFetch(u, i); };
+  globalThis.fetch = async (u, i) => { if (String(u).endsWith('/scheduled_events') && ++n === 1) env.DB.sqlite.prepare('UPDATE b2b_leads SET setter_cancel_seq = setter_cancel_seq + 1').run(); return realFetch(u, i); };
   await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(5)));
   assert.equal((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE status IN ('queued', 'scheduled')")).length, 0, 'nothing left live');
   const evs = calls.filter((c) => c.method === 'POST' && c.url.endsWith('/scheduled_events')).length;
+  assert.ok(evs >= 1, 'an event was created mid-cancel');
   assert.equal(calls.filter((c) => c.method === 'DELETE').length, evs, 'every event created was deleted');
 });
