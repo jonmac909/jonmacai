@@ -89,7 +89,9 @@ test('planted 1 + 6: the $97 Sydney join moves from /macframes to /builds (4511-
   const row = await db.prepare("SELECT matched_piece, matched_click, attributed_piece, attribution_rule, raw_last_click_piece FROM tr_sales WHERE id = 'skool:d127:join:1'").first();
   assert.deepEqual(row, { matched_piece: null, matched_click: null, attributed_piece: P.builds, attribution_rule: 'last_content_click', raw_last_click_piece: P.macframes });
   assert.equal(await clickRows(db), before, 'planted 6: click rows unchanged');
-  assert.deepEqual((await saveAttribution(db, {}, NOW)).written, 0, 'nothing left to store');
+  // A recent estimate is looked at again (t_920c92d437634b45: refresh), but nothing changes.
+  assert.deepEqual(await saveAttribution(db, {}, NOW), { checked: 1, written: 1, changed: 0 });
+  assert.deepEqual((await saveAttribution(db, {}, NOW + 4 * D)).written, 0, 'nothing left to store after 3 days');
 });
 
 test('planted 2: only hub clicks in the window -> falls back to the hub (old last click)', async () => {
