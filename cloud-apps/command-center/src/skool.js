@@ -59,7 +59,7 @@ export function platformOf(row, variants = SHORT_VARIANTS) {
   return row?.created_at || YT_RE.test(row?.youtube_url || '') ? 'youtube' : 'other';
 }
 
-// GET jonmac.ai/skool (Jon 2026-11-27, AI Income Lab): the plain "join my Skool" link. Same UTM pattern as the other forwards;
+// GET jonmac.ai/skool (Jon 2026-11-27, AI Video Lab): the plain "join my Skool" link. Same UTM pattern as the other forwards;
 // UTM tags already on the link ride along, so a caller can tag it. Never ?ref= (Skool's affiliate tag).
 // Tracked (t_ed1892c74ff14862): each click is a Track click on the web piece 'skool' (migration 0050), like /hq.
 export function skoolHome(request, env, ctx) {
@@ -154,7 +154,7 @@ async function backdrop(request, env, name) {
 
 function capturePage(slug, error, status, { typed = '', suggestion = '' } = {}) {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>AI Income Lab on Skool</title><style>
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>AI Video Lab on Skool</title><style>
 html,body{height:100%;margin:0}body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1f1f1f;background:#f5f5f5;overflow:hidden}
 .bg{position:fixed;inset:-12px;background:#f5f5f5 url(/s/about-desktop.jpg) center top/cover no-repeat;filter:blur(5px)}
 @media (max-width:640px){.bg{background-image:url(/s/about-mobile.jpg)}}

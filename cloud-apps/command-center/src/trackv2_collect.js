@@ -17,7 +17,7 @@ import { repointWords } from './skoolwords.js';
 
 export const BACKFILL_DAYS = 90;
 export const DAILY_DAYS = 3; // YouTube Analytics lags 1 to 3 days: the last 3 days are rewritten each run
-export const LINK_TARGET = 'https://www.skool.com/jonmac/about'; // AI Income Lab: where every JonMac piece sends clicks
+export const LINK_TARGET = 'https://www.skool.com/jonmac/about'; // AI Video Lab: where every JonMac piece sends clicks
 export const SKOOL_GROUP = 'jonmac';
 export const SKOOL_BASE_CENTS = 900; // $9/month: a larger LTV jump is a renewal plus extra (apps/openreply/lib/skool/config.ts)
 export const QUERY_BUDGET = 400; // D1 allows 1000 queries per Worker invocation: one tick stays far under it
@@ -88,7 +88,7 @@ export const CHROME_STALE_MS = 26 * 3600e3;
 export const chromeOwned = (c) => CHROME_FEEDS.includes(c?.name) && String(c?.reason || '').startsWith('chrome:');
 const CHROME_KEEP = " WHERE tr_collectors.reason IS NULL OR substr(tr_collectors.reason, 1, 7) <> 'chrome:'";
 // ---- shared writers ------------------------------------------------------------------------------------------
-// A piece, its account, and (if it has none yet) its /go link to the AI Income Lab.
+// A piece, its account, and (if it has none yet) its /go link to the AI Video Lab.
 export async function ensurePiece(db, p, nowMs = Date.now()) {
   const piece = await upsertPiece(db, p, nowMs);
   if (p.account) await db.prepare('UPDATE tr_pieces SET account = ? WHERE id = ?').bind(p.account, piece.id).run();
@@ -418,7 +418,7 @@ async function countSales(db, w, done, counts) {
   }
 }
 
-// Skool joins, renewals and cancels for AI Income Lab. Page 1 of the active tab once a day (new joins), then the
+// Skool joins, renewals and cancels for AI Video Lab. Page 1 of the active tab once a day (new joins), then the
 // rest of the roster from the saved cursor, so the whole list is covered every few days.
 // cursor: { tab, page } roster place, plus today's { read, front, zap }; fresh = a new Kelowna day.
 export async function collectSkool(env, { fetchFn = globalThis.fetch, nowMs = Date.now(), cursor = null, fresh = true, pages = SKOOL_PAGES_PER_RUN } = {}) {

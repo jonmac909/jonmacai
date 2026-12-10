@@ -30,7 +30,7 @@ test('the three pages answer 200 with their copy, mobile viewport, no banned wor
     assert.doesNotMatch(html, /—|published author|NameSilo|biggest|Jack Roberts|Nick Saraev|Chase/i, path);
   }
   const s = await (await go(e, '/sponsor')).text();
-  for (const fact of ['since 2013', 'CommerceHQ', 'AI Income Lab']) assert.ok(s.includes(fact), fact);
+  for (const fact of ['since 2013', 'CommerceHQ', 'AI Video Lab']) assert.ok(s.includes(fact), fact);
   assert.doesNotMatch(s, /subscribers/i); // no invented channel stats
   assert.doesNotMatch(s, /JonMacAI/i); // team rule: @JonMacAI is never pitched to sponsors
   assert.match(s, /Sponsor a Jon Mac video/);
@@ -53,7 +53,7 @@ test('invalid email is rejected and stores nothing', async () => {
   assert.deepEqual(await leads(e), []);
 });
 
-test('valid email on /free is stored with its v, thank-you links the free guides and AI Income Lab via /macframes', async () => {
+test('valid email on /free is stored with its v, thank-you links the free guides and AI Video Lab via /macframes', async () => {
   const e = env();
   const r = await go(e, '/free', { method: 'POST', form: { email: 'Fan@Example.com', v: 'neon' } });
   assert.equal(r.status, 303);

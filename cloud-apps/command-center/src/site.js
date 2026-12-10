@@ -75,13 +75,13 @@ border:0;border-radius:16px;box-shadow:var(--ctash);padding:14px 22px;cursor:poi
 .foot .base{grid-column:1/-1;border-top:1px solid var(--line);padding-top:18px;font-size:13px}
 @media(min-width:820px){.links{display:flex}.btn.pill{margin-left:0}.menu{display:none}.foot .wrap{grid-template-columns:2fr 1fr 1fr 1fr}.foot .brand{grid-column:auto}}`;
 
-const NAV_LINKS = [['Free Guides', '/free'], ['MacFrames', '/waitlist'], ['AI Income Lab', '/macframes']];
+const NAV_LINKS = [['Free Guides', '/free'], ['MacFrames', '/waitlist'], ['AI Video Lab', '/macframes']];
 
 function nav() {
   const a = NAV_LINKS.map(([t, h]) => `<a href="${h}">${t}</a>`).join('');
   return `<header class="nav"><div class="navin"><a class="logo" href="/free"><b>JM</b>JON MAC</a>
 <nav class="links" aria-label="Main">${a}</nav>
-<a class="btn pill" href="${SKOOL_URL}"><span class="pl">Join AI Income Lab</span><span class="ps">Join</span></a>
+<a class="btn pill" href="${SKOOL_URL}"><span class="pl">Join AI Video Lab</span><span class="ps">Join</span></a>
 <details class="menu"><summary aria-label="Menu">MENU</summary><div>${a}<a href="/sponsor">Sponsor</a></div></details></div></header>`;
 }
 
@@ -89,7 +89,7 @@ function footer() {
   return `<footer class="foot"><div class="wrap">
 <div class="brand"><a class="logo" href="/free"><b>JM</b>JON MAC</a><p>I build with AI every day and share what works. Free guides, the tools I use, and the community where I share it all.</p></div>
 <div><h4>Free stuff</h4><a href="/free">Free guides</a><a href="/free#signup">New guide drops</a></div>
-<div><h4>Build with me</h4><a href="${SKOOL_URL}">AI Income Lab</a><a href="/waitlist">MacFrames early access</a></div>
+<div><h4>Build with me</h4><a href="${SKOOL_URL}">AI Video Lab</a><a href="/waitlist">MacFrames early access</a></div>
 <div><h4>Work with me</h4><a href="/sponsor">Sponsor a video</a><a href="mailto:partners@thejonmac.com">partners@thejonmac.com</a></div>
 <div class="base">&copy; ${new Date().getUTCFullYear()} Jon Mac</div>
 </div></footer>`;
