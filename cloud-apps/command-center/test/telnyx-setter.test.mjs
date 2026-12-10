@@ -465,3 +465,37 @@ test('review fixes: signed event without an id is still deduplicated; failed can
   assert.equal((await rows(env, 'SELECT status FROM b2b_setter_jobs ORDER BY id'))[1].status, 'scheduled', 'a newer booking survives the retry');
   assert.equal(calls.length, 1);
 });
+
+test('cancel race: a job scheduled while a cancel is running is still deleted in Telnyx', async () => {
+  const env = makeEnv();
+  await setCfg(env, READY);
+  const lead = await addLead(env);
+  // runJob inserted the row as queued; cancel reads it; then runJob marks it scheduled with an event id before cancel writes.
+  await env.DB.prepare("INSERT INTO b2b_setter_jobs (lead_id, kind, channel, due_at, status, created_at) VALUES (?, 'sms_24h', 'sms', ?, 'queued', 'x')").bind(lead.id, daysAhead(1)).run();
+  const realPrepare = env.DB.prepare.bind(env.DB);
+  let flipped = false;
+  env.DB.prepare = (sql) => {
+    if (!flipped && /^UPDATE b2b_setter_jobs SET status = \?, error = \?/.test(sql)) {
+      flipped = true;
+      env.DB.sqlite.prepare("UPDATE b2b_setter_jobs SET status = 'scheduled', telnyx_event_id = 'ev_late'").run();
+    }
+    return realPrepare(sql);
+  };
+  stubFetch();
+  const { setterCancel } = await import('../src/telnyx_setter.js');
+  await setterCancel(env, lead.id, 'test');
+  assert.ok(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/scheduled_events/ev_late')), 'late event deleted');
+  assert.equal((await rows(env, 'SELECT status FROM b2b_setter_jobs'))[0].status, 'cancelled');
+});
+
+test('booking loop re-checks consent: an opt-out during the loop stops the remaining steps', async () => {
+  const env = makeEnv();
+  await setCfg(env, READY);
+  const lead = await addLead(env);
+  stubFetch();
+  const realFetch = globalThis.fetch;
+  let n = 0;
+  globalThis.fetch = async (u, i) => { const r = await realFetch(u, i); if (++n === 1) env.DB.sqlite.prepare("UPDATE b2b_leads SET sms_opt_out_at = 'x'").run(); return r; };
+  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(5)));
+  assert.ok((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE channel != 'email'")).length <= 1, 'at most the step in flight');
+});

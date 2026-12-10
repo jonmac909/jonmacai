@@ -263,8 +263,14 @@ export async function setterOnBooked(env, lead, booking, origin = 'https://jonma
   const cfg = await readConfig(db);
   const tz = validTz(lead.tz) || DEFAULT_TZ;
   const plan = planJobs(lead, booking, nowMs, tz);
-  for (const j of plan) await runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs);
-  return { queued: plan.length };
+  let queued = 0;
+  for (const j of plan) {
+    // re-check before every step: a STOP, cancel or toggle OFF landing mid-loop stops the rest
+    const now = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(lead.id).first();
+    if (contactable(await readSetter(db), now)) break;
+    await runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs); queued++;
+  }
+  return { queued };
 }
 // Cancel everything still waiting for a lead: Telnyx scheduled events and the B2B reminder rows.
 export async function setterCancel(env, leadId, reason, nowMs = Date.now(), onlyFailed = false) {
@@ -273,16 +279,23 @@ export async function setterCancel(env, leadId, reason, nowMs = Date.now(), only
   const s = await readSetter(db);
   const { results } = await db.prepare(`SELECT * FROM b2b_setter_jobs WHERE lead_id = ? AND status IN (${onlyFailed ? "'cancel_failed'" : "'queued', 'scheduled', 'cancel_failed'"})`).bind(leadId).all();
   let cancelled = 0;
-  for (const j of results || []) {
-    let status = 'cancelled'; let error = reason ? String(reason).slice(0, 100) : null;
-    if (j.telnyx_event_id) {
-      try {
-        const r = env.TELNYX_API_KEY && s.TELNYX_ASSISTANT_ID ? await telnyx(env, 'DELETE', `/ai/assistants/${encodeURIComponent(s.TELNYX_ASSISTANT_ID)}/scheduled_events/${encodeURIComponent(j.telnyx_event_id)}`) : { ok: false, status: 0 };
-        if (!r.ok && r.status !== 404) { status = 'cancel_failed'; error = `telnyx ${r.status}`; }
-      } catch (err) { status = 'cancel_failed'; error = String(err.message).slice(0, 100); }
+  for (const row of results || []) {
+    // Compare-and-set on the status + event id just read: if runJob changed the row meanwhile (queued -> scheduled with
+    // an event id), read it again and handle the new state, so a live Telnyx event is never left behind.
+    for (let tries = 0; tries < 3; tries++) {
+      const j = await db.prepare('SELECT * FROM b2b_setter_jobs WHERE id = ?').bind(row.id).first();
+      if (!j || !['queued', 'scheduled', 'cancel_failed'].includes(j.status)) break;
+      let status = 'cancelled'; let error = reason ? String(reason).slice(0, 100) : null;
+      if (j.telnyx_event_id) {
+        try {
+          const r = env.TELNYX_API_KEY && s.TELNYX_ASSISTANT_ID ? await telnyx(env, 'DELETE', `/ai/assistants/${encodeURIComponent(s.TELNYX_ASSISTANT_ID)}/scheduled_events/${encodeURIComponent(j.telnyx_event_id)}`) : { ok: false, status: 0 };
+          if (!r.ok && r.status !== 404) { status = 'cancel_failed'; error = `telnyx ${r.status}`; }
+        } catch (err) { status = 'cancel_failed'; error = String(err.message).slice(0, 100); }
+      }
+      const u = await db.prepare("UPDATE b2b_setter_jobs SET status = ?, error = ?, updated_at = ? WHERE id = ? AND status = ? AND COALESCE(telnyx_event_id, '') = ?")
+        .bind(status, error, nowIso, j.id, j.status, j.telnyx_event_id || '').run();
+      if (u?.meta?.changes) { if (status === 'cancelled') cancelled++; break; }
     }
-    await db.prepare('UPDATE b2b_setter_jobs SET status = ?, error = ?, updated_at = ? WHERE id = ?').bind(status, error, nowIso, j.id).run();
-    if (status === 'cancelled') cancelled++;
   }
   if (!onlyFailed) try { await db.prepare("UPDATE b2b_reminders SET status = 'cancelled', error = ? WHERE lead_id = ? AND status = 'queued'").bind(reason ? String(reason).slice(0, 100) : 'cancelled', leadId).run(); } catch { /* table missing in old envs */ }
   return { cancelled };
