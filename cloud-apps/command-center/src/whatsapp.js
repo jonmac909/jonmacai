@@ -86,7 +86,7 @@ function samePerson(email, number) {
 export function rawMatchesNumber(raw, number) {
   const d = String(number || '').slice(1);
   if (!d) return false;
-  for (const run of String(raw || '').replace(/\(0\)/g, '').match(/\+?\d[\d\s().\-/]{5,}\d/g) || []) {
+  for (const run of String(raw || '').replace(/\(0\)/g, '').split(/\s*[/,;|]\s*|\s{2,}|or/i).flatMap((part) => part.match(/\+?\d[\d\s().\-]{5,}\d/g) || [])) {
     const all = run.replace(/\D/g, '');
     for (const x of new Set([all, all.replace(/^00/, ''), all.replace(/^0+/, '')])) if (x.length >= 7 && (x === d || (x.length >= 9 && d.endsWith(x)))) return true;
   }
@@ -94,7 +94,7 @@ export function rawMatchesNumber(raw, number) {
 }
 async function rawOnlySeen(env, number) {
   if (!number) return null;
-  const r = await env.DB.prepare(`SELECT id, status, raw FROM wa_contacts WHERE number IS NULL AND raw IS NOT NULL AND status IN ${BLOCK} LIMIT 5000`).all();
+  const r = await env.DB.prepare(`SELECT id, status, raw FROM wa_contacts WHERE number IS NULL AND raw IS NOT NULL AND status IN ${BLOCK}`).all(); // all of them: a cap could miss an old member
   const hit = (r.results || []).find((x) => rawMatchesNumber(x.raw, number));
   return hit ? { id: hit.id, status: hit.status } : null;
 }

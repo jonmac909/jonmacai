@@ -88,4 +88,6 @@ test('raw-only rows from before match by number in text, with trunk 0, 00 or nat
   assert.equal(m('760 555 0143', '+17605550142'), false);
   assert.equal(m('United States', '+17605550142'), false);
   assert.equal(m('', '+17605550142'), false);
+  assert.equal(m('760 555 0142 / 619 555 0199', '+16195550199'), true);
+  assert.equal(m('760 555 0142, 619 555 0199', '+17605550142'), true);
 });
