@@ -23,7 +23,7 @@ async function setup() {
     await Promise.all(waits);
     const to = new URL(r.headers.get('Location'));
     assert.equal(r.status, 302, path);
-    assert.equal(to.origin + to.pathname, 'https://www.skool.com/jonmac/plans', path);
+    assert.equal(to.origin + to.pathname, 'https://www.skool.com/jonmac/about', path);
     assert.equal(to.searchParams.get('utm_source'), SLUGS[path.slice(1).split('?')[0]], path);
   };
   const stored = async (slug) => (await db.prepare('SELECT COUNT(*) AS n FROM skool_clicks WHERE slug = ?').bind(slug).first()).n;

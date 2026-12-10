@@ -32,7 +32,7 @@ test('a word-link sweep with a qc-check user agent stores no click; the redirect
     for (const path of ['/neon', '/neonx', '/neonli', '/neonfb', '/neonig', '/neontt']) {
       const r = await visit({ DB: db }, path, ua);
       assert.equal(r.status, 302, `${ua} ${path}`);
-      assert.match(r.headers.get('Location') || '', /^https:\/\/www\.skool\.com\/jonmac\/plans\?/);
+      assert.match(r.headers.get('Location') || '', /^https:\/\/www\.skool\.com\/jonmac\/about\?/);
     }
     assert.equal(await count(db, ua), 0, `${ua} stored clicks`);
   }

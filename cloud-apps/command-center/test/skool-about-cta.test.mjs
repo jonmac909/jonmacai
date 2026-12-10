@@ -9,7 +9,7 @@ import { SHORT_SLUGS } from '../src/skoolroutes.js';
 import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
 
-const ABOUT = 'https://www.skool.com/jonmac/plans'; // Skool stop-gap: /about is a 403, src/skoolplans.js
+const ABOUT = 'https://www.skool.com/jonmac/about';
 async function get(e, path, w = worker) {
   const waits = [];
   const r = await w.fetch(new Request(`https://jonmac.ai${path}`, { redirect: 'manual' }), e, { waitUntil: (p) => waits.push(p) });

@@ -109,7 +109,7 @@ test('planted: a click on the VIRAL guide button lands on Skool with its own UTM
   const href = /class="btn" href="([^"]+)"/.exec(h)[1].replace(/&amp;/g, '&');
   const r = await visit({ DB: db }, href, { headers: { Referer: 'https://jonmac.ai/resources/viral' } });
   assert.equal(r.status, 302);
-  assert.equal(r.headers.get('Location'), 'https://www.skool.com/jonmac/plans?utm_source=instagram&utm_medium=resources&utm_campaign=viral-guide');
+  assert.equal(r.headers.get('Location'), 'https://www.skool.com/jonmac/about?utm_source=instagram&utm_medium=resources&utm_campaign=viral-guide');
   const rows = (await db.prepare("SELECT c.referrer, p.external_id FROM tr_clicks c JOIN tr_pieces p ON p.id = c.piece_id").all()).results;
   assert.deepEqual(rows.map((x) => ({ ...x })), [{ referrer: 'jonmac.ai/resources/viral', external_id: 'skool' }]);
 });

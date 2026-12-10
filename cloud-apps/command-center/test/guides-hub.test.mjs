@@ -98,7 +98,7 @@ test('protected links unchanged: /macframes and a one-word link go to Skool; /re
   for (const [path, campaign] of [['/macframes', 'macframes'], ['/neon', 'neon']]) {
     const r = await go(e, path);
     assert.equal(r.status, 302, path);
-    assert.match(r.headers.get('Location'), new RegExp(`^https://www\\.skool\\.com/jonmac/plans\\?.*utm_campaign=${campaign}`));
+    assert.match(r.headers.get('Location'), new RegExp(`^https://www\\.skool\\.com/jonmac/about\\?.*utm_campaign=${campaign}`));
   }
   for (const path of ['/review', '/track/', '/track/api/words', '/monitor']) {
     const html = await (await go(e, path)).text().catch(() => '');

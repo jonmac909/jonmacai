@@ -38,10 +38,10 @@ test('planted: the /resources Skool button is a logged click and still lands on 
   const { db, env } = await setup();
   await upsertPiece(db, { platform: 'web', external_id: 'skool', title: 'jonmac.ai/skool' }); // migration 0050 makes it on live data
   const want = {
-    '': 'https://www.skool.com/jonmac/plans?utm_source=web&utm_medium=resources&utm_campaign=resources',
-    ig: 'https://www.skool.com/jonmac/plans?utm_source=instagram&utm_medium=resources&utm_campaign=ig',
-    tt: 'https://www.skool.com/jonmac/plans?utm_source=tiktok&utm_medium=resources&utm_campaign=tt',
-    ytai: 'https://www.skool.com/jonmac/plans?utm_source=youtube&utm_medium=resources&utm_campaign=ytai',
+    '': 'https://www.skool.com/jonmac/about?utm_source=web&utm_medium=resources&utm_campaign=resources',
+    ig: 'https://www.skool.com/jonmac/about?utm_source=instagram&utm_medium=resources&utm_campaign=ig',
+    tt: 'https://www.skool.com/jonmac/about?utm_source=tiktok&utm_medium=resources&utm_campaign=tt',
+    ytai: 'https://www.skool.com/jonmac/about?utm_source=youtube&utm_medium=resources&utm_campaign=ytai',
   };
   for (const [src, to] of Object.entries(want)) {
     const h = await (await visit(env, `/resources${src ? `?src=${src}` : ''}`)).text();
