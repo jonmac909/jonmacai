@@ -9,7 +9,7 @@
 import { readSession, timingSafeEqualString } from './auth.js';
 import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './trackfilter.js';
 import { readVid } from './trackv2.js';
-import { applyPage, bookedPage, specPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS } from './b2b_pages.js';
+import { applyPage, bookedPage, specPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL } from './b2b_pages.js';
 import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterStatus, validTz, retryFailedCancels } from './telnyx_setter.js';
 export { retryFailedCancels };
 
@@ -37,7 +37,7 @@ export const Q5 = ['In the next 7 days', 'Within 30 days', 'In 1–3 months', 'J
 export const CONFIG_KEYS = [
   { key: 'VSL_URL', label: '4-min VSL video', help: 'YouTube, Loom, Vimeo or .mp4 link', kind: 'url' },
   { key: 'PRECALL_VIDEO_URL', label: '2-min pre-call video', help: 'YouTube, Loom or .mp4 link for /apply/booked.', kind: 'url' },
-  { key: 'BOOKING_URL', label: 'Booking link (Cal.com or Calendly)', help: 'Empty: qualified leads are saved and told we will text them a time.', kind: 'url' },
+  { key: 'BOOKING_URL', label: 'Booking link (Cal.com or Calendly)', help: 'Shown inline on macframes.io after the form (Cal.com embed). Empty: the 30 min calendar https://cal.com/jon-mac-7tvk9z/jonmac.', kind: 'url' },
   { key: 'STRIPE_PAYMENT_LINKS', label: 'Stripe payment links', help: 'One per line: label | https://buy.stripe.com/...', kind: 'lines' },
   { key: 'SKOOL_URL', label: 'AI Video Lab (Skool) link', help: 'Where not-fit applicants are sent.', kind: 'url' },
   { key: 'EXAMPLE_URLS', label: 'Proof clips on /apply', help: 'Up to 4 links, one per line: 1 Long clip, 2 Shorts, 1 packaging grid (YouTube, Loom, .mp4 or image).', kind: 'lines' },
@@ -153,6 +153,10 @@ export function bookingUrl(base, lead) {
   }
   if (host === 'cal.com' || host.endsWith('.cal.com')) {
     set('name', lead.name); set('email', lead.email);
+    // Cal.com prefill: the event's phone field + notes, so the lead never types twice (Jon 2026-12-10).
+    if (/^\+\d{7,15}$/.test(String(lead.phone || ''))) set('attendeePhoneNumber', lead.phone);
+    else if (/^\d{10}$/.test(String(lead.phone || ''))) set('attendeePhoneNumber', `+1${lead.phone}`);
+    if (lead.social_url) set('notes', `My link: ${String(lead.social_url).slice(0, 300)}`);
     set('metadata[lead_id]', lead.id);
     for (const k of UTM) { set(k, lead[k]); set(`metadata[${k}]`, lead[k]); }
     set('metadata[ref]', lead.ref); set('metadata[click_id]', lead.click_id); set('metadata[v]', lead.v);
@@ -307,8 +311,9 @@ async function applyFinish(db, body, cfg, nowIso) {
     .bind(f.video_spend, f.bottleneck || null, f.readiness || null, f.phone, nowIso, id).run();
   await saveConsent(db, id, body, nowIso);
   const lead = { ...row, ...f };
-  const url = bookingUrl(cfg.BOOKING_URL, lead);
-  return json({ ok: true, lead_id: id, booking_url: url, screen: url ? 'booking' : 'we_will_text' });
+  // A qualified lead always gets a calendar (Jon 2026-12-10): blank or broken BOOKING_URL falls back to the 30 min event.
+  const url = bookingUrl(cfg.BOOKING_URL, lead) || bookingUrl(DEFAULT_BOOKING_URL, lead);
+  return json({ ok: true, lead_id: id, booking_url: url, screen: 'booking' });
 }
 
 // ---- publish API: POST /api/b2b/demos, GET /api/b2b/demos/<slug> ----

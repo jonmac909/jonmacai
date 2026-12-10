@@ -232,6 +232,12 @@ input[aria-invalid=true]{border-color:#F87171}
 .screen[hidden]{display:none}
 .done{background:rgba(74,222,128,0.08);border:1px solid rgba(74,222,128,0.3);border-radius:11px;padding:18px}
 .book{width:100%;height:720px;border:1px solid var(--line);border-radius:11px;background:#fff}
+.qual.wide{max-width:1040px}
+.calbox{width:100%;min-height:420px;overflow:hidden;border-radius:11px;background:var(--surface)}
+.calbox iframe{max-width:100%}
+.calwait{color:var(--muted);text-align:center;padding:48px 0;margin:0}
+.calfb{background:var(--card);border:1px solid var(--line);border-radius:11px;padding:20px;text-align:center}
+.calfb[hidden],.calbox[hidden]{display:none}
 .shorts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}
 @media(min-width:760px){.shorts{grid-template-columns:repeat(2,minmax(0,280px));justify-content:center;gap:24px}}
 @media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
@@ -261,6 +267,39 @@ input[aria-invalid=true]{border-color:#F87171}
 .final .card{text-align:center;background:radial-gradient(ellipse at top,rgba(37,99,235,0.22),transparent 70%),var(--surface);padding:clamp(28px,6vw,56px) clamp(20px,5vw,40px)}
 .final .card h2{text-align:center}
 .final .card p{color:var(--muted);margin:0}
+`;
+
+// Inline booking after the form (Jon 2026-12-10): the official Cal.com embed snippet in the #apply card, dark, brand blue,
+// prefilled from the booking URL's query (name, email, attendeePhoneNumber, notes, metadata[lead_id], UTMs). On
+// bookingSuccessful the visitor goes to macframes.io/booked?lead=<id>. No linkReady within 15 s, a linkFailed event or the
+// script failing to load: a dark button opens the same prefilled link in a new tab. Non-Cal.com links (Calendly) get an iframe.
+export const DEFAULT_BOOKING_URL = 'https://cal.com/jon-mac-7tvk9z/jonmac';
+export const BOOKED_URL = 'https://macframes.io/booked';
+export const CAL_EMBED_SRC = 'https://app.cal.com/embed/embed.js';
+export const BOOK_JS = `
+var BOOK_DEFAULT=${JSON.stringify(DEFAULT_BOOKING_URL)};
+window.mfBook=function(url,lead,opt){
+ opt=opt||{};var W=opt.win||window,D=W.document,box=D.getElementById('calInline'),fb=D.getElementById('calFallback'),fl=D.getElementById('calFallbackLink'),ready=false,done=false,u;
+ try{u=new URL(url)}catch(e){u=new URL(BOOK_DEFAULT)}
+ fl.href=u.toString();
+ function fallback(){if(ready||done)return;box.hidden=true;fb.hidden=false}
+ function booked(){if(done)return;done=true;W.location.href=${JSON.stringify(BOOKED_URL)}+(lead?'?lead='+encodeURIComponent(lead):'')}
+ W.setTimeout(fallback,opt.timeout||15000);
+ if(!/(^|\\.)cal\\.com$/.test(u.hostname)){var f=D.createElement('iframe'),eu=new URL(u.toString());if(/calendly\\.com$/.test(eu.hostname))eu.searchParams.set('embed_domain',W.location.hostname);
+  f.className='book';f.title='Book a call';f.src=eu.toString();f.onload=function(){ready=true};box.innerHTML='';box.appendChild(f);return}
+ var cfg={theme:'dark',layout:'month_view'};u.searchParams.forEach(function(v,k){cfg[k]=v});
+ var link=u.pathname.replace(/^\\/+|\\/+$/g,'');
+ (function (C, A, L) { var p = function (a, ar) { a.q.push(ar); }; var d = C.document; C.Cal = C.Cal || function () { var cal = C.Cal; var ar = arguments; if (!cal.loaded) { cal.ns = {}; cal.q = cal.q || []; d.head.appendChild(d.createElement("script")).src = A; cal.loaded = true; } if (ar[0] === L) { var api = function () { p(api, arguments); }; var namespace = ar[1]; api.q = api.q || []; if(typeof namespace === "string"){cal.ns[namespace] = cal.ns[namespace] || api;p(cal.ns[namespace], ar);p(cal, ["initNamespace", namespace]);} else p(cal, ar); return;} p(cal, ar); }; })(W, ${JSON.stringify(CAL_EMBED_SRC)}, "init");
+ var s=D.querySelector('script[src="${CAL_EMBED_SRC}"]');if(s)s.addEventListener('error',fallback);
+ W.Cal("init","mf",{origin:"https://app.cal.com"});var ns=W.Cal.ns.mf;
+ var w=box.querySelector('.calwait');
+ ns("inline",{elementOrSelector:"#calInline",calLink:link,config:cfg});
+ ns("ui",{theme:"dark",hideEventTypeDetails:false,layout:"month_view",cssVarsPerTheme:{dark:{"cal-brand":"#2563EB","cal-brand-emphasis":"#3B82F6","cal-brand-text":"#FFFFFF","cal-bg":"#111113","cal-bg-muted":"#0A0A0A","cal-border":"#34343B"}}});
+ ns("on",{action:"linkReady",callback:function(){ready=true;if(w&&w.parentNode)w.parentNode.removeChild(w);box.hidden=false;fb.hidden=true}});
+ ns("on",{action:"linkFailed",callback:function(){ready=false;fallback()}});
+ ns("on",{action:"bookingSuccessfulV2",callback:booked});
+ ns("on",{action:"bookingSuccessful",callback:booked});
+};
 `;
 
 const APPLY_JS = `
@@ -295,7 +334,7 @@ form.addEventListener('submit',function(e){e.preventDefault();msg.textContent=''
  function fail(t){sub.disabled=false;msg.textContent=t}
  function finish(){return post({step:'finish',lead_id:lead.id,edit_key:lead.key,phone:ph,sms_consent:consent,tz:tz()}).then(function(k){
    if(!k.ok){fail('Something went wrong. Please try again.');return}
-   if(k.booking_url){var f=document.getElementById('bookFrame'),l=document.getElementById('bookLink');var u=new URL(k.booking_url);l.href=u.toString();var eu=new URL(u.toString());if(/(^|\\.)cal\\.com$/.test(eu.hostname))eu.searchParams.set('embed','true');if(/calendly\\.com$/.test(eu.hostname))eu.searchParams.set('embed_domain',location.hostname);f.src=eu.toString();screen('book')}else screen('text')})
+   box.classList.add('wide');screen('book');window.mfBook(k.booking_url||BOOK_DEFAULT,lead.id)})
  }
  // A retry after a failed finish only repeats finish (the lead row from start is reused) unless the answers changed since.
  var sig=JSON.stringify([body.name,body.email,body.phone,body.social_url,body.revenue]);if(lead&&lead.sig!==sig)lead=null;
@@ -305,7 +344,7 @@ form.addEventListener('submit',function(e){e.preventDefault();msg.textContent=''
    fail(j.error==='rate_limited'?'Too many tries from this connection. Please wait a few minutes.':'Something went wrong. Please check your answers and try again.');return}
   if(j.tier==='downsell'){var a=document.getElementById('skoolLink');if(j.next&&j.next.skool_url)a.href=j.next.skool_url;screen('downsell');return}
   if(j.tier==='waitlist'){screen('waitlist');return}
-  if(!j.lead_id){screen('text');return}
+  if(!j.lead_id){screen('saved');return}
   lead={id:j.lead_id,key:j.edit_key,sig:sig};return finish()})).catch(function(){fail('Network problem. Please try again.')})});
 [].forEach.call(document.querySelectorAll('.faq h3 button'),function(b){b.setAttribute('aria-expanded','false');document.getElementById(b.getAttribute('aria-controls')).hidden=true;b.addEventListener('click',function(){var on=b.getAttribute('aria-expanded')!=='true';b.setAttribute('aria-expanded',String(on));document.getElementById(b.getAttribute('aria-controls')).hidden=!on})});
 })();
@@ -457,11 +496,12 @@ ${field('social_url', 'YouTube, Instagram, or Website link', 'text', 'inputmode=
 <div class="screen" data-screen="waitlist" hidden><h2>Thanks, you are on the list</h2>
 <p>We saved your details and you will hear from us first when a spot opens.</p>
 <p class="mut sm">Nothing else to do for now.</p></div>
-<div class="screen" data-screen="book" hidden><h2>Pick a time for your call</h2>
-<iframe id="bookFrame" class="book" title="Book a call" loading="lazy"></iframe>
-<p class="sm" style="margin-top:12px"><a id="bookLink" href="#" target="_blank" rel="noopener">Open the calendar in a new tab</a></p></div>
-<div class="screen done" data-screen="text" hidden><h2>Thanks! We will text you a time</h2>
-<p>Your answers are saved. Jon&rsquo;s team will text you shortly with a time for your call.</p></div>
+<div class="screen" data-screen="book" hidden><h2>Pick a time for your 30-minute call</h2>
+<p class="lead">Your details are filled in. Choose a day and time below.</p>
+<div id="calInline" class="calbox" aria-label="Booking calendar"><p class="calwait">Loading the calendar&hellip;</p></div>
+<div class="calfb" id="calFallback" hidden><p>The calendar did not load here. Open it in a new tab to pick your time.</p>
+<a class="btn" id="calFallbackLink" href="${esc(DEFAULT_BOOKING_URL)}" target="_blank" rel="noopener">${CTA_TEXT}</a></div></div>
+<div class="screen done" data-screen="saved" hidden><h2>Thanks, your details are saved</h2></div>
 </div>
 </section>
 <section class="wrap" id="proof"><span class="anc" id="about"></span>
@@ -497,7 +537,7 @@ ${ctaBtn()}</div>
 </section>
 </main>
 ${footer('by Jon Mac', `<a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`)}`;
-  return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS, script: APPLY_JS + MEDIA_JS + VSL_JS, canonical: CANONICAL });
+  return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS, script: BOOK_JS + APPLY_JS + MEDIA_JS + VSL_JS, canonical: CANONICAL });
 }
 
 export function bookedPage(cfg, paths = APPLY_PATHS) {
