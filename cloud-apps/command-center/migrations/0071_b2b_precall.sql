@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS b2b_precall (
 CREATE INDEX IF NOT EXISTS idx_b2b_precall_lead ON b2b_precall (lead_id);
 CREATE INDEX IF NOT EXISTS idx_b2b_precall_created ON b2b_precall (created_at);
 
--- Per-IP post log for the rate limit (10 posts per hour). Only a salted hash of the IP and the time.
+-- Per-IP post log for the rate limit (10 posts per hour). Only a SHA-256 of the IP (same scheme as /apply) and the time;
+-- the API prunes its own rows older than a day.
 CREATE TABLE IF NOT EXISTS b2b_precall_posts (
   ip_hash TEXT NOT NULL,
   at TEXT NOT NULL

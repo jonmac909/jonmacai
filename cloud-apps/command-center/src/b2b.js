@@ -386,9 +386,11 @@ export async function precallApi(request, env) {
   if (bad.length) return json({ ok: false, error: 'invalid', fields: bad }, 400);
   const db = env.DB; const now = Date.now(); const nowIso = iso(now);
   const ipHash = await sha256Hex(`precall|${clientIp(request)}`);
-  const recent = await db.prepare('SELECT COUNT(*) AS n FROM b2b_precall_posts WHERE ip_hash = ? AND at >= ?').bind(ipHash, iso(now - PRECALL_WINDOW_MS)).first();
-  if ((recent?.n || 0) >= (Number(env.B2B_PRECALL_RATE_MAX) || PRECALL_RATE_MAX)) return json({ ok: false, error: 'rate_limited' }, 429, { 'Retry-After': '3600' });
+  // Log first, then count (parallel bursts cannot all slip under the limit). Rows older than a day are pruned now and then.
   await db.prepare('INSERT INTO b2b_precall_posts (ip_hash, at) VALUES (?, ?)').bind(ipHash, nowIso).run();
+  const recent = await db.prepare('SELECT COUNT(*) AS n FROM b2b_precall_posts WHERE ip_hash = ? AND at >= ?').bind(ipHash, iso(now - PRECALL_WINDOW_MS)).first();
+  if ((recent?.n || 0) > (Number(env.B2B_PRECALL_RATE_MAX) || PRECALL_RATE_MAX)) return json({ ok: false, error: 'rate_limited' }, 429, { 'Retry-After': '3600' });
+  if (Math.random() < 0.05) await db.prepare('DELETE FROM b2b_precall_posts WHERE at < ?').bind(iso(now - 24 * PRECALL_WINDOW_MS)).run();
   let row = null;
   if (hasId) {
     row = await db.prepare('SELECT * FROM b2b_precall WHERE id = ?').bind(id0).first();

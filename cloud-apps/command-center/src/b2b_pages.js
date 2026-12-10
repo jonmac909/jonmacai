@@ -657,8 +657,9 @@ if(box&&sp){var pv=box.getAttribute('data-provider'),m=box.querySelector('video,
  function send(o){try{m.contentWindow.postMessage(JSON.stringify(o),'*')}catch(e){}}
  function rate(r){if(pv==='mp4')m.playbackRate=r;else if(pv==='youtube')send({event:'command',func:'setPlaybackRate',args:[r]});else if(pv==='vimeo')send({method:'setPlaybackRate',value:r})}
  if(pv==='youtube')m.addEventListener('load',function(){send({event:'listening',id:'mf-vsl'})});
- if(pv==='vimeo')window.addEventListener('message',function(e){var d;try{if(new URL(e.origin).hostname.slice(-9)!=='vimeo.com')return;d=typeof e.data==='string'?JSON.parse(e.data):e.data}catch(x){return}
-  if(d&&d.event==='error'&&d.data&&d.data.method==='setPlaybackRate'){sp.hidden=true;rate(1)}});
+ if(pv==='vimeo'){sp.hidden=true;m.addEventListener('load',function(){send({method:'setPlaybackRate',value:1})});
+  window.addEventListener('message',function(e){var d;try{if(new URL(e.origin).hostname.slice(-9)!=='vimeo.com')return;d=typeof e.data==='string'?JSON.parse(e.data):e.data}catch(x){return}
+  if(!d)return;if(d.event==='error'&&d.data&&d.data.method==='setPlaybackRate'){sp.hidden=true}else if(d.method==='setPlaybackRate'){sp.hidden=false}})}
  sp.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-rate]');if(!b)return;rate(Number(b.getAttribute('data-rate')));[].forEach.call(sp.querySelectorAll('[data-rate]'),function(x){x.setAttribute('aria-pressed',String(x===b))})});
 }
 var q=new URLSearchParams(location.search);
@@ -666,12 +667,12 @@ function pick(){for(var i=0;i<arguments.length;i++){var v=q.get(arguments[i]);if
 var cx={lead:pick('lead','lead_id','metadata[lead_id]'),email:pick('email','attendee_email','attendeeEmail'),ref:pick('uid','bookingUid','booking_uid','bookingId')};
 if(!/^l_[0-9a-f]{16}$/.test(cx.lead))cx.lead='';
 var KEY='mf_precall',st={};try{st=JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(e){st={}}
-if(cx.lead&&st.lead&&st.lead!==cx.lead)st={};
+if((cx.lead&&st.lead&&st.lead!==cx.lead)||(cx.email&&st.email&&st.email!==cx.email.toLowerCase()))st={};
 function keep(){try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}}
 function post(body,again){body.lead=cx.lead||st.lead||'';body.email=cx.email;body.ref=cx.ref;if(st.id){body.id=st.id;body.key=st.key}else{delete body.id;delete body.key}
  return fetch('/api/b2b/precall',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){j._s=r.status;return j})}).then(function(j){
   if(j._s===404&&st.id&&!again){st={lead:st.lead};keep();return post(body,true)}
-  if(j.ok){st.id=j.id;st.key=j.key;if(cx.lead)st.lead=cx.lead;keep()}return j})}
+  if(j.ok){st.id=j.id;st.key=j.key;if(cx.lead)st.lead=cx.lead;if(cx.email)st.email=cx.email.toLowerCase();keep()}return j})}
 function bad(j){return j._s===429?'Too many tries from this connection. Please wait a bit and try again.':'Something went wrong. Please check your answers and try again.'}
 function done(f,d,on){f.hidden=on;d.hidden=!on;if(on){var p=d.querySelector('p');p.setAttribute('tabindex','-1');p.focus({preventScroll:false})}}
 var pf=document.getElementById('pf'),pd=document.getElementById('pfDone'),pe=pf.querySelector('.err'),AR=['publishing','hours','calls','topics'];
