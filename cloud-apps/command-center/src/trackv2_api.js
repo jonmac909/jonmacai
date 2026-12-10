@@ -3,7 +3,7 @@
 import { readSession } from './auth.js';
 import { explainSales, matchedBy, loosePiece, looseMethod, howText, METHODS, CONFIDENCE } from './trackv2_match.js';
 import { botOf } from './bots.js';
-import { TZ, WINDOW_DAYS, PLATFORM_LABEL, RESOURCE_LINKS, attributeSale, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
+import { TZ, WINDOW_DAYS, PLATFORM_LABEL, RESOURCE_LINKS, attributeSale, isContentPiece, RULE_CONTENT, RULE_FALLBACK, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
 import { linkStats, linkClicksByHour, lastClicks, parseLocation, statsResetAt, OLD_SOCIAL, SOCIAL, ESTIMATE_HOURS } from './skool.js';
 import { joinedFrom } from './skoolsource.js';
 import { skoolMembers } from './mrr.js';
@@ -300,13 +300,15 @@ async function looseOf(db, rows) {
   if (emailCandidates.length) await applyLeadMatches(db, emailCandidates);
   const timed = out.filter((x) => x.at && !x.renewal && x.kind !== 'cancel' && x.by !== 'email'); // renewals, cancels and email-matched sales get no 24 h last-click guess
   const loc = new Map(out.map((x, i) => [x, rows[i].location])); // Skool's location stays off the rows (no buyer detail in JSON)
-  const hits = await lastClicks(db, timed.map((x) => ({ at: x.at, location: loc.get(x), code: x.code })));
+  const isContent = timed.length ? await contentSlugs(db).catch(() => null) : null; // Track attribution rule (contentSlugs)
+  const hits = await lastClicks(db, timed.map((x) => ({ at: x.at, location: loc.get(x), code: x.code })), isContent);
   timed.forEach((x, i) => {
     const c = hits[i];
     if (c) x.click = c; // kept for the how-matched view (src/trackv2_match.js)
     if (!c?.code) return;
     if (!x.code) { x.code = c.code; x.by = 'click'; }
     if (x.code === c.code) x.slug = c.slug;
+    if (c.raw_slug && x.code === c.raw_code) x.raw_slug = c.raw_slug; // the pure last click, for audit
   });
   return out;
 }
@@ -323,6 +325,7 @@ async function claimLoose(db, loose, pre = {}) {
       if (x.code !== code) continue;
       const id = loosePiece(x, own);
       if (id != null) { x.piece = id; x.method = looseMethod(x); }
+      if (x.raw_slug && x.kind !== 'cancel') x.raw_piece = own.get(x.raw_slug) ?? null;
     }
   }
   return new Map(pieces.map((p) => [p.id, p]));
@@ -376,6 +379,24 @@ async function withClick(db, sql, args) {
 }
 export async function recentSales(db, rg, limit = 50, nowMs = Date.now()) {
   const n = Math.min(RECENT_MAX, Math.max(1, Number(limit) | 0 || 50));
+  return { ok: true, ...rangeOut(rg), tz: TZ, sales: (await salesAttributed(db, rg, n, nowMs)).map((s) => s.out), limit: n };
+}
+// The Track attribution fields of one sale (Jon 2026-12-10, t_892bb9d754cd4732), the same on the API and in tr_sales:
+// attributed_piece = the piece the sale counts on (last content-piece click; hub/bio/link-only only as fallback),
+// attribution_rule = 'last_content_click' | 'last_click_fallback' | 'email_lead' | null (no piece),
+// raw_last_click_piece = the piece of the pure last click (audit; null when unknown or none).
+function attribFields(r, x, p, rawStored) {
+  if (r.matched_piece != null) {
+    return { attributed_piece: r.matched_piece, attribution_rule: isContentPiece({ platform: r.platform, external_id: r.external_id }) ? RULE_CONTENT : RULE_FALLBACK,
+      raw_last_click_piece: rawStored.has(r.id) ? rawStored.get(r.id) : r.matched_piece };
+  }
+  const raw = x?.raw_slug ? x.raw_piece ?? null : p ? p.id : null;
+  if (!p) return { attributed_piece: null, attribution_rule: null, raw_last_click_piece: raw };
+  const rule = x.method === 'email' ? 'email_lead' : x.click?.content ? RULE_CONTENT : RULE_FALLBACK;
+  return { attributed_piece: p.id, attribution_rule: rule, raw_last_click_piece: rule === 'email_lead' ? p.id : raw };
+}
+// Sales in rg, newest first (up to n), each { id, out } with out = the recent-sales row (no buyer detail) incl. attribFields.
+async function salesAttributed(db, rg, n, nowMs = Date.now(), only = null) {
   const lumped = await lumpedJson(db, nowMs);
   const q = (loc) => withClick(db, `SELECT s.id, s.source, s.kind, ${AMT('s.')} amount, s.currency, s.at, s.visitor_id, s.email, s.ig_handle, s.matched_piece, p.platform, p.external_id, p.title,
       {VID} click_vid, {EMAIL} click_email, v.ig_handle click_ig, m.joined_from${loc}
@@ -388,38 +409,63 @@ export async function recentSales(db, rg, limit = 50, nowMs = Date.now()) {
   ]);
   const rows = [...dbRows, ...missing]
     .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : String(a.id || '') < String(b.id || '') ? -1 : String(a.id || '') > String(b.id || '') ? 1 : 0))
-    .slice(0, n);
+    .slice(0, n)
+    .filter((r) => !only || only.has(r.id)); // saveAttribution: only the sales it stores
   for (const r of rows) if (r.kind === 'renewal') r.matched_piece = null; // read-time only: a renewal never sits on a piece
   const free = rows.filter((r) => r.matched_piece == null);
   const loose = await looseOf(db, free);
   const byId = await claimLoose(db, loose);
   const est = new Map(free.map((r, i) => [r, loose[i]]));
-  const sales = rows.map((r) => {
+  const rawStored = new Map(); // matchSale's stored pure last click (migration 0064); none before it
+  const storedIds = rows.filter((r) => r.matched_piece != null && r.id).map((r) => r.id);
+  if (storedIds.length) {
+    try {
+      for (const s of (await db.prepare('SELECT id, raw_last_click_piece FROM tr_sales WHERE id IN (SELECT value FROM json_each(?)) AND attribution_rule IS NOT NULL').bind(JSON.stringify(storedIds)).all()).results || []) rawStored.set(s.id, s.raw_last_click_piece);
+    } catch { /* before migration 0064 */ }
+  }
+  return rows.map((r) => {
     const said = r.source === 'skool' ? joinedFrom(r.joined_from)?.label || null : null;
     const out = { at: r.at, time: localTime(r.at), tz: TZ, kind: r.kind, amount: r.amount == null ? null : r2(Number(r.amount)), currency: r.currency || 'USD',
       source: SOURCE_NAME[r.source] || r.source, joined_from: said, piece: null, confidence: 'no source', match: 'no source' };
+    const x = est.get(r);
+    const p = r.matched_piece == null && x?.piece != null ? byId.get(x.piece) : null;
+    Object.assign(out, attribFields(r, x, p, rawStored));
     if (r.matched_piece != null) {
       const method = matchedBy(r);
-      out.piece = { id: r.matched_piece, platform: r.platform, title: r.title == null ? null : pieceTitle(r) };
+      out.piece = { id: r.matched_piece, platform: r.platform, external_id: r.external_id ?? null, title: r.title == null ? null : pieceTitle(r) };
       out.confidence = METHODS[method].confidence;
       out.match = method === 'stored' ? 'tracked click (details gone)' : `tracked click (${method === 'visitor' ? 'same browser' : method === 'email' ? 'same email' : 'same IG handle'})`;
-      return out;
+      return { id: r.id, out };
     }
-    const x = est.get(r);
-    const p = x?.piece != null ? byId.get(x.piece) : null;
     if (p) { // same rule as /sales?platform= (trackv2_match.js)
-      out.piece = { id: p.id, platform: p.platform, title: pieceTitle(p) };
+      out.piece = { id: p.id, platform: p.platform, external_id: p.external_id ?? null, title: pieceTitle(p) };
+      out.attributed_slug = x.slug || null;
       out.confidence = METHODS[x.method].confidence;
       out.method = x.method;
       out.match = x.method === 'email' ? 'tracked click (same email)' : howText(x.method, x.code);
       if (METHODS[x.method].estimated) out.estimated = true;
-      return out;
+      return { id: r.id, out };
     }
     out.unmatched = unmatchedLabel({ source: r.source, said, kind: r.kind });
     if (r.kind === 'renewal') out.match = NO_SOURCE_RENEWAL.toLowerCase();
-    return out;
+    return { id: r.id, out };
   });
-  return { ok: true, ...rangeOut(rg), tz: TZ, sales, limit: n };
+}
+
+// Store each sale's Track attribution (attribFields) in tr_sales.attributed_piece / attribution_rule / raw_last_click_piece /
+// attributed_at (migration 0064), so MacFrames, which reads D1 itself, reads Track's answer. Writes only those four columns;
+// matched_piece, matched_click and click rows are never touched. all = every sale, else only sales never stored yet.
+// Returns { checked, written, changed } (changed = attributed_piece differs from what was stored before).
+export async function saveAttribution(db, { all = false, limit = 5000 } = {}, nowMs = Date.now()) {
+  const rg = { fromUtc: '0000', toUtc: '9999' };
+  const want = all ? null : new Set(((await db.prepare('SELECT id FROM tr_sales WHERE attributed_at IS NULL LIMIT ?').bind(limit).all()).results || []).map((r) => r.id));
+  if (want && !want.size) return { checked: 0, written: 0, changed: 0 };
+  const prev = new Map(((await db.prepare('SELECT id, attributed_piece FROM tr_sales').all()).results || []).map((r) => [r.id, r.attributed_piece]));
+  const list = (await salesAttributed(db, rg, Math.max(limit, prev.size), nowMs, want)).filter((s) => s.id && prev.has(s.id) && (!want || want.has(s.id)));
+  const stmts = list.map(({ id, out }) => db.prepare('UPDATE tr_sales SET attributed_piece = ?, attribution_rule = ?, raw_last_click_piece = ?, attributed_at = ? WHERE id = ?')
+    .bind(out.attributed_piece, out.attribution_rule, out.raw_last_click_piece, iso(nowMs), id));
+  for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
+  return { checked: list.length, written: stmts.length, changed: list.filter(({ id, out }) => (prev.get(id) ?? null) !== out.attributed_piece).length };
 }
 
 // The jonmac.ai/track short links of a piece (src/skool.js linkStats rows): same platform, and the same YouTube video id or title.
@@ -451,6 +497,24 @@ async function linkOwners(db, pieces, links) {
   for (const p of pieces) if (!isPlaceholder(p)) for (const l of linksOfPiece(p, links)) if (!own.has(l.slug)) own.set(l.slug, p.id); // its title names the link
   tie(true);
   return own;
+}
+// The Track attribution rule's link test (src/trackv2.js isContentPiece, Jon 2026-12-10): a short link is a content link
+// when the piece that owns it (linkOwners, per platform) has a real video or post id, or it is a YouTube link that names
+// a video id. Everything else (hubs such as /free or /macframes, /youtube, bio links, campaign links) is fallback only.
+// Returns slug -> boolean; .slugs = the content set, .linkOnly = the links (with an owner piece) that are not content.
+export async function contentSlugs(db, pre = {}) {
+  const links = pre.links || await linkStats(db);
+  const pieces = pre.pieces || (await db.prepare('SELECT * FROM tr_pieces').all()).results || [];
+  const byId = new Map(pieces.map((p) => [p.id, p]));
+  const ok = new Set(), linkOnly = new Map();
+  for (const code of new Set(links.map((l) => l.code).filter(Boolean))) {
+    const own = await linkOwners(db, pieces.filter((p) => p.platform === code), links.filter((l) => l.code === code));
+    for (const [slug, id] of own) (isContentPiece(byId.get(id)) ? ok.add(slug) : linkOnly.set(slug, id));
+  }
+  for (const l of links) if (l.code === 'yt' && ytId(l.youtube_url)) { ok.add(l.slug); linkOnly.delete(l.slug); }
+  const f = (slug) => ok.has(slug);
+  f.slugs = ok; f.linkOnly = linkOnly;
+  return f;
 }
 // Track health (Jon 2026-12-01: "all short links are tracking links, always"): every short link no piece owns, so the same
 // day's insights flag it. Root links by their platform (linkOwners, as the Track page counts them); /agenthq, /chat, /hq and /skool are pieces.
@@ -947,8 +1011,18 @@ export async function matchSale(db, saleId, { words = true } = {}) {
       if (!covered) clicks.push(l);
     }
   }
-  const hit = attributeSale({ at: sale.at, visitor_id: sale.visitor_id, email: sale.email, ig_handle: sale.ig_handle }, clicks);
+  // Track attribution rule: the buyer's newest content-piece click wins; the pure last click is kept in raw_last_click_piece.
+  const ids = [...new Set(clicks.map((c) => c.piece_id).filter((id) => id != null))];
+  const content = new Set();
+  if (ids.length) for (const p of (await db.prepare('SELECT id, platform, external_id FROM tr_pieces WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids)).all()).results || []) if (isContentPiece(p)) content.add(p.id);
+  const hit = attributeSale({ at: sale.at, visitor_id: sale.visitor_id, email: sale.email, ig_handle: sale.ig_handle }, clicks, WINDOW_DAYS, (id) => content.has(id));
   await db.prepare('UPDATE tr_sales SET matched_piece = ?, matched_click = ? WHERE id = ?').bind(hit.piece_id, hit.click_id, saleId).run();
+  if (hit.piece_id != null) {
+    try {
+      await db.prepare('UPDATE tr_sales SET attributed_piece = ?, attribution_rule = ?, raw_last_click_piece = ?, attributed_at = ? WHERE id = ?')
+        .bind(hit.piece_id, hit.rule, hit.raw_piece_id, iso(Date.now()), saleId).run();
+    } catch { /* before migration 0064 */ }
+  }
   return hit;
 }
 
@@ -1027,6 +1101,8 @@ export async function handleTrackApi(request, env, rest) {
     }
     if (seg[0] === 'sales' && seg.length === 2 && seg[1] === 'recent' && m === 'GET') return json(await recentSales(db, parseRange(sp, now), sp.get('limit') || 50, now));
     if (seg[0] === 'sales' && seg.length === 1 && m === 'GET') return json(await salesView(db, sp, parseRange(sp, now), now));
+    // Recompute and store every sale's Track attribution (attribution columns only; backfill after a rule change).
+    if (seg[0] === 'sales' && seg.length === 2 && seg[1] === 'attribution' && m === 'POST') return json({ ok: true, ...await saveAttribution(db, { all: sp.get('all') === '1' }, now) });
     if (seg[0] === 'collectors' && seg.length === 1 && m === 'GET') return json(await collectors(db));
     if (seg[0] === 'audit' && seg.length === 1 && m === 'GET') return json(await audit(db, parseRange(sp, now)));
     if (seg[0] === 'mrr' && seg.length === 1 && m === 'GET') return json(await mrrView(env, now)); // Overview MRR cards (src/mrr.js)

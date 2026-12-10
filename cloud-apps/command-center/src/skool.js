@@ -13,7 +13,7 @@ import { wordsApi } from './skoolwords.js';
 import { SORT_CSS, SORT_JS } from './tablesort.js';
 import { isBotUA, isTestEmail, hiddenLead, clickFilter, isTestLink, hasTeamCookie, isPrefetch, edgeCols, uniqueCols, uniqueClicks, countBy } from './trackfilter.js';
 import { joinedFrom, GROUP_CODE } from './skoolsource.js';
-import { ymdOf, addDays, dayStartUtc } from './trackv2_api.js';
+import { ymdOf, addDays, dayStartUtc, contentSlugs } from './trackv2_api.js';
 import { pieceForward, visitorCookie, cfCity, insertClick, saveIg } from './trackv2.js';
 import { ensureTracked } from './shortlinks.js';
 import { fuzzyAnswer, answerNorm, surveyVideoAnswer, videoKeys } from './trackv2_match.js';
@@ -357,34 +357,47 @@ export function mostYtClickIn(win, at, codeOf = () => null) {
 // link (tie -> most recent); else fall back to the geo rule. Known country: never a click from another country.
 // Non-YouTube sales: same city + platform, then same country + platform, then the newest click from that country; no country =
 // global newest click. geo = 'city' | 'country' | null says which tier found it; rule = 'yt_most' | null.
-const lastClickIn = (win, at, want = {}, codeOf = () => null) => {
+// isContent(slug) (Track attribution rule, src/trackv2.js isContentPiece, Jon 2026-12-10): inside each tier the newest click
+// on a content piece's link wins over a hub, bio or link-only click; a tier with no content click keeps its old pick.
+// raw_slug = the pick without that rule (the pure last click), kept for audit.
+const lastClickIn = (win, at, want = {}, codeOf = () => null, isContent = null) => {
+  const raw = lastClickTier(win, at, want, codeOf, null);
+  if (!isContent || !raw) return raw;
+  const hit = lastClickTier(win, at, want, codeOf, isContent);
+  return { ...hit, raw_slug: raw.slug, content: isContent(hit.slug) };
+};
+const lastClickTier = (win, at, want, codeOf, isContent) => {
   const from = iso(Date.parse(at) - ESTIMATE_HOURS * 3600e3);
   const inWin = (c) => c.at <= at && c.at >= from;
+  const first = (list) => (isContent && list.find((c) => isContent(c.slug))) || list[0]; // newest content click, else newest
+  const most = (list) => (isContent && mostYtClickIn(list.filter((c) => isContent(c.slug)), at, codeOf)) || mostYtClickIn(list, at, codeOf);
   if (want.code === 'yt') {
     if (want.cc) {
       const near = win.filter((c) => inWin(c) && c.country === want.cc);
-      const city = want.city ? mostYtClickIn(near.filter((c) => geoKey(c.city) === want.city), at, codeOf) : null;
+      const city = want.city ? most(near.filter((c) => geoKey(c.city) === want.city)) : null;
       if (city) return { ...city, geo: 'city', rule: 'yt_most' };
-      const country = mostYtClickIn(near, at, codeOf);
+      const country = most(near);
       if (country) return { ...country, geo: 'country', rule: 'yt_most' };
-      return near[0] ? { ...near[0], geo: 'country', rule: null } : null;
+      const c = first(near);
+      return c ? { ...c, geo: 'country', rule: null } : null;
     }
-    const m = mostYtClickIn(win, at, codeOf);
+    const m = most(win);
     if (m) return { ...m, geo: null, rule: 'yt_most' };
-    const c = win.find(inWin);
+    const c = first(win.filter(inWin));
     return c ? { ...c, geo: null, rule: null } : null;
   }
-  if (!want.cc) { const c = win.find(inWin); return c ? { ...c, geo: null, rule: null } : null; }
+  if (!want.cc) { const c = first(win.filter(inWin)); return c ? { ...c, geo: null, rule: null } : null; }
   const near = win.filter((c) => inWin(c) && c.country === want.cc);
   const plat = (c) => !want.code || codeOf(c.slug) === want.code;
-  const city = want.city ? near.find((c) => plat(c) && geoKey(c.city) === want.city) : null;
+  const city = want.city ? first(near.filter((c) => plat(c) && geoKey(c.city) === want.city)) : null;
   if (city) return { ...city, geo: 'city', rule: null };
-  const c = near.find(plat) || near[0];
+  const c = first(near.filter(plat)) || first(near);
   return c ? { ...c, geo: 'country', rule: null } : null;
 };
 // For each sale: the link /track's estimate would credit, { slug, code, geo, rule, n } (code = its /track group's tr_platforms code),
 // or null. sales: sale times, or { at, location, code } (location: Skool's "city (country)", code: Skool's platform).
-export async function lastClicks(db, sales) {
+// isContent(slug): the content-piece rule (lastClickIn); null = the pure last click, as before.
+export async function lastClicks(db, sales, isContent = null) {
   if (!sales.length) return [];
   const S = sales.map((s) => (typeof s === 'string' ? { at: s } : s));
   const sorted = S.map((s) => s.at).sort();
@@ -393,8 +406,10 @@ export async function lastClicks(db, sales) {
   const code = new Map(L.map((l) => [l.slug, GROUP_CODE[platformOf(l)] || null]));
   const codeOf = (slug) => code.get(slug) || null;
   return S.map((s) => {
-    const c = lastClickIn(win, s.at, { ...parseLocation(s.location), code: s.code || null }, codeOf);
-    return c ? { slug: c.slug, code: codeOf(c.slug), geo: c.geo, rule: c.rule || null, n: c.n ?? null } : null;
+    const c = lastClickIn(win, s.at, { ...parseLocation(s.location), code: s.code || null }, codeOf, isContent);
+    if (!c) return null;
+    const out = { slug: c.slug, code: codeOf(c.slug), geo: c.geo, rule: c.rule || null, n: c.n ?? null };
+    return isContent ? { ...out, raw_slug: c.raw_slug, raw_code: codeOf(c.raw_slug), content: c.content } : out;
   });
 }
 export async function lastClickCodes(db, ats) { return (await lastClicks(db, ats)).map((c) => c?.code || null); }
@@ -470,6 +485,7 @@ export async function trackerData(db, nowMs = Date.now()) {
   }
   const codeMap = new Map(L.map((l) => [l.slug, GROUP_CODE[platformOf(l)] || null]));
   const codeOf = (slug) => codeMap.get(slug) || null;
+  const isContent = await contentSlugs(db).catch(() => null); // Track attribution rule (src/trackv2_api.js contentSlugs)
   const list = S.map((s) => {
     const em = low(s.email);
     const answer = em ? A.get(em) ?? null : null;
@@ -478,7 +494,7 @@ export async function trackerData(db, nowMs = Date.now()) {
     let how = lead ? 'email' : slug ? 'answer' : 'none';
     const src = joinedFrom(s.joined_from);
     if (!slug) {
-      const pick = lastClickIn(win, s.at, { ...parseLocation(s.location), code: src?.code || null }, codeOf);
+      const pick = lastClickIn(win, s.at, { ...parseLocation(s.location), code: src?.code || null }, codeOf, isContent);
       if (pick) { slug = pick.slug; how = 'estimate'; }
     }
     if (!slug && src) how = 'source'; // no link match: Skool's "Joined from" names the site (an estimate, never a video)

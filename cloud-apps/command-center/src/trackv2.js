@@ -225,10 +225,40 @@ async function pieceRedirect(request, env, ctx, piece, utm, location = null) {
   return new Response(null, { status: 302, headers });
 }
 
+// Track attribution rule (Jon 2026-12-10, t_892bb9d754cd4732): a sale goes to the LAST click tied to a real content piece
+// (a video or post with its own id) before the sale, not the pure last click. Hub, bio and link-only pieces (external_id
+// 'link:<slug>', the 'bio' piece, platform 'web' pages such as /skool or /resources) only win when the buyer has no content
+// click at all. The pure last click is kept beside it (raw_last_click_piece) for audit.
+export const RULE_CONTENT = 'last_content_click';
+export const RULE_FALLBACK = 'last_click_fallback';
+export const isContentPiece = (p) => {
+  const ext = String(p?.external_id || '');
+  return !!p && !!ext && p.platform !== 'web' && !ext.startsWith('link:') && ext !== 'bio';
+};
+
 // Last tracked click within 30 days before the sale wins. Match by visitor id, then email, then IG handle.
 // clicks: [{ id, at, piece_id, visitor_id, email?, ig_handle? }] (email and IG handle known for that visitor).
+// isContent(piece_id): when given, the newest of the buyer's clicks (any key) on a content piece wins (rule above), and
+// the pure last click comes back as raw_piece_id / raw_click_id; no content click = the pure last click (fallback).
 // Returns { piece_id, click_id, by } or { piece_id: null, click_id: null, by: null, source: 'No source', flagged: true }.
-export function attributeSale(sale, clicks, windowDays = WINDOW_DAYS) {
+export function attributeSale(sale, clicks, windowDays = WINDOW_DAYS, isContent = null) {
+  const raw = lastClickOf(sale, clicks, windowDays);
+  if (!isContent) return raw;
+  const out = { ...raw, raw_piece_id: raw.piece_id, raw_click_id: raw.click_id, rule: raw.piece_id == null ? null : RULE_FALLBACK };
+  if (raw.piece_id == null || isContent(raw.piece_id)) return raw.piece_id == null ? out : { ...out, rule: RULE_CONTENT };
+  const saleMs = Date.parse(sale?.at);
+  const low = (s) => String(s || '').trim().toLowerCase().replace(/^@/, '');
+  const keys = [['visitor', 'visitor_id', (s) => String(s || '')], ['email', 'email', low], ['ig', 'ig_handle', low]];
+  let best = null;
+  for (const c of clicks || []) {
+    const t = Date.parse(c.at);
+    if (!Number.isFinite(t) || t > saleMs || saleMs - t > windowDays * 864e5 || !isContent(c.piece_id)) continue;
+    const k = keys.find(([, f, norm]) => norm(sale[f]) && norm(c[f]) === norm(sale[f]));
+    if (k && (!best || t > best.t)) best = { t, c, by: k[0] };
+  }
+  return best ? { ...out, piece_id: best.c.piece_id, click_id: best.c.id ?? null, by: best.by, rule: RULE_CONTENT } : out;
+}
+function lastClickOf(sale, clicks, windowDays) {
   const saleMs = Date.parse(sale?.at);
   const low = (s) => String(s || '').trim().toLowerCase().replace(/^@/, '');
   const inWindow = Number.isFinite(saleMs) ? (clicks || []).filter((c) => {

@@ -10,7 +10,7 @@ import { skoolMembers } from './mrr.js';
 import { clickFilter, syncScannerFlags } from './trackfilter.js';
 import { attributeSale, createLink, igHandle, PLATFORM_LABEL, platformCode, safeTarget, upsertPiece, WINDOW_DAYS } from './trackv2.js';
 import { pacific } from './channels.js';
-import { addDays, dayStartUtc, matchSale } from './trackv2_api.js';
+import { addDays, dayStartUtc, matchSale, saveAttribution } from './trackv2_api.js';
 import { accessToken, getJson } from './youtube.js';
 import { discoverSocial } from './trackv2_social.js';
 import { repointWords } from './skoolwords.js';
@@ -474,6 +474,10 @@ export async function collectSkool(env, { fetchFn = globalThis.fetch, nowMs = Da
       }
     }
     zap = true;
+  }
+  // Store Track's attribution (last content-piece click rule) on sales that have none yet, so MacFrames reads it from D1.
+  if (left(db) > 40) {
+    try { counts.attributed = (await saveAttribution(db, { limit: 50 }, nowMs)).written; } catch (err) { console.error('skool attribution', err); }
   }
   // Append-only self-heal for any unrecorded Skool renewals within BACKFILL_DAYS (INSERT OR IGNORE; existing rows never change).
   // Members whose join row is read as a lumped total (skoolFirstCents) are left to the read side: that reading is a guess
