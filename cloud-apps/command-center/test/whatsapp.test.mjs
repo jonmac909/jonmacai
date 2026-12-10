@@ -199,6 +199,9 @@ test('webhook: verify handshake, signature check, delivery status by wamid, STOP
   await answer(e, { email: 'uk@mail.co', whatsapp: '+44 7911 123456' });
   assert.equal(meta.calls.length, 1); // only Ann's first welcome
   assert.equal((await rows(e)).find((r) => r.number === '+447911123456').status, 'opted_out');
+  await post(wrap({ statuses: [{ id: 'wamid.1', status: 'failed', errors: [{ title: 'Re-engagement' }] }] })); // a late failure keeps the opt-out
+  const ann = (await rows(e)).find((r) => r.number === '+17605550142');
+  assert.equal(ann.status, 'opted_out'); assert.equal(ann.delivery, 'failed');
 });
 
 test('/dash/whatsapp: signed out goes to sign-in; signed in lists members by day, hides @example.com, shows existing apart', async () => {

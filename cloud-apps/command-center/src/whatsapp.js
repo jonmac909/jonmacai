@@ -159,7 +159,7 @@ export async function handleWaWebhook(request, env, nowMs) {
     for (const s of Array.isArray(v.statuses) ? v.statuses : []) {
       if (!s?.id || !s?.status) continue;
       const err = s.status === 'failed' ? String(s.errors?.[0]?.title || s.errors?.[0]?.message || s.errors?.[0]?.code || 'failed').slice(0, 200) : null;
-      await env.DB.prepare(`UPDATE wa_contacts SET delivery = ?, updated_at = ?${err ? ", status = 'failed', last_error = ?" : ''} WHERE wamid = ?`)
+      await env.DB.prepare(`UPDATE wa_contacts SET delivery = ?, updated_at = ?${err ? ", status = CASE WHEN status = 'opted_out' THEN status ELSE 'failed' END, last_error = ?" : ''} WHERE wamid = ?`)
         .bind(...(err ? [String(s.status).slice(0, 20), at, err, String(s.id)] : [String(s.status).slice(0, 20), at, String(s.id)])).run();
     }
     for (const m of Array.isArray(v.messages) ? v.messages : []) {
