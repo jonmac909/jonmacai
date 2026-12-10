@@ -45,11 +45,12 @@ test('IG pieces: caption-named and DM-mapped links count on the post; the rest i
   const plat = (await call(env, 'GET', '/platforms/ig?range=7d')).body;
   const row = (p) => plat.pieces.find((x) => x.id === p.id);
   assert.deepEqual([row(rean).clicks, row(rean).joins], [2, 0], 'caption names jonmac.ai/reanimateig: its clicks are this post');
-  assert.deepEqual([row(skills).clicks, row(skills).joins], [1, 1], 'OpenReply skillsig link is this post, with the sale it was last click for');
+  // Track attribution rule (Jon 2026-12-10): the bio-click sale (m2) goes to the last content click before it, skillsig.
+  assert.deepEqual([row(skills).clicks, row(skills).joins], [1, 2], 'OpenReply skillsig link is this post, with both sales (last content click)');
   assert.deepEqual([row(plain).clicks, row(plain).joins], [1, 0], '/go/ig-N click is this post');
   assert.ok(plat.shared, 'shared row present');
   assert.equal(plat.shared.title, 'IG shared link (bio/DM), not per post');
-  assert.deepEqual([plat.shared.clicks, plat.shared.joins], [3, 1], 'bio + unmapped levelsig clicks, bio sale');
+  assert.deepEqual([plat.shared.clicks, plat.shared.joins], [3, 0], 'bio + unmapped levelsig clicks; the bio-click sale moved to skillsig');
   assert.deepEqual(plat.shared.links.map((l) => l.slug).sort(), ['ig', 'levelsig']);
   assert.ok(!/—/.test(plat.shared.title), 'no em dash');
   const sum = (k) => plat.pieces.reduce((n, x) => n + x[k], 0) + plat.shared[k];
