@@ -1,0 +1,376 @@
+// Telnyx AI setter (src/telnyx_setter.js): signed webhooks, tool auth, consent/opt-out/toggle gates on every send,
+// 9am-7pm window, retry cap, cancel on cancel/reschedule, persona -> assistant update, test-call limits, no prices.
+// No real network: fetch is replaced by a stub that fails the test for any request it was not told to expect.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac, generateKeyPairSync, sign as edSign } from 'node:crypto';
+import { sqliteD1 } from './sqlited1.mjs';
+import { routeB2B } from '../src/b2b.js';
+import { signSession, COOKIE } from '../src/auth.js';
+import {
+  nextInWindow, lastInWindow, inWindow, planJobs, buildInstructions, buildGreeting, buildAssistant, normalizeOutcome, e164, validTz,
+  verifyTelnyx, MAX_CALL_ATTEMPTS, PRICE_ANSWER,
+} from '../src/telnyx_setter.js';
+import { CONSENT_TEXT, CONSENT_VERSION, applyPage } from '../src/b2b_pages.js';
+
+const BASE = 'https://jonmac.ai';
+const TOOL = 'tool-secret-0123456789abcdef0123456789abcdef';
+const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+const PUB = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64');
+const { privateKey: otherKey } = generateKeyPairSync('ed25519');
+const LEAD_PHONE = '+16045550142';
+
+// ---- network stub ----
+let calls = [];
+function stubFetch(ok = true) {
+  calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    const method = init.method || 'GET';
+    const body = init.body ? JSON.parse(init.body) : null;
+    calls.push({ url: u, method, body });
+    if (!u.startsWith('https://api.telnyx.com/v2/')) throw new Error(`unexpected real request: ${u}`);
+    if (!ok) return new Response(JSON.stringify({ errors: [{ title: 'nope' }] }), { status: 422 });
+    if (/\/scheduled_events$/.test(u) && method === 'POST') return Response.json({ data: { scheduled_event_id: `ev_${calls.length}` } });
+    if (u.endsWith('/messages')) return Response.json({ data: { id: `msg_${calls.length}` } });
+    return Response.json({ data: {} });
+  };
+}
+function noNetwork() { calls = []; globalThis.fetch = async (url) => { calls.push({ url: String(url) }); throw new Error(`unexpected real request: ${url}`); }; }
+noNetwork();
+
+function makeEnv(extra = {}) {
+  return { DB: sqliteD1(), SESSION_SECRET: 'sess', CALCOM_WEBHOOK_SECRET: 'cal-secret', TELNYX_API_KEY: 'test-telnyx-key', TELNYX_TOOL_SECRET: TOOL, TELNYX_PUBLIC_KEY: PUB, ...extra };
+}
+async function call(env, path, init = {}) { const req = new Request(`${BASE}${path}`, init); return routeB2B(req, env, undefined, new URL(req.url)); }
+const post = (body, headers = {}) => ({ method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+const rows = async (env, sql, ...a) => (await env.DB.prepare(sql).bind(...a).all()).results;
+async function setCfg(env, kv) { for (const [k, v] of Object.entries(kv)) await env.DB.prepare('INSERT INTO b2b_config (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').bind(k, v, 'x').run(); }
+const READY = { SETTER_ENABLED: '1', TELNYX_ASSISTANT_ID: 'assistant-abc123', TELNYX_FROM: '+12365550100', BOOKING_URL: 'https://cal.com/jonmac/strategy' };
+let leadN = 0;
+async function addLead(env, extra = {}) {
+  const id = `l_${(++leadN).toString(16).padStart(16, '0')}`;
+  const l = { id, name: 'Dana Lead', email: `dana${leadN}@x.test`, phone: LEAD_PHONE, sms_consent_at: '2026-12-10T00:00:00.000Z', sms_consent_version: CONSENT_VERSION, tz: 'America/Toronto', ...extra };
+  const cols = Object.keys(l);
+  await env.DB.prepare(`INSERT INTO b2b_leads (created_at, updated_at, stage, stage_at, ${cols.join(', ')}) VALUES ('2026-12-10', '2026-12-10', 'Applied', '2026-12-10', ${cols.map(() => '?').join(', ')})`).bind(...cols.map((c) => l[c])).run();
+  return l;
+}
+function signed(raw, { key = privateKey, ts = Math.floor(Date.now() / 1000) } = {}) {
+  return { 'telnyx-timestamp': String(ts), 'telnyx-signature-ed25519': edSign(null, Buffer.from(`${ts}|${raw}`), key).toString('base64') };
+}
+const tool = (body, headers = {}) => post(body, { Authorization: `Bearer ${TOOL}`, 'X-Setter-End-User': LEAD_PHONE, ...headers });
+const calSig = (raw) => createHmac('sha256', 'cal-secret').update(raw).digest('hex');
+function calcom(type, leadId, startIso, uid = 'bk1') {
+  const raw = JSON.stringify({ triggerEvent: type, payload: { uid, startTime: startIso, metadata: { lead_id: leadId }, attendees: [{ email: 'x@x.test', name: 'Dana' }] } });
+  return post(raw, { 'X-Cal-Signature-256': calSig(raw) });
+}
+const daysAhead = (d) => new Date(Date.now() + d * 24 * 3600e3).toISOString();
+const cookie = async () => `${COOKIE}=${await signSession('sess', Math.floor(Date.now() / 1000) + 3600)}`;
+
+test('signed Telnyx webhooks: unset key 503, unsigned / bad / stale signature 401, good 200', async () => {
+  noNetwork();
+  for (const path of ['/api/b2b/telnyx/insights', '/api/b2b/telnyx/events']) {
+    const raw = JSON.stringify({ data: { id: `e-${path}`, event_type: 'message.received', payload: { from: { phone_number: '+15550000000' }, text: 'hi' } } });
+    assert.equal((await call(makeEnv({ TELNYX_PUBLIC_KEY: '' }), path, post(raw, signed(raw)))).status, 503);
+    const env = makeEnv();
+    assert.equal((await call(env, path, post(raw))).status, 401, 'unsigned');
+    assert.equal((await call(env, path, post(raw, signed(raw, { key: otherKey })))).status, 401, 'wrong key');
+    assert.equal((await call(env, path, post(raw.replace('hi', 'ho'), signed(raw)))).status, 401, 'body changed after signing');
+    assert.equal((await call(env, path, post(raw, signed(raw, { ts: Math.floor(Date.now() / 1000) - 301 })))).status, 401, 'stale > 5 min');
+    assert.equal((await call(env, path, post(raw, signed(raw, { ts: Math.floor(Date.now() / 1000) + 301 })))).status, 401, 'future > 5 min');
+    assert.equal((await call(env, path, post(raw, signed(raw)))).status, 200);
+    assert.equal((await rows(env, 'SELECT * FROM b2b_webhook_log')).length, 1);
+  }
+  assert.equal(await verifyTelnyx(PUB, 'x', 'not-base64!', String(Math.floor(Date.now() / 1000))), false);
+  assert.equal(calls.length, 0, 'no network');
+});
+
+test('webhook tools: unset secret 503, missing or wrong shared secret 401', async () => {
+  noNetwork();
+  for (const name of ['check_cal_availability', 'book_cal_call', 'send_sms_link']) {
+    const path = `/api/b2b/telnyx/tools/${name}`;
+    assert.equal((await call(makeEnv({ TELNYX_TOOL_SECRET: '' }), path, tool({ link: 'booking' }))).status, 503);
+    const env = makeEnv();
+    assert.equal((await call(env, path, post({ link: 'booking' }))).status, 401);
+    assert.equal((await call(env, path, tool({ link: 'booking' }, { Authorization: `Bearer ${TOOL}x` }))).status, 401);
+    assert.equal((await call(env, path, tool({ link: 'booking' }, { Authorization: 'Basic abc' }))).status, 401);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('send_sms_link: refuses model numbers/URLs/extra fields, toggle OFF, no consent, opted out; else texts only the number on file', async () => {
+  const env = makeEnv();
+  await setCfg(env, READY);
+  const lead = await addLead(env);
+  stubFetch();
+  const say = async (b, h) => (await (await call(env, '/api/b2b/telnyx/tools/send_sms_link', tool(b, h))).json());
+  for (const bad of [{ link: 'booking', to: '+15559990000' }, { link: 'booking', url: 'https://evil.test' }, { link: 'https://evil.test/x' }, { link: '+1 555 999 0000' }, { link: 'booking', phone: '5559990000' }]) {
+    const j = await say(bad);
+    assert.equal(j.ok, false, JSON.stringify(bad));
+  }
+  assert.equal(calls.length, 0, 'model-supplied number or URL: nothing sent');
+  // toggle OFF
+  await setCfg(env, { SETTER_ENABLED: '0' });
+  assert.equal((await say({ link: 'booking' })).reason, 'toggle_off');
+  await setCfg(env, { SETTER_ENABLED: '1' });
+  // no consent / opted out
+  await env.DB.prepare('UPDATE b2b_leads SET sms_consent_at = NULL WHERE id = ?').bind(lead.id).run();
+  assert.equal((await say({ link: 'booking' })).reason, 'no_consent');
+  await env.DB.prepare("UPDATE b2b_leads SET sms_consent_at = 'x', sms_opt_out_at = 'y' WHERE id = ?").bind(lead.id).run();
+  assert.equal((await say({ link: 'booking' })).reason, 'opted_out');
+  await env.DB.prepare('UPDATE b2b_leads SET sms_opt_out_at = NULL WHERE id = ?').bind(lead.id).run();
+  // unknown caller
+  assert.equal((await say({ link: 'booking' }, { 'X-Setter-End-User': '+15557770000' })).reason, 'no_lead');
+  // checkout link not set
+  assert.equal((await say({ link: 'checkout' })).reason, 'no_link');
+  assert.equal(calls.length, 0, 'every refusal sent nothing');
+  // allowed: booking link to the number on file
+  const ok = await say({ link: 'booking' });
+  assert.equal(ok.ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://api.telnyx.com/v2/messages');
+  assert.equal(calls[0].body.to, LEAD_PHONE);
+  assert.equal(calls[0].body.from, READY.TELNYX_FROM);
+  assert.match(calls[0].body.text, /^Here is the link to book your MacFrames strategy call with Jon's team: https:\/\/cal\.com\/jonmac\/strategy\?/);
+  assert.match(calls[0].body.text, /Reply STOP to opt out\.$/);
+  assert.doesNotMatch(calls[0].body.text, /\$|price|cost/i);
+  // daily cap
+  await say({ link: 'booking' }); await say({ link: 'booking' });
+  assert.equal((await say({ link: 'booking' })).reason, 'rate_limited');
+  assert.equal(calls.length, 3);
+});
+
+test('toggle OFF (default): a booking queues nothing for the setter and makes no request', async () => {
+  noNetwork();
+  const env = makeEnv();
+  const lead = await addLead(env);
+  const r = await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(5)));
+  assert.equal(r.status, 200);
+  assert.equal((await rows(env, 'SELECT * FROM b2b_setter_jobs')).length, 0);
+  assert.equal((await rows(env, "SELECT * FROM b2b_reminders WHERE status = 'queued'")).length, 3, 'the old B2B reminder rows still queue (sent only with SEND_ENABLED)');
+  assert.equal(calls.length, 0);
+});
+
+test('toggle ON but no consent / opted out / test row: nothing queued, nothing sent', async () => {
+  noNetwork();
+  for (const extra of [{ sms_consent_at: null }, { sms_opt_out_at: '2026-12-10' }, { is_test: 1 }, { phone: '12' }]) {
+    const env = makeEnv();
+    await setCfg(env, READY);
+    const lead = await addLead(env, extra);
+    assert.equal((await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(5)))).status, 200);
+    assert.equal((await rows(env, 'SELECT * FROM b2b_setter_jobs')).length, 0, JSON.stringify(extra));
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('toggle ON + consent: confirmation SMS, AI call at +20 min, show-up SMS, all 9am-7pm lead time, event ids stored', async () => {
+  const env = makeEnv();
+  await setCfg(env, READY);
+  const lead = await addLead(env);
+  stubFetch();
+  const start = daysAhead(5);
+  const j = await (await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, start))).json();
+  assert.ok(j.setter >= 5);
+  const jobs = await rows(env, 'SELECT * FROM b2b_setter_jobs ORDER BY id');
+  const kinds = jobs.map((x) => x.kind);
+  for (const k of ['confirm_email', 'confirm_sms', 'ai_call', 'sms_72h', 'sms_24h', 'sms_1h']) assert.ok(kinds.includes(k), k);
+  for (const x of jobs.filter((y) => y.channel !== 'email')) {
+    assert.ok(inWindow(Date.parse(x.due_at), 'America/Toronto'), `${x.kind} ${x.due_at} inside 9am-7pm Toronto`);
+    assert.ok(['scheduled', 'sent'].includes(x.status), `${x.kind} ${x.status}`);
+    assert.ok(x.telnyx_event_id, `${x.kind} has a Telnyx id`);
+  }
+  assert.equal(jobs.find((x) => x.kind === 'confirm_email').status, 'skipped', 'no Resend key: email skipped');
+  const ai = jobs.find((x) => x.kind === 'ai_call');
+  assert.ok(Date.parse(ai.due_at) >= Date.now() + 19 * 60e3);
+  for (const c of calls) assert.ok(c.url.startsWith('https://api.telnyx.com/v2/'));
+  const ev = calls.filter((c) => c.url.endsWith('/scheduled_events'));
+  assert.ok(ev.every((c) => c.body.telnyx_end_user_target === LEAD_PHONE && c.body.telnyx_agent_target === READY.TELNYX_FROM));
+  assert.ok(ev.some((c) => c.body.telnyx_conversation_channel === 'phone_call' && c.body.conversation_metadata.lead_id === lead.id));
+  assert.equal((await rows(env, 'SELECT * FROM b2b_reminders')).length, 0, 'setter replaces the old reminder rows');
+});
+
+test('daytime window: 9am-7pm in the lead time zone', () => {
+  const tz = 'America/Toronto'; // EST (UTC-5) in December
+  const at = (s) => Date.parse(s);
+  assert.equal(new Date(nextInWindow(at('2026-12-11T06:00:00Z'), tz)).toISOString(), '2026-12-11T14:00:00.000Z', '01:00 -> 09:00');
+  assert.equal(new Date(nextInWindow(at('2026-12-11T17:00:00Z'), tz)).toISOString(), '2026-12-11T17:00:00.000Z', 'noon stays');
+  assert.equal(new Date(nextInWindow(at('2026-12-12T00:30:00Z'), tz)).toISOString(), '2026-12-12T14:00:00.000Z', '19:30 -> 09:00 next day');
+  assert.equal(new Date(lastInWindow(at('2026-12-11T12:30:00Z'), tz)).toISOString(), '2026-12-10T23:59:00.000Z', '07:30 -> 18:59 the day before');
+  assert.equal(new Date(lastInWindow(at('2026-12-12T01:00:00Z'), tz)).toISOString(), '2026-12-11T23:59:00.000Z', '20:00 -> 18:59 same day');
+  assert.ok(inWindow(at('2026-12-11T14:00:00Z'), tz) && !inWindow(at('2026-12-12T00:00:00Z'), tz), '19:00 itself is outside');
+  assert.equal(validTz('Not/AZone'), null); assert.equal(validTz('Europe/London'), 'Europe/London');
+  const now = at('2026-12-11T03:00:00Z'); // 22:00 Toronto
+  const plan = planJobs({ email: 'a@b.c' }, { start: '2026-12-11T14:30:00Z' }, now, tz); // meeting 09:30 next day
+  assert.ok(plan.filter((p) => p.channel !== 'email').every((p) => inWindow(p.due, tz)));
+  assert.equal(new Date(plan.find((p) => p.kind === 'confirm_sms').due).toISOString(), '2026-12-11T14:00:00.000Z', 'late-night booking: text waits for 09:00');
+  assert.equal(new Date(plan.find((p) => p.kind === 'ai_call').due).toISOString(), '2026-12-11T14:00:00.000Z', 'call moved to 09:00');
+  assert.ok(!plan.some((p) => p.kind === 'sms_1h' || p.kind === 'sms_24h'), '08:30 reminder would move before now: dropped');
+  const late = planJobs({}, { start: '2026-12-11T14:10:00Z' }, now, tz);
+  assert.ok(!late.some((p) => p.kind === 'ai_call'), 'no confirmation call within 15 min of the meeting');
+});
+test('missed AI call: retries max 3 attempts in total, then stops', async () => {
+  const env = makeEnv();
+  await setCfg(env, READY);
+  const lead = await addLead(env, { call_at: daysAhead(6) });
+  stubFetch();
+  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(6)));
+  for (let i = 0; i < 4; i++) {
+    const job = (await rows(env, "SELECT * FROM b2b_setter_jobs WHERE kind = 'ai_call' ORDER BY id DESC LIMIT 1"))[0];
+    const raw = JSON.stringify({ data: { id: `ins-${i}`, event_type: 'conversation_insight_result', payload: { conversation_id: `c${i}`, results: [{ insight_id: 'o', result: 'No Answer' }, { insight_id: 's', result: 'Nobody picked up.' }], metadata: { lead_id: lead.id, job_id: String(job.id) } } } });
+    assert.equal((await call(env, '/api/b2b/telnyx/insights', post(raw, signed(raw)))).status, 200);
+  }
+  const ai = await rows(env, "SELECT attempt, status FROM b2b_setter_jobs WHERE kind = 'ai_call' ORDER BY id");
+  assert.deepEqual(ai.map((x) => x.attempt), [1, 2, 3]);
+  assert.equal(Math.max(...ai.map((x) => x.attempt)), MAX_CALL_ATTEMPTS);
+  assert.ok(ai.every((x) => x.status === 'missed'));
+  const l = (await rows(env, 'SELECT * FROM b2b_leads WHERE id = ?', lead.id))[0];
+  assert.equal(l.call_outcome, 'No Answer'); assert.equal(l.call_summary, 'Nobody picked up.');
+});
+
+test('insights save summary, outcome (exact set else Other), duration, recording on the lead', async () => {
+  noNetwork();
+  const env = makeEnv();
+  const lead = await addLead(env);
+  const raw = JSON.stringify({ data: { id: 'ins-x', event_type: 'conversation_insight_result', payload: { conversation_id: 'conv-1', results: [{ insight_id: 'a', result: 'Confirmed.' }, { insight_id: 'b', result: 'Dana confirmed Tuesday at 10am.' }], metadata: { telnyx_end_user_target: LEAD_PHONE, call_duration_s: 74, recording_url: 'https://rec.telnyx.test/a.mp3' } } } });
+  await call(env, '/api/b2b/telnyx/insights', post(raw, signed(raw)));
+  const l = (await rows(env, 'SELECT * FROM b2b_leads WHERE id = ?', lead.id))[0];
+  assert.equal(l.call_outcome, 'Confirmed'); assert.equal(l.call_summary, 'Dana confirmed Tuesday at 10am.');
+  assert.equal(l.call_duration_s, 74); assert.equal(l.call_recording_url, 'https://rec.telnyx.test/a.mp3'); assert.equal(l.call_conversation_id, 'conv-1');
+  assert.equal(normalizeOutcome('booked'), 'Booked'); assert.equal(normalizeOutcome('Maybe later'), 'Other'); assert.equal(normalizeOutcome('No Answer'), 'No Answer');
+  assert.equal(calls.length, 0);
+});
+
+test('cancel and reschedule cancel every queued item (Telnyx events deleted, reminders cancelled)', async () => {
+  const env = makeEnv();
+  await setCfg(env, READY);
+  const lead = await addLead(env);
+  stubFetch();
+  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(5), 'bk1'));
+  const scheduled = await rows(env, "SELECT * FROM b2b_setter_jobs WHERE status = 'scheduled'");
+  assert.ok(scheduled.length >= 4);
+  // reschedule: old events deleted, a new set queued
+  calls = [];
+  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_RESCHEDULED', lead.id, daysAhead(7), 'bk2'));
+  const dels = calls.filter((c) => c.method === 'DELETE');
+  assert.equal(dels.length, scheduled.length);
+  for (const s of scheduled) assert.ok(dels.some((d) => d.url.endsWith(`/ai/assistants/${READY.TELNYX_ASSISTANT_ID}/scheduled_events/${s.telnyx_event_id}`)));
+  assert.equal((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE booking_uid = 'bk1' AND status IN ('queued','scheduled')")).length, 0);
+  assert.ok((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE booking_uid = 'bk2' AND status = 'scheduled'")).length >= 4);
+  // cancel: everything left is cancelled
+  calls = [];
+  const r = await (await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CANCELLED', lead.id, daysAhead(7), 'bk2'))).json();
+  assert.ok(r.cancelled >= 4);
+  assert.equal((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE status IN ('queued','scheduled')")).length, 0);
+  assert.ok(calls.every((c) => c.method === 'DELETE'));
+  // toggle OFF path: the old B2B reminder rows are cancelled too
+  noNetwork();
+  const env2 = makeEnv();
+  const l2 = await addLead(env2);
+  await call(env2, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', l2.id, daysAhead(5), 'bk9'));
+  assert.equal((await rows(env2, "SELECT * FROM b2b_reminders WHERE status = 'queued'")).length, 3);
+  await call(env2, '/api/b2b/webhooks/calcom', calcom('BOOKING_CANCELLED', l2.id, daysAhead(5), 'bk9'));
+  assert.equal((await rows(env2, "SELECT * FROM b2b_reminders WHERE status = 'queued'")).length, 0);
+  assert.equal((await rows(env2, "SELECT * FROM b2b_reminders WHERE status = 'cancelled'")).length, 3);
+  assert.equal(calls.length, 0);
+});
+
+test('inbound STOP opts the lead out and cancels queued items; START opts back in', async () => {
+  const env = makeEnv();
+  await setCfg(env, READY);
+  const lead = await addLead(env, { phone: '6045550142' });
+  stubFetch();
+  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(5)));
+  const raw = JSON.stringify({ data: { id: 'm1', event_type: 'message.received', payload: { from: { phone_number: LEAD_PHONE }, text: 'STOP' } } });
+  const j = await (await call(env, '/api/b2b/telnyx/events', post(raw, signed(raw)))).json();
+  assert.equal(j.opted_out, 1);
+  const l = (await rows(env, 'SELECT * FROM b2b_leads WHERE id = ?', lead.id))[0];
+  assert.ok(l.sms_opt_out_at);
+  assert.equal((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE status IN ('queued','scheduled')")).length, 0);
+  const raw2 = JSON.stringify({ data: { id: 'm2', event_type: 'message.received', payload: { from: { phone_number: LEAD_PHONE }, text: 'start' } } });
+  await call(env, '/api/b2b/telnyx/events', post(raw2, signed(raw2)));
+  assert.equal((await rows(env, 'SELECT sms_opt_out_at FROM b2b_leads WHERE id = ?', lead.id))[0].sms_opt_out_at, null);
+});
+
+test('dashboard: persona save calls the assistant update; no assistant 409; Telnyx failure 502 and not saved', async () => {
+  const env = makeEnv();
+  const ck = await cookie();
+  const save = (b) => call(env, '/api/b2b/crm/setter', post(b, { Cookie: ck }));
+  noNetwork();
+  assert.equal((await call(env, '/api/b2b/crm/setter', post({ persona: 'Ava' }))).status, 401, 'dashboard session required');
+  assert.equal((await save({ persona: 'Ava' })).status, 409, 'no assistant yet');
+  assert.equal((await save({ persona: '<b>x</b>' })).status, 400);
+  assert.equal(calls.length, 0);
+  await setCfg(env, { TELNYX_ASSISTANT_ID: 'assistant-abc123' });
+  stubFetch(false);
+  assert.equal((await save({ persona: 'Ava' })).status, 502);
+  assert.equal((await (await call(env, '/api/b2b/crm', { headers: { Cookie: ck } })).json()).setter.persona, 'Emily');
+  stubFetch();
+  const r = await (await save({ persona: 'Ava' })).json();
+  assert.equal(r.setter.persona, 'Ava');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].url, 'https://api.telnyx.com/v2/ai/assistants/assistant-abc123');
+  assert.match(calls[0].body.greeting, /this is Ava, Jon Mac's AI assistant/);
+  assert.match(calls[0].body.instructions, /^You are Ava, Jon Mac's AI assistant/);
+  // toggle stays OFF unless saved ON; status never exposes key values
+  const d = await (await call(env, '/api/b2b/crm', { headers: { Cookie: ck } })).json();
+  assert.equal(d.setter.enabled, false); assert.equal(d.setter.key_set, true); assert.equal(d.setter.number, null);
+  assert.ok(!JSON.stringify(d).includes('test-telnyx-key') && !JSON.stringify(d).includes(TOOL));
+});
+
+test('Run Test Call: session only, E.164 check, no number 409, max 3 per 10 minutes, works with the toggle OFF', async () => {
+  const env = makeEnv();
+  const ck = await cookie();
+  const tc = (phone, c = ck) => call(env, '/api/b2b/crm/setter/test-call', post({ phone }, c ? { Cookie: c } : {}));
+  noNetwork();
+  assert.equal((await tc('+16045550199', null)).status, 401);
+  assert.equal((await tc('6045550199')).status, 400);
+  await setCfg(env, { TELNYX_ASSISTANT_ID: 'assistant-abc123' });
+  const nn = await tc('+16045550199');
+  assert.equal(nn.status, 409, 'no number yet'); assert.equal((await nn.json()).error, 'no_number');
+  assert.equal(calls.length, 0);
+  await setCfg(env, { TELNYX_ASSISTANT_ID: 'assistant-abc123', TELNYX_FROM: '+12365550100' });
+  stubFetch();
+  for (let i = 0; i < 3; i++) assert.equal((await tc('+16045550199')).status, 200);
+  assert.equal((await tc('+16045550199')).status, 429);
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every((c) => c.body.telnyx_conversation_channel === 'phone_call' && c.body.telnyx_end_user_target === '+16045550199'));
+});
+
+test('assistant: Telnyx model + Ultra voice, says it is an AI, offer from /apply, no pricing words anywhere', () => {
+  const a = buildAssistant({ persona: 'Emily' });
+  assert.equal(a.model, 'zai-org/GLM-5.3-Flash');
+  assert.match(a.voice_settings.voice, /^Telnyx\.Ultra\./);
+  assert.ok(!/deepseek|openrouter|elevenlabs/i.test(JSON.stringify(a)));
+  for (const s of ['7 days', '15 Shorts/Reels + 2 Long videos', 'AI clone of you', 'faceless', 'Token-Saver Router', 'Outlier Scout', '10 title ideas and 10 thumbnails', 'Comment-to-DM Lead Engine', '4 Months of Support', '3 Years of AI Video Lab', '120-Day Guarantee', 'CommerceHQ', 'more than 500 million dollars']) {
+    assert.ok(a.instructions.includes(s), s);
+  }
+  assert.match(a.greeting, /Emily, Jon Mac's AI assistant/);
+  assert.match(a.instructions, /say it again any time someone asks/);
+  assert.ok(a.instructions.includes(PRICE_ANSWER));
+  const all = [a.instructions, a.greeting, JSON.stringify(a.tools)].join('\n');
+  assert.doesNotMatch(all, /\$|\bprice|\bpricing|\bcost|\binvest|\bfee\b|\busd\b/i);
+  assert.ok(a.tools.filter((t) => t.type === 'webhook').every((t) => t.webhook.url.startsWith('https://jonmac.ai/api/b2b/telnyx/tools/') && t.webhook.headers.some((h) => h.value.includes('{{#integration_secret}}'))));
+  assert.equal(buildGreeting('Zoe').includes('Zoe'), true); assert.ok(buildInstructions('Zoe').startsWith('You are Zoe'));
+  assert.equal(e164('604 555 0142'), '+16045550142'); assert.equal(e164('12'), null);
+});
+
+test('/apply: consent box present, unchecked, not required; consent + version + tz saved only when ticked', async () => {
+  noNetwork();
+  const html = applyPage({ SKOOL_URL: 'https://www.skool.com/jonmac', BOOKING_URL: '' });
+  const box = /<input type="checkbox" name="sms_consent"[^>]*>/.exec(html)?.[0];
+  assert.ok(box, 'checkbox present');
+  assert.doesNotMatch(box, /checked|required/);
+  assert.ok(html.includes(CONSENT_TEXT.replace(/&/g, '&amp;').replace(/’/g, '&#39;')) || html.includes(CONSENT_TEXT.replace(/&/g, '&amp;')));
+  const env = makeEnv();
+  for (const consent of [true, false]) {
+    const s = await (await call(env, '/api/b2b/apply', post({ step: 'start', name: 'Q', email: `q${consent}@q.test`, company: 'Q Co', revenue: 'fit_system' }, { 'CF-Connecting-IP': `198.51.100.${consent ? 1 : 2}` }))).json();
+    const f = await call(env, '/api/b2b/apply', post({ step: 'finish', lead_id: s.lead_id, edit_key: s.edit_key, bottleneck: 'No time to film', readiness: 'Within 30 days', phone: '+16045550142', sms_consent: consent, tz: consent ? 'America/Toronto' : 'Bad/Zone' }));
+    assert.equal(f.status, 200);
+    const l = (await rows(env, 'SELECT * FROM b2b_leads WHERE id = ?', s.lead_id))[0];
+    assert.equal(!!l.sms_consent_at, consent);
+    assert.equal(l.sms_consent_version, consent ? CONSENT_VERSION : null);
+    assert.equal(l.tz, consent ? 'America/Toronto' : null);
+  }
+  assert.equal(calls.length, 0);
+});
