@@ -92,3 +92,32 @@ test('light tokens cover every color token and the main components use tokens, n
   assert.match(rootBlock, /--bg:#0A0A0A;--surface:#111113;--card:#1D1D21;--bubble:#26262B;--line:#34343B;--ink:#F5F5F7;--muted:#A1A1AA/);
   assert.match(rootBlock, /--hdr-bg:rgba\(10,10,10,0\.88\);--ph:#8B8B94;--err:#F87171/);
 });
+
+// Inline Cal.com calendar (mf-booked Part A): opens in the page theme and follows the switch while open. Never books.
+function calHarness(theme) {
+  const el = (extra = {}) => ({ hidden: false, href: '', innerHTML: '', children: [], appendChild(c) { this.children.push(c); return c; }, querySelector: () => null, addEventListener() {}, ...extra });
+  const ids = { calInline: el(), calFallback: el({ hidden: true }), calFallbackLink: el() };
+  const calls = []; const winL = {};
+  const root = { getAttribute: (k) => (k === 'data-theme' ? theme.v : null) };
+  const W = { location: { href: 'https://macframes.io/', hostname: 'macframes.io' }, setTimeout() {}, URL, addEventListener: (n, f) => { winL[n] = f; } };
+  W.document = { documentElement: root, getElementById: (id) => ids[id], head: el(), createElement: (t) => el({ tag: t }), querySelector: () => null };
+  const Cal = function (...a) { if (a[0] === 'init') Cal.ns[a[1]] = (...b) => calls.push(b); }; Cal.ns = {}; Cal.loaded = true; W.Cal = Cal;
+  const ctx = { URL, window: {} }; vm.runInNewContext(pages.BOOK_JS, ctx);
+  ctx.window.mfBook('https://cal.com/jon-mac-7tvk9z/jonmac?name=QC+Test', 'l_0123456789abcdef', { win: W });
+  return { calls, fire: () => winL['mf-theme'] && winL['mf-theme']({ detail: theme.v }) };
+}
+
+test('the inline Cal.com calendar gets theme light or dark from the saved choice, with the brand blue, and follows the switch', () => {
+  for (const v of ['light', 'dark']) {
+    const h = calHarness({ v });
+    assert.equal(h.calls.find((c) => c[0] === 'inline')[1].config.theme, v, `inline config ${v}`);
+    const ui = h.calls.find((c) => c[0] === 'ui')[1];
+    assert.equal(ui.theme, v, `ui ${v}`);
+    assert.equal(ui.cssVarsPerTheme[v]['cal-brand'], '#2563EB');
+  }
+  assert.equal(calHarness({ v: null }).calls.find((c) => c[0] === 'ui')[1].theme, 'dark', 'no data-theme = dark');
+  const th = { v: 'dark' }; const h = calHarness(th);
+  th.v = 'light'; h.fire();
+  assert.deepEqual(h.calls.filter((c) => c[0] === 'ui').map((c) => c[1].theme), ['dark', 'light'], 're-themes while open');
+  h.fire(); assert.equal(h.calls.filter((c) => c[0] === 'ui').length, 2, 'no repeat for the same theme');
+});

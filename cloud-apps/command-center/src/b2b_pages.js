@@ -309,7 +309,8 @@ input[aria-invalid=true]{border-color:var(--err)}
 // Inline booking after the form (Jon 2026-12-10): the official Cal.com embed snippet in the #apply card, dark, brand blue,
 // prefilled from the booking URL's query (name, email, attendeePhoneNumber, notes, metadata[lead_id], UTMs). On
 // bookingSuccessful the visitor goes to macframes.io/booked?lead=<id>. No linkReady within 15 s, a linkFailed event or the
-// script failing to load: a dark button opens the same prefilled link in a new tab. Non-Cal.com links (Calendly) get an iframe.
+// script failing to load: a button opens the same prefilled link in a new tab. Theme (2026-12-10): the embed opens in the
+// page theme (data-theme, light or dark, each with the brand blue) and follows the footer switch while open ("mf-theme" event). Non-Cal.com links (Calendly) get an iframe.
 export const DEFAULT_BOOKING_URL = 'https://cal.com/jon-mac-7tvk9z/jonmac';
 export const BOOKED_URL = 'https://macframes.io/booked';
 export const CAL_EMBED_SRC = 'https://app.cal.com/embed/embed.js';
@@ -324,14 +325,16 @@ window.mfBook=function(url,lead,opt){
  W.setTimeout(fallback,opt.timeout||15000);
  if(!/(^|\\.)cal\\.com$/.test(u.hostname)){var f=D.createElement('iframe'),eu=new URL(u.toString());if(/calendly\\.com$/.test(eu.hostname))eu.searchParams.set('embed_domain',W.location.hostname);
   f.className='book';f.title='Book a call';f.src=eu.toString();f.onload=function(){ready=true};box.innerHTML='';box.appendChild(f);return}
- var cfg={theme:'dark',layout:'month_view'};u.searchParams.forEach(function(v,k){cfg[k]=v});
+ var TH=function(){var r=D.documentElement;return r&&r.getAttribute('data-theme')==='light'?'light':'dark'},th=TH();
+ var cfg={theme:th,layout:'month_view'};u.searchParams.forEach(function(v,k){cfg[k]=v});
  var link=u.pathname.replace(/^\\/+|\\/+$/g,'');
  (function (C, A, L) { var p = function (a, ar) { a.q.push(ar); }; var d = C.document; C.Cal = C.Cal || function () { var cal = C.Cal; var ar = arguments; if (!cal.loaded) { cal.ns = {}; cal.q = cal.q || []; d.head.appendChild(d.createElement("script")).src = A; cal.loaded = true; } if (ar[0] === L) { var api = function () { p(api, arguments); }; var namespace = ar[1]; api.q = api.q || []; if(typeof namespace === "string"){cal.ns[namespace] = cal.ns[namespace] || api;p(cal.ns[namespace], ar);p(cal, ["initNamespace", namespace]);} else p(cal, ar); return;} p(cal, ar); }; })(W, ${JSON.stringify(CAL_EMBED_SRC)}, "init");
  W.Cal("init","mf",{origin:"https://app.cal.com"});var ns=W.Cal.ns.mf;
  var s=D.querySelector('script[src="${CAL_EMBED_SRC}"]');if(s)s.addEventListener('error',function(){ready=false;fallback()});
  var w=box.querySelector('.calwait');
  ns("inline",{elementOrSelector:"#calInline",calLink:link,config:cfg});
- ns("ui",{theme:"dark",hideEventTypeDetails:false,layout:"month_view",cssVarsPerTheme:{dark:{"cal-brand":"#2563EB","cal-brand-emphasis":"#3B82F6","cal-brand-text":"#FFFFFF","cal-bg":"#111113","cal-bg-muted":"#0A0A0A","cal-border":"#34343B"}}});
+ ns("ui",{theme:th,hideEventTypeDetails:false,layout:"month_view",cssVarsPerTheme:{dark:{"cal-brand":"#2563EB","cal-brand-emphasis":"#3B82F6","cal-brand-text":"#FFFFFF","cal-bg":"#111113","cal-bg-muted":"#0A0A0A","cal-border":"#34343B"},light:{"cal-brand":"#2563EB","cal-brand-emphasis":"#1D4ED8","cal-brand-text":"#FFFFFF","cal-bg":"#FFFFFF","cal-bg-muted":"#F5F6F8","cal-border":"#DADDE3"}}});
+ if(W.addEventListener)W.addEventListener("mf-theme",function(){var t=TH();if(t!==th){th=t;ns("ui",{theme:t})}});
  ns("on",{action:"linkReady",callback:function(){ready=true;if(w&&w.parentNode)w.parentNode.removeChild(w);box.hidden=false;fb.hidden=true}});
  ns("on",{action:"linkFailed",callback:function(){ready=false;fallback()}});
  ns("on",{action:"bookingSuccessfulV2",callback:booked});
