@@ -179,6 +179,7 @@ for (const provider of Object.keys(HOOKS)) {
 
     const env = makeEnv();
     const leadId = await seedLead(env);
+    await env.DB.prepare('UPDATE b2b_leads SET sms_consent_at = ? WHERE id = ?').bind('2026-12-10', leadId).run(); // /apply SMS consent: the T-2h SMS row needs it
     const raw = JSON.stringify(payload(provider, leadId, new Date(Date.now() + 3 * 86400e3).toISOString()));
     for (const badHeader of [undefined, 'garbage', h.sign(`${raw} `), provider === 'calcom' ? calSig('wrong', raw) : tsSig('wrong', raw), provider === 'calcom' ? null : tsSig(SECRETS[h.env], raw, Math.floor(Date.now() / 1000) - 3600)]) {
       if (badHeader === null) continue;
@@ -221,7 +222,7 @@ test('signature helpers reject stale, tampered and empty', async () => {
 test('reminders: nothing is sent while SEND_ENABLED is off; on + keys sends due rows only', async () => {
   const env = makeEnv({ RESEND_API_KEY: 'k', TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't' });
   const leadId = await seedLead(env);
-  await env.DB.prepare("UPDATE b2b_leads SET phone = '+16045551234' WHERE id = ?").bind(leadId).run();
+  await env.DB.prepare("UPDATE b2b_leads SET phone = '+16045551234', sms_consent_at = 'x' WHERE id = ?").bind(leadId).run(); // SMS consent from /apply
   const raw = JSON.stringify(payload('calcom', leadId, new Date(Date.now() + 3 * 86400e3).toISOString()));
   await call(env, '/api/b2b/webhooks/calcom', { method: 'POST', headers: { 'X-Cal-Signature-256': calSig(SECRETS.CALCOM_WEBHOOK_SECRET, raw) }, body: raw });
   const calls = [];

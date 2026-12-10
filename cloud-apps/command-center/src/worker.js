@@ -19,7 +19,7 @@ import { handleTwilioAnswer, ROUTE as TWILIO_ANSWER } from './twilioanswer.js';
 import { signupRoute, SIGNUP_PATHS } from './signup.js';
 // Root tracker links whose wrangler.jsonc route is <slug>* (so ?utm_source= links reach us); other paths under them pass to the main site.
 const WIDE_SLUG_ROUTES = ['ai-agents-hacking', 'astra-seedance', 'astra-ugc-ads', 'astra62-test', 'fable52-motion', 'jonmacbiz', 'macframes', 'mythos52', 'watchigai'];
-import { routeB2B, sendDueReminders } from './b2b.js';
+import { routeB2B, sendDueReminders, retryFailedCancels } from './b2b.js';
 
 export { CallRelay } from './call.js';
 export { GpuMonitor } from './monitor.js';
@@ -306,6 +306,7 @@ export default {
     else {
       ctx.waitUntil(handleCron(env, ctx));
       ctx.waitUntil(sendDueReminders(env).catch((err) => console.error('b2b reminders', err.message))); // no-op unless SEND_ENABLED and keys
+    ctx.waitUntil(retryFailedCancels(env).catch((err) => console.error('setter cancels', err.message))); // no-op unless a Telnyx cancel failed
     }
   },
 };

@@ -10,7 +10,8 @@ import { readSession, timingSafeEqualString } from './auth.js';
 import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './trackfilter.js';
 import { readVid } from './trackv2.js';
 import { applyPage, bookedPage, specPage, demoPage, notFoundPage, CONSENT_VERSION } from './b2b_pages.js';
-import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterStatus, validTz } from './telnyx_setter.js';
+import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterStatus, validTz, retryFailedCancels } from './telnyx_setter.js';
+export { retryFailedCancels };
 
 export const STAGES = ['New Lead', 'Demo Sent', 'Demo Viewed', 'Applied', 'Call Booked', 'Showed', 'Closed Won'];
 export const ALL_STAGES = [...STAGES, 'Closed Lost'];
@@ -531,10 +532,12 @@ async function bookingBooked(db, provider, eventId, type, booking, origin, env =
   const fresh = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(lead.id).first();
   const setter = await setterOnBooked({ ...env, DB: db }, fresh, { ...booking, start: booking.start || fresh.call_at }, origin);
   if (setter.queued) return json({ ok: true, lead_id: lead.id, stage: 'Call Booked', reminders: 0, setter: setter.queued });
-  const stmts = reminderRows(lead, booking, nowMs, origin).map((r) => db.prepare(`INSERT OR IGNORE INTO b2b_reminders (lead_id, booking_uid, kind, channel, due_at, call_at, to_addr, subject, body, status, created_at, is_test)
+  // SMS reminders only with the /apply consent and no STOP (the old Twilio T-2h row included).
+  const smsOk = !!fresh.sms_consent_at && !fresh.sms_opt_out_at;
+  const stmts = reminderRows(lead, booking, nowMs, origin).filter((r) => r.channel !== 'sms' || smsOk).map((r) => db.prepare(`INSERT OR IGNORE INTO b2b_reminders (lead_id, booking_uid, kind, channel, due_at, call_at, to_addr, subject, body, status, created_at, is_test)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`).bind(lead.id, `${provider}:${booking.uid}`, r.kind, r.channel, r.due_at, booking.start || null, r.to, r.subject, r.body, nowIso, lead.is_test || 0));
   await db.batch(stmts);
-  return json({ ok: true, lead_id: lead.id, stage: 'Call Booked', reminders: 3 });
+  return json({ ok: true, lead_id: lead.id, stage: 'Call Booked', reminders: stmts.length });
 }
 
 // Cancelled booking: cancel every queued reminder and Telnyx scheduled event for the lead (no stage change).
@@ -574,7 +577,8 @@ async function webhookRoute(request, env, provider) {
     const p = ev.payload || {};
     const eventId = `${type}:${p.uri || ''}`;
     const tr = p.tracking || {}; const se = p.scheduled_event || {};
-    if (type === 'invitee.canceled') return bookingCancelled(env, provider, eventId, type, tr.salesforce_uuid, p.email);
+    // A Calendly reschedule is canceled(rescheduled=true) + created, in any order: the new booking replaces the old items itself.
+    if (type === 'invitee.canceled' && !p.rescheduled) return bookingCancelled(env, provider, eventId, type, tr.salesforce_uuid, p.email);
     if (type !== 'invitee.created') { await logEvent(db, provider, eventId, type, null, 'ignored', null); return json({ ok: true, ignored: type }); }
     return bookingBooked(db, provider, eventId, type, { uid: String(p.uri || eventId), start: se.start_time || null, email: p.email || null, name: p.name || null,
       lead_id: tr.salesforce_uuid, join_url: se.location?.join_url || null, ...Object.fromEntries(UTM.map((k) => [k, tr[k]])),
@@ -622,7 +626,7 @@ export async function sendDueReminders(env, nowMs = Date.now(), doFetch = fetch)
   const cfg = await readConfig(env.DB);
   const ready = sendReady(env, cfg);
   if (!ready.enabled || (!ready.email_ready && !ready.sms_ready)) return { sent: 0, skipped: 'off' };
-  const { results } = await env.DB.prepare("SELECT * FROM b2b_reminders WHERE status = 'queued' AND due_at <= ? AND is_test = 0 ORDER BY due_at LIMIT 20").bind(iso(nowMs)).all();
+  const { results } = await env.DB.prepare("SELECT r.*, l.sms_consent_at, l.sms_opt_out_at FROM b2b_reminders r LEFT JOIN b2b_leads l ON l.id = r.lead_id WHERE r.status = 'queued' AND r.due_at <= ? AND r.is_test = 0 ORDER BY r.due_at LIMIT 20").bind(iso(nowMs)).all();
   let sent = 0;
   for (const r of results || []) {
     let status = 'sent'; let error = null;
@@ -630,6 +634,7 @@ export async function sendDueReminders(env, nowMs = Date.now(), doFetch = fetch)
     try {
       if (Number.isFinite(callMs) && callMs < nowMs) { status = 'skipped'; error = 'call time passed'; }
       else if (!r.to_addr) { status = 'skipped'; error = 'no address'; }
+      else if (r.channel === 'sms' && (!r.sms_consent_at || r.sms_opt_out_at)) { status = 'skipped'; error = r.sms_opt_out_at ? 'opted out' : 'no sms consent'; }
       else if (r.channel === 'email' && ready.email_ready) {
         const res = await doFetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: cfg.RESEND_FROM, to: [r.to_addr], subject: r.subject || 'MacFrames call', text: r.body }) });
         if (!res.ok) { status = 'failed'; error = `resend ${res.status}`; }

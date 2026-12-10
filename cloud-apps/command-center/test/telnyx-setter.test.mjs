@@ -374,3 +374,91 @@ test('/apply: consent box present, unchecked, not required; consent + version + 
   }
   assert.equal(calls.length, 0);
 });
+
+test('review fixes: master toggle OFF cancels everything already scheduled (kill switch)', async () => {
+  const env = makeEnv();
+  await setCfg(env, READY);
+  const lead = await addLead(env);
+  stubFetch();
+  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(5)));
+  const n = (await rows(env, "SELECT * FROM b2b_setter_jobs WHERE status = 'scheduled'")).length;
+  assert.ok(n >= 4);
+  calls = [];
+  const r = await (await call(env, '/api/b2b/crm/setter', post({ enabled: false }, { Cookie: await cookie() }))).json();
+  assert.equal(r.cancelled, n);
+  assert.equal(calls.filter((c) => c.method === 'DELETE').length, n);
+  assert.equal((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE status IN ('queued','scheduled')")).length, 0);
+});
+
+test('review fixes: do_not_contact tool opts the caller out and cancels queued items', async () => {
+  const env = makeEnv();
+  await setCfg(env, READY);
+  const lead = await addLead(env);
+  stubFetch();
+  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(5)));
+  const j = await (await call(env, '/api/b2b/telnyx/tools/do_not_contact', tool({ confirm: true }))).json();
+  assert.equal(j.ok, true);
+  assert.ok((await rows(env, 'SELECT sms_opt_out_at FROM b2b_leads WHERE id = ?', lead.id))[0].sms_opt_out_at);
+  assert.equal((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE status IN ('queued','scheduled')")).length, 0);
+  assert.equal((await call(env, '/api/b2b/telnyx/tools/do_not_contact', post({}))).status, 401);
+  assert.ok(buildAssistant().tools.some((t) => t.webhook?.name === 'do_not_contact'));
+  assert.match(buildInstructions('Emily'), /use the do_not_contact tool/);
+});
+
+test('review fixes: old reminder SMS needs consent and no STOP, at queue time and at send time', async () => {
+  noNetwork();
+  const env = makeEnv();
+  const l1 = await addLead(env, { sms_consent_at: null });
+  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', l1.id, daysAhead(5), 'a1'));
+  assert.deepEqual((await rows(env, 'SELECT channel FROM b2b_reminders WHERE lead_id = ?', l1.id)).map((x) => x.channel).sort(), ['email', 'email'], 'no consent: no SMS row');
+  const l2 = await addLead(env, { phone: '+16045550999' });
+  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', l2.id, daysAhead(0.05), 'a2'));
+  await env.DB.prepare("UPDATE b2b_leads SET sms_opt_out_at = 'x' WHERE id = ?").bind(l2.id).run();
+  await env.DB.prepare("UPDATE b2b_reminders SET due_at = '2000-01-01T00:00:00.000Z' WHERE lead_id = ?").bind(l2.id).run();
+  await setCfg(env, { SEND_ENABLED: '1', TWILIO_FROM: '+15550001111' });
+  const { sendDueReminders } = await import('../src/b2b.js');
+  let twilio = 0;
+  const out = await sendDueReminders({ ...env, TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't' }, Date.now(), async () => { twilio++; return new Response('{}'); });
+  assert.equal(twilio, 0, 'opted-out lead gets no SMS');
+  assert.equal(out.sent, 0);
+  assert.equal((await rows(env, "SELECT error FROM b2b_reminders WHERE lead_id = ? AND channel = 'sms'", l2.id))[0].error, 'opted out');
+});
+
+test('review fixes: book_cal_call only on a call we placed; Calendly reschedule cancel does not wipe the new booking', async () => {
+  const env = makeEnv({ CALCOM_API_KEY: 'cal-key' });
+  await setCfg(env, { ...READY, CALCOM_EVENT_TYPE_ID: '123' });
+  await addLead(env);
+  noNetwork();
+  const j = await (await call(env, '/api/b2b/telnyx/tools/book_cal_call', tool({ start: daysAhead(2) }))).json();
+  assert.equal(j.reason, 'not_our_call');
+  assert.equal(calls.length, 0);
+  // Calendly: invitee.canceled with rescheduled=true is ignored by the cancel path
+  const env2 = makeEnv({ CALENDLY_SIGNING_KEY: 'cly' });
+  await setCfg(env2, READY);
+  const l = await addLead(env2);
+  stubFetch();
+  await call(env2, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', l.id, daysAhead(5)));
+  const before = (await rows(env2, "SELECT * FROM b2b_setter_jobs WHERE status = 'scheduled'")).length;
+  const raw = JSON.stringify({ event: 'invitee.canceled', payload: { uri: 'u1', email: 'x@x.test', rescheduled: true, tracking: { salesforce_uuid: l.id } } });
+  const t = Math.floor(Date.now() / 1000);
+  const sig = createHmac('sha256', 'cly').update(`${t}.${raw}`).digest('hex');
+  assert.equal((await call(env2, '/api/b2b/webhooks/calendly', post(raw, { 'Calendly-Webhook-Signature': `t=${t},v1=${sig}` }))).status, 200);
+  assert.equal((await rows(env2, "SELECT * FROM b2b_setter_jobs WHERE status = 'scheduled'")).length, before);
+});
+
+test('review fixes: signed event without an id is still deduplicated; failed cancels are retried', async () => {
+  noNetwork();
+  const env = makeEnv();
+  const raw = JSON.stringify({ data: { event_type: 'message.received', payload: { from: { phone_number: '+15550000001' }, text: 'hello' } } });
+  const h = signed(raw);
+  assert.equal((await (await call(env, '/api/b2b/telnyx/events', post(raw, h))).json()).duplicate, undefined);
+  assert.equal((await (await call(env, '/api/b2b/telnyx/events', post(raw, h))).json()).duplicate, true);
+  await setCfg(env, READY);
+  const lead = await addLead(env);
+  await env.DB.prepare("INSERT INTO b2b_setter_jobs (lead_id, kind, channel, due_at, status, telnyx_event_id, created_at) VALUES (?, 'sms_24h', 'sms', ?, 'cancel_failed', 'ev_9', 'x')").bind(lead.id, daysAhead(1)).run();
+  stubFetch();
+  const { retryFailedCancels } = await import('../src/telnyx_setter.js');
+  assert.equal((await retryFailedCancels(env)).retried, 1);
+  assert.equal(calls[0].method, 'DELETE');
+  assert.equal((await rows(env, 'SELECT status FROM b2b_setter_jobs'))[0].status, 'cancelled');
+});
