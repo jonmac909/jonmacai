@@ -14,16 +14,6 @@ const FONTS = [400, 600, 700].map((w) => `@font-face{font-family:Poppins;font-st
 const CSS = `${FONTS}
 :root{--bg:#0A0A0A;--surface:#111113;--card:#1D1D21;--bubble:#26262B;--line:#34343B;--ink:#F5F5F7;--muted:#A1A1AA;--blue:#2563EB;--blue-hover:#3B82F6;--blue-text:#60A5FA;--blue-soft:rgba(37,99,235,0.14);--r:14px;--pad:clamp(20px,5vw,32px);--font:Poppins,system-ui,-apple-system,'Segoe UI',sans-serif;color-scheme:dark;
 --glow:rgba(37,99,235,0.16);--glow2:rgba(37,99,235,0.22);--hdr-bg:rgba(10,10,10,0.88);--ph:#8B8B94;--err:#F87171;--opt-hover:#52525B;--ok-bg:rgba(74,222,128,0.08);--ok-line:rgba(74,222,128,0.3);--x-mark:#8A8A93;--warn-bg:rgba(251,191,36,0.1);--warn-line:rgba(251,191,36,0.35);--warn-ink:#FCD34D;--frame-shadow:0 0 0 1px rgba(59,130,246,0.18),0 0 48px rgba(37,99,235,0.22);--vsl-shadow:0 0 0 1px rgba(59,130,246,0.14),0 0 44px rgba(37,99,235,0.2)}
-/* Light theme (Jon 2026-12-10): same layout, only the tokens change. Dark stays the default; the footer toggle saves "mf-theme". */
-html[data-theme=light]{--bg:#F5F6F8;--surface:#FFFFFF;--card:#FFFFFF;--bubble:#EEF0F4;--line:#DADDE3;--ink:#111318;--muted:#52525B;--blue:#2563EB;--blue-hover:#1D4ED8;--blue-text:#1D4ED8;--blue-soft:rgba(37,99,235,0.08);color-scheme:light;
---glow:rgba(37,99,235,0.09);--glow2:rgba(37,99,235,0.10);--hdr-bg:rgba(255,255,255,0.9);--ph:#6B6B76;--err:#B91C1C;--opt-hover:#A1A1AA;--ok-bg:rgba(22,163,74,0.07);--ok-line:rgba(22,163,74,0.35);--x-mark:#71717A;--warn-bg:#FFFBEB;--warn-line:#FCD34D;--warn-ink:#92400E;--frame-shadow:0 0 0 1px rgba(37,99,235,0.12),0 12px 32px rgba(15,23,42,0.10);--vsl-shadow:0 0 0 1px rgba(37,99,235,0.12),0 12px 32px rgba(15,23,42,0.12)}
-html[data-theme=light] .card,html[data-theme=light] .qual,html[data-theme=light] .vcard,html[data-theme=light] .faq .qa,html[data-theme=light] .cmp,html[data-theme=light] .sheet{box-shadow:0 1px 2px rgba(15,23,42,0.05)}
-html[data-theme=light] body{background:radial-gradient(ellipse at top,var(--glow),transparent 60%) top center/100% 1100px no-repeat,var(--bg)}
-.lg-l{display:none!important}html[data-theme=light] .lg-d{display:none!important}html[data-theme=light] .lg-l{display:block!important}
-.thm{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--surface)}
-.thm button{min-height:34px;min-width:58px;padding:4px 14px;border:0;border-radius:999px;background:transparent;color:var(--muted);font:600 13px/1 var(--font);cursor:pointer}
-.thm button:hover{color:var(--ink)}.thm button[aria-pressed=true]{background:var(--blue);color:#fff}
-.thm button:focus-visible{outline:2px solid var(--blue-text);outline-offset:2px}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 body{margin:0;background:radial-gradient(ellipse at top,rgba(37,99,235,0.16),transparent 60%) top center/100% 1100px no-repeat,var(--bg);color:var(--ink);font:400 16px/1.6 var(--font);overflow-wrap:anywhere;-webkit-font-smoothing:antialiased}
 a{color:var(--blue-text)}img,video,iframe{max-width:100%;display:block}
@@ -90,44 +80,23 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:10px 8px;
 .ticks.no li:before{left:4px;top:.45em;width:12px;height:12px;border:0;transform:none;background:linear-gradient(45deg,transparent 43%,var(--x-mark) 43%,var(--x-mark) 57%,transparent 57%),linear-gradient(-45deg,transparent 43%,var(--x-mark) 43%,var(--x-mark) 57%,transparent 57%)}
 `;
 
-// Light / dark theme (Jon 2026-12-10). One localStorage key for every page; no saved choice = dark (prefers-color-scheme
-// is ignored on purpose). THEME_HEAD runs in <head> before the CSS paints, so a saved "light" never flashes dark first.
-export const THEME_KEY = 'mf-theme';
-export const THEME_COLOR = { dark: '#0A0A0A', light: '#F5F6F8' };
-export const THEME_HEAD = `(function(){var t='dark';try{if(localStorage.getItem('${THEME_KEY}')==='light')t='light'}catch(e){}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='light'?'${THEME_COLOR.light}':'${THEME_COLOR.dark}'})();`;
-// Footer switch: two buttons with aria-pressed. A change saves the key, swaps data-theme, and fires "mf-theme" on window
-// (the inline Cal.com calendar listens). Other open tabs follow through the storage event.
-export const THEME_JS = `
-(function(){
-var K='${THEME_KEY}',R=document.documentElement;
-function cur(){return R.getAttribute('data-theme')==='light'?'light':'dark'}
-function sync(){var t=cur();[].forEach.call(document.querySelectorAll('[data-theme-set]'),function(b){b.setAttribute('aria-pressed',String(b.getAttribute('data-theme-set')===t))})}
-function apply(t,save){t=t==='light'?'light':'dark';var was=cur();R.setAttribute('data-theme',t);var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='light'?'${THEME_COLOR.light}':'${THEME_COLOR.dark}';
- if(save){try{localStorage.setItem(K,t)}catch(e){}}sync();if(t!==was){try{window.dispatchEvent(new CustomEvent('mf-theme',{detail:t}))}catch(e){}}}
-window.mfTheme={key:K,get:cur,set:function(t){apply(t,true)}};
-document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-theme-set]');if(b)apply(b.getAttribute('data-theme-set'),true)});
-window.addEventListener('storage',function(e){if(e.key===K)apply(e.newValue,false)});
-sync();
-})();
-`;
-const themeSwitch = () => `<span class="thm" role="group" aria-label="Color theme"><button type="button" data-theme-set="light" aria-pressed="false">Light</button><button type="button" data-theme-set="dark" aria-pressed="true">Dark</button></span>`;
+// Dark only (Jon 2026-12-10): the Light / Dark switch is gone. Nothing reads a saved "mf-theme" choice any more and
+// there is no prefers-color-scheme rule, so every visitor gets the dark page from the first paint.
+export const THEME_COLOR = '#0A0A0A';
 
 const shell = (title, body, { extraCss = '', script = '', robots = 'noindex, nofollow', canonical = '' } = {}) => `<!doctype html>
-<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="${robots}"><title>${esc(title)}</title><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="${THEME_COLOR.dark}">
-<script id="mf-theme-boot">${THEME_HEAD}</script>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="${robots}"><title>${esc(title)}</title><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="${THEME_COLOR}">
 <link rel="icon" type="image/png" sizes="32x32" href="/apply/brand/macframes-icon-32.png"><link rel="apple-touch-icon" sizes="180x180" href="/apply/brand/macframes-icon-180.png">
 <link rel="preload" href="/apply/fonts/poppins-600.woff2" as="font" type="font/woff2" crossorigin>
-${canonical ? `<link rel="canonical" href="${canonical}"><meta property="og:url" content="${canonical}">\n` : ''}<style>${CSS}${extraCss}</style></head><body>${body}<script>${THEME_JS}${script}</script></body></html>`;
+${canonical ? `<link rel="canonical" href="${canonical}"><meta property="og:url" content="${canonical}">\n` : ''}<style>${CSS}${extraCss}</style></head><body>${body}${script ? `<script>${script}</script>` : ''}</body></html>`;
 
 // Official MacFrames logo (Jon, 2026-12-10, from macframes-logos-nb3/font-2.png): 3 blue frames + white wordmark,
 // shown at 30px (header) / 20px (footer), so it stays crisp on 2x screens (493x128 web copy of Neon's export in Shared/macframes-brand-logo). width/height set so nothing shifts while it loads.
-// The light theme shows the black-wordmark copy (LOGO_LIGHT) instead; CSS picks one by data-theme, the other is display:none.
 export const LOGO_DARK = '/apply/brand/macframes-logo-dark.png';
-export const LOGO_LIGHT = '/apply/brand/macframes-logo-light.png';
-const logoImg = (h) => { const w = Math.round(493 * h / 128); return `<img class="lg-d" src="${LOGO_DARK}" alt="MacFrames" width="${w}" height="${h}"><img class="lg-l" src="${LOGO_LIGHT}" alt="MacFrames" width="${w}" height="${h}" fetchpriority="low">`; };
+const logoImg = (h) => `<img src="${LOGO_DARK}" alt="MacFrames" width="${Math.round(493 * h / 128)}" height="${h}">`;
 const header = (right = '', cls = '') => `<header class="hdr${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="logo">${logoImg(30)}</span>${right}</div></header>`;
-const footer = (text, links = '', cls = '') => `<footer class="foot${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="flogo">${logoImg(20)}<span>${text}</span></span>${links ? `<span>${links}</span>` : ''}${themeSwitch()}</div></footer>`;
+const footer = (text, links = '', cls = '') => `<footer class="foot${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="flogo">${logoImg(20)}<span>${text}</span></span>${links ? `<span>${links}</span>` : ''}</div></footer>`;
 
 // A video slot: YouTube, Loom or MP4 from config, else '' (the caller shows the studio showcase instead).
 export function videoSlot(url, label) {
@@ -227,7 +196,6 @@ const APPLY_CSS = `
 .hero h1{font-weight:700;max-width:1200px;margin-inline:auto}
 .hero .sub{max-width:1000px}
 .vsl{position:relative;width:100%;aspect-ratio:16/9;border-radius:14px;overflow:hidden;border:1px solid #34343B;background:#0B0B0F;box-shadow:var(--vsl-shadow)}
-html[data-theme=light] .vsl{border-color:var(--line)}
 .vsl iframe,.vsl video{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
 .vsl-ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;cursor:pointer;background:radial-gradient(ellipse 60% 70% at 50% 42%,rgba(37,99,235,0.18),transparent 70%),linear-gradient(160deg,#16161B 0%,#0E0E12 55%,#09090B 100%);-webkit-tap-highlight-color:transparent}
 .vsl-ph:focus-visible{outline:2px solid var(--blue-text);outline-offset:-4px;border-radius:12px}
@@ -250,7 +218,7 @@ html[data-theme=light] .vsl{border-color:var(--line)}
 .fld>label,.fld legend{display:block;margin:0 0 6px;font-weight:600;font-size:14.5px;padding:0}
 fieldset.fld{border:0;padding:0;min-width:0}
 input[type=text],input[type=email],input[type=tel]{width:100%;min-height:50px;padding:12px 14px;border:1px solid var(--line);border-radius:11px;font:16px var(--font);font-size:16px;background:var(--card);color:var(--ink)}
-input::placeholder{color:var(--ph)}html[data-theme=light] input::placeholder{opacity:1}
+input::placeholder{color:var(--ph)}
 input[type=text]:focus,input[type=email]:focus,input[type=tel]:focus{border-color:var(--blue-hover);outline:2px solid var(--blue-text);outline-offset:1px}
 input[aria-invalid=true]{border-color:var(--err)}
 .yn{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -309,8 +277,7 @@ input[aria-invalid=true]{border-color:var(--err)}
 // Inline booking after the form (Jon 2026-12-10): the official Cal.com embed snippet in the #apply card, dark, brand blue,
 // prefilled from the booking URL's query (name, email, attendeePhoneNumber, notes, metadata[lead_id], UTMs). On
 // bookingSuccessful the visitor goes to macframes.io/booked?lead=<id>. No linkReady within 15 s, a linkFailed event or the
-// script failing to load: a button opens the same prefilled link in a new tab. Theme (2026-12-10): the embed opens in the
-// page theme (data-theme, light or dark, each with the brand blue) and follows the footer switch while open ("mf-theme" event). Non-Cal.com links (Calendly) get an iframe.
+// script failing to load: a button opens the same prefilled link in a new tab. Non-Cal.com links (Calendly) get an iframe.
 export const DEFAULT_BOOKING_URL = 'https://cal.com/jon-mac-7tvk9z/jonmac';
 export const BOOKED_URL = 'https://macframes.io/booked';
 export const CAL_EMBED_SRC = 'https://app.cal.com/embed/embed.js';
@@ -330,19 +297,14 @@ window.mfBook=function(url,lead,opt){
  var ft=W.setTimeout(fallback,opt.timeout||15000);
  if(!/(^|\\.)cal\\.com$/.test(u.hostname)){var f=D.createElement('iframe'),eu=new URL(u.toString());if(/calendly\\.com$/.test(eu.hostname))eu.searchParams.set('embed_domain',W.location.hostname);
   f.className='book';f.title='Book a call';f.src=eu.toString();f.onload=function(){ready=true};box.innerHTML='';box.appendChild(f);return}
- var TH=function(){var r=D.documentElement;return r&&r.getAttribute('data-theme')==='light'?'light':'dark'},th=TH();
- var cfg={theme:th,layout:'month_view'};u.searchParams.forEach(function(v,k){cfg[k]=v});
+ var cfg={theme:'dark',layout:'month_view'};u.searchParams.forEach(function(v,k){cfg[k]=v});
  var link=u.pathname.replace(/^\\/+|\\/+$/g,'');
  (function (C, A, L) { var p = function (a, ar) { a.q.push(ar); }; var d = C.document; C.Cal = C.Cal || function () { var cal = C.Cal; var ar = arguments; if (!cal.loaded) { cal.ns = {}; cal.q = cal.q || []; d.head.appendChild(d.createElement("script")).src = A; cal.loaded = true; } if (ar[0] === L) { var api = function () { p(api, arguments); }; var namespace = ar[1]; api.q = api.q || []; if(typeof namespace === "string"){cal.ns[namespace] = cal.ns[namespace] || api;p(cal.ns[namespace], ar);p(cal, ["initNamespace", namespace]);} else p(cal, ar); return;} p(cal, ar); }; })(W, ${JSON.stringify(CAL_EMBED_SRC)}, "init");
  W.Cal("init","mf",{origin:"https://app.cal.com"});var ns=W.Cal.ns.mf;
  var s=D.querySelector('script[src="${CAL_EMBED_SRC}"]');if(s)s.addEventListener('error',function(){ready=false;fallback()});
  var w=box.querySelector('.calwait');
  ns("inline",{elementOrSelector:"#calInline",calLink:link,config:cfg});
- var UI=function(t){return {theme:t,hideEventTypeDetails:false,layout:"month_view",cssVarsPerTheme:{dark:{"cal-brand":"#2563EB","cal-brand-emphasis":"#3B82F6","cal-brand-text":"#FFFFFF","cal-bg":"#111113","cal-bg-muted":"#0A0A0A","cal-border":"#34343B"},light:{"cal-brand":"#2563EB","cal-brand-emphasis":"#1D4ED8","cal-brand-text":"#FFFFFF","cal-bg":"#FFFFFF","cal-bg-muted":"#F5F6F8","cal-border":"#DADDE3"}}}};
- ns("ui",UI(th));
- // Cal.com ignores a later ui({theme}) on an open inline calendar, so a switch re-renders it in the new theme (prefill kept).
- // One handler per page (a second mfBook call replaces it). ready resets and the fallback timer re-arms for the new render.
- if(W.addEventListener){if(W.__mfCalTheme)W.removeEventListener("mf-theme",W.__mfCalTheme);W.__mfCalTheme=function(){var t=TH();if(t===th||done)return;th=t;cfg=Object.assign({},cfg,{theme:t});ready=false;box.innerHTML='';box.hidden=false;fb.hidden=true;if(W.clearTimeout)W.clearTimeout(ft);ft=W.setTimeout(fallback,opt.timeout||15000);ns("inline",{elementOrSelector:"#calInline",calLink:link,config:cfg});ns("ui",UI(t))};W.addEventListener("mf-theme",W.__mfCalTheme)}
+ ns("ui",{theme:"dark",hideEventTypeDetails:false,layout:"month_view",cssVarsPerTheme:{dark:{"cal-brand":"#2563EB","cal-brand-emphasis":"#3B82F6","cal-brand-text":"#FFFFFF","cal-bg":"#111113","cal-bg-muted":"#0A0A0A","cal-border":"#34343B"}}});
  ns("on",{action:"linkReady",callback:function(){ready=true;if(w&&w.parentNode)w.parentNode.removeChild(w);box.hidden=false;fb.hidden=true}});
  ns("on",{action:"linkFailed",callback:function(){ready=false;fallback()}});
  ns("on",{action:"bookingSuccessfulV2",callback:booked});
@@ -591,7 +553,7 @@ ${footer('by Jon Mac', `<a href="${paths.spec}">1-page spec</a> &middot; <a href
 // ---- macframes.io/booked: the 4-step thank-you page after booking (Jon 2026-12-10, cards t_a22587f7cc79496c + v2 redesign) ----
 // v2 (Jon 12-10 "heres what I want our thank you page to look like"): the reference's hierarchy (accent bar, centered logo +
 // headline, "Step N" titles joined by round arrow connectors, white walkthrough cards, one elevated Step 3 card, framed
-// video cards, links card, minimal footer) in MacFrames dark/light tokens. Step 1 video = THANKS_VSL_URL (read per request),
+// video cards, links card, minimal footer) in MacFrames dark tokens. Step 1 video = THANKS_VSL_URL (read per request),
 // Step 3 + links post to /api/b2b/precall, Step 4 videos = BOOKED_VIDEO_URLS or Jon's 4 showcase videos. The booking time
 // comes only from ?start= (ISO, sent by the Cal.com bookingSuccessful handler in BOOK_JS) and is used for display and the
 // calendar buttons only; nothing about it is trusted or stored.
@@ -638,7 +600,6 @@ export const GRADES = [
   ['topics', 'Knowing what topics will perform', ['Backed by live niche outlier data.', 'Rough gut feel.', 'Guessing from scratch every week.']],
 ];
 const GRADE_LEVELS = [['good', 'Good'], ['ok', 'OK'], ['needs_work', 'Needs work']];
-export const SPEEDS = ['1', '1.25', '1.5', '2'];
 
 // Booking time helpers, shipped to the browser as window.mfCal (bookedCal.toString()) and imported by the tests as-is.
 // parse(): ISO start only (Cal.com startTime), year 2024-2100; the event is always 30 minutes; meet: https link or ''.
@@ -682,21 +643,19 @@ const SND = '<svg width="14" height="14" viewBox="0 0 24 24" fill="#fff" aria-hi
 const soundBadge = (cls = '') => `<span class="snd${cls}" aria-hidden="true">${SND}${esc(BOOKED_COPY.sound)}</span>`;
 const BIG_PLAY = '<span class="vsl-play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span>';
 
-// Step 1 player: provider-aware so the speed selector can drive it. MP4: a muted preview starts (not with reduced motion
-// or Save-Data); the center play button / "Click for sound" restarts it from 0 with sound and native controls.
-// Loom has no speed API: no selector.
+// Step 1 player (normal 1x speed, no speed selector: Jon 2026-12-10). MP4: a muted preview starts (not with reduced
+// motion or Save-Data); the center play button / "Click for sound" restarts it from 0 with sound and native controls.
 export function thanksVsl(url) {
   const e = videoEmbed(url);
   const title = 'Your 2-minute call prep video';
-  const speed = `<div class="speed" role="group" aria-label="Playback speed">${SPEEDS.map((s, i) => `<button type="button" data-rate="${s}" aria-pressed="${i === 0}">${s}x</button>`).join('')}</div>`;
   if (e?.kind === 'video') {
     const src = e.src.includes('#') ? e.src : `${e.src}#t=0.1`;
-    return `<div class="vsl" data-provider="mp4"><video src="${esc(src)}" muted playsinline preload="metadata" title="${esc(title)}"></video><button type="button" class="vsnd" aria-label="Play the call prep video with sound">${soundBadge()}${BIG_PLAY}</button></div>${speed}`;
+    return `<div class="vsl"><video src="${esc(src)}" muted playsinline preload="metadata" title="${esc(title)}"></video><button type="button" class="vsnd" aria-label="Play the call prep video with sound">${soundBadge()}${BIG_PLAY}</button></div>`;
   }
   if (e?.kind === 'iframe') {
-    const yt = /youtube-nocookie\.com\/embed\//.test(e.src); const vm = /player\.vimeo\.com\//.test(e.src);
-    const src = yt ? `${e.src}&enablejsapi=1&playsinline=1&origin=${encodeURIComponent('https://macframes.io')}` : vm ? `${e.src}${e.src.includes('?') ? '&' : '?'}api=1` : e.src;
-    return `<div class="vsl" data-provider="${yt ? 'youtube' : vm ? 'vimeo' : 'loom'}"><iframe src="${esc(src)}" title="${esc(title)}" allow="${esc(VSL_ALLOW)}" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>${yt || vm ? speed : ''}`;
+    // playsinline keeps a YouTube Step 1 video in the page on iPhone (not fullscreen).
+    const src = /youtube-nocookie\.com\/embed\//.test(e.src) ? `${e.src}&playsinline=1` : e.src;
+    return `<div class="vsl"><iframe src="${esc(src)}" title="${esc(title)}" allow="${esc(VSL_ALLOW)}" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`;
   }
   return `<div class="vsl" data-vsl="placeholder"><div class="vsl-ph tph">${BIG_PLAY}<p>${esc(BOOKED_COPY.vslPlaceholder)}</p></div></div>`;
 }
@@ -729,7 +688,6 @@ const stepH = (n, id, text) => `<h2 class="sh" id="${id}"><span class="sn">Step 
 
 const BOOKED_CSS = `
 :root{--el:#17171B;--el-line:#2C2C33;--el-shadow:0 1px 0 rgba(255,255,255,0.04) inset,0 18px 40px rgba(0,0,0,0.5);--tile:#111113;--fld:#0E0E11;--mock-shadow:0 14px 36px rgba(0,0,0,0.55)}
-html[data-theme=light]{--el:#FFFFFF;--el-line:#E3E5EA;--el-shadow:0 1px 2px rgba(15,23,42,0.06),0 14px 34px rgba(15,23,42,0.08);--tile:#FFFFFF;--fld:#FFFFFF;--mock-shadow:0 1px 2px rgba(15,23,42,0.06),0 12px 28px rgba(15,23,42,0.10)}
 .urgent{background:#2563EB;color:#fff;text-align:center;font-weight:600;font-size:14px;line-height:1.45;padding:9px 16px}
 .bk{max-width:calc(940px + 2 * var(--pad));padding-bottom:12px}
 .bk-top{display:flex;justify-content:center;padding:clamp(18px,4vw,26px) 0 0}.bk-top img{height:30px;width:auto}
@@ -747,12 +705,8 @@ html[data-theme=light]{--el:#FFFFFF;--el-line:#E3E5EA;--el-shadow:0 1px 2px rgba
 .snd.sm{top:10px;right:10px;padding:4px 10px;font-size:11px}.snd.sm svg{width:11px;height:11px}
 .tph{position:absolute;inset:0;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;padding:16px;text-align:center;background:radial-gradient(ellipse 60% 70% at 50% 42%,rgba(37,99,235,0.18),transparent 70%),linear-gradient(160deg,#16161B 0%,#0E0E12 55%,#09090B 100%)}
 .tph p{margin:0;color:#C4C4CC;font-weight:600;font-size:clamp(14px,2.2vw,17px)}
-html[data-theme=light] .bk .vsl{background:#EEF2F9}html[data-theme=light] .tph{background:radial-gradient(ellipse 60% 70% at 50% 42%,rgba(37,99,235,0.12),transparent 70%),linear-gradient(160deg,#F8FAFF 0%,#EEF2F9 100%)}html[data-theme=light] .tph p{color:var(--muted)}
 .vsl-play{width:clamp(56px,9vw,76px);height:clamp(56px,9vw,76px);border-radius:50%;background:#2563EB;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 8px rgba(37,99,235,0.22);transition:transform .15s}
 .vsl-play svg{width:38%;height:38%;margin-left:6%}
-.speed{display:flex;gap:8px;justify-content:center;margin:14px 0 0}.speed[hidden]{display:none}
-.speed button{min-width:56px;min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:600 14px var(--font);cursor:pointer}
-.speed button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
 .calb{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin:0 0 22px}.calb[hidden],.calnone[hidden]{display:none}
 .calb .btn{min-width:min(100%,250px)}
 .calnone{text-align:center;color:var(--muted);margin:0 0 22px}
@@ -819,16 +773,6 @@ const BOOKED_JS = `
 var __name=window.__name||function(f){return f};
 window.mfCal=(${bookedCal.toString()})();
 (function(){
-var box=document.querySelector('[data-provider]'),sp=document.querySelector('.speed');
-if(box&&sp){var pv=box.getAttribute('data-provider'),m=box.querySelector('video,iframe');
- function send(o){try{m.contentWindow.postMessage(JSON.stringify(o),'*')}catch(e){}}
- function rate(r){if(pv==='mp4')m.playbackRate=r;else if(pv==='youtube')send({event:'command',func:'setPlaybackRate',args:[r]});else if(pv==='vimeo')send({method:'setPlaybackRate',value:r})}
- if(pv==='youtube')m.addEventListener('load',function(){send({event:'listening',id:'mf-vsl'})});
- if(pv==='vimeo'){sp.hidden=true;m.addEventListener('load',function(){send({method:'setPlaybackRate',value:1})});
-  window.addEventListener('message',function(e){var d;try{if(new URL(e.origin).hostname.slice(-9)!=='vimeo.com')return;d=typeof e.data==='string'?JSON.parse(e.data):e.data}catch(x){return}
-  if(!d)return;if(d.event==='error'&&d.data&&d.data.method==='setPlaybackRate'){sp.hidden=true}else if(d.method==='setPlaybackRate'){sp.hidden=false}})}
- sp.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-rate]');if(!b)return;rate(Number(b.getAttribute('data-rate')));[].forEach.call(sp.querySelectorAll('[data-rate]'),function(x){x.setAttribute('aria-pressed',String(x===b))})});
-}
 var vb=document.querySelector('.vsnd');
 if(vb){var vv=vb.parentNode.querySelector('video'),RM=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches,SD=navigator.connection&&navigator.connection.saveData;
  function pl(){var p=vv.play();if(p&&p.catch)p.catch(function(){})}
@@ -943,7 +887,7 @@ const SPEC_CSS = `
 .sheet{max-width:820px;margin:32px auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:clamp(20px,5vw,36px)}
 .sheet h1{font-size:clamp(26px,5vw,32px);margin:0 0 8px;text-align:left}.sheet h2{font-size:18px;margin:20px 0 6px}.sheet p,.sheet li,.sheet td{font-size:14.5px}
 .sheet ul{margin:0;padding-left:18px}
-@media print{@page{size:letter;margin:12mm}:root,html[data-theme]{--bg:#fff;--surface:#fff;--card:#fff;--line:#d4d4d8;--ink:#111;--muted:#52525b;--blue-text:#1d4ed8;color-scheme:light}html[data-theme] body,body{background:#fff;color:#111}.sheet,.card{box-shadow:none!important}.noprint{display:none!important}.sheet{border:0;padding:0;margin:0;max-width:none}.sheet h1{font-size:24px}.sheet p,.sheet li,.sheet td{font-size:11.5px}.sheet h2{font-size:14px;margin:10px 0 4px}td,th{padding:5px 6px}}
+@media print{@page{size:letter;margin:12mm}:root{--bg:#fff;--surface:#fff;--card:#fff;--line:#d4d4d8;--ink:#111;--muted:#52525b;--blue-text:#1d4ed8;color-scheme:light}body{background:#fff;color:#111}.sheet,.card{box-shadow:none!important}.noprint{display:none!important}.sheet{border:0;padding:0;margin:0;max-width:none}.sheet h1{font-size:24px}.sheet p,.sheet li,.sheet td{font-size:11.5px}.sheet h2{font-size:14px;margin:10px 0 4px}td,th{padding:5px 6px}}
 `;
 export function specPage(paths = APPLY_PATHS) {
   const body = `${header('<button class="btn" type="button" onclick="window.print()" style="width:auto">Download PDF</button>', 'noprint')}

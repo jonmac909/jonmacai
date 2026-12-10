@@ -147,9 +147,9 @@ test('v2 layout: reference order, arrows between steps, white walkthrough cards,
   assert.doesNotMatch(h, /google\.com\/[^"]*\.(png|svg|jpg)|gstatic/i);
   assert.doesNotMatch(h, /Plan for 45|\$\s?\d/);
   assert.match(h, /<meta name="robots" content="noindex, nofollow">/);
-  assert.match(h, /data-theme-set="light"/, 'footer theme switch');
+  assert.doesNotMatch(h, /data-theme-set=|class="thm"/, 'no footer theme switch (dark only)');
   const mp4 = pages.thanksVsl('https://jonmac.ai/review/media/macframes-thanks-v1/video.mp4?v=video-mxi35o4tf129f9');
-  assert.match(mp4, /data-provider="mp4"><video src="https:\/\/jonmac\.ai\/review\/media\/macframes-thanks-v1\/video\.mp4\?v=video-mxi35o4tf129f9#t=0\.1" muted playsinline/);
+  assert.match(mp4, /<div class="vsl"><video src="https:\/\/jonmac\.ai\/review\/media\/macframes-thanks-v1\/video\.mp4\?v=video-mxi35o4tf129f9#t=0\.1" muted playsinline/);
   assert.match(mp4, /<button type="button" class="vsnd" aria-label="Play the call prep video with sound"><span class="snd" aria-hidden="true">.*Click for sound<\/span>/);
 });
 
