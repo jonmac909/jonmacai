@@ -920,7 +920,7 @@ export async function macframesSite(request, env, ctx, url) {
   }
   { const a = await applyAsset(request, env, p); if (a) return a; }
   if (p === BOOKED_VIDEO_PATH) {
-    try { return await bookedVideo(request, env); } catch (err) { console.error('booked video', String(err?.message || err).slice(0, 120)); return new Response('Not available', { status: 502, headers: { 'X-Robots-Tag': NOINDEX, 'Content-Type': 'text/plain; charset=utf-8' } }); }
+    try { return await bookedVideo(request, env); } catch (err) { console.error('booked video', String(err?.message || err).slice(0, 120)); return new Response('Not available', { status: 502, headers: { 'X-Robots-Tag': NOINDEX, 'X-Content-Type-Options': 'nosniff', 'Content-Type': 'text/plain; charset=utf-8' } }); }
   }
   if (p === '/api/b2b/apply') {
     try { return await applyApi(request, env); } catch (err) { console.error('b2b api /apply (macframes.io)', err.message); return json({ ok: false, error: 'server_error' }, 500); }

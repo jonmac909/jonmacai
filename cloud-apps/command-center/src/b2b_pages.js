@@ -772,14 +772,14 @@ html[data-theme=light] .bk .vsl{background:#EEF2F9}html[data-theme=light] .tph{b
 .mk-add{margin-bottom:8px!important}.mk-add .mk-hit{display:block}
 .mk-g{display:flex;align-items:center;gap:6px;margin-top:5px!important}.mk-g i{flex-shrink:0;width:18px;height:18px;border-radius:50%;color:#fff;font:700 10px/18px Arial,sans-serif;text-align:center;font-style:normal}
 .mk-save{display:inline-block;margin-top:10px;background:#1A73E8;color:#fff;border-radius:999px;padding:3px 14px;font-weight:700}
-@media(max-width:480px){.mk-left{display:none}.mk-cols{grid-template-columns:minmax(0,1fr)}.ecard input[type=text],.ecard input[type=url]{font-size:14.5px}}
+@media(max-width:480px){.mk-left{display:none}.mk-cols{grid-template-columns:minmax(0,1fr)}.ecard input::placeholder{font-size:14px}}
 .note{max-width:720px;margin:4px auto 0;text-align:center;color:var(--ink)}
 .note b{font-weight:700}
 .sub3{text-align:center;color:var(--muted);max-width:660px;margin:-4px auto 20px}
 .ecard{max-width:640px;margin:0 auto;background:var(--el);border:1px solid var(--el-line);border-radius:18px;padding:clamp(16px,4vw,26px);box-shadow:var(--el-shadow)}
 .fld{margin:0 0 16px}fieldset{border:0;padding:0;margin:0 0 16px;min-width:0}
 legend{font-weight:700;font-size:15px;padding:0;margin:0 0 10px}
-.ecard input[type=text],.ecard input[type=url]{width:100%;min-height:50px;padding:12px 14px;margin:0 0 10px;border:1px solid var(--line);border-radius:11px;font:15px var(--font);background:var(--fld);color:var(--ink)}
+.ecard input[type=text],.ecard input[type=url]{width:100%;min-height:50px;padding:12px 14px;margin:0 0 10px;border:1px solid var(--line);border-radius:11px;font:16px var(--font);font-size:16px;background:var(--fld);color:var(--ink)}
 .ecard input::placeholder{color:var(--ph)}
 .ecard input[type=text]:focus,.ecard input[type=url]:focus{border-color:var(--blue-hover);outline:2px solid var(--blue-text);outline-offset:1px}
 .ecard input[aria-invalid=true]{border-color:var(--err)}
