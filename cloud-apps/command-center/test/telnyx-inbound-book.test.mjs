@@ -211,7 +211,7 @@ test('assistant: book tool takes name + email, instructions ask for them on inbo
   assert.deepEqual(bookTool.body_parameters.required, ['start']);
   assert.ok(bookTool.headers.some((h) => h.name === 'X-Setter-End-User' && h.value === '{{telnyx_end_user_target}}'));
   const ins = buildInstructions('Emily');
-  assert.match(ins, /full name/); assert.match(ins, /email/); assert.match(ins, /30 minute/);
+  assert.match(ins, /full name/); assert.match(ins, /email/); assert.match(ins, /30-minute/);
   assert.match(ins, /confirm the day and time/i);
   assert.doesNotMatch(ins, /15 min/i);
   assert.doesNotMatch(ins, /never ask for, repeat back or accept another phone number, email/);

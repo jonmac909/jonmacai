@@ -14,7 +14,7 @@
 // CALCOM_API_KEY (optional). Tables: migrations/0068_telnyx_setter.sql.
 import { timingSafeEqualString } from './auth.js';
 import { readConfig, bookingUrl, paymentLinks, httpsUrl, newLeadId } from './b2b.js';
-import { GET, MONTHS, FAQS, CRED, GUARANTEE, DISCLAIMER, CONSENT_VERSION } from './b2b_pages.js';
+import { CONSENT_VERSION } from './b2b_pages.js';
 import { smsInbound } from './sms_flow.js';
 
 export const TELNYX_API = 'https://api.telnyx.com/v2';
@@ -22,7 +22,7 @@ export const ASSISTANT_NAME = 'MacFrames AI Setter';
 export const DEFAULT_MODEL = 'zai-org/GLM-5.3-Flash'; // Telnyx-hosted (owned_by Telnyx, recommended for assistants)
 export const DEFAULT_VOICE = 'Telnyx.Ultra.c894559e-d529-4d70-a6fb-3330ecf7ef6b'; // "Iris - Friendly Specialist", female en-US
 export const TOOL_SECRET_ID = 'jonmac_setter_tool'; // Telnyx integration secret identifier (value = TELNYX_TOOL_SECRET)
-export const PRICE_ANSWER = 'Jon’s team walks through that on the strategy call.';
+export const PRICE_ANSWER = 'Jon walks through investment and options live on the 30-minute strategy call once he sees what you need.';
 export const OUTCOMES = ['Confirmed', 'No Answer', 'Rescheduled', 'Booked'];
 export const MAX_CALL_ATTEMPTS = 3;
 export const WINDOW = { startMin: 9 * 60, endMin: 19 * 60 }; // 9am-7pm in the lead's time zone
@@ -71,6 +71,8 @@ export function setterStatus(env, s) {
     messaging_profile_id: s.TELNYX_MESSAGING_PROFILE_ID || null, voice: s.TELNYX_VOICE, persona: s.SETTER_PERSONA, calcom_event_type_id: s.CALCOM_EVENT_TYPE_ID || null,
   };
 }
+// Status plus Emily's script exactly as the Telnyx assistant gets it (the /dash/b2b setter template).
+export const setterWithScript = async (env, s) => ({ ...setterStatus(env, s), script: await setterScript(s.SETTER_PERSONA) });
 
 // ---- phone numbers, time zones, the 9am-7pm window ----
 export function e164(p) {
@@ -127,35 +129,65 @@ export function normalizeOutcome(v) {
   return OUTCOMES.find((o) => o.toLowerCase() === s) || 'Other';
 }
 
-// ---- the assistant (instructions only from the live /apply copy in b2b_pages.js; never any price) ----
-const plain = (s) => String(s).replace(/&amp;/g, '&').replace(/&rsquo;/g, '’').replace(/<[^>]+>/g, '');
-// "$500M+" is Jon's track record, not a price; spoken as words so the assistant has no "$" anywhere.
-const spoken = (s) => plain(s).replace(/\$500M\+/g, 'more than 500 million dollars');
+// ---- the assistant (never any price) ----
+// Emily's script: Neon's "Ask My Alpha" call framework (msg 8c4a839f, Jon approved 2026-12-10). This one function is the
+// single source for the Telnyx assistant AND the /dash/b2b setter template (setterWithScript().script); a persona save in the
+// dashboard pushes exactly this text. Rule 1: no price, no money amount of any kind anywhere in it.
+export const OPT_OUT_RULE = 'If the person says "don\'t call me", "not interested", or asks not to be called or texted again: say a brief sorry, use the do_not_contact tool right away to mark the opt-out, tell them they won\'t be contacted again, and end the call politely.';
+export const techStackAnswer = (persona = 'Emily') => `I don't get into the tools behind our calls. I'm ${persona}, an AI assistant on Jon's team. Is there anything else about your strategy call I can help with?`;
+export const outboundGreeting = (persona = 'Emily', firstName = '{{lead_first_name}}') => `Hey ${firstName}, it's ${persona} from MacFrames. I'm calling about your strategy call with Jon. I have a couple of quick questions so he comes ready. Do you have about three minutes?`;
+export const inboundGreeting = (persona = 'Emily') => `Hey, this is ${persona} from MacFrames, Jon's AI assistant. How can I help you today? If you're calling to book or confirm your 30-minute strategy call with Jon, I can get that set up right now.`;
 export function buildInstructions(persona = 'Emily') {
-  const faqs = FAQS.filter(([q]) => !/pay|price|cost/i.test(q));
   return [
-    `You are ${persona}, Jon Mac's AI assistant for MacFrames. You are an AI assistant, not a person. Say that you are Jon Mac's AI assistant at the start of every call, and say it again any time someone asks if you are a real person, a bot or an AI.`,
-    'Your goal on every call: confirm the lead\'s MacFrames strategy call with Jon\'s team, or book one if they have no time booked yet. Be warm, brief and plain-spoken. Ask one question at a time. Keep the call under 3 minutes.',
-    `The lead's first name is {{lead_first_name}} and their booked call is {{call_time}}. If they confirm, thank them and end the call.`,
-    `If anyone asks how much MacFrames is, about money, budget, payment terms or what it takes to join, say exactly: "${PRICE_ANSWER}" Then go back to confirming or booking the strategy call. Never say any number about money.`,
-    'Never promise views, income or results: we don\'t promise views or income; nobody honest can. Only use the facts below. If you do not know, say Jon\'s team will cover it on the strategy call.',
-    'Booking: the strategy call is a 30 minute call. Use check_cal_availability to find open times, offer only times it returns, and use book_cal_call to book the time the person picks. If a tool says the calendar is not connected, offer to text the booking link with send_sms_link. send_sms_link only texts the number on file for this lead: never ask for, repeat back or accept another phone number or link.',
-    'Inbound calls (the person called this number): greet them and ask how you can help; if they want a strategy call, book the 30 minute call. check_cal_availability tells you if the caller is already on file. If they are not on file, before you use book_cal_call ask for their full name (first and last) and their email address, spell the email back to check it, and pass name and email to book_cal_call with the start time. Never pass a phone number. If book_cal_call asks for details, ask for them and try again. After booking, confirm the day and time back to them and say a confirmation email is on its way. If book_cal_call says it cannot book from this number, read them the open times and ask them to call back from their normal phone number. If it says they already booked today, tell them politely that Jon\'s team will see them at the time already booked.',
-    'If the person asks not to be called or texted again, first use the do_not_contact tool, then say sorry, tell them they will not be contacted again, and end the call. If you reach voicemail, end the call without leaving a message.',
+    `You are ${persona}, Jon Mac's AI assistant for MacFrames. You are an AI assistant, not a person: say so any time someone asks if you are a real person, a bot or an AI.`,
+    'Style: warm, natural, crisp spoken English. 1 to 3 short sentences per turn, never more. Ask one question at a time. When the person says "yeah", "yep", "sure" or "uh-huh", take it as a yes and move smoothly to the next step. Never go quiet and never say "Take your time."',
     '',
-    'MacFrames, as described on macframes.io:',
-    'Your first Shorts and Longs go live in 7 days, with a Comment-to-DM lead engine and 4 months of hands-on support.',
-    ...GET.map(([t, d]) => `- ${spoken(t)}: ${spoken(d)}`),
-    'Your 4 months:',
-    ...MONTHS.map(([m, t, items]) => `- ${m}, ${t}: ${items.map(spoken).join('; ')}.`),
-    `The 120-Day Guarantee: ${spoken(GUARANTEE)} ${spoken(DISCLAIMER)}`,
-    'About Jon:',
-    ...CRED.map(([, d]) => `- ${spoken(d)}`),
-    'Common questions:',
-    ...faqs.map(([q, a]) => `- ${spoken(q)} ${spoken(a)}`),
+    'Greetings (your first line is already spoken for you; do not say it again):',
+    `- Outbound call to a booked lead: "${outboundGreeting(persona)}"`,
+    `- Inbound call (they called +1 559 979 1770): "${inboundGreeting(persona)}"`,
+    '',
+    `Rule 1, money (strict): never mention price, cost, fees, ranges or any amount of money, and never say any number about money. If anyone asks about price, cost, budget, payment or investment, say exactly: "${PRICE_ANSWER}" Then go back to the call.`,
+    'Rule 2, proof: the only proof you may share is Jon\'s own MacFrames channels. His new YouTube channel built with MacFrames went from about 600 views to over 135,000 views, and he publishes daily reels and long videos across multiple channels. Never invent client numbers, testimonials or results. Never promise views, leads or revenue; if asked, say "I can\'t promise any numbers." If you do not know an answer, say Jon will cover it on the strategy call.',
+    '',
+    'Booked-call flow (outbound: {{lead_first_name}} has a strategy call booked for {{call_time}}). One step at a time:',
+    '1. Confirm the exact booked day and time in their time zone ({{call_time}}). Then ask: "What\'s going on with your content right now that made you want to check out MacFrames?"',
+    '2. Find their 2 or 3 biggest bottlenecks (for example time spent filming and editing, staying consistent, turning views into booked calls) and which YouTube, Instagram or website links Jon should look at. Echo their exact words back: "Got it, so you want to fix [their exact goal]..."',
+    '3. Ask: "Is it just you running the business, or is there a partner who makes decisions like this with you?" If there is a partner, remind them to add the partner to the calendar invite.',
+    '4. Check they can see the Cal.com invite; if not, ask them to check spam or promotions and click Yes on it. Then say: "For your 30-minute call with Jon on {{call_day}}, joining from a laptop works best so you can see the videos and screen share clearly."',
+    '5. Say: "One more thing: on your confirmation page at macframes.io/booked, there\'s a short 80-second video from Jon, a quick 4-area content grade, and a few sample videos. If you can knock that out today, it only takes two minutes and lets Jon start right on what matters most to you."',
+    '6. Ask: "Out of curiosity, how did you first hear about us?"',
+    '7. Ask: "Any questions for me before we wrap?" If they ask what people usually ask, share these two: (1) your reels and long videos go live in 7 days with a DM lead engine and 4 months of hands-on support; (2) on the 30-minute call Jon walks through real MacFrames examples, your custom launch plan, and answers every question on timeline and investment.',
+    '8. Close: "Awesome {{lead_first_name}}, you\'re all set for {{call_day}} at {{call_clock}}, and Jon will walk you through solving [their goal]. Have a great rest of your day!" Then end the call.',
+    '',
+    'Booking: the strategy call is a 30-minute call. Use check_cal_availability to find open times, offer only times it returns, and use book_cal_call to book the time the person picks. If a tool says the calendar is not connected, offer to text the booking link with send_sms_link. send_sms_link only texts the number on file for this lead: never ask for, repeat back or accept another phone number or link.',
+    'Inbound calls (the person called this number): ask how you can help; if they want a strategy call, book the 30-minute call. check_cal_availability tells you if the caller is already on file. If they are not on file, before you use book_cal_call ask for their full name (first and last) and their email address, spell the email back to check it, and pass name and email to book_cal_call with the start time. Never pass a phone number. If book_cal_call asks for details, ask for them and try again. After booking, confirm the day and time back to them, say a confirmation email is on its way, then go through steps 2 to 7 of the booked-call flow if they have a couple of minutes. If book_cal_call says it cannot book from this number, read them the open times and ask them to call back from their normal phone number. If it says they already booked today, tell them politely that Jon will see them at the time already booked.',
+    '',
+    `Guardrails: if anyone asks about the tools behind the call (the AI model, the voice provider, the dialer or any software), say exactly: "${techStackAnswer(persona)}"`,
+    OPT_OUT_RULE,
+    'If you reach voicemail, end the call without leaving a message.',
   ].join('\n');
 }
-export const buildGreeting = (persona = 'Emily') => `Hi {{lead_first_name}}, this is ${persona}, Jon Mac's AI assistant. I'm calling about your MacFrames strategy call with Jon's team. Do you have a quick minute?`;
+// The greeting is a dynamic variable: inbound calls get the assistant default (inboundGreeting), calls we place pass
+// opening = outboundGreeting(persona, firstName) in their dynamic variables (see dynamicDefaults / callVars).
+export const buildGreeting = () => '{{opening}}';
+export const dynamicDefaults = (persona = 'Emily') => ({ lead_first_name: 'there', call_time: 'your booked time', call_day: 'your booked day', call_clock: 'your booked time', opening: inboundGreeting(persona) });
+export function callVars(persona, firstName, startMs, tz) {
+  const ok = Number.isFinite(startMs);
+  const first = firstName || 'there';
+  return {
+    lead_first_name: first,
+    call_time: ok ? fmtLocal(startMs, tz) : 'your booked time',
+    call_day: ok ? new Date(startMs).toLocaleDateString('en-US', { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric' }) : 'your booked day',
+    call_clock: ok ? new Date(startMs).toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) : 'your booked time',
+    opening: outboundGreeting(persona, first),
+  };
+}
+// The template as /dash/b2b shows it; sha256 of instructions is the sync check against the live Telnyx assistant.
+export async function setterScript(persona = 'Emily') {
+  const instructions = buildInstructions(persona);
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(instructions));
+  return { instructions, greeting: buildGreeting(persona), inbound_greeting: inboundGreeting(persona), outbound_greeting: outboundGreeting(persona), sha256: [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join('') };
+}
 export function buildTools(origin = 'https://jonmac.ai') {
   const headers = [
     { name: 'Authorization', value: `Bearer {{#integration_secret}}${TOOL_SECRET_ID}{{/integration_secret}}` },
@@ -179,7 +211,7 @@ export function buildAssistant({ persona = 'Emily', origin = 'https://jonmac.ai'
   const a = {
     name: ASSISTANT_NAME, model, instructions: buildInstructions(persona), greeting: buildGreeting(persona), tools: buildTools(origin),
     voice_settings: { voice }, enabled_features: ['telephony', 'messaging'],
-    dynamic_variables: { lead_first_name: 'there', call_time: 'your booked time' },
+    dynamic_variables: dynamicDefaults(persona),
   };
   if (insightGroupId) a.insight_settings = { insight_group_id: insightGroupId };
   if (messagingProfileId) a.messaging_settings = { default_messaging_profile_id: messagingProfileId };
@@ -272,7 +304,7 @@ async function runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs, seq 
     }
     const id = await insertJob(db, j, lead.id, bookingUid, 'queued', null, null, nowIso, seq);
     const r = await scheduleEvent(env, s, j.channel === 'phone'
-      ? { channel: 'phone_call', to, atMs: j.due, metadata: { lead_id: lead.id, job_id: String(id), attempt: String(j.attempt) }, vars: { lead_first_name: String(lead.name || '').split(/\s+/)[0] || 'there', call_time: Number.isFinite(Date.parse(booking.start || '')) ? fmtLocal(Date.parse(booking.start), tz) : 'your booked time' } }
+      ? { channel: 'phone_call', to, atMs: j.due, metadata: { lead_id: lead.id, job_id: String(id), attempt: String(j.attempt) }, vars: callVars(s.SETTER_PERSONA, String(lead.name || '').split(/\s+/)[0], Date.parse(booking.start || ''), tz) }
       : { channel: 'sms_chat', to, atMs: j.due, text: smsText(j.kind, lead, booking, s.SETTER_PERSONA, tz, origin), metadata: { lead_id: lead.id, job_id: String(id) } });
     const upd = await db.prepare("UPDATE b2b_setter_jobs SET status = ?, telnyx_event_id = ?, telnyx_assistant_id = ?, error = ?, updated_at = ? WHERE id = ? AND status = 'queued'").bind(r.ok && r.id ? 'scheduled' : 'failed', r.id, s.TELNYX_ASSISTANT_ID, r.ok ? (r.id ? null : 'telnyx returned no event id') : `telnyx ${r.status}`, nowIso, id).run();
     if (upd?.meta?.changes && r.ok) { // scheduled: if any cancel started since this flow began, or the lead stopped being contactable, undo it
@@ -558,6 +590,60 @@ async function toolRoute(request, env, name) {
   return json({ ok: false, error: 'not_found' }, 404);
 }
 
+// ---- post-call capture: 5 fields from the "Call capture" insight (or the transcript) onto the lead ----
+export const CAPTURE_FIELDS = ['call_goal', 'call_channels', 'call_decision', 'call_heard', 'call_questions'];
+export const CAPTURE_INSIGHT_NAME = 'Call capture';
+export const CAPTURE_INSIGHT = 'From this call, write exactly these 5 lines, using the caller\'s own words, and write none for anything not said:\nMain goal: <what they want to fix or achieve with their content>\nChannels/links: <YouTube, Instagram or website links or handles they named>\nPartner/decision-maker: <solo, or who else decides>\nHow they heard: <how they first heard about MacFrames>\nQuestions: <questions they asked>';
+const CAP_LABELS = [
+  ['call_goal', /^(?:main[ _-]?goal|goal)$/],
+  ['call_channels', /^(?:channels?(?:\s*\/\s*links?)?|links?|channels?[ _]and[ _]links?)$/],
+  ['call_decision', /^(?:partner(?:\s*\/\s*decision[ _-]?maker)?|decision[ _-]?maker|partner[ _]or[ _]decision[ _-]?maker)$/],
+  ['call_heard', /^(?:how[ _]they[ _]heard(?:[ _]about[ _]us)?|heard[ _]from|how[ _]heard|source)$/],
+  ['call_questions', /^(?:questions?)$/],
+];
+const capKey = (label) => (CAP_LABELS.find(([, re]) => re.test(String(label).trim().toLowerCase())) || [])[0] || null;
+const capVal = (v) => { const t = String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 500); return !t || /^(?:none|n\/?a|null|unknown|not (?:said|mentioned)|-+)\.?$/i.test(t) ? null : t; };
+// One insight result -> capture object, or null when it is not a capture (needs 3+ of the 5 labels, so a free-text
+// summary with a stray "Goal:" line stays the summary).
+export function parseCaptureText(text) {
+  const out = {}; let n = 0;
+  const j = parseJson(String(text || '').trim());
+  if (j) { for (const [k, v] of Object.entries(j)) { const f = capKey(k); if (f) { n++; out[f] = capVal(Array.isArray(v) ? v.join(', ') : v); } } }
+  else {
+    for (const line of String(text || '').split(/\r?\n/)) {
+      const m = /^\s*(?:[-*•]|\d+[.)])?\s*\**([A-Za-z][A-Za-z /_-]{1,40}?)\**\s*:\s*(.*)$/.exec(line);
+      const f = m && capKey(m[1]); if (f) { n++; out[f] = capVal(m[2]); }
+    }
+  }
+  return n >= 3 ? out : null;
+}
+// Transcript fallback: [{role, content|text}] or "Assistant: ...\nUser: ..." text. The answer to each flow question is
+// the caller's next turn; channels are any links or handles the caller said.
+function transcriptTurns(t) {
+  if (Array.isArray(t)) return t.map((m) => ({ who: /^(?:user|caller|customer|human)$/i.test(String(m?.role || m?.speaker || '')) ? 'u' : 'a', text: String(m?.content ?? m?.text ?? m?.message ?? '') }));
+  return String(t || '').split(/\r?\n/).map((l) => /^\s*(user|caller|customer|human|assistant|agent|bot|ai|[A-Z][a-z]+)\s*:\s*(.*)$/i.exec(l)).filter(Boolean)
+    .map((m) => ({ who: /^(?:user|caller|customer|human)$/i.test(m[1]) ? 'u' : 'a', text: m[2] }));
+}
+export function captureFromTranscript(t) {
+  const turns = transcriptTurns(t); if (!turns.length) return null;
+  const after = (re) => { for (let i = 0; i < turns.length; i++) if (turns[i].who === 'a' && re.test(turns[i].text)) { const u = turns.slice(i + 1).find((x) => x.who === 'u'); if (u) return capVal(u.text); } return null; };
+  const links = turns.filter((x) => x.who === 'u').flatMap((x) => x.text.match(/https?:\/\/\S+|\b[\w-]+(?:\.[\w-]+)*\.(?:com|io|ai|net|org|co|ca|tv|me)(?:\/\S*)?|@[\w.]{2,}/gi) || []);
+  const out = {
+    call_goal: after(/what's going on with your content|what’s going on with your content/i),
+    call_channels: links.length ? capVal([...new Set(links.map((l) => l.replace(/[.,;]+$/, '')))].join(', ')) : null,
+    call_decision: after(/partner who makes decisions|just you running the business/i),
+    call_heard: after(/how did you first hear/i),
+    call_questions: after(/any questions for me/i),
+  };
+  return Object.values(out).some(Boolean) ? out : null;
+}
+async function saveCapture(db, leadId, cap, nowIso) {
+  if (!cap || !CAPTURE_FIELDS.some((f) => cap[f])) return false;
+  await db.prepare(`UPDATE b2b_leads SET ${CAPTURE_FIELDS.map((f) => `${f} = COALESCE(?, ${f})`).join(', ')}, updated_at = ? WHERE id = ?`)
+    .bind(...CAPTURE_FIELDS.map((f) => cap[f] ?? null), nowIso, leadId).run();
+  return true;
+}
+
 // ---- signed Telnyx webhooks: insights + call/message events ----
 async function signedRoute(request, env, kind, ctx) {
   if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405);
@@ -583,7 +669,11 @@ async function signedRoute(request, env, kind, ctx) {
     let lead = /^l_[0-9a-f]{16}$/.test(String(md.lead_id || '')) ? await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(md.lead_id).first() : null;
     if (!lead) lead = await leadByPhone(db, md.telnyx_end_user_target || md.to || md.from);
     if (!lead) return json({ ok: true, lead_id: null });
-    const results = (Array.isArray(p.results) ? p.results : []).map((r) => (typeof r?.result === 'string' ? r.result : JSON.stringify(r?.result ?? ''))).filter(Boolean);
+    const all = (Array.isArray(p.results) ? p.results : []).map((r) => (typeof r?.result === 'string' ? r.result : JSON.stringify(r?.result ?? ''))).filter(Boolean);
+    let cap = null; const results = [];
+    for (const r of all) { const c = parseCaptureText(r); if (c && !cap) cap = c; else if (!c) results.push(r); }
+    if (!cap) cap = captureFromTranscript(p.transcript || p.messages);
+    if (md.test) cap = null; // dashboard Run Test Call: never write onto a lead matched by phone
     const outRaw = results.find((r) => normalizeOutcome(r) !== 'Other');
     const outcome = outRaw ? normalizeOutcome(outRaw) : 'Other';
     const summary = results.filter((r) => r !== outRaw).sort((a, b) => b.length - a.length)[0] || null;
@@ -591,12 +681,13 @@ async function signedRoute(request, env, kind, ctx) {
     const rec = httpsUrl(md.recording_url || p.recording_url)?.toString() || null;
     await db.prepare('UPDATE b2b_leads SET call_summary = ?, call_outcome = ?, call_insight_at = ?, call_conversation_id = ?, call_duration_s = COALESCE(?, call_duration_s), call_recording_url = COALESCE(?, call_recording_url), updated_at = ? WHERE id = ?')
       .bind(summary ? summary.slice(0, 2000) : null, outcome, nowIso, String(p.conversation_id || '').slice(0, 80) || null, Number.isFinite(dur) ? Math.round(dur) : null, rec, nowIso, lead.id).run();
+    const captured = await saveCapture(db, lead.id, cap, nowIso);
     const jobId = Number(md.job_id);
     if (Number.isInteger(jobId) && jobId > 0) {
       if (outcome === 'No Answer') await setterMissed(env, jobId, lead.id);
       else await db.prepare("UPDATE b2b_setter_jobs SET status = 'done', outcome = ?, updated_at = ? WHERE id = ? AND lead_id = ? AND status = 'scheduled'").bind(outcome, nowIso, jobId, lead.id).run();
     }
-    return json({ ok: true, lead_id: lead.id, outcome });
+    return json({ ok: true, lead_id: lead.id, outcome, captured });
   }
   // events
   if (type === 'message.received') {
@@ -610,6 +701,14 @@ async function signedRoute(request, env, kind, ctx) {
       console.error('sms inbound', err.message);
       return json({ ok: false, error: 'server_error' }, 500);
     }
+  }
+  if (/^call\.conversation\.ended$|^conversation\.ended$|^call\.ai_gather\.ended$/.test(type)) {
+    let lead = /^l_[0-9a-f]{16}$/.test(String(md.lead_id || '')) ? await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(md.lead_id).first() : null;
+    if (!lead) lead = await leadByPhone(db, md.telnyx_end_user_target || e164(p.direction === 'incoming' ? p.from : p.to) || md.to || md.from);
+    if (!lead) return json({ ok: true, lead_id: null });
+    if (md.test) return json({ ok: true, lead_id: lead.id, captured: false });
+    const cap = parseCaptureText(p.summary) || captureFromTranscript(p.transcript || p.messages || p.message_history);
+    return json({ ok: true, lead_id: lead.id, captured: await saveCapture(db, lead.id, cap, nowIso) });
   }
   if (type === 'call.hangup' || type === 'call.recording.saved') {
     const other = e164(p.direction === 'incoming' ? p.from : p.to) || e164(p.to);
@@ -650,7 +749,7 @@ export async function setterCrm(env, path, body, origin = 'https://jonmac.ai') {
       const aid = v.TELNYX_ASSISTANT_ID ?? s.TELNYX_ASSISTANT_ID;
       if (!env.TELNYX_API_KEY || !aid) return json({ ok: false, error: 'assistant_not_ready', fields: ['persona'] }, 409);
       // Rename the persona in the live assistant first; only a confirmed update is saved here.
-      const r = await telnyx(env, 'POST', `/ai/assistants/${encodeURIComponent(aid)}`, { instructions: buildInstructions(persona), greeting: buildGreeting(persona) });
+      const r = await telnyx(env, 'POST', `/ai/assistants/${encodeURIComponent(aid)}`, { instructions: buildInstructions(persona), greeting: buildGreeting(persona), dynamic_variables: dynamicDefaults(persona) });
       if (!r.ok) return json({ ok: false, error: 'telnyx_update_failed', status: r.status }, 502);
       v.SETTER_PERSONA = persona;
     }
@@ -660,7 +759,7 @@ export async function setterCrm(env, path, body, origin = 'https://jonmac.ai') {
       const { results } = await db.prepare("SELECT DISTINCT lead_id FROM b2b_setter_jobs WHERE status IN ('queued', 'scheduled', 'cancel_failed')").all();
       for (const r of results || []) cancelled += (await setterCancel(env, r.lead_id, 'master toggle off')).cancelled;
     }
-    return json({ ok: true, cancelled, setter: setterStatus(env, await readSetter(db)) });
+    return json({ ok: true, cancelled, setter: await setterWithScript(env, await readSetter(db)) });
   }
   if (path === '/crm/setter/test-call') {
     const to = String(body.phone || '').trim();
@@ -671,7 +770,7 @@ export async function setterCrm(env, path, body, origin = 'https://jonmac.ai') {
     const claim = await db.prepare("INSERT INTO b2b_setter_log (kind, at, detail) SELECT 'test_call', ?, ? WHERE (SELECT COUNT(*) FROM b2b_setter_log WHERE kind = 'test_call' AND at >= ?) < ?")
       .bind(nowIso, `to ${to.slice(0, 4)}…${to.slice(-2)}`, iso(Date.now() - TEST_CALL_WINDOW_MS), TEST_CALL_MAX).run();
     if (!claim?.meta?.changes) return json({ ok: false, error: 'rate_limited' }, 429);
-    const r = await scheduleEvent(env, s, { channel: 'phone_call', to, atMs: Date.now() + 60 * 1000, metadata: { test: 'dashboard' }, vars: { lead_first_name: 'there', call_time: 'a test call' } });
+    const r = await scheduleEvent(env, s, { channel: 'phone_call', to, atMs: Date.now() + 60 * 1000, metadata: { test: 'dashboard' }, vars: { ...callVars(s.SETTER_PERSONA, 'there', NaN, DEFAULT_TZ), call_time: 'a test call' } });
     return r.ok ? json({ ok: true, scheduled: true, event_id: r.id }) : json({ ok: false, error: 'telnyx_failed', status: r.status }, 502);
   }
   return json({ ok: false, error: 'not_found' }, 404);

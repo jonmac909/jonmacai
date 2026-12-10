@@ -310,7 +310,8 @@ test('dashboard: persona save calls the assistant update; no assistant 409; Teln
   assert.equal(calls.length, 1);
   assert.equal(calls[0].method, 'POST');
   assert.equal(calls[0].url, 'https://api.telnyx.com/v2/ai/assistants/assistant-abc123');
-  assert.match(calls[0].body.greeting, /this is Ava, Jon Mac's AI assistant/);
+  assert.equal(calls[0].body.greeting, '{{opening}}');
+  assert.match(calls[0].body.dynamic_variables.opening, /this is Ava from MacFrames, Jon's AI assistant/);
   assert.match(calls[0].body.instructions, /^You are Ava, Jon Mac's AI assistant/);
   // toggle stays OFF unless saved ON; status never exposes key values
   const d = await (await call(env, '/api/b2b/crm', { headers: { Cookie: ck } })).json();
@@ -337,21 +338,17 @@ test('Run Test Call: session only, E.164 check, no number 409, max 3 per 10 minu
   assert.ok(calls.every((c) => c.body.telnyx_conversation_channel === 'phone_call' && c.body.telnyx_end_user_target === '+16045550199'));
 });
 
-test('assistant: Telnyx model + Ultra voice, says it is an AI, offer from /apply, no pricing words anywhere', () => {
+test('assistant: Telnyx model + Ultra voice, says it is an AI, no money words, tools on jonmac.ai (script: test/emily-alpha.test.mjs)', () => {
   const a = buildAssistant({ persona: 'Emily' });
   assert.equal(a.model, 'zai-org/GLM-5.3-Flash');
   assert.match(a.voice_settings.voice, /^Telnyx\.Ultra\./);
   assert.ok(!/deepseek|openrouter|elevenlabs/i.test(JSON.stringify(a)));
-  for (const s of ['7 days', '15 Shorts/Reels + 2 Long videos', 'AI clone of you', 'faceless', 'Token-Saver Router', 'Outlier Scout', '10 title ideas and 10 thumbnails', 'Comment-to-DM Lead Engine', '4 Months of Support', '3 Years of AI Video Lab', '120-Day Guarantee', 'CommerceHQ', 'more than 500 million dollars']) {
-    assert.ok(a.instructions.includes(s), s);
-  }
-  assert.match(a.greeting, /Emily, Jon Mac's AI assistant/);
-  assert.match(a.instructions, /say it again any time someone asks/);
+  assert.match(a.instructions, /say so any time someone asks if you are a real person, a bot or an AI/);
   assert.ok(a.instructions.includes(PRICE_ANSWER));
-  const all = [a.instructions, a.greeting, JSON.stringify(a.tools)].join('\n');
-  assert.doesNotMatch(all, /\$|\bprice|\bpricing|\bcost|\binvest|\bfee\b|\busd\b/i);
+  const all = [a.instructions, a.greeting, JSON.stringify(a.dynamic_variables), JSON.stringify(a.tools)].join('\n');
+  assert.doesNotMatch(all, /\$|dollar|\bprice is|\bpricing|\bfee\b|\busd\b/i);
   assert.ok(a.tools.filter((t) => t.type === 'webhook').every((t) => t.webhook.url.startsWith('https://jonmac.ai/api/b2b/telnyx/tools/') && t.webhook.headers.some((h) => h.value.includes('{{#integration_secret}}'))));
-  assert.equal(buildGreeting('Zoe').includes('Zoe'), true); assert.ok(buildInstructions('Zoe').startsWith('You are Zoe'));
+  assert.equal(buildGreeting('Zoe'), '{{opening}}'); assert.ok(a.dynamic_variables.opening.includes('Emily')); assert.ok(buildInstructions('Zoe').startsWith('You are Zoe'));
   assert.equal(e164('604 555 0142'), '+16045550142'); assert.equal(e164('12'), null);
 });
 
