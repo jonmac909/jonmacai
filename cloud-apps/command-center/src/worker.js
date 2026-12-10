@@ -39,6 +39,10 @@ const JOIN_V2_FILE = /^\/v2\/(join\.css|fonts\/[\w.-]+\.woff2|img\/[\w.-]+\.(?:w
 // only its own css, script and the assets under /vca/a/ (images, fonts, short clips, its two HLS videos).
 const VCA = '/vca';
 const VCA_FILE = /^\/(vca\.css|vca\.js|a\/(?:[\w-]+\/){0,3}[\w.-]+\.(?:jpe?g|png|webp|mp4|ts|m3u8|woff2|css|js))$/;
+// Unlisted MacFrames UI mockup test preview (Jon 2026-12-10): static copy in public/mf, noindex; only its page and its 12 thumbs.
+const MF = '/mf';
+const MF_FILE = /^\/thumbs\/[\w-]+\.jpg$/;
+const MF_THUMB_CACHE = 'public, max-age=86400';
 const REVIEWER_VAULT_FILE = /^\/files\/(gemini-4-neon-5-jobs-kit\.zip|token-saver-multimodel-setup\.zip|smb-retainer-pricing-calculator\.html)$/;
 
 async function asset(request, env, assetPath) {
@@ -193,6 +197,24 @@ export default {
       if (VCA_FILE.test(sub)) return /\.(mp4|m3u8|ts)$/.test(sub) ? mediaAsset(request, env, `${VCA}${sub}`) : asset(request, env, `${VCA}${sub}`);
       return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
     }
+    // /mf -> /mf/ so the page's relative thumbs/ paths resolve under /mf/; any other /mf... path falls through to the main site below.
+    if (url.pathname === MF || url.pathname.startsWith(`${MF}/`)) {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': 'noindex, nofollow' } });
+      }
+      if (url.pathname === MF) {
+        url.pathname = `${MF}/`;
+        return new Response(null, { status: 308, headers: { Location: url.toString(), 'X-Robots-Tag': 'noindex, nofollow' } });
+      }
+      const sub = assetTarget(url.pathname.slice(MF.length));
+      if (sub === '/' || sub === '/index.html') return asset(request, env, `${MF}/index.html`);
+      if (MF_FILE.test(sub)) {
+        const res = await asset(request, env, `${MF}${sub}`);
+        if (res.ok || res.status === 304) res.headers.set('Cache-Control', MF_THUMB_CACHE); // a 304 must not reset the browser's stored max-age
+        return res;
+      }
+      return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
+    }
     if (url.pathname === '/track' || url.pathname.startsWith('/track/')) return handleTracker(request, env);
     // MacFrames B2B funnel (src/b2b.js): /apply, /demo/<slug>, /api/b2b/*; its CRM page is /dash/b2b below.
     { const b2b = await routeB2B(request, env, ctx, url); if (b2b) return b2b; }
@@ -252,7 +274,7 @@ export default {
         if (known || dbDown) return skoolRedirect(request, env, ctx);
       }
       // The built-in routes are wildcards (jonmac.ai/x* so /x?fbclid=1 reaches us); any other path under them is the main site's, unchanged.
-      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'join', 'vca', 'hq', 'agenthq', 'chat', 'dfy', 'call', 'threads', 'resources', 'r/', ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
+      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'join', 'vca', 'mf', 'hq', 'agenthq', 'chat', 'dfy', 'call', 'threads', 'resources', 'r/', ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
         try { return await env.APEX.fetch(request); } catch (err) { console.error('apex pass-through', err.message); return new Response('Bad gateway', { status: 502 }); }
       }
       return new Response('Not found', { status: 404 });
@@ -267,7 +289,7 @@ export default {
     if (url.pathname.startsWith(`${PREFIX}/api/`)) return handleApi(request, env, ctx);
 
     let assetPath = url.pathname.slice(PREFIX.length) || '/';
-    if (/^\/(d[23]|monitor|reviewer-vault|join|vca)(\/|$)/i.test(assetTarget(assetPath))) return notFound(); // Dashboard 2's and 3's files only behind /dashboard-2 and /dash, the monitor's behind /monitor
+    if (/^\/(d[23]|monitor|reviewer-vault|join|vca|mf)(\/|$)/i.test(assetTarget(assetPath))) return notFound(); // Dashboard 2's and 3's files only behind /dashboard-2 and /dash, the monitor's behind /monitor
     if (assetPath === '/') assetPath = '/index.html';
     if (assetPath === '/call') assetPath = '/call.html';
     if (assetPath === '/privacy') assetPath = '/privacy.html'; // public: Google's consent screen links here

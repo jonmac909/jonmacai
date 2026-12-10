@@ -1,0 +1,4241 @@
+<!doctype html>
+<html lang="en" data-mode="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>MacFrames — Studio Console</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='2' width='20' height='20' rx='5' fill='%23111215' stroke='%23e5e7eb' stroke-width='1.8'/%3E%3Crect x='8.5' y='8.5' width='7' height='7' rx='1.5' fill='%233b82f6'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      try {
+        var params = new URLSearchParams(window.location.search);
+        var urlTheme = params.get("theme");
+        var saved = localStorage.getItem("mf-console-theme");
+        var mode = (urlTheme === "light" || urlTheme === "dark") ? urlTheme : (saved === "light" || saved === "dark" ? saved : "dark");
+        document.documentElement.dataset.mode = mode;
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    /* hallmark: v2.0.0 | mode: operate | modes: dark+light | theme: editorial-studio-console | signature: 13-stage studio rail */
+    /* critique: warm-graphite OKLCH ladder, 1 cobalt signal hue, concentric radii, zero nested cards, zero middle-dots */
+
+    :root {
+      color-scheme: dark light;
+
+      /* Typography */
+      --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+      /* Fixed rem scale (Operate mode) */
+      --text-xs: 0.75rem;      /* 12px */
+      --text-sm: 0.8125rem;    /* 13px */
+      --text-base: 0.875rem;   /* 14px */
+      --text-md: 1rem;         /* 16px */
+      --text-lg: 1.25rem;      /* 20px */
+      --text-xl: 1.5rem;       /* 24px */
+      --text-kpi: 1.625rem;    /* 26px */
+
+      /* Concentric shape lock (outer = inner + pad) */
+      --r-xs: 4px;
+      --r-sm: 6px;
+      --r-md: 10px;
+      --r-lg: 14px;
+      --r-pill: 999px;
+
+      /* Layout rhythm */
+      --sidebar-w: 228px;
+      --topbar-h: 56px;
+      --gutter: 24px;
+
+      /* Motion tokens (state transitions only, never layout properties) */
+      --ease: cubic-bezier(0.2, 0, 0, 1);
+      --dur-fast: 140ms;
+      --dur-mid: 200ms;
+
+      /* Dark mode surface ladder (default) — steps lighter with elevation (+2.5% to +3.5% L) */
+      --bg-canvas: oklch(14% 0.006 250);
+      --bg-sidebar: oklch(16.5% 0.006 250);
+      --bg-raised: oklch(19.5% 0.007 250);
+      --bg-well: oklch(23% 0.008 250);
+      --bg-hover: oklch(24.5% 0.009 250);
+      --bg-active: oklch(26.5% 0.012 252);
+      --bg-media: oklch(11.5% 0.005 250);
+      --bg-scrim: oklch(8% 0.005 250 / 0.68);
+      --bg-hud: oklch(13% 0.006 250 / 0.86);
+
+      /* Hairlines */
+      --rule: oklch(29% 0.008 250);
+      --rule-subtle: oklch(24% 0.007 250);
+      --rule-strong: oklch(36% 0.010 250);
+
+      /* Ink hierarchy */
+      --ink: oklch(94% 0.005 250);
+      --ink-secondary: oklch(78% 0.007 250);
+      --ink-muted: oklch(68% 0.008 250);
+      --ink-faint: oklch(54% 0.008 250);
+      --body-weight: 380;
+
+      /* Locked single accent hue (Studio Signal Cobalt, H = 255) */
+      --accent: oklch(62% 0.17 255);
+      --accent-hover: oklch(67% 0.17 255);
+      --accent-ink: oklch(98% 0.003 255);
+      --accent-soft: oklch(62% 0.17 255 / 0.16);
+      --accent-rule: oklch(62% 0.17 255 / 0.42);
+      --focus: oklch(72% 0.17 255);
+
+      /* Calibrated semantic states (dark) */
+      --ok: oklch(72% 0.15 155);
+      --ok-soft: oklch(72% 0.15 155 / 0.14);
+      --warn: oklch(78% 0.14 75);
+      --warn-soft: oklch(78% 0.14 75 / 0.15);
+      --err: oklch(68% 0.18 22);
+      --err-soft: oklch(68% 0.18 22 / 0.16);
+
+      /* Dark discipline: zero drop shadows, crisp inset hairlines */
+      --shadow-overlay: 0 0 0 1px var(--rule-strong);
+      --ring-inset: inset 0 0 0 1px var(--rule);
+    }
+
+    [data-mode="light"] {
+      color-scheme: light;
+
+      --bg-canvas: oklch(97.5% 0.004 85);
+      --bg-sidebar: oklch(95.5% 0.005 85);
+      --bg-raised: oklch(99.5% 0.002 85);
+      --bg-well: oklch(93% 0.006 85);
+      --bg-hover: oklch(91.5% 0.007 85);
+      --bg-active: oklch(89.5% 0.010 250);
+      --bg-media: oklch(18% 0.007 250);
+      --bg-scrim: oklch(18% 0.008 250 / 0.42);
+      --bg-hud: oklch(16% 0.007 250 / 0.84);
+
+      --rule: oklch(88% 0.006 85);
+      --rule-subtle: oklch(91.5% 0.005 85);
+      --rule-strong: oklch(80% 0.008 85);
+
+      --ink: oklch(17% 0.008 250);
+      --ink-secondary: oklch(34% 0.008 250);
+      --ink-muted: oklch(48% 0.008 250);
+      --ink-faint: oklch(58% 0.007 250);
+      --body-weight: 400;
+
+      /* Same locked hue H = 255, deeper lightness for crisp contrast on paper */
+      --accent: oklch(48% 0.18 255);
+      --accent-hover: oklch(43% 0.18 255);
+      --accent-ink: oklch(99% 0.002 255);
+      --accent-soft: oklch(48% 0.18 255 / 0.11);
+      --accent-rule: oklch(48% 0.18 255 / 0.34);
+      --focus: oklch(48% 0.18 255);
+
+      /* Calibrated semantic states (light) */
+      --ok: oklch(45% 0.14 155);
+      --ok-soft: oklch(45% 0.14 155 / 0.11);
+      --warn: oklch(52% 0.14 70);
+      --warn-soft: oklch(56% 0.14 75 / 0.14);
+      --err: oklch(49% 0.18 22);
+      --err-soft: oklch(49% 0.18 22 / 0.11);
+
+      --shadow-overlay: 0 12px 32px oklch(20% 0.01 250 / 0.12), 0 0 0 1px var(--rule);
+      --ring-inset: inset 0 0 0 1px var(--rule);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      overflow-x: clip;
+      background-color: var(--bg-canvas);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      font-weight: var(--body-weight);
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    button, input, select, textarea {
+      font: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      background: none;
+      border: none;
+      padding: 0;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    h1, h2, h3, h4, p {
+      margin: 0;
+    }
+
+    h1, h2, h3 {
+      overflow-wrap: break-word;
+      min-width: 0;
+      color: var(--ink);
+      font-weight: 500;
+      letter-spacing: -0.015em;
+    }
+
+    /* Instant visible keyboard focus everywhere */
+    :focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: 2px;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Optical label trim for buttons, pills, tags */
+    .trim {
+      text-box: trim-both cap alphabetic;
+    }
+
+    /* Consistent icon sizing (16px even viewBox, 1.5px stroke) */
+    .ico {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      display: block;
+      stroke: currentColor;
+      stroke-width: 1.5;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+    }
+
+    .ico-sm {
+      width: 14px;
+      height: 14px;
+    }
+
+    /* App Shell */
+    .shell {
+      display: grid;
+      grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+      min-height: 100dvh;
+    }
+
+    /* Left Sidebar */
+    .sidebar {
+      background-color: var(--bg-sidebar);
+      border-right: 1px solid var(--rule);
+      display: flex;
+      flex-direction: column;
+      position: sticky;
+      top: 0;
+      height: 100dvh;
+      padding: 16px 12px 14px;
+      z-index: 30;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 10px 16px;
+    }
+
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      flex: none;
+      display: block;
+    }
+
+    .brand-name {
+      font-size: var(--text-md);
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex: 1;
+      overflow-y: auto;
+    }
+
+    .nav-btn {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      min-height: 36px;
+      padding: 0 10px;
+      border-radius: var(--r-sm);
+      font-size: var(--text-base);
+      font-weight: 450;
+      color: var(--ink-secondary);
+      text-align: left;
+      position: relative;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+
+    .nav-btn:hover {
+      background-color: var(--bg-hover);
+      color: var(--ink);
+    }
+
+    .nav-btn[aria-current="page"] {
+      background-color: var(--bg-active);
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .nav-btn[aria-current="page"]::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 8px;
+      bottom: 8px;
+      width: 2px;
+      border-radius: var(--r-pill);
+      background-color: var(--accent);
+    }
+
+    .nav-btn[aria-current="page"] .ico {
+      color: var(--accent);
+    }
+
+    .nav-count {
+      margin-left: auto;
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      font-variant-numeric: tabular-nums;
+      color: var(--ink-muted);
+    }
+
+    .nav-btn[aria-current="page"] .nav-count {
+      color: var(--ink-secondary);
+    }
+
+    .nav-sep {
+      height: 1px;
+      background-color: var(--rule-subtle);
+      margin: 10px 8px;
+    }
+
+    .sidebar-foot {
+      border-top: 1px solid var(--rule-subtle);
+      padding-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .theme-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 3px;
+      border-radius: var(--r-md);
+      background-color: var(--bg-well);
+      box-shadow: inset 0 0 0 1px var(--rule-subtle);
+    }
+
+    .theme-opt {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 30px;
+      border-radius: var(--r-sm);
+      font-size: var(--text-xs);
+      font-weight: 500;
+      color: var(--ink-muted);
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+
+    .theme-opt:hover {
+      color: var(--ink);
+    }
+
+    .theme-opt[aria-pressed="true"] {
+      background-color: var(--bg-raised);
+      color: var(--ink);
+      box-shadow: var(--ring-inset);
+    }
+
+    .studio-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 6px;
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+    }
+
+    .studio-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--ink-secondary);
+    }
+
+    .signal-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: var(--r-pill);
+      background-color: var(--ok);
+      flex: none;
+    }
+
+    /* Mobile Top Bar (hidden on desktop) */
+    .mobile-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: var(--topbar-h);
+      padding: env(safe-area-inset-top, 0px) 12px 0;
+      background-color: var(--bg-sidebar);
+      border-bottom: 1px solid var(--rule);
+      position: sticky;
+      top: 0;
+      z-index: 25;
+    }
+
+    .mobile-bar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .mobile-title {
+      font-size: var(--text-md);
+      font-weight: 500;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .icon-btn {
+      width: 44px;
+      height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: var(--r-sm);
+      color: var(--ink-secondary);
+      flex: none;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+
+    .icon-btn:hover {
+      background-color: var(--bg-hover);
+      color: var(--ink);
+    }
+
+    .drawer-scrim {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background-color: var(--bg-scrim);
+      z-index: 28;
+    }
+
+    .drawer-scrim.open {
+      display: block;
+    }
+
+    /* Main Content Stage */
+    .main {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .stage {
+      width: 100%;
+      max-width: 1260px;
+      margin: 0 auto;
+      padding: 24px 28px 40px;
+      min-width: 0;
+    }
+
+    .view {
+      display: none;
+    }
+
+    .view.active {
+      display: block;
+    }
+
+    /* Page Header */
+    .page-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--rule);
+      margin-bottom: 18px;
+    }
+
+    .page-head-title {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .page-title {
+      font-size: var(--text-xl);
+      line-height: 1.2;
+      font-weight: 500;
+    }
+
+    .page-sub {
+      font-size: var(--text-sm);
+      color: var(--ink-muted);
+    }
+
+    .head-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      max-width: 100%;
+      min-width: 0;
+    }
+
+    /* Controls: Unified Operate Vocabulary */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: var(--r-sm);
+      font-size: var(--text-sm);
+      font-weight: 500;
+      white-space: nowrap;
+      border: 1px solid var(--rule);
+      background-color: var(--bg-raised);
+      color: var(--ink);
+      transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+
+    .btn:hover {
+      background-color: var(--bg-hover);
+      border-color: var(--rule-strong);
+    }
+
+    .btn:active {
+      background-color: var(--bg-active);
+    }
+
+    .btn-primary {
+      background-color: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    .btn-primary:hover {
+      background-color: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn-quiet {
+      background-color: transparent;
+      border-color: transparent;
+      color: var(--ink-secondary);
+    }
+
+    .btn-quiet:hover {
+      background-color: var(--bg-hover);
+      border-color: transparent;
+      color: var(--ink);
+    }
+
+    .btn-ok {
+      background-color: var(--ok-soft);
+      border-color: var(--ok);
+      color: var(--ok);
+    }
+
+    .btn-ok:hover {
+      background-color: var(--ok-soft);
+      color: var(--ink);
+    }
+
+    .select-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      max-width: 100%;
+      min-width: 0;
+    }
+
+    .select {
+      appearance: none;
+      height: 34px;
+      padding: 0 30px 0 12px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--rule);
+      background-color: var(--bg-raised);
+      color: var(--ink);
+      font-size: var(--text-sm);
+      font-weight: 450;
+      cursor: pointer;
+      max-width: 100%;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+    }
+
+    #reviewCutSelect {
+      max-width: 100%;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .select:hover {
+      border-color: var(--rule-strong);
+      background-color: var(--bg-hover);
+    }
+
+    .select-caret {
+      position: absolute;
+      right: 10px;
+      pointer-events: none;
+      color: var(--ink-muted);
+    }
+
+    /* Segmented Controls (Concentric: 10px outer, 3px pad -> 6px inner) */
+    .segmented {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 3px;
+      border-radius: var(--r-md);
+      background-color: var(--bg-well);
+      box-shadow: inset 0 0 0 1px var(--rule-subtle);
+      max-width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+    }
+
+    .segmented::-webkit-scrollbar {
+      display: none;
+    }
+
+    .seg-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: var(--r-sm);
+      font-size: var(--text-sm);
+      font-weight: 450;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+
+    .seg-btn:hover {
+      color: var(--ink);
+    }
+
+    .seg-btn[aria-pressed="true"] {
+      background-color: var(--bg-raised);
+      color: var(--ink);
+      font-weight: 500;
+      box-shadow: var(--ring-inset);
+    }
+
+    .seg-num {
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      font-variant-numeric: tabular-nums;
+      color: var(--ink-faint);
+    }
+
+    .seg-btn[aria-pressed="true"] .seg-num {
+      color: var(--accent);
+    }
+
+    /* Filter Toolbar */
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+
+    .toolbar-left, .toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    /* Quiet rectilinear metadata tags (zero pill soup) */
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      height: 22px;
+      padding: 0 7px;
+      border-radius: var(--r-xs);
+      font-size: var(--text-xs);
+      font-weight: 450;
+      color: var(--ink-secondary);
+      background-color: var(--bg-well);
+      border: 1px solid var(--rule-subtle);
+      white-space: nowrap;
+    }
+
+    .tag-ok {
+      color: var(--ok);
+      background-color: var(--ok-soft);
+      border-color: transparent;
+    }
+
+    .tag-warn {
+      color: var(--warn);
+      background-color: var(--warn-soft);
+      border-color: transparent;
+    }
+
+    .tag-err {
+      color: var(--err);
+      background-color: var(--err-soft);
+      border-color: transparent;
+    }
+
+    .tag-accent {
+      color: var(--accent);
+      background-color: var(--accent-soft);
+      border-color: transparent;
+    }
+
+    /* ==================== VIEW 1: PROJECTS ==================== */
+    .projects-table {
+      background-color: var(--bg-raised);
+      border: 1px solid var(--rule);
+      border-radius: var(--r-md);
+      overflow: hidden;
+    }
+
+    .proj-head {
+      display: grid;
+      grid-template-columns: 128px minmax(0, 1fr) 168px 104px 114px;
+      gap: 16px;
+      align-items: center;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--rule);
+      background-color: var(--bg-sidebar);
+      font-size: var(--text-xs);
+      font-weight: 500;
+      color: var(--ink-muted);
+    }
+
+    .proj-head .col-right {
+      text-align: right;
+    }
+
+    .proj-row {
+      display: grid;
+      grid-template-columns: 128px minmax(0, 1fr) 168px 104px 114px;
+      gap: 16px;
+      align-items: center;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--rule-subtle);
+      transition: background-color var(--dur-fast) var(--ease);
+    }
+
+    .proj-row:last-child {
+      border-bottom: none;
+    }
+
+    .proj-row:hover {
+      background-color: var(--bg-hover);
+    }
+
+    .proj-mobile-top {
+      display: contents;
+    }
+
+    /* Domain signature film-frame thumbnail bay */
+    .thumb-bay {
+      position: relative;
+      width: 128px;
+      height: 72px;
+      border-radius: var(--r-sm);
+      background-color: var(--bg-media);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: inset 0 0 0 1px var(--rule-subtle);
+      flex: none;
+    }
+
+    .thumb-img-wide {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .thumb-img-tall {
+      height: 100%;
+      width: auto;
+      max-width: 100%;
+      object-fit: contain;
+      display: block;
+    }
+
+    .aspect-mark {
+      position: absolute;
+      left: 6px;
+      bottom: 6px;
+      padding: 2px 5px;
+      border-radius: var(--r-xs);
+      background-color: var(--bg-hud);
+      color: var(--accent-ink);
+      font-family: var(--font-mono);
+      font-size: 0.6875rem;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .proj-info {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .proj-title {
+      font-size: var(--text-base);
+      font-weight: 500;
+      color: var(--ink);
+      line-height: 1.32;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: -webkit-box;
+      -webkit-line-clamp: 1;
+      -webkit-box-orient: vertical;
+    }
+
+    .proj-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+    }
+
+    .proj-channel {
+      color: var(--ink-secondary);
+      font-weight: 450;
+    }
+
+    /* 13-step segmented stage track (MacFrames domain signature) */
+    .stage-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .stage-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: var(--text-xs);
+    }
+
+    .stage-label {
+      font-weight: 500;
+      color: var(--ink-secondary);
+    }
+
+    .stage-label.is-ok { color: var(--ok); }
+    .stage-label.is-warn { color: var(--warn); }
+    .stage-label.is-err { color: var(--err); }
+    .stage-label.is-accent { color: var(--accent); }
+
+    .stage-frac {
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stage-track {
+      display: grid;
+      grid-template-columns: repeat(13, minmax(0, 1fr));
+      gap: 2px;
+      height: 6px;
+    }
+
+    .stage-tick {
+      border-radius: 1.5px;
+      background-color: var(--bg-well);
+    }
+
+    .stage-tick.done {
+      background-color: var(--accent);
+    }
+
+    .stage-tick.posted {
+      background-color: var(--ok);
+    }
+
+    .stage-tick.review {
+      background-color: var(--warn);
+    }
+
+    .stage-tick.fault {
+      background-color: var(--err);
+    }
+
+    .metrics-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .metric-primary {
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .metric-sub {
+      color: var(--ink-muted);
+    }
+
+    .action-cell {
+      display: flex;
+      justify-content: flex-end;
+    }
+
+    .empty-state {
+      padding: 40px 24px;
+      text-align: center;
+      color: var(--ink-muted);
+      font-size: var(--text-base);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* ==================== VIEW 2: CALENDAR ==================== */
+    .cadence-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      border-radius: var(--r-md);
+      background-color: var(--bg-raised);
+      border: 1px solid var(--rule);
+      margin-bottom: 16px;
+    }
+
+    .cadence-lead {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      font-size: var(--text-sm);
+      color: var(--ink-secondary);
+    }
+
+    .cadence-lead strong {
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .week-grid {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      border: 1px solid var(--rule);
+      border-radius: var(--r-md);
+      background-color: var(--bg-raised);
+      overflow: hidden;
+    }
+
+    .day-col {
+      min-width: 0;
+      border-right: 1px solid var(--rule-subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 360px;
+    }
+
+    .day-col:last-child {
+      border-right: none;
+    }
+
+    .day-col.is-today {
+      background-color: var(--bg-sidebar);
+    }
+
+    .day-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--rule-subtle);
+    }
+
+    .day-name {
+      font-size: var(--text-xs);
+      font-weight: 500;
+      color: var(--ink-muted);
+    }
+
+    .day-num {
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
+      font-weight: 500;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .day-col.is-today .day-num {
+      color: var(--accent);
+    }
+
+    .day-body {
+      padding: 10px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+    }
+
+    .cal-slot {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 9px 10px;
+      border-radius: var(--r-sm);
+      background-color: var(--bg-well);
+      border: 1px solid var(--rule-subtle);
+      text-align: left;
+      width: 100%;
+      min-width: 0;
+      transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+    }
+
+    .cal-slot:hover {
+      background-color: var(--bg-hover);
+      border-color: var(--rule-strong);
+    }
+
+    .cal-slot-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 0.6875rem;
+      color: var(--ink-muted);
+    }
+
+    .cal-slot-title {
+      font-size: var(--text-xs);
+      font-weight: 500;
+      color: var(--ink);
+      line-height: 1.32;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .cal-slot-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 0.6875rem;
+      color: var(--ink-muted);
+      min-width: 0;
+    }
+
+    .cal-slot-chan {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+
+    .cal-slot-foot .tag {
+      flex: none;
+    }
+
+    .cal-empty-day {
+      font-size: var(--text-xs);
+      color: var(--ink-faint);
+      padding: 8px 4px;
+    }
+
+    .cal-list-view {
+      background-color: var(--bg-raised);
+      border: 1px solid var(--rule);
+      border-radius: var(--r-md);
+      overflow: hidden;
+    }
+
+    .cal-queue-row {
+      display: grid;
+      grid-template-columns: 44px minmax(0, 1fr) 140px 90px 100px;
+      gap: 12px;
+      align-items: center;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--rule-subtle);
+    }
+
+    .cal-queue-row:last-child {
+      border-bottom: none;
+    }
+
+    .cal-month-row {
+      display: grid;
+      grid-template-columns: 156px minmax(0, 1fr) 96px;
+      gap: 12px;
+      align-items: center;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--rule-subtle);
+    }
+
+    .cal-month-row:last-child {
+      border-bottom: none;
+    }
+
+    .cal-month-slots {
+      text-align: right;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+    }
+
+    /* ==================== VIEW 3: VIDEO REVIEW ==================== */
+    .review-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(300px, 0.95fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    .player-shell {
+      background-color: var(--bg-raised);
+      border: 1px solid var(--rule);
+      border-radius: var(--r-lg);
+      padding: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+    }
+
+    .player-frame {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      width: 100%;
+      border-radius: var(--r-md);
+      overflow: hidden;
+      background-color: var(--bg-media);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .player-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .player-frame.is-short {
+      background-color: var(--bg-media);
+    }
+
+    .player-frame.is-short img {
+      object-fit: contain;
+      background-color: var(--bg-media);
+    }
+
+    .player-play-btn {
+      position: absolute;
+      width: 58px;
+      height: 58px;
+      border-radius: var(--r-pill);
+      background-color: var(--bg-hud);
+      color: var(--accent-ink);
+      border: 1px solid var(--rule-strong);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+    }
+
+    .player-play-btn:hover {
+      transform: scale(1.04);
+      background-color: var(--accent);
+      border-color: var(--accent);
+    }
+
+    /* Optical play triangle shift toward its point */
+    .play-tri {
+      width: 20px;
+      height: 20px;
+      fill: currentColor;
+      transform: translateX(2px);
+    }
+
+    .pause-bars {
+      width: 18px;
+      height: 18px;
+      fill: currentColor;
+    }
+
+    .player-tc-hud {
+      position: absolute;
+      left: 12px;
+      bottom: 12px;
+      padding: 4px 8px;
+      border-radius: var(--r-xs);
+      background-color: var(--bg-hud);
+      color: var(--accent-ink);
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .player-controls {
+      padding: 14px 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Scrubbable timeline with beat/comment markers */
+    .scrubber-wrap {
+      position: relative;
+      height: 28px;
+      display: flex;
+      align-items: center;
+      cursor: pointer;
+    }
+
+    .scrubber-track {
+      position: relative;
+      width: 100%;
+      height: 6px;
+      border-radius: var(--r-pill);
+      background-color: var(--bg-well);
+    }
+
+    .scrubber-fill {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      border-radius: var(--r-pill);
+      background-color: var(--accent);
+    }
+
+    .scrubber-marker {
+      position: absolute;
+      top: 50%;
+      width: 10px;
+      height: 10px;
+      border-radius: var(--r-pill);
+      background-color: var(--warn);
+      border: 2px solid var(--bg-raised);
+      transform: translate(-50%, -50%);
+      padding: 0;
+      z-index: 2;
+    }
+
+    .scrubber-marker:hover {
+      transform: translate(-50%, -50%) scale(1.25);
+    }
+
+    .scrubber-thumb {
+      position: absolute;
+      top: 50%;
+      width: 14px;
+      height: 14px;
+      border-radius: var(--r-pill);
+      background-color: var(--ink);
+      border: 2px solid var(--accent);
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    .transport-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .transport-left, .transport-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tc-readout {
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      color: var(--ink-secondary);
+      font-variant-numeric: tabular-nums;
+      padding: 0 4px;
+    }
+
+    .beat-strip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding-top: 10px;
+      border-top: 1px solid var(--rule-subtle);
+    }
+
+    .beat-strip-label {
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      margin-right: 4px;
+    }
+
+    .beat-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 26px;
+      padding: 0 9px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--rule-subtle);
+      background-color: var(--bg-well);
+      color: var(--ink-secondary);
+      font-size: var(--text-xs);
+      font-weight: 450;
+      transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+
+    .beat-chip:hover {
+      background-color: var(--bg-hover);
+      border-color: var(--rule-strong);
+      color: var(--ink);
+    }
+
+    .beat-chip[aria-pressed="true"] {
+      background-color: var(--accent-soft);
+      border-color: var(--accent-rule);
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    /* Review Rail (Zero nested cards — hairline divided sections inside one surface) */
+    .review-rail {
+      background-color: var(--bg-raised);
+      border: 1px solid var(--rule);
+      border-radius: var(--r-md);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .rail-section {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--rule-subtle);
+    }
+
+    .rail-section:last-child {
+      border-bottom: none;
+    }
+
+    .review-decision {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 8px;
+    }
+
+    .review-decision .btn {
+      min-width: 0;
+      padding: 0 10px;
+    }
+
+    .qc-toggle {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      gap: 10px;
+      text-align: left;
+    }
+
+    .qc-summary-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: var(--text-sm);
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .qc-details {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .qc-details[hidden] {
+      display: none;
+    }
+
+    .qc-bullet {
+      display: grid;
+      grid-template-columns: 44px minmax(0, 1fr);
+      gap: 8px;
+      align-items: start;
+      font-size: var(--text-xs);
+      color: var(--ink-secondary);
+      line-height: 1.4;
+    }
+
+    .tc-jump {
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      color: var(--accent);
+      text-align: left;
+      padding: 1px 4px;
+      border-radius: var(--r-xs);
+    }
+
+    .tc-jump:hover {
+      background-color: var(--accent-soft);
+    }
+
+    .comment-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .comment-item {
+      padding: 12px 0;
+      border-bottom: 1px solid var(--rule-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .comment-item:first-child {
+      padding-top: 4px;
+    }
+
+    .comment-item:last-child {
+      border-bottom: none;
+      padding-bottom: 0;
+    }
+
+    .comment-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .comment-author {
+      font-size: var(--text-xs);
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .comment-body {
+      font-size: var(--text-sm);
+      color: var(--ink-secondary);
+      line-height: 1.42;
+    }
+
+    .composer {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .field {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--rule);
+      background-color: var(--bg-well);
+      color: var(--ink);
+      font-size: var(--text-sm);
+      line-height: 1.4;
+      resize: vertical;
+      min-height: 68px;
+    }
+
+    .field:focus {
+      border-color: var(--accent);
+    }
+
+    .composer-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* ==================== VIEW 4: SALES ==================== */
+    .toggle-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 34px;
+      padding: 0 11px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--rule);
+      background-color: var(--bg-raised);
+      font-size: var(--text-sm);
+      font-weight: 450;
+      color: var(--ink-secondary);
+      transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+
+    .toggle-pill[aria-pressed="true"] {
+      border-color: var(--accent-rule);
+      background-color: var(--accent-soft);
+      color: var(--ink);
+    }
+
+    .switch-track {
+      width: 28px;
+      height: 16px;
+      border-radius: var(--r-pill);
+      background-color: var(--bg-well);
+      border: 1px solid var(--rule-strong);
+      position: relative;
+      flex: none;
+      transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+    }
+
+    .toggle-pill[aria-pressed="true"] .switch-track {
+      background-color: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .switch-knob {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 10px;
+      height: 10px;
+      border-radius: var(--r-pill);
+      background-color: var(--ink-muted);
+      transition: transform var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+    }
+
+    .toggle-pill[aria-pressed="true"] .switch-knob {
+      transform: translateX(12px);
+      background-color: var(--accent-ink);
+    }
+
+    /* 4 crisp KPI cells separated by quiet hairlines (zero nested boxes) */
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      background-color: var(--bg-raised);
+      border: 1px solid var(--rule);
+      border-radius: var(--r-md);
+      margin-bottom: 18px;
+      overflow: hidden;
+    }
+
+    .kpi-cell {
+      padding: 16px 18px;
+      border-right: 1px solid var(--rule-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .kpi-cell:last-child {
+      border-right: none;
+    }
+
+    .kpi-label {
+      font-size: var(--text-xs);
+      font-weight: 450;
+      color: var(--ink-muted);
+    }
+
+    .kpi-val {
+      font-family: var(--font-mono);
+      font-size: var(--text-kpi);
+      font-weight: 500;
+      line-height: 1.15;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+    }
+
+    .kpi-delta {
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kpi-delta.is-ok {
+      color: var(--ok);
+    }
+
+    /* Chart Panel */
+    .panel {
+      background-color: var(--bg-raised);
+      border: 1px solid var(--rule);
+      border-radius: var(--r-md);
+      margin-bottom: 18px;
+      overflow: hidden;
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 18px;
+      border-bottom: 1px solid var(--rule-subtle);
+    }
+
+    .panel-title {
+      font-size: var(--text-base);
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .panel-note {
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .chart-box {
+      padding: 18px 18px 14px;
+    }
+
+    .chart-svg {
+      width: 100%;
+      height: auto;
+      max-height: 210px;
+      display: block;
+      overflow: visible;
+    }
+
+    /* Top Videos table — horizontal rules only, video titles only, right-aligned tabular metrics */
+    .table-scroll {
+      overflow-x: auto;
+    }
+
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: var(--text-sm);
+    }
+
+    .data-table th {
+      text-align: left;
+      padding: 10px 18px;
+      font-size: var(--text-xs);
+      font-weight: 500;
+      color: var(--ink-muted);
+      border-bottom: 1px solid var(--rule);
+      background-color: var(--bg-sidebar);
+      white-space: nowrap;
+    }
+
+    .data-table th.num,
+    .data-table td.num {
+      text-align: right;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .data-table td {
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--rule-subtle);
+      color: var(--ink-secondary);
+      vertical-align: middle;
+    }
+
+    .data-table tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    .data-table tbody tr:hover {
+      background-color: var(--bg-hover);
+    }
+
+    .video-title-cell {
+      color: var(--ink);
+      font-weight: 450;
+      max-width: 520px;
+    }
+
+    .rev-strong {
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    /* Secondary Views (Outliers, Trends, Auto Pilot, Library) */
+    .preview-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .studio-item {
+      background-color: var(--bg-raised);
+      border: 1px solid var(--rule);
+      border-radius: var(--r-md);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .studio-item-media {
+      aspect-ratio: 16 / 9;
+      background-color: var(--bg-media);
+      overflow: hidden;
+    }
+
+    .studio-item-media img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .studio-item-body {
+      padding: 12px 14px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    /* Slide-over Drawer (Cadence Advisor / New Remake) */
+    .drawer-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background-color: var(--bg-scrim);
+      z-index: 50;
+      justify-content: flex-end;
+    }
+
+    .drawer-backdrop.open {
+      display: flex;
+    }
+
+    .drawer-panel {
+      width: 100%;
+      max-width: 400px;
+      height: 100dvh;
+      background-color: var(--bg-raised);
+      border-left: 1px solid var(--rule);
+      box-shadow: var(--shadow-overlay);
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+    }
+
+    .drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .drawer-body {
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      flex: 1;
+    }
+
+    .advisor-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--rule-subtle);
+    }
+
+    .advisor-row:last-child {
+      border-bottom: none;
+      padding-bottom: 0;
+    }
+
+    .advisor-row-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: var(--text-sm);
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .advisor-row-copy {
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      line-height: 1.45;
+    }
+
+    /* Editorial Modal (Prospect Demo) */
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background-color: var(--bg-scrim);
+      z-index: 60;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-dialog {
+      width: 100%;
+      max-width: 580px;
+      background-color: var(--bg-raised);
+      border: 1px solid var(--rule);
+      border-radius: var(--r-lg);
+      box-shadow: var(--shadow-overlay);
+      overflow: hidden;
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .modal-body {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .modal-metrics {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      border: 1px solid var(--rule);
+      border-radius: var(--r-md);
+      overflow: hidden;
+    }
+
+    .modal-metric {
+      padding: 14px;
+      border-right: 1px solid var(--rule-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .modal-metric:last-child {
+      border-right: none;
+    }
+
+    .modal-foot {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 14px 20px;
+      border-top: 1px solid var(--rule-subtle);
+      background-color: var(--bg-sidebar);
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      padding: 10px 14px;
+      border-radius: var(--r-md);
+      background-color: var(--bg-raised);
+      border: 1px solid var(--rule-strong);
+      color: var(--ink);
+      font-size: var(--text-sm);
+      box-shadow: var(--shadow-overlay);
+      z-index: 80;
+      opacity: 0;
+      transform: translateY(6px);
+      pointer-events: none;
+      transition: opacity var(--dur-mid) var(--ease), transform var(--dur-mid) var(--ease);
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Form field groups inside New Remake drawer */
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .form-label {
+      font-size: var(--text-xs);
+      font-weight: 500;
+      color: var(--ink-secondary);
+    }
+
+    .input-text {
+      height: 36px;
+      padding: 0 11px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--rule);
+      background-color: var(--bg-well);
+      color: var(--ink);
+      font-size: var(--text-sm);
+    }
+
+    .input-text:focus {
+      border-color: var(--accent);
+    }
+
+    /* ==================== RESPONSIVE BREAKPOINTS ==================== */
+    @media (max-width: 1080px) {
+      .proj-head {
+        display: none;
+      }
+
+      .proj-row {
+        grid-template-columns: 112px minmax(0, 1fr) 150px;
+        gap: 12px;
+      }
+
+      .thumb-bay {
+        width: 112px;
+        height: 63px;
+      }
+
+      .metrics-cell {
+        align-items: flex-start;
+        flex-direction: row;
+        gap: 12px;
+        grid-column: 2 / 3;
+      }
+
+      .action-cell {
+        grid-column: 3 / 4;
+        grid-row: 1 / 3;
+        align-self: center;
+      }
+
+      .review-layout {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .kpi-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .kpi-cell:nth-child(2) {
+        border-right: none;
+      }
+
+      .kpi-cell:nth-child(1),
+      .kpi-cell:nth-child(2) {
+        border-bottom: 1px solid var(--rule-subtle);
+      }
+
+      .week-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .day-col {
+        min-height: 180px;
+        border-bottom: 1px solid var(--rule-subtle);
+      }
+    }
+
+    @media (max-width: 860px) {
+      .shell {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .mobile-bar {
+        display: flex;
+      }
+
+      .sidebar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: 264px;
+        transform: translateX(-100%);
+        transition: transform var(--dur-mid) var(--ease);
+        padding-top: max(16px, env(safe-area-inset-top, 16px));
+        padding-bottom: max(16px, env(safe-area-inset-bottom, 16px));
+      }
+
+      .sidebar.open {
+        transform: translateX(0);
+      }
+
+      .nav-btn {
+        min-height: 44px;
+      }
+
+      .theme-opt {
+        height: 36px;
+      }
+
+      .stage {
+        padding: 16px 16px 32px;
+      }
+
+      .page-head {
+        padding-bottom: 14px;
+        margin-bottom: 14px;
+      }
+
+      .page-title {
+        font-size: var(--text-lg);
+      }
+
+      .btn, .select, .toggle-pill {
+        min-height: 38px;
+      }
+
+      /* Mobile Projects stack cleanly with zero horizontal overflow */
+      .proj-row {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+        padding: 14px;
+      }
+
+      .proj-mobile-top {
+        display: flex;
+        gap: 12px;
+        align-items: flex-start;
+        min-width: 0;
+      }
+
+      .proj-mobile-top .proj-info {
+        flex: 1 1 0;
+        min-width: 0;
+      }
+
+      .proj-title {
+        -webkit-line-clamp: 2;
+      }
+
+      .toolbar-left {
+        flex: 1 1 100%;
+        max-width: 100%;
+      }
+
+      .thumb-bay {
+        width: 96px;
+        height: 54px;
+      }
+
+      .metrics-cell {
+        grid-column: auto;
+        flex-direction: row;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      .action-cell {
+        grid-column: auto;
+        grid-row: auto;
+        justify-content: stretch;
+      }
+
+      .action-cell .btn {
+        width: 100%;
+      }
+
+      /* Mobile Calendar stacked day cards */
+      .week-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .day-col {
+        border-right: none;
+        min-height: 0;
+      }
+
+      .day-col:last-child {
+        border-bottom: none;
+      }
+
+      .cadence-bar {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .cadence-bar .btn {
+        width: 100%;
+      }
+
+      .cal-queue-row {
+        grid-template-columns: 34px minmax(0, 1fr);
+      }
+
+      .cal-queue-hide-sm {
+        display: none;
+      }
+
+      .cal-month-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 4px 12px;
+        padding: 12px 14px;
+      }
+
+      .cal-month-note {
+        grid-column: 1 / -1;
+        order: 3;
+      }
+
+      .preview-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .modal-metrics {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .modal-metric {
+        border-right: none;
+        border-bottom: 1px solid var(--rule-subtle);
+      }
+
+      .modal-metric:last-child {
+        border-bottom: none;
+      }
+    }
+
+    @media (max-width: 640px) {
+      :root {
+        --text-kpi: 1.25rem;
+      }
+
+      .kpi-cell {
+        padding: 12px 13px;
+        gap: 4px;
+      }
+
+      .kpi-val {
+        letter-spacing: -0.025em;
+        white-space: nowrap;
+      }
+
+      .kpi-delta {
+        font-size: 0.6875rem;
+      }
+
+      .seg-btn {
+        padding: 0 8px;
+        gap: 5px;
+        font-size: var(--text-xs);
+      }
+
+      .review-decision .btn {
+        padding: 0 8px;
+        font-size: var(--text-xs);
+        gap: 5px;
+      }
+
+      .page-head .head-actions {
+        width: 100%;
+      }
+
+      #view-review .head-actions .select-wrap {
+        flex: 1 1 100%;
+        width: 100%;
+      }
+
+      #reviewCutSelect {
+        width: 100%;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="drawer-scrim" id="navScrim" aria-hidden="true"></div>
+
+  <div class="shell">
+    <!-- Left Navigation Sidebar -->
+    <aside class="sidebar" id="sidebar" aria-label="Studio navigation">
+      <div class="brand">
+        <!-- Geometric flat MacFrames film-aperture mark -->
+        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="3.5" width="20" height="17" rx="3" fill="none" stroke="var(--ink)" stroke-width="1.75"/>
+          <line x1="6.5" y1="3.5" x2="6.5" y2="20.5" stroke="var(--rule-strong)" stroke-width="1.25"/>
+          <line x1="17.5" y1="3.5" x2="17.5" y2="20.5" stroke="var(--rule-strong)" stroke-width="1.25"/>
+          <rect x="9" y="8" width="6" height="8" rx="1.2" fill="var(--accent)"/>
+        </svg>
+        <span class="brand-name">MacFrames</span>
+      </div>
+
+      <nav class="nav-list" id="navList">
+        <button class="nav-btn" data-nav="projects" aria-current="page">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 3v10M11 3v10"/></svg>
+          <span>Projects</span>
+          <span class="nav-count" id="navProjectsCount">10</span>
+        </button>
+
+        <button class="nav-btn" data-nav="calendar">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="1.5"/><path d="M5 1.8v2.4M11 1.8v2.4M2 6.5h12"/></svg>
+          <span>Calendar</span>
+          <span class="nav-count">11</span>
+        </button>
+
+        <button class="nav-btn" data-nav="outliers">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 12.5 6 8.5l3 2.5 4.5-6.5"/><path d="M10.5 4.5h3v3"/></svg>
+          <span>Outliers</span>
+          <span class="nav-count">6</span>
+        </button>
+
+        <button class="nav-btn" data-nav="trends">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.2 1.3"/></svg>
+          <span>Trends</span>
+        </button>
+
+        <button class="nav-btn" data-nav="autopilot">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h10"/><circle cx="6" cy="4.5" r="1.4" fill="var(--bg-sidebar)"/><circle cx="10.5" cy="8" r="1.4" fill="var(--bg-sidebar)"/><circle cx="7.5" cy="11.5" r="1.4" fill="var(--bg-sidebar)"/></svg>
+          <span>Auto Pilot</span>
+          <span class="nav-count">5</span>
+        </button>
+
+        <button class="nav-btn" data-nav="sales">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13h11M4.5 10.5V8M8 10.5V5M11.5 10.5V3"/></svg>
+          <span>Sales</span>
+        </button>
+
+        <button class="nav-btn" data-nav="library">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5A1.5 1.5 0 0 1 4 3h2.6l1.4 1.5H12A1.5 1.5 0 0 1 13.5 6v5.5A1.5 1.5 0 0 1 12 13H4a1.5 1.5 0 0 1-1.5-1.5V4.5Z"/></svg>
+          <span>Library</span>
+        </button>
+
+        <div class="nav-sep" role="separator"></div>
+
+        <button class="nav-btn" data-nav="review">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="8.5" rx="1.5"/><path d="M6.8 5.7 10 7.25 6.8 8.8V5.7Z" fill="currentColor" stroke="none"/><path d="M4.5 13.5h7"/></svg>
+          <span>Video Review</span>
+          <span class="nav-count" id="navReviewCount">4</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="theme-switch" role="group" aria-label="Color mode">
+          <button class="theme-opt" data-theme-set="dark" aria-pressed="true">
+            <svg class="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.5 10.2A5 5 0 0 1 5.8 3.5a5.5 5.5 0 1 0 6.7 6.7Z"/></svg>
+            <span class="trim">Dark</span>
+          </button>
+          <button class="theme-opt" data-theme-set="light" aria-pressed="false">
+            <svg class="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.8"/><path d="M8 2v1.4M8 12.6V14M2 8h1.4M12.6 8H14M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1"/></svg>
+            <span class="trim">Light</span>
+          </button>
+        </div>
+        <div class="studio-meta">
+          <span class="studio-status"><span class="signal-dot" aria-hidden="true"></span>Studio ready</span>
+          <span class="mono">4 ch</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main">
+      <!-- Mobile Header Bar -->
+      <header class="mobile-bar">
+        <div class="mobile-bar-left">
+          <button class="icon-btn" id="openDrawerBtn" aria-label="Open navigation">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/></svg>
+          </button>
+          <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="2" y="3.5" width="20" height="17" rx="3" fill="none" stroke="var(--ink)" stroke-width="1.75"/>
+            <rect x="9" y="8" width="6" height="8" rx="1.2" fill="var(--accent)"/>
+          </svg>
+          <span class="mobile-title" id="mobileViewTitle">Projects</span>
+        </div>
+        <button class="icon-btn" id="mobileThemeBtn" aria-label="Toggle color mode">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.8"/><path d="M8 2v1.4M8 12.6V14M2 8h1.4M12.6 8H14"/></svg>
+        </button>
+      </header>
+
+      <main class="stage">
+        <!-- ==================== FLAGSHIP VIEW 1: PROJECTS ==================== -->
+        <section class="view active" id="view-projects" aria-label="Projects">
+          <div class="page-head">
+            <div class="page-head-title">
+              <h1 class="page-title">Projects</h1>
+              <p class="page-sub">Active productions across 4 channels</p>
+            </div>
+            <div class="head-actions">
+              <div class="select-wrap">
+                <select class="select" id="channelFilter" aria-label="Filter by channel">
+                  <option value="all">All channels</option>
+                  <option value="Jon Mac AI">Jon Mac AI</option>
+                  <option value="Jon Mac main">Jon Mac main</option>
+                  <option value="Jon Mac Creates">Jon Mac Creates</option>
+                  <option value="Doom or Boom">Doom or Boom</option>
+                </select>
+                <svg class="ico ico-sm select-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>
+              </div>
+              <button class="btn btn-primary" id="newRemakeBtn">
+                <svg class="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+                <span class="trim">New remake</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <div class="toolbar-left">
+              <div class="segmented" id="projectFilters" role="group" aria-label="Filter projects">
+                <button class="seg-btn" data-filter="all" aria-pressed="true"><span class="trim">All</span><span class="seg-num" data-count="all">10</span></button>
+                <button class="seg-btn" data-filter="long" aria-pressed="false"><span class="trim">Longs</span><span class="seg-num" data-count="long">6</span></button>
+                <button class="seg-btn" data-filter="short" aria-pressed="false"><span class="trim">Shorts</span><span class="seg-num" data-count="short">4</span></button>
+                <button class="seg-btn" data-filter="working" aria-pressed="false"><span class="trim">Working</span><span class="seg-num" data-count="working">2</span></button>
+                <button class="seg-btn" data-filter="review" aria-pressed="false"><span class="trim">Review</span><span class="seg-num" data-count="review">4</span></button>
+                <button class="seg-btn" data-filter="posted" aria-pressed="false"><span class="trim">Posted</span><span class="seg-num" data-count="posted">2</span></button>
+              </div>
+            </div>
+            <div class="toolbar-right">
+              <span class="panel-note" id="projectsSummaryNote">10 cuts shown</span>
+            </div>
+          </div>
+
+          <div class="projects-table">
+            <div class="proj-head" aria-hidden="true">
+              <span>Frame</span>
+              <span>Production</span>
+              <span>Pipeline stage</span>
+              <span class="col-right">Runtime / Cost</span>
+              <span class="col-right">Action</span>
+            </div>
+            <div id="projectsRows"></div>
+          </div>
+        </section>
+
+        <!-- ==================== FLAGSHIP VIEW 2: CALENDAR ==================== -->
+        <section class="view" id="view-calendar" aria-label="Calendar">
+          <div class="page-head">
+            <div class="page-head-title">
+              <h1 class="page-title">Calendar</h1>
+              <p class="page-sub">Week of Dec 7 – Dec 13, 2026 (America/Vancouver)</p>
+            </div>
+            <div class="head-actions">
+              <div class="segmented" id="calModeSeg" role="group" aria-label="Calendar mode">
+                <button class="seg-btn" data-cal-mode="week" aria-pressed="true"><span class="trim">Week</span></button>
+                <button class="seg-btn" data-cal-mode="month" aria-pressed="false"><span class="trim">Month</span></button>
+                <button class="seg-btn" data-cal-mode="queue" aria-pressed="false"><span class="trim">Queue</span></button>
+              </div>
+              <div class="select-wrap">
+                <select class="select" id="calChannelFilter" aria-label="Calendar channel">
+                  <option value="all">All channels</option>
+                  <option value="Jon Mac AI">Jon Mac AI</option>
+                  <option value="Jon Mac main">Jon Mac main</option>
+                  <option value="Jon Mac Creates">Jon Mac Creates</option>
+                  <option value="Doom or Boom">Doom or Boom</option>
+                </select>
+                <svg class="ico ico-sm select-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>
+              </div>
+            </div>
+          </div>
+
+          <!-- Compact 1-line collapsible Cadence Advisor bar opening a slide-over drawer -->
+          <div class="cadence-bar">
+            <div class="cadence-lead">
+              <span class="tag tag-accent trim">Cadence advisor</span>
+              <span><strong>22 cuts ready</strong> across 4 channels — Jon Mac AI and Jon Mac main are queued for Dec 11 at 09:00</span>
+            </div>
+            <button class="btn" id="openAdvisorBtn">
+              <span class="trim">Inspect cadence</span>
+            </button>
+          </div>
+
+          <div id="calendarMount"></div>
+        </section>
+
+        <!-- ==================== FLAGSHIP VIEW 3: VIDEO REVIEW ==================== -->
+        <section class="view" id="view-review" aria-label="Video Review">
+          <div class="page-head">
+            <div class="page-head-title">
+              <h1 class="page-title" id="reviewTitle">Antigravity Finally Added What Everyone Wanted (V 2.39 Update)</h1>
+              <p class="page-sub" id="reviewSub">Jon Mac AI — Cut v1 — Duncan style — Stage 11 of 13</p>
+            </div>
+            <div class="head-actions">
+              <div class="select-wrap">
+                <select class="select" id="reviewCutSelect" aria-label="Select cut to review"></select>
+                <svg class="ico ico-sm select-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>
+              </div>
+              <button class="btn" id="backToProjectsBtn">
+                <span class="trim">Back to projects</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="review-layout">
+            <!-- Broadcast Video Player -->
+            <div class="player-shell">
+              <div class="player-frame" id="playerFrame">
+                <img id="reviewPoster" src="thumbs/antigravity-v239.jpg" alt="Video review frame preview">
+                <button class="player-play-btn" id="playToggleBtn" aria-label="Play or pause preview">
+                  <svg class="play-tri" id="playTriIcon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.8v12.4L16 10 5 3.8Z"/></svg>
+                  <svg class="pause-bars" id="pauseBarsIcon" viewBox="0 0 20 20" aria-hidden="true" hidden style="display:none"><rect x="5" y="4" width="3.5" height="12" rx="1"/><rect x="11.5" y="4" width="3.5" height="12" rx="1"/></svg>
+                </button>
+                <div class="player-tc-hud" id="playerTcHud">00:00 / 15:42</div>
+              </div>
+
+              <div class="player-controls">
+                <div class="scrubber-wrap" id="scrubberWrap" role="slider" tabindex="0" aria-label="Video timeline scrubber" aria-valuemin="0" aria-valuemax="942" aria-valuenow="16">
+                  <div class="scrubber-track" id="scrubberTrack">
+                    <div class="scrubber-fill" id="scrubberFill" style="width: 1.7%"></div>
+                    <div class="scrubber-thumb" id="scrubberThumb" style="left: 1.7%"></div>
+                    <div id="scrubberMarkers"></div>
+                  </div>
+                </div>
+
+                <div class="transport-row">
+                  <div class="transport-left">
+                    <button class="btn" id="stepBackBtn" aria-label="Step back 5 seconds">
+                      <span class="mono trim">-5s</span>
+                    </button>
+                    <button class="btn" id="stepFwdBtn" aria-label="Step forward 5 seconds">
+                      <span class="mono trim">+5s</span>
+                    </button>
+                    <span class="tc-readout" id="transportTc">00:16 / 15:42</span>
+                  </div>
+                  <div class="transport-right">
+                    <button class="btn" id="speedBtn" aria-label="Playback speed">
+                      <span class="mono trim">1.0x</span>
+                    </button>
+                    <span class="tag" id="reviewFormatTag">16:9</span>
+                    <span class="tag tag-warn" id="reviewQcBadge">QC 88</span>
+                  </div>
+                </div>
+                <div class="beat-strip" id="beatStrip" hidden></div>
+              </div>
+            </div>
+
+            <!-- Structured Right Review Rail -->
+            <div class="review-rail">
+              <div class="rail-section">
+                <div class="review-decision">
+                  <button class="btn btn-primary" id="approveCutBtn">
+                    <svg class="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-6.5"/></svg>
+                    <span class="trim">Approve cut</span>
+                  </button>
+                  <button class="btn" id="requestChangesBtn">
+                    <span class="trim">Request changes</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Collapsible compact QC score summary -->
+              <div class="rail-section">
+                <button class="qc-toggle" id="qcToggleBtn" aria-expanded="false" aria-controls="qcDetails">
+                  <span class="qc-summary-left">
+                    <span class="tag tag-warn mono" id="qcScoreTag">88 / 100</span>
+                    <span>Autopilot QC flags (3)</span>
+                  </span>
+                  <svg class="ico ico-sm" id="qcCaret" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>
+                </button>
+                <div class="qc-details" id="qcDetails" hidden></div>
+              </div>
+
+              <!-- Timestamped review comments -->
+              <div class="rail-section">
+                <div class="comment-list" id="reviewCommentsList"></div>
+              </div>
+
+              <!-- Add comment at active timecode -->
+              <div class="rail-section">
+                <form class="composer" id="commentForm">
+                  <textarea class="field" id="commentInput" placeholder="Write a note at the current timecode..."></textarea>
+                  <div class="composer-foot">
+                    <span class="panel-note" id="composerTcLabel">Pinned to 00:16</span>
+                    <button class="btn btn-primary" type="submit">
+                      <span class="trim">Post note</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== FLAGSHIP VIEW 4: SALES ==================== -->
+        <section class="view" id="view-sales" aria-label="Sales">
+          <div class="page-head">
+            <div class="page-head-title">
+              <h1 class="page-title">Sales</h1>
+              <p class="page-sub" id="salesSub">Skool and Commas revenue ledger — Nov 11 to Dec 10, 2026</p>
+            </div>
+            <div class="head-actions">
+              <div class="select-wrap">
+                <select class="select" id="salesWindow" aria-label="Time window">
+                  <option value="30d" selected>Last 30 days</option>
+                  <option value="90d">Last 90 days</option>
+                  <option value="ytd">Year to date</option>
+                </select>
+                <svg class="ico ico-sm select-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>
+              </div>
+
+              <button class="toggle-pill" id="commasToggle" aria-pressed="true">
+                <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+                <span class="trim">+ Commas (Viral View)</span>
+              </button>
+
+              <button class="btn" id="prospectDemoBtn">
+                <span class="trim">Prospect demo</span>
+              </button>
+
+              <button class="btn" id="exportCsvBtn">
+                <span class="trim">Export CSV</span>
+              </button>
+
+              <button class="btn" id="refreshSalesBtn">
+                <svg class="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.2-3.3M13 2.8v2.5h-2.5"/></svg>
+                <span class="trim">Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <div class="toolbar-left">
+              <div class="segmented" id="salesSubnav" role="group" aria-label="Sales sections">
+                <button class="seg-btn" data-sales-tab="overview" aria-pressed="true"><span class="trim">Overview</span></button>
+                <button class="seg-btn" data-sales-tab="roi" aria-pressed="false"><span class="trim">Video ROI</span></button>
+                <button class="seg-btn" data-sales-tab="members" aria-pressed="false"><span class="trim">Members</span></button>
+                <button class="seg-btn" data-sales-tab="ledger" aria-pressed="false"><span class="trim">Ledger</span></button>
+              </div>
+            </div>
+            <div class="toolbar-right">
+              <span class="panel-note" id="salesSyncNote">Synced Dec 10, 17:36</span>
+            </div>
+          </div>
+
+          <!-- 4 Crisp KPI Cells Separated by Quiet Hairlines -->
+          <div class="kpi-strip">
+            <div class="kpi-cell">
+              <span class="kpi-label">MRR</span>
+              <span class="kpi-val" id="kpiMrr">$687.33</span>
+              <span class="kpi-delta is-ok" id="kpiMrrSub">+263.7% vs prior 30d</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-label">Net revenue</span>
+              <span class="kpi-val" id="kpiNet">$1,341.37</span>
+              <span class="kpi-delta" id="kpiNetSub">96.4% net take-home</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-label">Active members</span>
+              <span class="kpi-val" id="kpiMembers">1,160</span>
+              <span class="kpi-delta" id="kpiMembersSub">35 paid, 1,125 free</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-label">Attributed video revenue</span>
+              <span class="kpi-val" id="kpiVideoRev">$1,084.01</span>
+              <span class="kpi-delta is-ok" id="kpiVideoSub">77.8% join attribution</span>
+            </div>
+          </div>
+
+          <!-- Clean SVG MRR Trend Chart -->
+          <div class="panel" id="salesChartPanel">
+            <div class="panel-head">
+              <h2 class="panel-title" id="salesChartTitle">Monthly recurring revenue</h2>
+              <span class="panel-note" id="salesChartRange">Jan 2026 – Dec 2026</span>
+            </div>
+            <div class="chart-box">
+              <svg class="chart-svg" id="mrrChartSvg" viewBox="0 0 1080 200" role="img" aria-label="Monthly recurring revenue trend chart"></svg>
+            </div>
+          </div>
+
+          <!-- Top Videos Table (Video titles ONLY — zero jonmac.ai/ links) -->
+          <div class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title" id="salesTableTitle">Top videos</h2>
+              <span class="panel-note" id="salesTableNote">8 tracked uploads</span>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead id="salesTableHead">
+                  <tr>
+                    <th>Video title</th>
+                    <th>Channel</th>
+                    <th class="num">Views</th>
+                    <th class="num">Clicks</th>
+                    <th class="num">Sales</th>
+                    <th class="num">Revenue</th>
+                  </tr>
+                </thead>
+                <tbody id="salesTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== SECONDARY VIEWS (Interactive Studio Previews) ==================== -->
+        <section class="view" id="view-outliers" aria-label="Outliers">
+          <div class="page-head">
+            <div class="page-head-title">
+              <h1 class="page-title">Outliers</h1>
+              <p class="page-sub">Breakout source videos ready to remake</p>
+            </div>
+            <div class="head-actions">
+              <button class="btn btn-primary" data-trigger-remake><span class="trim">Queue remake</span></button>
+            </div>
+          </div>
+          <div class="preview-grid" id="outliersGrid"></div>
+        </section>
+
+        <section class="view" id="view-trends" aria-label="Trends">
+          <div class="page-head">
+            <div class="page-head-title">
+              <h1 class="page-title">Trends</h1>
+              <p class="page-sub">High-velocity AI topics tracked across watched channels</p>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Topic signal</th>
+                    <th>Target channel</th>
+                    <th>Format</th>
+                    <th class="num">Velocity</th>
+                    <th class="num">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="trendsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="view" id="view-autopilot" aria-label="Auto Pilot">
+          <div class="page-head">
+            <div class="page-head-title">
+              <h1 class="page-title">Auto Pilot</h1>
+              <p class="page-sub">Automated render verification and QC spot-check queue</p>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Production</th>
+                    <th>Channel</th>
+                    <th>QC status</th>
+                    <th class="num">Score</th>
+                    <th class="num">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="autopilotBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="view" id="view-library" aria-label="Library">
+          <div class="page-head">
+            <div class="page-head-title">
+              <h1 class="page-title">Library</h1>
+              <p class="page-sub">Channel styles, voice profiles, and reusable motion assets</p>
+            </div>
+          </div>
+          <div class="preview-grid" id="libraryGrid"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Slide-over Drawer: Cadence Advisor -->
+  <div class="drawer-backdrop" id="advisorDrawer" aria-hidden="true">
+    <div class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="advisorHeading">
+      <div class="drawer-head">
+        <h2 class="panel-title" id="advisorHeading">Cadence advisor</h2>
+        <button class="btn btn-quiet" data-close-drawer="advisorDrawer" aria-label="Close cadence advisor">
+          <span class="trim">Close</span>
+        </button>
+      </div>
+      <div class="drawer-body" id="advisorBody"></div>
+    </div>
+  </div>
+
+  <!-- Slide-over Drawer: New Remake Composer -->
+  <div class="drawer-backdrop" id="remakeDrawer" aria-hidden="true">
+    <div class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="remakeHeading">
+      <div class="drawer-head">
+        <h2 class="panel-title" id="remakeHeading">New remake</h2>
+        <button class="btn btn-quiet" data-close-drawer="remakeDrawer" aria-label="Close new remake form">
+          <span class="trim">Close</span>
+        </button>
+      </div>
+      <form class="drawer-body" id="remakeForm">
+        <div class="form-group">
+          <label class="form-label" for="remakeTitleInput">Working title</label>
+          <input class="input-text" id="remakeTitleInput" required placeholder="e.g. Claude Code 2.1 Hidden Workflow">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="remakeChannelInput">Channel</label>
+          <select class="select" id="remakeChannelInput" style="width:100%">
+            <option value="Jon Mac AI">Jon Mac AI</option>
+            <option value="Jon Mac main">Jon Mac main</option>
+            <option value="Jon Mac Creates">Jon Mac Creates</option>
+            <option value="Doom or Boom">Doom or Boom</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="remakeFormatInput">Format</label>
+          <select class="select" id="remakeFormatInput" style="width:100%">
+            <option value="long">Long (16:9)</option>
+            <option value="short">Short (9:16)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="remakeStyleInput">Visual style</label>
+          <select class="select" id="remakeStyleInput" style="width:100%">
+            <option value="Kallaway">Kallaway</option>
+            <option value="House Dark">House Dark</option>
+            <option value="House">House</option>
+            <option value="Duncan">Duncan</option>
+            <option value="Joseph">Joseph</option>
+            <option value="Evan">Evan</option>
+            <option value="Julian Top 10">Julian Top 10</option>
+          </select>
+        </div>
+        <div style="margin-top:auto; display:flex; gap:8px; justify-content:flex-end;">
+          <button class="btn" type="button" data-close-drawer="remakeDrawer"><span class="trim">Cancel</span></button>
+          <button class="btn btn-primary" type="submit"><span class="trim">Start production</span></button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Editorial Modal: Prospect Demo -->
+  <div class="modal-backdrop" id="prospectModal" aria-hidden="true">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="prospectHeading">
+      <div class="modal-head">
+        <h2 class="panel-title" id="prospectHeading">Prospect demo — attribution snapshot</h2>
+        <button class="btn btn-quiet" id="closeProspectBtn" aria-label="Close prospect demo"><span class="trim">Close</span></button>
+      </div>
+      <div class="modal-body">
+        <p class="page-sub" id="demoIntro">Live 30-day studio performance combining Skool memberships and Commas (Viral View) revenue, with video-level attribution coverage.</p>
+        <div class="modal-metrics">
+          <div class="modal-metric">
+            <span class="kpi-label" id="demoMrrLabel">Combined MRR</span>
+            <span class="mono" style="font-size:var(--text-lg); font-weight:500;" id="demoMrr">$687.33</span>
+            <span class="kpi-delta is-ok" id="demoMrrSub">+263.7% vs prior 30d</span>
+          </div>
+          <div class="modal-metric">
+            <span class="kpi-label">Video attributed</span>
+            <span class="mono" style="font-size:var(--text-lg); font-weight:500;" id="demoVideoRev">$1,084.01</span>
+            <span class="kpi-delta" id="demoVideoSub">14 of 18 joins</span>
+          </div>
+          <div class="modal-metric">
+            <span class="kpi-label">Take-home margin</span>
+            <span class="mono" style="font-size:var(--text-lg); font-weight:500;" id="demoMargin">96.4%</span>
+            <span class="kpi-delta" id="demoMarginSub">$1,341.37 net</span>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="demoScaleSelect">Scenario view</label>
+          <select class="select" id="demoScaleSelect" style="width:100%">
+            <option value="1">Current live studio baseline (1x)</option>
+            <option value="2">2x upload cadence projection</option>
+            <option value="3">3x multi-channel partner projection</option>
+          </select>
+        </div>
+        <div class="advisor-row" style="padding-bottom:0;">
+          <div class="advisor-row-head">
+            <span>Top converting format</span>
+            <span class="mono">$607.01 single upload</span>
+          </div>
+          <p class="advisor-row-copy">Full-length step-by-step tutorials on Jon Mac AI drive the highest revenue per click ($11.45/click on Master Antigravity + Gemini Neon).</p>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" id="copyDemoSummaryBtn"><span class="trim">Copy summary</span></button>
+        <button class="btn btn-primary" id="doneProspectBtn"><span class="trim">Done</span></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    /* ==================== REAL LIVE MACFRAMES STUDIO DATASET ==================== */
+    const PROJECTS = [
+      {
+        slug: "antigravity-finally-added-what-everyone-wanted-v",
+        title: "Antigravity Finally Added What Everyone Wanted (V 2.39 Update)",
+        channel: "Jon Mac AI",
+        format: "long",
+        aspect: "16:9",
+        style: "Duncan",
+        status: "review",
+        statusLabel: "In review",
+        stage: 11,
+        totalStages: 13,
+        durationSec: 942,
+        durationStr: "15:42",
+        costUsd: 1.18,
+        thumb: "thumbs/antigravity-v239.jpg",
+        beats: [
+          { id: "cover", label: "Cover", tc: "00:00", sec: 0, still: "thumbs/antigravity-v239.jpg" },
+          { id: "B001", label: "Beat B001", tc: "00:04", sec: 4, still: "thumbs/review-b001.jpg" },
+          { id: "B004", label: "Beat B004", tc: "00:16", sec: 16, still: "thumbs/review-b004.jpg" }
+        ],
+        qcScore: 88,
+        qcGrade: "warn",
+        qcFlags: [
+          { sec: 4, tc: "00:04", beat: "B001", still: "thumbs/review-b001.jpg", note: "Beat B001 opening hook cutaway pacing before chapter card." },
+          { sec: 16, tc: "00:16", beat: "B004", still: "thumbs/review-b004.jpg", note: "Beat B004 upgrade slide order plays opposite the spoken narration." },
+          { sec: 849, tc: "14:09", note: "Beat B140 card holds static margins for 8.5s instead of live capture." }
+        ],
+        comments: [
+          { author: "Autopilot QC", tc: "00:04", sec: 4, text: "Check Beat B001 hook frame framing and lower-third balance." },
+          { author: "Autopilot QC", tc: "00:16", sec: 16, text: "Swap slide order inside qc-b004-1 so the agent panel enters first." },
+          { author: "Jon", tc: "14:09", sec: 849, text: "Replace static frame with full-bleed 16:9 Antigravity workspace shot." }
+        ]
+      },
+      {
+        slug: "remake-43",
+        title: "Delusional Prompting: The 5 Step Loop the Top 1% Use",
+        channel: "Jon Mac AI",
+        format: "short",
+        aspect: "9:16",
+        style: "Kallaway",
+        status: "review",
+        statusLabel: "In review",
+        stage: 11,
+        totalStages: 13,
+        durationSec: 54,
+        durationStr: "00:54",
+        costUsd: 0.05,
+        thumb: "thumbs/remake-43.jpg",
+        qcScore: 76,
+        qcGrade: "warn",
+        qcFlags: [
+          { sec: 8, tc: "00:08", note: "Counter beats B005/B006 fill only the top third of the vertical frame." },
+          { sec: 11, tc: "00:11", note: "Quote card opens on 0.5s dark box before copy resolves." },
+          { sec: 14, tc: "00:14", note: "Quote capture type reads small across 4 beats; enlarge typography." }
+        ],
+        comments: [
+          { author: "Autopilot QC", tc: "00:08", sec: 8, text: "Expand counter graphic to full 9:16 canvas height." },
+          { author: "Samara", tc: "00:14", sec: 14, text: "Bumping quote font size by 28% will keep it legible on Reels." }
+        ]
+      },
+      {
+        slug: "remake-44",
+        title: "Stop Asking Claude to Humanize Your Text",
+        channel: "Jon Mac main",
+        format: "short",
+        aspect: "9:16",
+        style: "House",
+        status: "review",
+        statusLabel: "In review",
+        stage: 11,
+        totalStages: 13,
+        durationSec: 47,
+        durationStr: "00:47",
+        costUsd: 0.04,
+        thumb: "thumbs/remake-44.jpg",
+        qcScore: 86,
+        qcGrade: "warn",
+        qcFlags: [
+          { sec: 8, tc: "00:08", note: "Prompt demonstration uses live capture instead of tight crop." },
+          { sec: 25, tc: "00:25", note: "Cutaway to fresh chat window needs explicit system-rules callout." }
+        ],
+        comments: [
+          { author: "Autopilot QC", tc: "00:08", sec: 8, text: "Tighten crop around the prompt input box at 00:08." }
+        ]
+      },
+      {
+        slug: "remake-41",
+        title: "Make Reels in Google Antigravity for $0 (4-Step Setup)",
+        channel: "Jon Mac AI",
+        format: "short",
+        aspect: "9:16",
+        style: "House Dark",
+        status: "review",
+        statusLabel: "In review",
+        stage: 11,
+        totalStages: 13,
+        durationSec: 59,
+        durationStr: "00:59",
+        costUsd: 0.06,
+        thumb: "thumbs/remake-41.jpg",
+        qcScore: 74,
+        qcGrade: "err",
+        qcFlags: [
+          { sec: 10, tc: "00:10", note: "Insert full-screen 9:16 Antigravity hero shot on opening step." },
+          { sec: 21, tc: "00:21", note: "Remove duplicate caption row baked into folder-tree capture." },
+          { sec: 32, tc: "00:32", note: "2x2 tool grid sits squeezed in a narrow frame for 4.3s." }
+        ],
+        comments: [
+          { author: "Autopilot QC", tc: "00:21", sec: 21, text: "Re-record folder tree without the embedded top caption bar." }
+        ]
+      },
+      {
+        slug: "the-twilight-zone-warned-you-about-claude-the-sh",
+        title: "The Twilight Zone Warned You About Claude | The Shoggoth Is Coming",
+        channel: "Doom or Boom",
+        format: "long",
+        aspect: "16:9",
+        style: "Joseph",
+        status: "ready",
+        statusLabel: "Ready",
+        stage: 12,
+        totalStages: 13,
+        durationSec: 1084,
+        durationStr: "18:04",
+        costUsd: 0.82,
+        thumb: "thumbs/twilight-claude.jpg",
+        qcScore: 94,
+        qcGrade: "ok",
+        qcFlags: [
+          { sec: 42, tc: "00:42", note: "All beats verified; audio LUFS at -14.1, zero clipping." }
+        ],
+        comments: [
+          { author: "Jon", tc: "00:42", sec: 42, text: "Intro tone and pacing hit the mark. Hold for Doom or Boom slot." }
+        ]
+      },
+      {
+        slug: "superintelligence-will-arrive-before-agi-heres-w",
+        title: "Superintelligence Will Arrive Before AGI (here's why)",
+        channel: "Doom or Boom",
+        format: "long",
+        aspect: "16:9",
+        style: "Joseph",
+        status: "ready",
+        statusLabel: "Ready",
+        stage: 12,
+        totalStages: 13,
+        durationSec: 912,
+        durationStr: "15:12",
+        costUsd: 0.89,
+        thumb: "thumbs/superintelligence.jpg",
+        qcScore: 92,
+        qcGrade: "ok",
+        qcFlags: [
+          { sec: 18, tc: "00:18", note: "Clean narrative arc and thumbnail packaging locked." }
+        ],
+        comments: [
+          { author: "Autopilot QC", tc: "00:18", sec: 18, text: "Passed visual continuity and voice cadence checks." }
+        ]
+      },
+      {
+        slug: "people-are-using-google-antigravity-for-wild-thi",
+        title: "People Are Using Google Antigravity For WILD Things",
+        channel: "Jon Mac AI",
+        format: "long",
+        aspect: "16:9",
+        style: "Evan",
+        status: "working",
+        statusLabel: "Needs fix",
+        stage: 9,
+        totalStages: 13,
+        durationSec: 760,
+        durationStr: "12:40",
+        costUsd: 1.07,
+        thumb: "thumbs/antigravity-wild.jpg",
+        qcScore: 68,
+        qcGrade: "err",
+        qcFlags: [
+          { sec: 215, tc: "03:35", note: "IR verify flagged repeated clips on beats B052, B057, B064." }
+        ],
+        comments: [
+          { author: "Pipeline", tc: "03:35", sec: 215, text: "Paused at Stage 9 before render to swap repeated B-roll segments." }
+        ]
+      },
+      {
+        slug: "6-ways-to-use-the-best-feature-in-your-gemini-pl",
+        title: "I Tested Gemini's 6 Hidden GPU Features (Cost Pennies)",
+        channel: "Jon Mac AI",
+        format: "long",
+        aspect: "16:9",
+        style: "Kallaway",
+        status: "working",
+        statusLabel: "Rendering",
+        stage: 10,
+        totalStages: 13,
+        durationSec: 825,
+        durationStr: "13:45",
+        costUsd: 0.78,
+        thumb: "thumbs/gemini-gpu.jpg",
+        qcScore: 91,
+        qcGrade: "ok",
+        qcFlags: [
+          { sec: 12, tc: "00:12", note: "Final packaging variant B selected for upload queue." }
+        ],
+        comments: []
+      },
+      {
+        slug: "new-google-artemis-is-insane-open-source-step-by",
+        title: "NEW Google ARTEMIS Is INSANE! (Open Source) (Step-by-Step Guide)",
+        channel: "Jon Mac Creates",
+        format: "long",
+        aspect: "16:9",
+        style: "Julian Top 10",
+        status: "posted",
+        statusLabel: "Posted",
+        stage: 13,
+        totalStages: 13,
+        durationSec: 890,
+        durationStr: "14:50",
+        costUsd: 0.74,
+        thumb: "thumbs/google-artemis.jpg",
+        qcScore: 96,
+        qcGrade: "ok",
+        qcFlags: [
+          { sec: 5, tc: "00:05", note: "Published live on YouTube Dec 10." }
+        ],
+        comments: []
+      },
+      {
+        slug: "remake-38",
+        title: "I Turned 12 Marketing Legends Into a Free Claude Skill",
+        channel: "Jon Mac main",
+        format: "short",
+        aspect: "9:16",
+        style: "Kallaway",
+        status: "posted",
+        statusLabel: "Posted",
+        stage: 13,
+        totalStages: 13,
+        durationSec: 51,
+        durationStr: "00:51",
+        costUsd: 0.04,
+        thumb: "thumbs/remake-38.jpg",
+        qcScore: 95,
+        qcGrade: "ok",
+        qcFlags: [
+          { sec: 4, tc: "00:04", note: "Posted on Instagram Reels Dec 10 at 09:00." }
+        ],
+        comments: []
+      }
+    ];
+
+    const CALENDAR_WEEK = [
+      {
+        day: "Mon", date: "Dec 7", isToday: false,
+        items: [
+          { time: "09:00", title: "Hermes Agent 0.23: The Upgrade I've Been Waiting For", channel: "Jon Mac Creates", format: "16:9", status: "posted", slug: "new-google-artemis-is-insane-open-source-step-by" }
+        ]
+      },
+      {
+        day: "Tue", date: "Dec 8", isToday: false,
+        items: [
+          { time: "09:00", title: "Gemini Notebook Just Became an AI Agent (Step-by-Step)", channel: "Jon Mac Creates", format: "16:9", status: "posted", slug: "new-google-artemis-is-insane-open-source-step-by" },
+          { time: "13:00", title: "What AI Insiders Actually Expect In 2027", channel: "Doom or Boom", format: "16:9", status: "review", slug: "superintelligence-will-arrive-before-agi-heres-w" }
+        ]
+      },
+      {
+        day: "Wed", date: "Dec 9", isToday: false,
+        items: [
+          { time: "09:00", title: "How to Make Vox-Style Paper Animations With One Claude Skill", channel: "Jon Mac main", format: "9:16", status: "posted", slug: "remake-38" }
+        ]
+      },
+      {
+        day: "Thu", date: "Dec 10", isToday: true,
+        items: [
+          { time: "09:00", title: "Nano Banana 3 Is Here (Fully Tested)", channel: "Jon Mac AI", format: "16:9", status: "posted", slug: "antigravity-finally-added-what-everyone-wanted-v" },
+          { time: "09:00", title: "NEW Google ARTEMIS Is INSANE! (Open Source)", channel: "Jon Mac Creates", format: "16:9", status: "posted", slug: "new-google-artemis-is-insane-open-source-step-by" },
+          { time: "12:00", title: "I Turned 12 Marketing Legends Into a Free Claude Skill", channel: "Jon Mac main", format: "9:16", status: "posted", slug: "remake-38" }
+        ]
+      },
+      {
+        day: "Fri", date: "Dec 11", isToday: false,
+        items: [
+          { time: "09:00", title: "People Are Doing Incredible Things with Antigravity + Neon", channel: "Jon Mac AI", format: "16:9", status: "scheduled", slug: "antigravity-finally-added-what-everyone-wanted-v" },
+          { time: "09:00", title: "Qwen 4 35B IS THE BEST Local AI Model Yet!", channel: "Jon Mac main", format: "16:9", status: "scheduled", slug: "remake-44" }
+        ]
+      },
+      {
+        day: "Sat", date: "Dec 12", isToday: false,
+        items: [
+          { time: "09:00", title: "I Tested Gemini's 6 Hidden GPU Features (Cost Pennies)", channel: "Jon Mac AI", format: "16:9", status: "ready", slug: "6-ways-to-use-the-best-feature-in-your-gemini-pl" }
+        ]
+      },
+      {
+        day: "Sun", date: "Dec 13", isToday: false,
+        items: [
+          { time: "09:00", title: "The Twilight Zone Warned You About Claude", channel: "Doom or Boom", format: "16:9", status: "ready", slug: "the-twilight-zone-warned-you-about-claude-the-sh" }
+        ]
+      }
+    ];
+
+    const CADENCE_CHANNELS = [
+      { name: "Jon Mac AI", ready: 9, scheduled: 1, nextUp: "I Tested Gemini's 6 Hidden GPU Features (Cost Pennies)", note: "Daily 09:00 slot covered through Dec 19. 2 Shorts in review for Reels cross-post." },
+      { name: "Jon Mac main", ready: 7, scheduled: 1, nextUp: "I Tried Every GitHub AI Editing Repo (10 Made the Cut)", note: "Healthy 7-day buffer. Qwen 4 35B scheduled for Dec 11 at 09:00." },
+      { name: "Jon Mac Creates", ready: 1, scheduled: 0, nextUp: "NEW Google Antigravity Update Is Wild (Full Breakdown)", note: "Thin queue — finish ChatGPT Dots Stage 9 fix to protect Dec 12 slot." },
+      { name: "Doom or Boom", ready: 5, scheduled: 0, nextUp: "The Twilight Zone Warned You About Claude", note: "5 finished long-form essays ready to schedule for weekend release." }
+    ];
+
+    const SALES_DATA = {
+      mrrMonthly: [
+        { month: "Jan", cents: 19800 },
+        { month: "Feb", cents: 79200 },
+        { month: "Mar", cents: 0 },
+        { month: "Apr", cents: 0 },
+        { month: "May", cents: 6300 },
+        { month: "Jun", cents: 16200 },
+        { month: "Jul", cents: 18000 },
+        { month: "Aug", cents: 19800 },
+        { month: "Sep", cents: 18900 },
+        { month: "Oct", cents: 18900 },
+        { month: "Nov", cents: 36840 },
+        { month: "Dec", cents: 54133 }
+      ],
+      commasOn: {
+        "30d": { mrr: 68733, mrrDelta: "+263.7% vs prior 30d", net: 134137, netSub: "96.4% net take-home", marginPct: "96.4%", members: 1160, membersSub: "35 paid, 1,125 free", videoRev: 108401, videoSub: "77.8% join attribution", joinsAttributed: 14, joinsTotal: 18 },
+        "90d": { mrr: 68733, mrrDelta: "+142.4% vs prior 90d", net: 318420, netSub: "96.1% net take-home", marginPct: "96.1%", members: 1160, membersSub: "35 paid, 1,125 free", videoRev: 264100, videoSub: "74.2% join attribution", joinsAttributed: 35, joinsTotal: 47 },
+        "ytd": { mrr: 68733, mrrDelta: "Peak studio MRR", net: 842190, netSub: "95.8% net take-home", marginPct: "95.8%", members: 1160, membersSub: "35 paid, 1,125 free", videoRev: 689400, videoSub: "71.5% join attribution", joinsAttributed: 93, joinsTotal: 130 }
+      },
+      commasOff: {
+        "30d": { mrr: 54133, mrrDelta: "+186.4% vs prior 30d", net: 126501, netSub: "96.3% net take-home", marginPct: "96.3%", members: 1156, membersSub: "31 paid, 1,125 free", videoRev: 108401, videoSub: "77.8% join attribution", joinsAttributed: 14, joinsTotal: 18 },
+        "90d": { mrr: 54133, mrrDelta: "+118.2% vs prior 90d", net: 295510, netSub: "96.0% net take-home", marginPct: "96.0%", members: 1156, membersSub: "31 paid, 1,125 free", videoRev: 264100, videoSub: "74.2% join attribution", joinsAttributed: 35, joinsTotal: 47 },
+        "ytd": { mrr: 54133, mrrDelta: "Skool recurring only", net: 646180, netSub: "95.6% net take-home", marginPct: "95.6%", members: 1156, membersSub: "31 paid, 1,125 free", videoRev: 689400, videoSub: "71.5% join attribution", joinsAttributed: 93, joinsTotal: 130 }
+      },
+      topVideos: [
+        { title: "Master Antigravity + Gemini Neon in 15 min (Full Tutorial)", channel: "Jon Mac AI", views: 11540, clicks: 53, sales: 3, revenueCents: 60701 },
+        { title: "I Tested Gemini 4 Neon on 5 Real Jobs. It's Scary Good (and Cheap)", channel: "Jon Mac AI", views: 63496, clicks: 151, sales: 4, revenueCents: 16600 },
+        { title: "I Replaced Grok Bot With This NEW AI Agent (OpenBot)", channel: "Jon Mac main", views: 14097, clicks: 152, sales: 2, revenueCents: 11800 },
+        { title: "I Tested Gemini 4 Neon vs Opus on 12 Builds (Big Twist)", channel: "Jon Mac AI", views: 20018, clicks: 12, sales: 1, revenueCents: 9700 },
+        { title: "I Tested All 7 Levels of Claude Skills (Agents Are Dead)", channel: "Jon Mac AI", views: 536, clicks: 10, sales: 1, revenueCents: 900 },
+        { title: "Google AI Pro vs Ultra: Which One Is Actually Worth It?", channel: "Jon Mac AI", views: 23646, clicks: 21, sales: 0, revenueCents: 0 },
+        { title: "NEW Google Antigravity Update Is Wild (Full Breakdown)", channel: "Jon Mac Creates", views: 4259, clicks: 13, sales: 0, revenueCents: 0 },
+        { title: "I Got Access to Mythos 5.2 (it's INSANE)", channel: "Jon Mac AI", views: 2013, clicks: 16, sales: 0, revenueCents: 0 }
+      ],
+      members: [
+        { tier: "$9 / month", active: 21, grossCents: 18900, feePct: "6.25%" },
+        { tier: "$39 / month", active: 5, grossCents: 19500, feePct: "3.67%" },
+        { tier: "$79 / year", active: 3, grossCents: 23700, feePct: "3.28%" },
+        { tier: "$97 / month", active: 1, grossCents: 9700, feePct: "3.21%" },
+        { tier: "$220 / year", active: 1, grossCents: 22001, feePct: "3.04%" },
+        { tier: "$299 / year", active: 1, grossCents: 29900, feePct: "3.00%" }
+      ],
+      ledger: [
+        { date: "Dec 10", item: "Annual membership renewal", source: "Skool", netCents: 29003 },
+        { date: "Dec 09", item: "Commas Viral View subscription", source: "Commas", netCents: 3818 },
+        { date: "Dec 08", item: "Annual membership join", source: "Skool", netCents: 21333 },
+        { date: "Dec 07", item: "Monthly pro tier join", source: "Skool", netCents: 9389 },
+        { date: "Dec 06", item: "Commas Viral View subscription", source: "Commas", netCents: 3818 }
+      ]
+    };
+
+    const TRENDS_DATA = [
+      { topic: "Google Antigravity v2.39 agent orchestration", channel: "Jon Mac AI", format: "16:9", velocity: "4.8x" },
+      { topic: "Claude Code native rules and hooks workflow", channel: "Jon Mac main", format: "9:16", velocity: "3.9x" },
+      { topic: "Open-source Artemis local research agents", channel: "Jon Mac Creates", format: "16:9", velocity: "3.4x" },
+      { topic: "Superintelligence timelines vs AGI benchmarks", channel: "Doom or Boom", format: "16:9", velocity: "2.9x" }
+    ];
+
+    /* ==================== STATE ==================== */
+    const state = {
+      view: "projects",
+      projectFilter: "all",
+      projectChannel: "all",
+      calMode: "week",
+      calChannel: "all",
+      reviewSlug: PROJECTS[0].slug,
+      reviewTimeSec: 0,
+      isPlaying: false,
+      playTimer: null,
+      playSpeed: 1,
+      salesTab: "overview",
+      salesWindow: "30d",
+      commasOn: true
+    };
+
+    /* ==================== HELPERS ==================== */
+    const $ = (sel, root = document) => root.querySelector(sel);
+    const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+    function fmtUsd(cents) {
+      return "$" + (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function fmtTc(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return String(m).padStart(2, "0") + ":" + String(r).padStart(2, "0");
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = $("#toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+    }
+
+    /* ==================== THEME ==================== */
+    function applyTheme(mode) {
+      document.documentElement.dataset.mode = mode;
+      try { localStorage.setItem("mf-console-theme", mode); } catch (e) {}
+      $$("[data-theme-set]").forEach(btn => {
+        btn.setAttribute("aria-pressed", String(btn.dataset.themeSet === mode));
+      });
+      const mobileBtn = $("#mobileThemeBtn");
+      if (mobileBtn) {
+        const nextMode = mode === "dark" ? "light" : "dark";
+        mobileBtn.setAttribute("aria-label", `Switch to ${nextMode} mode`);
+        mobileBtn.setAttribute("title", `Switch to ${nextMode} mode`);
+        mobileBtn.setAttribute("aria-pressed", String(mode === "light"));
+        mobileBtn.innerHTML = mode === "dark"
+          ? `<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.8"/><path d="M8 2v1.4M8 12.6V14M2 8h1.4M12.6 8H14M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1"/></svg>`
+          : `<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.5 10.2A5 5 0 0 1 5.8 3.5a5.5 5.5 0 1 0 6.7 6.7Z"/></svg>`;
+      }
+    }
+
+    /* ==================== NAVIGATION ==================== */
+    const VIEW_TITLES = {
+      projects: "Projects",
+      calendar: "Calendar",
+      review: "Video Review",
+      sales: "Sales",
+      outliers: "Outliers",
+      trends: "Trends",
+      autopilot: "Auto Pilot",
+      library: "Library"
+    };
+
+    function setView(viewName) {
+      if (!VIEW_TITLES[viewName]) viewName = "projects";
+      state.view = viewName;
+      $$(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + viewName));
+      $$("[data-nav]").forEach(btn => {
+        if (btn.dataset.nav === viewName) btn.setAttribute("aria-current", "page");
+        else btn.removeAttribute("aria-current");
+      });
+      $("#mobileViewTitle").textContent = VIEW_TITLES[viewName];
+      closeMobileDrawer();
+      if (viewName !== "review") stopPlayback();
+      if (viewName === "review") renderReview();
+      if (viewName === "calendar") renderCalendar();
+      if (viewName === "sales") renderSales();
+    }
+
+    function openMobileDrawer() {
+      $("#sidebar").classList.add("open");
+      $("#navScrim").classList.add("open");
+    }
+
+    function closeMobileDrawer() {
+      $("#sidebar").classList.remove("open");
+      $("#navScrim").classList.remove("open");
+    }
+
+    /* ==================== RENDER PROJECTS ==================== */
+    function matchesProjectFilter(p, filter) {
+      if (filter === "all") return true;
+      if (filter === "long") return p.format === "long";
+      if (filter === "short") return p.format === "short";
+      if (filter === "working") return p.status === "working";
+      if (filter === "review") return p.status === "review";
+      if (filter === "posted") return p.status === "posted";
+      return true;
+    }
+
+    function updateFilterCounts() {
+      const byChan = PROJECTS.filter(p => state.projectChannel === "all" || p.channel === state.projectChannel);
+      const filters = ["all", "long", "short", "working", "review", "posted"];
+      filters.forEach(f => {
+        const el = $(`[data-count="${f}"]`);
+        if (el) el.textContent = byChan.filter(p => matchesProjectFilter(p, f)).length;
+      });
+      $("#navProjectsCount").textContent = PROJECTS.length;
+      $("#navReviewCount").textContent = PROJECTS.filter(p => p.status === "review").length;
+    }
+
+    function renderStageTrack(p) {
+      const ticks = [];
+      for (let i = 1; i <= p.totalStages; i++) {
+        let cls = "stage-tick";
+        if (i <= p.stage) {
+          if (p.status === "posted") cls += " posted";
+          else if (p.status === "review" && i === p.stage) cls += " review";
+          else if (p.status === "working" && p.qcGrade === "err" && i === p.stage) cls += " fault";
+          else cls += " done";
+        }
+        ticks.push(`<span class="${cls}"></span>`);
+      }
+      return ticks.join("");
+    }
+
+    function statusClass(p) {
+      if (p.status === "posted" || p.status === "ready") return "is-ok";
+      if (p.status === "review") return "is-warn";
+      if (p.qcGrade === "err") return "is-err";
+      return "is-accent";
+    }
+
+    function renderProjects() {
+      updateFilterCounts();
+      const filtered = PROJECTS.filter(p =>
+        (state.projectChannel === "all" || p.channel === state.projectChannel) &&
+        matchesProjectFilter(p, state.projectFilter)
+      );
+      $("#projectsSummaryNote").textContent = `${filtered.length} ${filtered.length === 1 ? "cut" : "cuts"} shown`;
+      const mount = $("#projectsRows");
+      if (!filtered.length) {
+        mount.innerHTML = `
+          <div class="empty-state">
+            <p>No productions match this channel and filter.</p>
+            <button class="btn" id="resetFiltersBtn"><span class="trim">Reset filters</span></button>
+          </div>
+        `;
+        $("#resetFiltersBtn").addEventListener("click", () => {
+          state.projectFilter = "all";
+          state.projectChannel = "all";
+          $("#channelFilter").value = "all";
+          $$("#projectFilters .seg-btn").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.filter === "all")));
+          renderProjects();
+        });
+        return;
+      }
+
+      mount.innerHTML = filtered.map(p => `
+        <div class="proj-row" data-slug="${p.slug}">
+          <div class="proj-mobile-top">
+            <div class="thumb-bay">
+              <img class="${p.format === "long" ? "thumb-img-wide" : "thumb-img-tall"}" src="${p.thumb}" alt="${p.title}">
+              <span class="aspect-mark">${p.aspect}</span>
+            </div>
+            <div class="proj-info">
+              <div class="proj-title">${p.title}</div>
+              <div class="proj-meta">
+                <span class="proj-channel">${p.channel}</span>
+                <span class="tag trim">${p.style}</span>
+                ${p.qcScore ? `<span class="tag ${p.qcGrade === "ok" ? "tag-ok" : p.qcGrade === "err" ? "tag-err" : "tag-warn"} mono trim">QC ${p.qcScore}</span>` : ""}
+              </div>
+            </div>
+          </div>
+          <div class="stage-cell">
+            <div class="stage-top">
+              <span class="stage-label ${statusClass(p)}">${p.statusLabel}</span>
+              <span class="stage-frac">${p.stage}/${p.totalStages}</span>
+            </div>
+            <div class="stage-track" aria-label="Stage ${p.stage} of ${p.totalStages}">${renderStageTrack(p)}</div>
+          </div>
+          <div class="metrics-cell">
+            <span class="metric-primary">${p.durationStr}</span>
+            <span class="metric-sub">$${p.costUsd.toFixed(2)}</span>
+          </div>
+          <div class="action-cell">
+            <button class="btn" data-open-review="${p.slug}">
+              <span class="trim">Open review</span>
+            </button>
+          </div>
+        </div>
+      `).join("");
+
+      $$("[data-open-review]", mount).forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.reviewSlug = btn.dataset.openReview;
+          state.reviewTimeSec = 0;
+          setView("review");
+        });
+      });
+    }
+
+    /* ==================== RENDER CALENDAR ==================== */
+    function calStatusTag(status) {
+      if (status === "posted") return `<span class="tag tag-ok trim">Posted</span>`;
+      if (status === "scheduled") return `<span class="tag tag-accent trim">Scheduled</span>`;
+      if (status === "review") return `<span class="tag tag-warn trim">Review</span>`;
+      return `<span class="tag trim">Ready</span>`;
+    }
+
+    function renderCalendar() {
+      const mount = $("#calendarMount");
+      const filterChan = state.calChannel;
+
+      if (state.calMode === "week") {
+        mount.innerHTML = `
+          <div class="week-grid">
+            ${CALENDAR_WEEK.map(d => {
+              const items = d.items.filter(it => filterChan === "all" || it.channel === filterChan);
+              return `
+                <div class="day-col ${d.isToday ? "is-today" : ""}">
+                  <div class="day-head">
+                    <span class="day-name">${d.day}${d.isToday ? " (Today)" : ""}</span>
+                    <span class="day-num">${d.date}</span>
+                  </div>
+                  <div class="day-body">
+                    ${items.length ? items.map(it => `
+                      <button class="cal-slot" data-cal-open="${it.slug}">
+                        <div class="cal-slot-top">
+                          <span>${it.time}</span>
+                          <span>${it.format}</span>
+                        </div>
+                        <div class="cal-slot-title">${it.title}</div>
+                        <div class="cal-slot-foot">
+                          <span class="cal-slot-chan" title="${it.channel}">${it.channel}</span>
+                          ${calStatusTag(it.status)}
+                        </div>
+                      </button>
+                    `).join("") : `<div class="cal-empty-day">Open slot</div>`}
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `;
+      } else if (state.calMode === "queue") {
+        const queued = PROJECTS.filter(p => p.status !== "posted" && (filterChan === "all" || p.channel === filterChan));
+        mount.innerHTML = `
+          <div class="cal-list-view">
+            ${queued.map((p, idx) => `
+              <div class="cal-queue-row">
+                <span class="mono" style="color:var(--ink-muted)">#${idx + 1}</span>
+                <div style="min-width:0">
+                  <div class="proj-title">${p.title}</div>
+                  <div class="page-sub">${p.channel}</div>
+                </div>
+                <span class="tag trim cal-queue-hide-sm">${p.style}</span>
+                <span class="mono cal-queue-hide-sm" style="color:var(--ink-muted)">${p.aspect}</span>
+                <div style="display:flex; justify-content:flex-end;">
+                  <button class="btn" data-cal-open="${p.slug}"><span class="trim">Review</span></button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        `;
+      } else {
+        // Month compact overview (4 weeks of Dec 2026)
+        const monthWeeks = [
+          { label: "Nov 30 – Dec 6", count: 9, posted: 9, note: "9 published" },
+          { label: "Dec 7 – Dec 13", count: 11, posted: 6, note: "6 posted, 2 scheduled, 3 ready" },
+          { label: "Dec 14 – Dec 20", count: 8, posted: 0, note: "8 ready cuts queued" },
+          { label: "Dec 21 – Dec 27", count: 4, posted: 0, note: "4 slots open" }
+        ];
+        mount.innerHTML = `
+          <div class="cal-list-view">
+            ${monthWeeks.map((w, i) => `
+              <div class="cal-month-row">
+                <span class="mono" style="color:${i === 1 ? "var(--accent)" : "var(--ink)"}">${w.label}</span>
+                <span class="page-sub cal-month-note">${w.note}</span>
+                <span class="mono cal-month-slots">${w.count} slots</span>
+              </div>
+            `).join("")}
+          </div>
+        `;
+      }
+
+      $$("[data-cal-open]", mount).forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.reviewSlug = btn.dataset.calOpen;
+          setView("review");
+        });
+      });
+
+      // Populate Cadence Advisor drawer
+      $("#advisorBody").innerHTML = CADENCE_CHANNELS.map(c => `
+        <div class="advisor-row">
+          <div class="advisor-row-head">
+            <span>${c.name}</span>
+            <span class="mono" style="color:var(--ink-muted)">${c.ready} ready</span>
+          </div>
+          <div class="advisor-row-copy">Next up: ${c.nextUp}</div>
+          <div class="advisor-row-copy">${c.note}</div>
+        </div>
+      `).join("");
+    }
+
+    /* ==================== RENDER VIDEO REVIEW ==================== */
+    function getActiveReviewProject() {
+      return PROJECTS.find(p => p.slug === state.reviewSlug) || PROJECTS[0];
+    }
+
+    function syncPlayIcons(playing) {
+      const playEl = $("#playTriIcon");
+      const pauseEl = $("#pauseBarsIcon");
+      if (playing) {
+        playEl.setAttribute("hidden", "");
+        playEl.style.display = "none";
+        pauseEl.removeAttribute("hidden");
+        pauseEl.style.display = "block";
+      } else {
+        playEl.removeAttribute("hidden");
+        playEl.style.display = "block";
+        pauseEl.setAttribute("hidden", "");
+        pauseEl.style.display = "none";
+      }
+    }
+
+    function resolveActiveBeat(p, sec) {
+      if (!p.beats || !p.beats.length) return null;
+      const exact = p.beats.find(b => b.sec === Math.floor(sec));
+      if (exact) return exact;
+      if (sec >= 16 && sec < 60) {
+        const b4 = p.beats.find(b => b.id === "B004");
+        if (b4) return b4;
+      }
+      if (sec >= 4 && sec < 16) {
+        const b1 = p.beats.find(b => b.id === "B001");
+        if (b1) return b1;
+      }
+      return p.beats[0];
+    }
+
+    function updateScrubberUI() {
+      const p = getActiveReviewProject();
+      const pct = Math.max(0, Math.min(100, (state.reviewTimeSec / p.durationSec) * 100));
+      $("#scrubberFill").style.width = pct + "%";
+      $("#scrubberThumb").style.left = pct + "%";
+
+      const activeBeat = resolveActiveBeat(p, state.reviewTimeSec);
+      const targetSrc = activeBeat ? activeBeat.still : p.thumb;
+      const poster = $("#reviewPoster");
+      if (poster.getAttribute("src") !== targetSrc) {
+        poster.setAttribute("src", targetSrc);
+      }
+      poster.alt = activeBeat && activeBeat.id !== "cover"
+        ? `${p.title} — ${activeBeat.label} still`
+        : p.title;
+
+      const tcStr = `${fmtTc(state.reviewTimeSec)} / ${p.durationStr}`;
+      $("#playerTcHud").textContent = activeBeat && activeBeat.id !== "cover"
+        ? `${tcStr} — ${activeBeat.id}`
+        : tcStr;
+      $("#transportTc").textContent = tcStr;
+      $("#composerTcLabel").textContent = `Pinned to ${fmtTc(state.reviewTimeSec)}`;
+      const wrap = $("#scrubberWrap");
+      wrap.setAttribute("aria-valuemax", String(p.durationSec));
+      wrap.setAttribute("aria-valuenow", String(Math.floor(state.reviewTimeSec)));
+
+      $$("#beatStrip .beat-chip").forEach(btn => {
+        btn.setAttribute("aria-pressed", String(Boolean(activeBeat && btn.dataset.beatId === activeBeat.id)));
+      });
+    }
+
+    function stopPlayback() {
+      state.isPlaying = false;
+      clearInterval(state.playTimer);
+      state.playTimer = null;
+      syncPlayIcons(false);
+    }
+
+    function togglePlayback() {
+      const p = getActiveReviewProject();
+      if (state.isPlaying) {
+        stopPlayback();
+        return;
+      }
+      state.isPlaying = true;
+      syncPlayIcons(true);
+      state.playTimer = setInterval(() => {
+        state.reviewTimeSec += state.playSpeed;
+        if (state.reviewTimeSec >= p.durationSec) {
+          state.reviewTimeSec = 0;
+          stopPlayback();
+        }
+        updateScrubberUI();
+      }, 1000);
+    }
+
+    function renderReview() {
+      const p = getActiveReviewProject();
+      if (state.reviewTimeSec > p.durationSec) state.reviewTimeSec = 0;
+      syncPlayIcons(state.isPlaying);
+
+      // Populate cut switcher
+      const sel = $("#reviewCutSelect");
+      sel.innerHTML = PROJECTS.map(item =>
+        `<option value="${item.slug}" ${item.slug === p.slug ? "selected" : ""}>${item.title.slice(0, 44)}${item.title.length > 44 ? "..." : ""}</option>`
+      ).join("");
+
+      $("#reviewTitle").textContent = p.title;
+      $("#reviewSub").textContent = `${p.channel} — ${p.style} style — Stage ${p.stage} of ${p.totalStages}`;
+      $("#playerFrame").classList.toggle("is-short", p.format === "short");
+      $("#reviewPoster").setAttribute("src", p.thumb);
+      $("#reviewPoster").alt = p.title;
+      $("#reviewFormatTag").textContent = p.aspect;
+
+      const qcBadge = $("#reviewQcBadge");
+      qcBadge.textContent = `QC ${p.qcScore}`;
+      qcBadge.className = `tag mono ${p.qcGrade === "ok" ? "tag-ok" : p.qcGrade === "err" ? "tag-err" : "tag-warn"}`;
+
+      const qcScoreTag = $("#qcScoreTag");
+      qcScoreTag.textContent = `${p.qcScore} / 100`;
+      qcScoreTag.className = `tag mono ${p.qcGrade === "ok" ? "tag-ok" : p.qcGrade === "err" ? "tag-err" : "tag-warn"}`;
+      $("#qcToggleBtn .qc-summary-left span:last-child").textContent = `Autopilot QC flags (${p.qcFlags.length})`;
+
+      // Scrubber markers
+      $("#scrubberMarkers").innerHTML = p.qcFlags.map(f => {
+        const left = Math.max(2, Math.min(98, (f.sec / p.durationSec) * 100));
+        return `<button class="scrubber-marker" style="left:${left}%" data-jump-sec="${f.sec}" title="${f.tc} ${f.note}" aria-label="Jump to ${f.beat ? f.beat + " " : ""}${f.tc}"></button>`;
+      }).join("");
+
+      // Beat still switcher (when beat stills are available)
+      const beatStrip = $("#beatStrip");
+      if (p.beats && p.beats.length) {
+        beatStrip.removeAttribute("hidden");
+        beatStrip.innerHTML = `
+          <span class="beat-strip-label">Beat stills</span>
+          ${p.beats.map(b => `
+            <button class="beat-chip" type="button" data-beat-id="${b.id}" data-jump-sec="${b.sec}" aria-pressed="false">
+              <span class="trim">${b.label}</span>
+              <span class="mono" style="color:var(--ink-muted)">${b.tc}</span>
+            </button>
+          `).join("")}
+        `;
+      } else {
+        beatStrip.setAttribute("hidden", "");
+        beatStrip.innerHTML = "";
+      }
+
+      // QC details bullets
+      $("#qcDetails").innerHTML = p.qcFlags.map(f => `
+        <div class="qc-bullet">
+          <button class="tc-jump" data-jump-sec="${f.sec}">${f.tc}</button>
+          <span>${f.note}</span>
+        </div>
+      `).join("");
+
+      // Review comments
+      const commentsMount = $("#reviewCommentsList");
+      commentsMount.innerHTML = p.comments.length ? p.comments.map(c => `
+        <div class="comment-item">
+          <div class="comment-head">
+            <span class="comment-author">${c.author}</span>
+            <button class="tc-jump" data-jump-sec="${c.sec}">${c.tc}</button>
+          </div>
+          <p class="comment-body">${c.text}</p>
+        </div>
+      `).join("") : `<p class="page-sub">No review comments yet. Click the timeline to pin a note.</p>`;
+
+      $$("[data-jump-sec]").forEach(btn => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          state.reviewTimeSec = Number(btn.dataset.jumpSec);
+          updateScrubberUI();
+        });
+      });
+
+      updateScrubberUI();
+    }
+
+    /* ==================== RENDER SALES ==================== */
+    function getActiveSalesBucket() {
+      return (state.commasOn ? SALES_DATA.commasOn : SALES_DATA.commasOff)[state.salesWindow];
+    }
+
+    function updateProspectDemo() {
+      const bucket = getActiveSalesBucket();
+      const mult = Number($("#demoScaleSelect").value || 1);
+      const winLabel = state.salesWindow === "30d" ? "30-day" : state.salesWindow === "90d" ? "90-day" : "year-to-date";
+      const ledgerLabel = state.commasOn ? "Skool memberships and Commas (Viral View)" : "Skool recurring memberships";
+
+      $("#demoIntro").textContent = `Live ${winLabel} studio performance combining ${ledgerLabel} revenue, with video-level attribution coverage.`;
+      $("#demoMrrLabel").textContent = state.commasOn ? "Combined MRR" : "Skool MRR";
+      $("#demoMrr").textContent = fmtUsd(bucket.mrr * mult);
+      $("#demoMrrSub").textContent = mult === 1 ? bucket.mrrDelta : `${mult}x cadence projection`;
+
+      $("#demoVideoRev").textContent = fmtUsd(bucket.videoRev * mult);
+      $("#demoVideoSub").textContent = `${bucket.joinsAttributed * mult} of ${bucket.joinsTotal * mult} joins`;
+
+      $("#demoMargin").textContent = bucket.marginPct;
+      $("#demoMarginSub").textContent = `${fmtUsd(bucket.net * mult)} net`;
+    }
+
+    function renderMrrChart() {
+      const svg = $("#mrrChartSvg");
+      const pts = SALES_DATA.mrrMonthly.map((d, idx) => ({
+        month: d.month,
+        val: (d.cents + (state.commasOn && idx >= 10 ? 14600 : 0)) / 100
+      }));
+      const rawMax = Math.max(...pts.map(p => p.val), 100);
+      const step = rawMax <= 900 ? 300 : Math.ceil(rawMax / 3 / 100) * 100;
+      const maxVal = step * 3;
+      const gridVals = [0, step, step * 2, maxVal];
+
+      const w = 1080, h = 200;
+      const padL = 52, padR = 26, padT = 22, padB = 30;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+
+      const xOf = (i) => padL + (i / (pts.length - 1)) * plotW;
+      const yOf = (v) => padT + plotH - (v / maxVal) * plotH;
+
+      const gridLines = gridVals.map(v => {
+        const y = yOf(v);
+        return `
+          <line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="var(--rule-subtle)" stroke-width="1"/>
+          <text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-family="var(--font-mono)" font-size="11">$${v}</text>
+        `;
+      }).join("");
+
+      const pathD = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${xOf(i).toFixed(1)} ${yOf(p.val).toFixed(1)}`).join(" ");
+      const areaD = `${pathD} L ${xOf(pts.length - 1).toFixed(1)} ${(padT + plotH).toFixed(1)} L ${xOf(0).toFixed(1)} ${(padT + plotH).toFixed(1)} Z`;
+
+      const xLabels = pts.map((p, i) =>
+        `<text x="${xOf(i).toFixed(1)}" y="${h - 8}" text-anchor="middle" fill="var(--ink-muted)" font-family="var(--font-mono)" font-size="11">${p.month}</text>`
+      ).join("");
+
+      const dots = pts.map((p, i) =>
+        `<circle cx="${xOf(i).toFixed(1)}" cy="${yOf(p.val).toFixed(1)}" r="${i === pts.length - 1 ? 4.5 : 2.5}" fill="${i === pts.length - 1 ? "var(--accent)" : "var(--bg-raised)"}" stroke="var(--accent)" stroke-width="1.75"/>`
+      ).join("");
+
+      const lastPt = pts[pts.length - 1];
+      const lastX = xOf(pts.length - 1);
+      const lastY = Math.max(padT + 10, yOf(lastPt.val) - 10);
+      const latestCallout = `<text x="${(lastX - 2).toFixed(1)}" y="${lastY.toFixed(1)}" text-anchor="end" fill="var(--ink)" font-family="var(--font-mono)" font-size="11" font-weight="500">${fmtUsd(Math.round(lastPt.val * 100))}</text>`;
+
+      svg.innerHTML = `
+        ${gridLines}
+        <path d="${areaD}" fill="var(--accent-soft)"/>
+        <path d="${pathD}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
+        ${dots}
+        ${latestCallout}
+        ${xLabels}
+      `;
+    }
+
+    function renderSales() {
+      const bucket = getActiveSalesBucket();
+      $("#kpiMrr").textContent = fmtUsd(bucket.mrr);
+      $("#kpiMrrSub").textContent = bucket.mrrDelta;
+      $("#kpiNet").textContent = fmtUsd(bucket.net);
+      $("#kpiNetSub").textContent = bucket.netSub;
+      $("#kpiMembers").textContent = bucket.members.toLocaleString("en-US");
+      $("#kpiMembersSub").textContent = bucket.membersSub;
+      $("#kpiVideoRev").textContent = fmtUsd(bucket.videoRev);
+      $("#kpiVideoSub").textContent = bucket.videoSub;
+      updateProspectDemo();
+
+      $("#salesSub").textContent = state.commasOn
+        ? "Skool and Commas revenue ledger — Nov 11 to Dec 10, 2026"
+        : "Skool recurring revenue ledger — Nov 11 to Dec 10, 2026";
+
+      renderMrrChart();
+
+      const head = $("#salesTableHead");
+      const body = $("#salesTableBody");
+
+      if (state.salesTab === "overview" || state.salesTab === "roi") {
+        $("#salesTableTitle").textContent = state.salesTab === "roi" ? "Video ROI attribution" : "Top videos";
+        $("#salesTableNote").textContent = `${SALES_DATA.topVideos.length} tracked uploads`;
+        head.innerHTML = `
+          <tr>
+            <th>Video title</th>
+            <th>Channel</th>
+            <th class="num">Views</th>
+            <th class="num">Clicks</th>
+            <th class="num">Sales</th>
+            <th class="num">Revenue</th>
+          </tr>
+        `;
+        body.innerHTML = SALES_DATA.topVideos.map(v => `
+          <tr>
+            <td class="video-title-cell">${v.title}</td>
+            <td>${v.channel}</td>
+            <td class="num">${v.views.toLocaleString("en-US")}</td>
+            <td class="num">${v.clicks.toLocaleString("en-US")}</td>
+            <td class="num">${v.sales}</td>
+            <td class="num ${v.revenueCents > 0 ? "rev-strong" : ""}">${fmtUsd(v.revenueCents)}</td>
+          </tr>
+        `).join("");
+      } else if (state.salesTab === "members") {
+        $("#salesTableTitle").textContent = "Membership tiers";
+        $("#salesTableNote").textContent = "6 active pricing tiers";
+        head.innerHTML = `
+          <tr>
+            <th>Tier</th>
+            <th class="num">Active members</th>
+            <th class="num">30d gross</th>
+            <th class="num">Effective fee</th>
+          </tr>
+        `;
+        body.innerHTML = SALES_DATA.members.map(m => `
+          <tr>
+            <td class="video-title-cell">${m.tier}</td>
+            <td class="num">${m.active}</td>
+            <td class="num rev-strong">${fmtUsd(m.grossCents)}</td>
+            <td class="num">${m.feePct}</td>
+          </tr>
+        `).join("");
+      } else {
+        $("#salesTableTitle").textContent = "Recent settled ledger";
+        $("#salesTableNote").textContent = state.commasOn ? "Skool + Commas payouts" : "Skool payouts only";
+        const rows = SALES_DATA.ledger.filter(r => state.commasOn || r.source !== "Commas");
+        head.innerHTML = `
+          <tr>
+            <th>Date</th>
+            <th>Entry</th>
+            <th>Source</th>
+            <th class="num">Net cash</th>
+          </tr>
+        `;
+        body.innerHTML = rows.map(r => `
+          <tr>
+            <td class="mono">${r.date}</td>
+            <td class="video-title-cell">${r.item}</td>
+            <td>${r.source}</td>
+            <td class="num rev-strong">${fmtUsd(r.netCents)}</td>
+          </tr>
+        `).join("");
+      }
+    }
+
+    /* ==================== RENDER SECONDARY VIEWS ==================== */
+    function renderSecondaryViews() {
+      const outlierCards = PROJECTS.filter(p => p.format === "long").slice(0, 6);
+      $("#outliersGrid").innerHTML = outlierCards.map(p => `
+        <article class="studio-item">
+          <div class="studio-item-media"><img src="${p.thumb}" alt="${p.title}"></div>
+          <div class="studio-item-body">
+            <div class="proj-title">${p.title}</div>
+            <div class="proj-meta">
+              <span class="proj-channel">${p.channel}</span>
+              <span class="tag trim">${p.style}</span>
+              <span class="mono" style="margin-left:auto; color:var(--ok)">3.8x avg</span>
+            </div>
+          </div>
+        </article>
+      `).join("");
+
+      $("#trendsBody").innerHTML = TRENDS_DATA.map(t => `
+        <tr>
+          <td class="video-title-cell">${t.topic}</td>
+          <td>${t.channel}</td>
+          <td><span class="tag mono trim">${t.format}</span></td>
+          <td class="num rev-strong">${t.velocity}</td>
+          <td class="num"><button class="btn" data-trend-remake="${t.topic}"><span class="trim">New remake</span></button></td>
+        </tr>
+      `).join("");
+
+      $$("[data-trend-remake]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          $("#remakeTitleInput").value = btn.dataset.trendRemake;
+          openDrawer("remakeDrawer");
+        });
+      });
+
+      const qcItems = PROJECTS.filter(p => p.qcScore);
+      $("#autopilotBody").innerHTML = qcItems.map(p => `
+        <tr>
+          <td class="video-title-cell">${p.title}</td>
+          <td>${p.channel}</td>
+          <td><span class="tag ${p.qcGrade === "ok" ? "tag-ok" : p.qcGrade === "err" ? "tag-err" : "tag-warn"} trim">${p.qcGrade === "ok" ? "Pass" : p.qcGrade === "err" ? "Blocked" : "Review"}</span></td>
+          <td class="num">${p.qcScore}</td>
+          <td class="num"><button class="btn" data-ap-open="${p.slug}"><span class="trim">Inspect</span></button></td>
+        </tr>
+      `).join("");
+
+      $$("[data-ap-open]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.reviewSlug = btn.dataset.apOpen;
+          setView("review");
+        });
+      });
+
+      const styles = [
+        { name: "Kallaway", desc: "Hook-first retention pacing and punchy visual storytelling for Jon Mac Shorts and Longs.", thumb: "thumbs/gemini-gpu.jpg", count: "18 cuts" },
+        { name: "House Dark", desc: "High-contrast 9:16 vertical cuts for Jon Mac AI Reels.", thumb: "thumbs/antigravity-v239.jpg", count: "23 cuts" },
+        { name: "Joseph", desc: "Documentary essay pacing and moody color grading for Doom or Boom.", thumb: "thumbs/twilight-claude.jpg", count: "6 cuts" }
+      ];
+      $("#libraryGrid").innerHTML = styles.map(s => `
+        <article class="studio-item">
+          <div class="studio-item-media"><img src="${s.thumb}" alt="${s.name}"></div>
+          <div class="studio-item-body">
+            <div style="display:flex; justify-content:space-between; align-items:baseline;">
+              <span class="proj-title">${s.name}</span>
+              <span class="mono" style="font-size:var(--text-xs); color:var(--ink-muted)">${s.count}</span>
+            </div>
+            <p class="page-sub">${s.desc}</p>
+          </div>
+        </article>
+      `).join("");
+    }
+
+    /* ==================== DRAWERS & MODALS ==================== */
+    function openDrawer(id) {
+      const el = $("#" + id);
+      el.classList.add("open");
+      el.setAttribute("aria-hidden", "false");
+    }
+
+    function closeDrawer(id) {
+      const el = $("#" + id);
+      el.classList.remove("open");
+      el.setAttribute("aria-hidden", "true");
+    }
+
+    /* ==================== WIRE EVENTS ==================== */
+    function init() {
+      // Theme buttons
+      applyTheme(document.documentElement.dataset.mode || "dark");
+      $$("[data-theme-set]").forEach(btn => {
+        btn.addEventListener("click", () => applyTheme(btn.dataset.themeSet));
+      });
+      $("#mobileThemeBtn").addEventListener("click", () => {
+        applyTheme(document.documentElement.dataset.mode === "dark" ? "light" : "dark");
+      });
+
+      // Mobile drawer
+      $("#openDrawerBtn").addEventListener("click", openMobileDrawer);
+      $("#navScrim").addEventListener("click", closeMobileDrawer);
+
+      // Sidebar nav
+      $$("[data-nav]").forEach(btn => {
+        btn.addEventListener("click", () => setView(btn.dataset.nav));
+      });
+
+      // Projects filters
+      $$("#projectFilters .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.projectFilter = btn.dataset.filter;
+          $$("#projectFilters .seg-btn").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+          renderProjects();
+        });
+      });
+
+      $("#channelFilter").addEventListener("change", (e) => {
+        state.projectChannel = e.target.value;
+        renderProjects();
+      });
+
+      // New Remake drawer
+      $("#newRemakeBtn").addEventListener("click", () => openDrawer("remakeDrawer"));
+      $$("[data-trigger-remake]").forEach(b => b.addEventListener("click", () => openDrawer("remakeDrawer")));
+      $$("[data-close-drawer]").forEach(btn => {
+        btn.addEventListener("click", () => closeDrawer(btn.dataset.closeDrawer));
+      });
+      $$(".drawer-backdrop").forEach(bd => {
+        bd.addEventListener("click", (e) => {
+          if (e.target === bd) closeDrawer(bd.id);
+        });
+      });
+
+      $("#remakeForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const title = $("#remakeTitleInput").value.trim();
+        if (!title) return;
+        const fmt = $("#remakeFormatInput").value;
+        PROJECTS.unshift({
+          slug: "new-" + Date.now(),
+          title,
+          channel: $("#remakeChannelInput").value,
+          format: fmt,
+          aspect: fmt === "long" ? "16:9" : "9:16",
+          style: $("#remakeStyleInput").value,
+          status: "working",
+          statusLabel: "Scripting",
+          stage: 2,
+          totalStages: 13,
+          durationSec: fmt === "long" ? 600 : 52,
+          durationStr: fmt === "long" ? "10:00" : "00:52",
+          costUsd: 0.02,
+          thumb: fmt === "long" ? "thumbs/gemini-gpu.jpg" : "thumbs/remake-43.jpg",
+          qcScore: null,
+          qcGrade: "ok",
+          qcFlags: [],
+          comments: []
+        });
+        $("#remakeTitleInput").value = "";
+        closeDrawer("remakeDrawer");
+        setView("projects");
+        renderProjects();
+        showToast("Production queued at Stage 2");
+      });
+
+      // Calendar controls
+      $$("#calModeSeg .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.calMode = btn.dataset.calMode;
+          $$("#calModeSeg .seg-btn").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+          renderCalendar();
+        });
+      });
+
+      $("#calChannelFilter").addEventListener("change", (e) => {
+        state.calChannel = e.target.value;
+        renderCalendar();
+      });
+
+      $("#openAdvisorBtn").addEventListener("click", () => openDrawer("advisorDrawer"));
+
+      // Video Review controls
+      $("#backToProjectsBtn").addEventListener("click", () => setView("projects"));
+      $("#reviewCutSelect").addEventListener("change", (e) => {
+        stopPlayback();
+        state.reviewSlug = e.target.value;
+        state.reviewTimeSec = 0;
+        renderReview();
+      });
+
+      $("#playToggleBtn").addEventListener("click", togglePlayback);
+      $("#stepBackBtn").addEventListener("click", () => {
+        state.reviewTimeSec = Math.max(0, state.reviewTimeSec - 5);
+        updateScrubberUI();
+      });
+      $("#stepFwdBtn").addEventListener("click", () => {
+        const p = getActiveReviewProject();
+        state.reviewTimeSec = Math.min(p.durationSec, state.reviewTimeSec + 5);
+        updateScrubberUI();
+      });
+      $("#speedBtn").addEventListener("click", () => {
+        const speeds = [1, 1.5, 2];
+        const next = speeds[(speeds.indexOf(state.playSpeed) + 1) % speeds.length];
+        state.playSpeed = next;
+        $("#speedBtn span").textContent = next.toFixed(1) + "x";
+      });
+
+      $("#scrubberWrap").addEventListener("click", (e) => {
+        const rect = $("#scrubberTrack").getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        const p = getActiveReviewProject();
+        state.reviewTimeSec = Math.round(ratio * p.durationSec);
+        updateScrubberUI();
+      });
+
+      $("#qcToggleBtn").addEventListener("click", () => {
+        const expanded = $("#qcToggleBtn").getAttribute("aria-expanded") === "true";
+        $("#qcToggleBtn").setAttribute("aria-expanded", String(!expanded));
+        $("#qcDetails").hidden = expanded;
+      });
+
+      $("#approveCutBtn").addEventListener("click", () => {
+        const p = getActiveReviewProject();
+        p.status = "ready";
+        p.statusLabel = "Approved";
+        p.stage = 12;
+        renderProjects();
+        renderReview();
+        showToast("Cut approved and moved to Stage 12");
+      });
+
+      $("#requestChangesBtn").addEventListener("click", () => {
+        $("#commentInput").focus();
+        showToast("Add a timestamped note to request changes");
+      });
+
+      $("#commentForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const text = $("#commentInput").value.trim();
+        if (!text) return;
+        const p = getActiveReviewProject();
+        p.comments.push({
+          author: "Jon",
+          tc: fmtTc(state.reviewTimeSec),
+          sec: Math.floor(state.reviewTimeSec),
+          text
+        });
+        $("#commentInput").value = "";
+        renderReview();
+        showToast(`Note pinned at ${fmtTc(state.reviewTimeSec)}`);
+      });
+
+      // Sales controls
+      $$("#salesSubnav .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.salesTab = btn.dataset.salesTab;
+          $$("#salesSubnav .seg-btn").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+          renderSales();
+        });
+      });
+
+      $("#salesWindow").addEventListener("change", (e) => {
+        state.salesWindow = e.target.value;
+        renderSales();
+      });
+
+      $("#commasToggle").addEventListener("click", () => {
+        state.commasOn = !state.commasOn;
+        $("#commasToggle").setAttribute("aria-pressed", String(state.commasOn));
+        renderSales();
+      });
+
+      $("#prospectDemoBtn").addEventListener("click", () => {
+        updateProspectDemo();
+        $("#prospectModal").classList.add("open");
+        $("#prospectModal").setAttribute("aria-hidden", "false");
+      });
+
+      const closeModal = () => {
+        $("#prospectModal").classList.remove("open");
+        $("#prospectModal").setAttribute("aria-hidden", "true");
+      };
+      $("#closeProspectBtn").addEventListener("click", closeModal);
+      $("#doneProspectBtn").addEventListener("click", closeModal);
+      $("#prospectModal").addEventListener("click", (e) => {
+        if (e.target === $("#prospectModal")) closeModal();
+      });
+
+      $("#demoScaleSelect").addEventListener("change", () => {
+        updateProspectDemo();
+      });
+
+      $("#copyDemoSummaryBtn").addEventListener("click", () => {
+        const bucket = getActiveSalesBucket();
+        const mult = Number($("#demoScaleSelect").value || 1);
+        const winLabel = state.salesWindow === "30d" ? "Last 30 days" : state.salesWindow === "90d" ? "Last 90 days" : "Year to date";
+        const scopeLabel = state.commasOn ? "Skool + Commas (Viral View)" : "Skool only";
+        const summary = [
+          `MacFrames Studio Attribution Snapshot (${winLabel}, ${scopeLabel}, ${mult}x scenario)`,
+          `${$("#demoMrrLabel").textContent}: ${fmtUsd(bucket.mrr * mult)} (${$("#demoMrrSub").textContent})`,
+          `Video attributed: ${fmtUsd(bucket.videoRev * mult)} (${bucket.joinsAttributed * mult} of ${bucket.joinsTotal * mult} joins)`,
+          `Take-home margin: ${bucket.marginPct} (${fmtUsd(bucket.net * mult)} net)`
+        ].join("\n");
+
+        const fallbackCopy = (text) => {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand("copy"); } catch (e) {}
+          document.body.removeChild(ta);
+        };
+
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          navigator.clipboard.writeText(summary)
+            .then(() => showToast("Attribution summary copied"))
+            .catch(() => {
+              fallbackCopy(summary);
+              showToast("Attribution summary copied");
+            });
+        } else {
+          fallbackCopy(summary);
+          showToast("Attribution summary copied");
+        }
+      });
+
+      $("#exportCsvBtn").addEventListener("click", () => {
+        const lines = ["Title,Channel,Views,Clicks,Sales,Revenue"];
+        SALES_DATA.topVideos.forEach(v => {
+          lines.push(`"${v.title.replace(/"/g, '""')}","${v.channel}",${v.views},${v.clicks},${v.sales},${(v.revenueCents / 100).toFixed(2)}`);
+        });
+        const blob = new Blob([lines.join("\n")], { type: "text/csv" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "macframes-top-videos.csv";
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast("Exported macframes-top-videos.csv");
+      });
+
+      $("#refreshSalesBtn").addEventListener("click", () => {
+        const now = new Date();
+        $("#salesSyncNote").textContent = `Synced ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+        showToast("Sales ledger refreshed");
+      });
+
+      // Escape key closes open overlays
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          closeMobileDrawer();
+          closeDrawer("advisorDrawer");
+          closeDrawer("remakeDrawer");
+          closeModal();
+        }
+      });
+
+      // Render all views
+      renderProjects();
+      renderCalendar();
+      renderReview();
+      renderSales();
+      renderSecondaryViews();
+
+      // URL param deep-linking (?view=projects|calendar|review|sales&theme=dark|light)
+      const params = new URLSearchParams(window.location.search);
+      const v = params.get("view");
+      if (v && VIEW_TITLES[v]) setView(v);
+    }
+
+    init();
+  </script>
+</body>
+</html>
