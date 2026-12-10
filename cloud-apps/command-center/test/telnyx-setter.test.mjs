@@ -515,3 +515,22 @@ test('cancel during the gap between the step check and the insert: the new job u
   assert.ok(evs >= 1, 'an event was created mid-cancel');
   assert.equal(calls.filter((c) => c.method === 'DELETE').length, evs, 'every event created was deleted');
 });
+
+test('ordering: a booking cancel between the supersede step and the flow start stops the whole plan; retries respect the job seq', async () => {
+  const env = makeEnv();
+  await setCfg(env, READY);
+  const lead = await addLead(env);
+  stubFetch();
+  const { setterOnBooked, setterCancel, setterMissed } = await import('../src/telnyx_setter.js');
+  const { seq } = await setterCancel(env, lead.id, 'supersede'); // what b2b.js does first
+  await setterCancel(env, lead.id, 'booking cancelled'); // a cancel webhook lands right here
+  const fresh = (await rows(env, 'SELECT * FROM b2b_leads WHERE id = ?', lead.id))[0];
+  const r = await setterOnBooked(env, fresh, { uid: 'bk', start: daysAhead(5) }, BASE, Date.now(), seq);
+  assert.equal(r.queued, 0);
+  assert.equal(calls.length, 0);
+  // retry: a cancel after the call was scheduled means no new attempt
+  await env.DB.prepare("INSERT INTO b2b_setter_jobs (lead_id, kind, channel, due_at, status, telnyx_event_id, cancel_seq, created_at) VALUES (?, 'ai_call', 'phone', ?, 'scheduled', 'ev_c', 0, 'x')").bind(lead.id, daysAhead(-0.01)).run();
+  const job = (await rows(env, "SELECT id FROM b2b_setter_jobs WHERE telnyx_event_id = 'ev_c'"))[0];
+  assert.equal((await setterMissed(env, job.id, lead.id)).reason, 'cancelled');
+  assert.equal(calls.length, 0);
+});

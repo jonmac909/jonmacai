@@ -527,10 +527,10 @@ async function bookingBooked(db, provider, eventId, type, booking, origin, env =
   await setStage(db, lead.id, 'Call Booked', nowIso, { booked_at: nowIso, call_at: booking.start || null });
   if (booking.start) await db.prepare('UPDATE b2b_leads SET call_at = ? WHERE id = ?').bind(booking.start, lead.id).run();
   // A new or moved booking replaces everything still queued for this lead (old reminders and setter calls/SMS).
-  await setterCancel({ ...env, DB: db }, lead.id, `superseded by ${type}`);
+  const { seq } = await setterCancel({ ...env, DB: db }, lead.id, `superseded by ${type}`);
   // Telnyx AI setter: only with the master toggle ON and the lead's consent; it then sends the confirmation itself.
   const fresh = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(lead.id).first();
-  const setter = await setterOnBooked({ ...env, DB: db }, fresh, { ...booking, start: booking.start || fresh.call_at }, origin);
+  const setter = await setterOnBooked({ ...env, DB: db }, fresh, { ...booking, start: booking.start || fresh.call_at }, origin, Date.now(), seq);
   if (setter.queued) return json({ ok: true, lead_id: lead.id, stage: 'Call Booked', reminders: 0, setter: setter.queued });
   // SMS reminders only with the /apply consent and no STOP (the old Twilio T-2h row included).
   const smsOk = !!fresh.sms_consent_at && !fresh.sms_opt_out_at;

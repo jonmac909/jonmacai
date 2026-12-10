@@ -221,9 +221,9 @@ export function smsText(kind, lead, booking, persona, tz, origin = 'https://jonm
   if (kind === 'sms_1h') return `Hi ${name}, your MacFrames strategy call starts in about 1 hour (${when}). Talk soon!${tail}`;
   return '';
 }
-async function insertJob(db, j, leadId, bookingUid, status, eventId, error, nowIso) {
-  const r = await db.prepare(`INSERT INTO b2b_setter_jobs (lead_id, booking_uid, kind, attempt, channel, due_at, status, telnyx_event_id, error, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(leadId, bookingUid, j.kind, j.attempt || 1, j.channel, iso(j.due), status, eventId, error, nowIso, nowIso).run();
+async function insertJob(db, j, leadId, bookingUid, status, eventId, error, nowIso, seq = 0) {
+  const r = await db.prepare(`INSERT INTO b2b_setter_jobs (lead_id, booking_uid, kind, attempt, channel, due_at, status, telnyx_event_id, error, created_at, updated_at, cancel_seq)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(leadId, bookingUid, j.kind, j.attempt || 1, j.channel, iso(j.due), status, eventId, error, nowIso, nowIso, seq).run();
   return r?.meta?.last_row_id;
 }
 async function runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs, seq = 0) {
@@ -242,11 +242,11 @@ async function runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs, seq 
       const r = await sendSms(env, s, to, smsText(j.kind, lead, booking, s.SETTER_PERSONA, tz, origin));
       return insertJob(db, j, lead.id, bookingUid, r.ok ? 'sent' : 'failed', r.data?.id || null, r.ok ? null : `telnyx ${r.status}`, nowIso);
     }
-    const id = await insertJob(db, j, lead.id, bookingUid, 'queued', null, null, nowIso);
+    const id = await insertJob(db, j, lead.id, bookingUid, 'queued', null, null, nowIso, seq);
     const r = await scheduleEvent(env, s, j.channel === 'phone'
       ? { channel: 'phone_call', to, atMs: j.due, metadata: { lead_id: lead.id, job_id: String(id), attempt: String(j.attempt) }, vars: { lead_first_name: String(lead.name || '').split(/\s+/)[0] || 'there', call_time: Number.isFinite(Date.parse(booking.start || '')) ? fmtLocal(Date.parse(booking.start), tz) : 'your booked time' } }
       : { channel: 'sms_chat', to, atMs: j.due, text: smsText(j.kind, lead, booking, s.SETTER_PERSONA, tz, origin), metadata: { lead_id: lead.id, job_id: String(id) } });
-    const upd = await db.prepare("UPDATE b2b_setter_jobs SET status = ?, telnyx_event_id = ?, error = ?, updated_at = ? WHERE id = ? AND status = 'queued'").bind(r.ok ? 'scheduled' : 'failed', r.id, r.ok ? null : `telnyx ${r.status}`, nowIso, id).run();
+    const upd = await db.prepare("UPDATE b2b_setter_jobs SET status = ?, telnyx_event_id = ?, error = ?, updated_at = ? WHERE id = ? AND status = 'queued'").bind(r.ok && r.id ? 'scheduled' : 'failed', r.id, r.ok ? (r.id ? null : 'telnyx returned no event id') : `telnyx ${r.status}`, nowIso, id).run();
     if (upd?.meta?.changes && r.ok) { // scheduled: if any cancel started since this flow began, or the lead stopped being contactable, undo it
       const cur = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(lead.id).first();
       if (!cur || Number(cur.setter_cancel_seq || 0) !== seq || contactable(await readSetter(db), cur)) {
@@ -263,7 +263,8 @@ async function runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs, seq 
   } catch (err) { return insertJob(db, j, lead.id, bookingUid, 'failed', null, String(err.message).slice(0, 200), nowIso); }
 }
 // Called by b2b.js after a booking is saved. Toggle OFF / no consent: returns at once, nothing queued, nothing sent.
-export async function setterOnBooked(env, lead, booking, origin = 'https://jonmac.ai', nowMs = Date.now()) {
+// seqAfterCancel: the counter value returned by the setterCancel that b2b.js ran just before (a cancel in between stops this flow).
+export async function setterOnBooked(env, lead, booking, origin = 'https://jonmac.ai', nowMs = Date.now(), seqAfterCancel = null) {
   const db = env.DB; if (!db || !lead) return { queued: 0, reason: 'no_lead' };
   const s = await readSetter(db);
   const why = contactable(s, lead);
@@ -271,7 +272,7 @@ export async function setterOnBooked(env, lead, booking, origin = 'https://jonma
   const cfg = await readConfig(db);
   const tz = validTz(lead.tz) || DEFAULT_TZ;
   const plan = planJobs(lead, booking, nowMs, tz);
-  const seq = Number((await db.prepare('SELECT setter_cancel_seq FROM b2b_leads WHERE id = ?').bind(lead.id).first())?.setter_cancel_seq || 0);
+  const seq = seqAfterCancel ?? Number((await db.prepare('SELECT setter_cancel_seq FROM b2b_leads WHERE id = ?').bind(lead.id).first())?.setter_cancel_seq || 0);
   let queued = 0;
   for (const j of plan) {
     // re-check before every step: a STOP, cancel, reschedule or toggle OFF landing mid-loop stops the rest
@@ -287,7 +288,7 @@ export async function setterCancel(env, leadId, reason, nowMs = Date.now(), only
   const nowIso = iso(nowMs);
   const s = await readSetter(db);
   // first: tell any booking flow or retry still running for this lead to stop and undo (see runJob)
-  if (!onlyFailed) await db.prepare('UPDATE b2b_leads SET setter_cancel_seq = COALESCE(setter_cancel_seq, 0) + 1 WHERE id = ?').bind(leadId).run();
+  const bumped = onlyFailed ? null : await db.prepare('UPDATE b2b_leads SET setter_cancel_seq = COALESCE(setter_cancel_seq, 0) + 1 WHERE id = ? RETURNING setter_cancel_seq').bind(leadId).first();
   const { results } = await db.prepare(`SELECT * FROM b2b_setter_jobs WHERE lead_id = ? AND status IN (${onlyFailed ? "'cancel_failed'" : "'queued', 'scheduled', 'cancel_failed'"})`).bind(leadId).all();
   let cancelled = 0;
   for (const row of results || []) {
@@ -310,7 +311,7 @@ export async function setterCancel(env, leadId, reason, nowMs = Date.now(), only
     }
   }
   if (!onlyFailed) try { await db.prepare("UPDATE b2b_reminders SET status = 'cancelled', error = ? WHERE lead_id = ? AND status = 'queued'").bind(reason ? String(reason).slice(0, 100) : 'cancelled', leadId).run(); } catch { /* table missing in old envs */ }
-  return { cancelled };
+  return { cancelled, seq: bumped ? Number(bumped.setter_cancel_seq) : null };
 }
 // Cron: retry Telnyx deletes that failed earlier (a cancelled call or text must not fire). No rows = no request.
 export async function retryFailedCancels(env, nowMs = Date.now()) {
@@ -340,8 +341,10 @@ export async function setterMissed(env, jobId, leadId, nowMs = Date.now()) {
   const at = nextInWindow(nowMs + RETRY_GAP_MS, tz);
   const startMs = Date.parse(lead.call_at || '');
   if (Number.isFinite(startMs) && at >= startMs - 15 * 60 * 1000) return { retried: false, reason: 'too_close_to_call' };
+  // a cancel since this call was scheduled (seq stored on the job) means no retry
+  if (Number(lead.setter_cancel_seq || 0) !== Number(j.cancel_seq || 0)) return { retried: false, reason: 'cancelled' };
   const cfg = await readConfig(db);
-  await runJob(env, db, s, cfg, lead, { uid: j.booking_uid, start: lead.call_at }, { kind: 'ai_call', channel: 'phone', due: at, attempt: j.attempt + 1 }, tz, 'https://jonmac.ai', nowMs, Number(lead.setter_cancel_seq || 0));
+  await runJob(env, db, s, cfg, lead, { uid: j.booking_uid, start: lead.call_at }, { kind: 'ai_call', channel: 'phone', due: at, attempt: j.attempt + 1 }, tz, 'https://jonmac.ai', nowMs, Number(j.cancel_seq || 0));
   return { retried: true, attempt: j.attempt + 1 };
 }
 
