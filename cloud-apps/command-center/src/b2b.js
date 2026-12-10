@@ -423,8 +423,16 @@ async function logView(env, page, request) {
   try { await fetch(env.B2B_VIEW_ALERT_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); } catch (err) { console.error('b2b view alert', err.message); }
 }
 
+const SAMPLE_THUMBS = [['#111111', '#F7F7F6', 'Sample concept 1', 'The $20k/mo video team I replaced'], ['#F7F7F6', '#111111', 'Sample concept 2', '14 days to a private AI studio'], ['#1F5FD6', '#FFFFFF', 'Sample concept 3', '~$5 a video, no filming']];
+export function sampleSvg(n) {
+  const [bg, fg, tag, line] = SAMPLE_THUMBS[n - 1];
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720"><rect width="1280" height="720" fill="${bg}"/><rect x="40" y="40" width="1200" height="640" fill="none" stroke="${fg}" stroke-opacity=".25" stroke-width="4" rx="24"/><text x="80" y="140" fill="${fg}" font-family="Helvetica, Arial, sans-serif" font-size="40" opacity=".7">${tag} (example)</text><text x="80" y="400" fill="${fg}" font-family="Helvetica, Arial, sans-serif" font-size="58" font-weight="700">${line}</text></svg>`;
+}
 async function demoRoute(request, env, ctx, path) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': NOINDEX } });
+  // Three plain sample thumbnails for the labelled sample page (no image generator): /demo/s/1.svg .. 3.svg
+  const sv = /^\/s\/([1-3])\.svg$/.exec(path);
+  if (sv) return new Response(sampleSvg(Number(sv[1])), { headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=86400', 'X-Robots-Tag': NOINDEX, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" } });
   const img = /^\/i\/([a-z0-9-]{3,80}\/[1-3]-[a-z0-9]{6}\.(png|jpg|webp))$/.exec(path);
   if (img) {
     const obj = env.UPLOADS ? await env.UPLOADS.get(`b2b/demo/${img[1]}`) : null;

@@ -310,3 +310,11 @@ test('publish API: base64 thumbnails go to R2 and are served under /demo/i/; wit
   assert.equal(img.status, 200); assert.equal(img.headers.get('Content-Type'), 'image/png');
   assert.equal((await call(env, '/demo/i/a%2F..%2F..%2Fsecret.png')).status, 404);
 });
+
+test('sample thumbnails: /demo/s/1..3.svg are plain labelled SVGs; others 404', async () => {
+  const env = makeEnv();
+  const r = await call(env, '/demo/s/2.svg');
+  assert.equal(r.status, 200); assert.equal(r.headers.get('Content-Type'), 'image/svg+xml');
+  assert.match(await r.text(), /Sample concept 2 \(example\)/);
+  assert.equal((await call(env, '/demo/s/4.svg')).status, 404);
+});
