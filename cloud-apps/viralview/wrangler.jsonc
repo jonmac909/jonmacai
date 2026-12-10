@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // viralview.jonmac.ai: the gate in front of the redesigned MacFrames UI preview on GPU1 (README.md, worker.js).
+  "name": "jonmac-viralview",
+  "main": "worker.js",
+  "compatibility_date": "2026-09-07",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } }, // console.error only: /__enter URLs carry tickets
+  // The Worker is the whole of this host. Deploying makes the DNS record (Jon approved 2026-12-10).
+  "routes": [{ "pattern": "viralview.jonmac.ai", "custom_domain": true }],
+  // Ticket checks go to the dashboard Worker (GET /dashboard/api/viralview/check).
+  "services": [{ "binding": "DASH", "service": "jonmac-command-center" }],
+  // The preview: the Workers VPC service "viralview-ui", 127.0.0.1:5210 on GPU1 through the tunnel "hyper-studio".
+  // An id, not a secret.
+  "vpc_services": [{ "binding": "VIRALVIEW", "service_id": "01a2608c-a212-7b93-8029-aefecb5c9110" }]
+  // Secrets: GATE_SECRET signs this host's own cookie; MACFRAMES_GATE_KEY is the key the app checks (README.md).
+}
