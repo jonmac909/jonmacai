@@ -118,6 +118,9 @@ test('post-call capture: call-ended event with only a transcript (fixture) fills
   const raw = JSON.stringify({ data: { id: 'end-1', event_type: 'call.conversation.ended', payload: { direction: 'outgoing', to: PHONE, from: '+12365550100', transcript } } });
   assert.equal((await call(env, '/api/b2b/telnyx/events', post(raw, { ...signed(raw), 'telnyx-signature-ed25519': signed('x')['telnyx-signature-ed25519'] }))).status, 401);
   assert.equal((await row(env, id)).call_goal, null);
+  const rawT = JSON.stringify({ data: { id: 'end-test', event_type: 'call.conversation.ended', payload: { to: PHONE, metadata: { test: 'dashboard' }, transcript } } });
+  assert.equal((await (await call(env, '/api/b2b/telnyx/events', post(rawT, signed(rawT)))).json()).captured, false, 'test call never captures');
+  assert.equal((await row(env, id)).call_goal, null);
   const res = await (await call(env, '/api/b2b/telnyx/events', post(raw, signed(raw)))).json();
   assert.equal(res.captured, true);
   const l = await row(env, id);
@@ -129,7 +132,8 @@ test('post-call capture: call-ended event with only a transcript (fixture) fills
 test('capture parser: needs 2+ labels (an ordinary summary is not a capture), caps length, the insight asks for all 5', () => {
   assert.equal(S.parseCaptureText('Dana confirmed Tuesday at 10am.'), null);
   assert.equal(S.parseCaptureText('Goal: one thing only'), null);
-  const c = S.parseCaptureText(`- **Main goal:** ${'x'.repeat(900)}\n- Questions: n/a`);
+  assert.equal(S.parseCaptureText('Goal: grow\nQuestions: none'), null, '2 labels is still a summary');
+  const c = S.parseCaptureText(`- **Main goal:** ${'x'.repeat(900)}\n- Questions: n/a\n- How they heard: none`);
   assert.equal(c.call_goal.length, 500); assert.equal(c.call_questions, null);
   for (const l of ['Main goal:', 'Channels/links:', 'Partner/decision-maker:', 'How they heard:', 'Questions:']) assert.ok(S.CAPTURE_INSIGHT.includes(l), l);
   assert.deepEqual(Object.keys(S.parseCaptureText(S.CAPTURE_INSIGHT.split('\n').slice(1).join('\n'))).sort(), [...S.CAPTURE_FIELDS].sort());

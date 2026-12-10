@@ -603,7 +603,8 @@ const CAP_LABELS = [
 ];
 const capKey = (label) => (CAP_LABELS.find(([, re]) => re.test(String(label).trim().toLowerCase())) || [])[0] || null;
 const capVal = (v) => { const t = String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 500); return !t || /^(?:none|n\/?a|null|unknown|not (?:said|mentioned)|-+)\.?$/i.test(t) ? null : t; };
-// One insight result -> capture object, or null when it is not a capture (needs 2+ of the 5 labels).
+// One insight result -> capture object, or null when it is not a capture (needs 3+ of the 5 labels, so a free-text
+// summary with a stray "Goal:" line stays the summary).
 export function parseCaptureText(text) {
   const out = {}; let n = 0;
   const j = parseJson(String(text || '').trim());
@@ -614,7 +615,7 @@ export function parseCaptureText(text) {
       const f = m && capKey(m[1]); if (f) { n++; out[f] = capVal(m[2]); }
     }
   }
-  return n >= 2 ? out : null;
+  return n >= 3 ? out : null;
 }
 // Transcript fallback: [{role, content|text}] or "Assistant: ...\nUser: ..." text. The answer to each flow question is
 // the caller's next turn; channels are any links or handles the caller said.
@@ -672,6 +673,7 @@ async function signedRoute(request, env, kind, ctx) {
     let cap = null; const results = [];
     for (const r of all) { const c = parseCaptureText(r); if (c && !cap) cap = c; else if (!c) results.push(r); }
     if (!cap) cap = captureFromTranscript(p.transcript || p.messages);
+    if (md.test) cap = null; // dashboard Run Test Call: never write onto a lead matched by phone
     const outRaw = results.find((r) => normalizeOutcome(r) !== 'Other');
     const outcome = outRaw ? normalizeOutcome(outRaw) : 'Other';
     const summary = results.filter((r) => r !== outRaw).sort((a, b) => b.length - a.length)[0] || null;
@@ -704,6 +706,7 @@ async function signedRoute(request, env, kind, ctx) {
     let lead = /^l_[0-9a-f]{16}$/.test(String(md.lead_id || '')) ? await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(md.lead_id).first() : null;
     if (!lead) lead = await leadByPhone(db, md.telnyx_end_user_target || e164(p.direction === 'incoming' ? p.from : p.to) || md.to || md.from);
     if (!lead) return json({ ok: true, lead_id: null });
+    if (md.test) return json({ ok: true, lead_id: lead.id, captured: false });
     const cap = parseCaptureText(p.summary) || captureFromTranscript(p.transcript || p.messages || p.message_history);
     return json({ ok: true, lead_id: lead.id, captured: await saveCapture(db, lead.id, cap, nowIso) });
   }
