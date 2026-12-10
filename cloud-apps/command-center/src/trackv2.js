@@ -152,6 +152,11 @@ export async function dfyRedirect(request, env, ctx) {
   return fixedRedirect(request, env, ctx, 'web', 'dfy', ['docs.google.com']);
 }
 
+// jonmac.ai/call: Jon's Cal.com booking page, same rules as /dfy, web piece 'call' (migration 0067). cal.com only.
+export async function callRedirect(request, env, ctx) {
+  return fixedRedirect(request, env, ctx, 'web', 'call', ['cal.com']);
+}
+
 // jonmac.ai/threads: the Threads bio link for @jonmacofficial (platform 'th', external id 'bio', migration 0049).
 // Same as /hq: click logged, jm_vid cookie, stored target sent as is (no UTM). Only Skool targets redirect.
 export async function threadsRedirect(request, env, ctx) {

@@ -7,7 +7,7 @@ import { handleCall } from './call.js';
 import { reviewProxy } from './videoreview.js';
 import { reviewHook } from './reviewhook.js';
 import { trackRedirect } from './track.js';
-import { agenthqRedirect, chatRedirect, dfyRedirect, goRedirect, hqRedirect, resourcesRedirect, threadsRedirect } from './trackv2.js';
+import { agenthqRedirect, callRedirect, chatRedirect, dfyRedirect, goRedirect, hqRedirect, resourcesRedirect, threadsRedirect } from './trackv2.js';
 import { addonsPage, viralGuidePage } from './resources.js';
 import { hubPage, guideRoute } from './guides.js';
 import { skoolRedirect, skoolHome, handleTracker, isBuiltIn } from './skool.js';
@@ -148,6 +148,7 @@ export default {
     if (url.pathname === '/agenthq') return agenthqRedirect(request, env, ctx); // same as /hq, own piece
     if (url.pathname === '/chat') return chatRedirect(request, env, ctx); // WhatsApp chat (Skool DMs), tracked; every other path under the chat* route (/chatgpt) is the main site's
     if (url.pathname === '/dfy') return dfyRedirect(request, env, ctx); // DFY offer Google Doc, tracked; every other path under the dfy* route is the main site's
+    if (url.pathname === '/call') return callRedirect(request, env, ctx); // Jon's Cal.com booking page, tracked; every other path under the call* route is the main site's (/dashboard/call is unaffected)
     if (url.pathname === '/threads') return threadsRedirect(request, env, ctx); // Threads bio (@jonmacofficial), tracked; every other path under the threads* route is the main site's
     // Free guides page and its one-link-per-account /r/<code> (t_4aa9d1b07c5c4708); other paths under them go to the main site below.
     if (url.pathname === '/resources' || url.pathname === '/resources/') return hubPage(request, env); // same hub as /free (t_8595ac15ec2d46bf), keeps ?src=
@@ -251,7 +252,7 @@ export default {
         if (known || dbDown) return skoolRedirect(request, env, ctx);
       }
       // The built-in routes are wildcards (jonmac.ai/x* so /x?fbclid=1 reaches us); any other path under them is the main site's, unchanged.
-      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'join', 'vca', 'hq', 'agenthq', 'chat', 'dfy', 'threads', 'resources', 'r/', ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
+      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'join', 'vca', 'hq', 'agenthq', 'chat', 'dfy', 'call', 'threads', 'resources', 'r/', ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
         try { return await env.APEX.fetch(request); } catch (err) { console.error('apex pass-through', err.message); return new Response('Bad gateway', { status: 502 }); }
       }
       return new Response('Not found', { status: 404 });
