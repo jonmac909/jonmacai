@@ -26,7 +26,7 @@ a{color:var(--blue-text)}img,video,iframe{max-width:100%;display:block}
 .logo .m{width:32px;height:32px;flex-shrink:0;border-radius:9px;background:var(--blue);color:#fff;display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:700}
 .nav{display:flex;align-items:center;gap:26px}
 .nav a{color:var(--ink);text-decoration:none;font-size:14px}.nav a:hover{color:var(--blue-text)}
-.nav .pill{display:inline-flex;align-items:center;min-height:44px;padding:8px 18px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-weight:600;white-space:nowrap}
+.nav .pill{display:inline-flex;align-items:center;min-height:48px;padding:8px 18px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-weight:600;white-space:nowrap}
 .nav .pill:hover{border-color:var(--blue-hover);color:var(--ink)}
 .pill .s{display:none}
 @media(max-width:759px){.nav .nl,.pill .l{display:none}.pill .s{display:inline}}
@@ -455,7 +455,7 @@ const DEMO_CSS = `
 .bul{margin:0;padding-left:20px}.bul li{margin:0 0 8px}
 .roi input[type=range]{width:100%;accent-color:#2563EB;min-height:32px}
 .big{font-size:clamp(34px,6vw,52px);font-weight:700;letter-spacing:-.02em;line-height:1.1}
-.seg{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.seg button{min-height:44px;padding:8px 16px;border-radius:999px;border:1px solid var(--line);background:var(--card);font:600 14px var(--font);cursor:pointer;color:var(--ink)}.seg button[aria-pressed=true]{background:var(--blue);color:#fff;border-color:var(--blue)}
+.seg{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.seg button{min-height:48px;padding:8px 16px;border-radius:999px;border:1px solid var(--line);background:var(--card);font:600 14px var(--font);cursor:pointer;color:var(--ink)}.seg button[aria-pressed=true]{background:var(--blue);color:#fff;border-color:var(--blue)}
 .banner{background:rgba(251,191,36,0.1);border:1px solid rgba(251,191,36,0.35);color:#FCD34D;border-radius:11px;padding:10px 14px;font-size:14px;margin:0 0 16px}
 .eyebrow.tl0{text-align:left}
 `;
