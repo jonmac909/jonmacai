@@ -11,7 +11,7 @@ import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './t
 import { readVid } from './trackv2.js';
 import { applyPage, bookedPage, specPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL } from './b2b_pages.js';
 import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterStatus, validTz, retryFailedCancels } from './telnyx_setter.js';
-import { smsOnBooked, modeFor, readSmsCfg, smsForCrm, smsSimulate, SENDER_NAMES } from './sms_flow.js';
+import { smsOnBooked, smsOnCancelled, burstDone, modeFor, readSmsCfg, smsForCrm, smsSimulate } from './sms_flow.js';
 import { botOf } from './bots.js';
 export { retryFailedCancels };
 
@@ -663,7 +663,7 @@ async function bookingBooked(db, provider, eventId, type, booking, origin, env =
   const fresh = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(lead.id).first();
   if (validTz(booking.tz) && !fresh.tz) await db.prepare('UPDATE b2b_leads SET tz = ? WHERE id = ?').bind(validTz(booking.tz), lead.id).run();
   // Conversational SMS (src/sms_flow.js): when it is live for this lead its burst replaces the setter's confirmation text.
-  const convLive = modeFor(await readSetter(db), await readSmsCfg(db), env, fresh) === 'live';
+  const convLive = modeFor(await readSetter(db), await readSmsCfg(db), env, fresh) === 'live' && !(await burstDone(db, lead.id)); // a reschedule keeps the confirmation text
   const setter = await setterOnBooked({ ...env, DB: db }, fresh, { ...booking, start: booking.start || fresh.call_at }, origin, Date.now(), seq, { skipConfirmSms: convLive });
   let sms = { queued: 0 };
   try { sms = await smsOnBooked({ ...env, DB: db }, ctx, fresh, { ...booking, start: booking.start || fresh.call_at }); } catch (err) { console.error('sms burst', err.message); }
@@ -682,6 +682,7 @@ async function bookingCancelled(env, provider, eventId, type, leadId, email) {
   if (!(await logEvent(env.DB, provider, eventId, type, lead?.id || null, 'ok', 'booking cancelled'))) return json({ ok: true, duplicate: true });
   if (!lead) return json({ ok: true, lead_id: null, note: 'no lead matched' });
   const r = await setterCancel(env, lead.id, 'booking cancelled');
+  await smsOnCancelled(env, lead.id);
   return json({ ok: true, lead_id: lead.id, cancelled: r.cancelled });
 }
 

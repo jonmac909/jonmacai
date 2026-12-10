@@ -464,6 +464,7 @@ async function toolRoute(request, env, name) {
     const { results } = await db.prepare(`SELECT id FROM b2b_leads WHERE phone IN (${v.map(() => '?').join(', ')})`).bind(...v).all();
     for (const l of results || []) {
       await db.prepare('UPDATE b2b_leads SET sms_opt_out_at = COALESCE(sms_opt_out_at, ?), updated_at = ? WHERE id = ?').bind(nowIso, nowIso, l.id).run();
+      try { await db.prepare('UPDATE b2b_leads SET voice_opt_out_at = COALESCE(voice_opt_out_at, ?) WHERE id = ?').bind(nowIso, l.id).run(); } catch { /* before 0072 */ } // a later START re-enables SMS only
       await setterCancel(env, l.id, 'asked not to be contacted (call)');
     }
     await log(db, 'do_not_contact', lead.id, 'asked on a call');
@@ -602,8 +603,13 @@ async function signedRoute(request, env, kind, ctx) {
     // Two-way SMS (src/sms_flow.js): opt-out first (all SMS + AI calls), START, unknown / own number = log only,
     // then the deterministic reply rules for a known booked lead. Event id already deduped above.
     if (String(p.direction || 'inbound') !== 'inbound') return json({ ok: true, ignored: 'outbound' });
-    const r = await smsInbound(env, ctx, { from: p.from?.phone_number, to: Array.isArray(p.to) ? p.to[0]?.phone_number : p.to, text: p.text, eventId });
-    return json(r);
+    try {
+      return json(await smsInbound(env, ctx, { from: p.from?.phone_number, to: Array.isArray(p.to) ? p.to[0]?.phone_number : p.to, text: p.text, eventId }));
+    } catch (err) { // let Telnyx's retry run it again (a STOP must never be lost to the dedupe row)
+      await db.prepare('DELETE FROM b2b_webhook_log WHERE provider = ? AND event_id = ?').bind(`telnyx_${kind}`, eventId).run().catch(() => {});
+      console.error('sms inbound', err.message);
+      return json({ ok: false, error: 'server_error' }, 500);
+    }
   }
   if (type === 'call.hangup' || type === 'call.recording.saved') {
     const other = e164(p.direction === 'incoming' ? p.from : p.to) || e164(p.to);

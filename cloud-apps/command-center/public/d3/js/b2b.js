@@ -177,6 +177,7 @@ function fmtTime(iso) {
 }
 function fmtBooking(b, tz) {
   const t = b && Number(b.startMs);
+  if (b && typeof b.label === 'string' && b.label) return b.label + ' (lead time)';
   if (!Number.isFinite(t)) return '';
   try { return new Date(t).toLocaleString('en-US', { timeZone: tz || undefined, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }); } catch { return new Date(t).toISOString(); }
 }

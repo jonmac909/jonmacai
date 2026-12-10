@@ -229,6 +229,12 @@ test('inbound links: URLs and handles saved to the lead links (same table as /bo
   // a second text with more links merges into the same row
   await say(env, lead.phone, 'tiktok.com/@dana');
   assert.equal(JSON.parse((await rows(env, 'SELECT links_json FROM b2b_precall WHERE lead_id = ?', lead.id))[0].links_json).length, 4);
+  // share links from a phone (?si=, watch?v=) are links, not questions: still a normal reply
+  const env3 = makeEnv(); stubFetch(); resetClock();
+  const l3 = await bookedLead(env3);
+  calList = [calBooking('c1', at, l3.email)];
+  const r3 = await say(env3, l3.phone, 'https://youtu.be/abc123?si=XyZ and https://www.instagram.com/dana?igsh=pay1');
+  assert.equal(r3.reply, 2, 'share links get the normal reply');
   assert.deepEqual(extractLinks('email me at dana@x.com'), []);
   assert.deepEqual(extractLinks('my yt is @danafit'), ['https://www.youtube.com/@danafit']);
 });
@@ -319,7 +325,7 @@ test('reply cap: at most 3 automated reply turns per lead, then needs_jon; per-l
 });
 
 test('opt-out: every keyword and phrase turns off SMS and AI calls, cancels everything queued; keywords get no reply from us (Telnyx replies), phrases one confirmation', async () => {
-  const cases = [['STOP', 'keyword'], ['stop', 'keyword'], ['STOPALL', 'keyword'], ['UNSUBSCRIBE', 'keyword'], ['Cancel', 'keyword'], ['END', 'keyword'], ['quit.', 'keyword'], ['Stop please', 'keyword'],
+  const cases = [['STOP', 'keyword'], ['stop', 'keyword'], ['STOPALL', 'keyword'], ['UNSUBSCRIBE', 'keyword'], ['Cancel', 'keyword'], ['END', 'keyword'], ['quit.', 'keyword'], ['REVOKE', 'keyword'], ['opt out', 'keyword'], ['Stop please', 'phrase'], ['Please stop', 'phrase'], ['pls stop texting', 'phrase'],
     ["don't text me", 'phrase'], ['Please stop texting me', 'phrase'], ['dont text me anymore', 'phrase']];
   for (const [text, kind] of cases) {
     assert.equal(optOutKind(text), kind, text);
@@ -425,4 +431,39 @@ test('dashboard: thread escaped, dry-run marks, needs_jon + duplicate flags, sim
   const st = renderSettings({ config: { SMS_SENDER_NAME: 'Emily', CONVERSATIONAL_SMS: '0' }, config_keys: [{ key: 'CONVERSATIONAL_SMS', label: 'Conversational SMS', kind: 'bool' }, { key: 'SMS_SENDER_NAME', label: 'SMS sender name', kind: 'choice', options: ['Jon', 'Emily'] }] });
   assert.match(st, /<select id="cfg-SMS_SENDER_NAME" data-key="SMS_SENDER_NAME" data-kind="choice"><option value="Jon">Jon<\/option><option value="Emily" selected>Emily<\/option><\/select>/);
   assert.match(st, /id="cfg-CONVERSATIONAL_SMS" data-key="CONVERSATIONAL_SMS" data-kind="bool">/);
+});
+
+test('review fixes: first text carries the STOP line even with future setter reminders; a cancelled booking drops the queued burst; other numbers ignored; a call opt-out keeps calls off after START; a failed STOP is retried', async () => {
+  const env = makeEnv(); stubFetch(); resetClock();
+  await setCfg(env, { ...READY, CONVERSATIONAL_SMS: '1' });
+  const lead = await addLead(env, { tz: 'America/Toronto' });
+  await env.DB.prepare("INSERT INTO b2b_setter_jobs (lead_id, kind, channel, due_at, status, telnyx_event_id, created_at) VALUES (?, 'sms_24h', 'sms', ?, 'scheduled', 'ev1', 'x')").bind(lead.id, new Date(Date.now() + 4 * 86400e3).toISOString()).run();
+  await smsOnBooked(env, null, lead, { uid: 'b1' }, localAt(1, 22, 'America/Toronto'));
+  const th = await thread(env, lead.id);
+  assert.ok(th[3].body.endsWith(STOP_FOOTER), 'future reminders are not a first contact');
+  // booking cancelled before 9:00: the queued burst is gone, nothing goes out at 9:00
+  const raw = JSON.stringify({ triggerEvent: 'BOOKING_CANCELLED', payload: { uid: 'b1', metadata: { lead_id: lead.id }, attendees: [{ email: lead.email }] } });
+  await call(env, '/api/b2b/webhooks/calcom', post(raw, { 'X-Cal-Signature-256': createHmac('sha256', 'cal-secret').update(raw).digest('hex') }));
+  assert.equal((await thread(env, lead.id)).length, 0);
+  virt = localAt(2, 9, 'America/Toronto') + 5 * 60e3 - Date.now();
+  await sendDueSms(env, timing.now());
+  assert.equal(sends().length, 0);
+  // a text to another number on the same profile: not the setter, no reply
+  resetClock();
+  const l2 = await addLead(env);
+  const rawO = JSON.stringify({ data: { id: 'o1', event_type: 'message.received', payload: { direction: 'inbound', from: { phone_number: l2.phone }, to: [{ phone_number: '+12065550100' }], text: "that's it" } } });
+  const j = await (await call(env, '/api/b2b/telnyx/events', post(rawO, signed(rawO)))).json();
+  assert.equal(j.other_number, true); assert.equal(sends().length, 0);
+  // STOP whose processing throws: the dedupe row is removed so Telnyx's retry stores it
+  const env4 = makeEnv(); stubFetch();
+  const l4 = await bookedLead(env4);
+  const rawS = JSON.stringify({ data: { id: 's1', event_type: 'message.received', payload: { direction: 'inbound', from: { phone_number: l4.phone }, to: [{ phone_number: OUR_NUMBER }], text: 'STOP' } } });
+  env4.DB.sqlite.exec('ALTER TABLE b2b_leads RENAME COLUMN voice_opt_out_at TO v_old');
+  const bad = await call(env4, '/api/b2b/telnyx/events', post(rawS, signed(rawS)));
+  assert.equal(bad.status, 500);
+  assert.ok((await rows(env4, 'SELECT sms_opt_out_at FROM b2b_leads WHERE id = ?', l4.id))[0].sms_opt_out_at, 'SMS opt-out stored before anything else');
+  env4.DB.sqlite.exec('ALTER TABLE b2b_leads RENAME COLUMN v_old TO voice_opt_out_at');
+  const ok = await (await call(env4, '/api/b2b/telnyx/events', post(rawS, signed(rawS)))).json();
+  assert.equal(ok.opted_out, 1, 'the retry is processed, not dropped as a duplicate');
+  assert.ok((await rows(env4, 'SELECT voice_opt_out_at FROM b2b_leads WHERE id = ?', l4.id))[0].voice_opt_out_at);
 });

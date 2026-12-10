@@ -143,8 +143,9 @@ export async function smsOnBooked(env, ctx, lead, booking, nowMs = Date.now(), f
   if (!mode) return { queued: 0, reason: 'no_consent_or_opted_out' };
   const tz = leadTz(lead, booking?.tz);
   await ensureConv(db, lead.id, tz, nowMs);
-  const prior = await db.prepare("SELECT COUNT(*) AS n FROM b2b_sms_thread WHERE lead_id = ? AND direction = 'out' AND status IN ('sent', 'dry_run', 'sending', 'queued')").bind(lead.id).first();
-  const setterSms = await db.prepare("SELECT COUNT(*) AS n FROM b2b_setter_jobs WHERE lead_id = ? AND channel = 'sms' AND status IN ('sent', 'scheduled', 'done')").bind(lead.id).first().catch(() => ({ n: 0 }));
+  const prior = await db.prepare("SELECT COUNT(*) AS n FROM b2b_sms_thread WHERE lead_id = ? AND direction = 'out' AND status IN ('sent', 'sending')").bind(lead.id).first();
+  // first contact = nothing from us reached the lead yet (future setter reminders do not count: the burst goes first)
+  const setterSms = await db.prepare("SELECT COUNT(*) AS n FROM b2b_setter_jobs WHERE lead_id = ? AND channel = 'sms' AND (status = 'sent' OR (status IN ('scheduled', 'done') AND due_at <= ?))").bind(lead.id, iso(nowMs)).first().catch(() => ({ n: 0 }));
   const texts = burstTexts(lead, c.sender, await knownLinks(db, lead), !Number(prior?.n) && !Number(setterSms?.n));
   if ((await outCount24h(db, lead.id, nowMs)) + texts.length > SMS_DAILY_CAP) { await flagJon(db, lead.id, 'daily SMS cap reached (burst not sent)', nowMs); return { queued: 0, reason: 'daily_cap' }; }
   const start = burstStart(nowMs, tz);
@@ -157,6 +158,16 @@ function runInline(env, ctx, leadId) {
   const p = deliverLead(env, leadId).catch((err) => console.error('sms deliver', err.message));
   if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(p);
   return p;
+}
+
+// A cancelled booking: unsent bubbles go (none was sent, so nothing is lost); a new booking can queue the burst again.
+export async function smsOnCancelled(env, leadId) {
+  if (!env.DB || !leadId) return 0;
+  try { const r = await env.DB.prepare("DELETE FROM b2b_sms_thread WHERE lead_id = ? AND direction = 'out' AND status = 'queued'").bind(leadId).run(); return r?.meta?.changes || 0; } catch { return 0; }
+}
+// Has this lead had its burst already (any status but removed)? Used so a reschedule keeps the setter's confirmation text.
+export async function burstDone(db, leadId) {
+  try { return !!(await db.prepare("SELECT 1 AS x FROM b2b_sms_thread WHERE lead_id = ? AND kind LIKE 'burst%' LIMIT 1").bind(leadId).first()); } catch { return false; }
 }
 
 // ---- delivery: claim (queued -> sending), then dry-run record or one Telnyx send ----
@@ -207,18 +218,22 @@ export async function sendDueSms(env, nowMs = Date.now()) {
 
 // ---- inbound rules (pure; tested) ----
 const norm = (t) => String(t || '').normalize('NFKC').replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
-const OPT_WORD = /^(stop|stopall|stop all|unsubscribe|cancel|end|quit)[\s.!]*$/i;
-const OPT_LEAD = /^(stop|stopall|unsubscribe|quit)\b/i; // "STOP please", "unsubscribe me"
-const OPT_PHRASE = /\b(don'?t|do not|dont) (text|message|txt|contact|call) me\b|\bstop (texting|messaging|txting|contacting|calling)\b|\b(remove|take) me off\b|\bopt ?out\b|\bno more (texts|messages)\b|\bleave me alone\b/i;
+// The exact carrier opt-out words (CTIA list incl. REVOKE / OPTOUT): Telnyx's default handling replies to these.
+const OPT_WORD = /^(stop|stopall|unsubscribe|cancel|end|quit|revoke|optout|opt out|opt-out)[\s.!]*$/i;
+// Anything else that clearly says stop is an opt-out too, and gets our one confirmation.
+const OPT_LEAD = /^(stop|stopall|stop all|unsubscribe|quit|revoke|opt ?-?out)\b/i; // "STOP please", "unsubscribe me"
+const OPT_PHRASE = /\b(don'?t|do not|dont) (text|message|txt|contact|call) (me|us)\b|\bstop (texting|messaging|txting|contacting|calling|it|now|this|these)\b|\b(please|pls|plz) stop\b|\b(remove|take) me off\b|\bopt ?-?out\b|\bunsubscribe\b|\bno more (texts|messages|calls)\b|\bleave me alone\b|^stop\W*$/i;
 export function optOutKind(text) {
   const t = norm(text);
-  if (OPT_WORD.test(t) || OPT_LEAD.test(t)) return 'keyword'; // Telnyx's own opt-out handling replies to these
-  if (OPT_PHRASE.test(t)) return 'phrase'; // not a carrier keyword: we confirm once
+  if (OPT_WORD.test(t)) return 'keyword'; // Telnyx's own opt-out handling replies to these
+  if (OPT_LEAD.test(t) || OPT_PHRASE.test(t)) return 'phrase'; // not an exact carrier keyword: we confirm once
   return null;
 }
 export const isStart = (text) => /^(start|unstop|resume)[\s.!]*$/i.test(norm(text));
-const UNCLEAR = /\?|\$|\b(price|pricing|cost|costs|how much|pay|paid|payment|refund|money|reschedul\w*|resched|move|change|cancel\w*|different time|another time|other time|can'?t make|cannot make|won'?t make|not available|busy|who is this|who'?s this|who are you|what is this|scam|spam|wtf|fuck\w*|shit|damn|angry|annoy\w*|lawyer|sue|report|bot|robot|real person|human|call me)\b/i;
-export const isUnclear = (text) => UNCLEAR.test(norm(text));
+const UNCLEAR = /\?|\$|\b(price|pricing|cost|costs|how much|pay|paid|payment|refund|money|reschedul\w*|resched|move|change|cancel\w*|different time|another time|other time|can'?t make|cannot make|won'?t make|not available|busy|who is this|who'?s this|who are you|what is this|scam|spam|wtf|fuck\w*|shit|damn|angry|annoy\w*|lawyer|sue|robot|real person|human|call me)\b/i;
+// Links are removed first: share links carry "?si=", "watch?v=" and words like "pay" in their paths.
+export const stripLinks = (text) => norm(text).replace(/\bhttps?:\/\/\S+/gi, ' ').replace(new RegExp(`\\b(?:www\\.)?[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:${'com|ai|io|net|org|co|me|ly|tv|app|ca|us|uk|be|biz|info|store|shop|site|online|page|link|xyz|studio|media|agency'})\\b\\S*`, 'gi'), ' ').replace(/@[A-Za-z0-9._-]+/g, ' ');
+export const isUnclear = (text) => UNCLEAR.test(stripLinks(text));
 const ACK_W = "ok|okay|k|kk|will do|sure|sounds good|perfect|great|cool|got it|thanks|thank you|thx|ty|yes|yep|yeah|yup|awesome|done|see you|see you then|see you there|talk then|talk soon|appreciate it|nice|amazing|sweet";
 const DONE_W = `${ACK_W}|that'?s it|thats it|that is it|that'?s all|thats all|that is all|that'?s everything|that'?s about it|nope|no|nah|nothing|nothing else|none|all good|all set|just that|just those|just this|only that|only those|here you go|here it is|here`;
 const EMO = '\\s.!,👍🙏😊🙂👌✅';
@@ -381,18 +396,23 @@ export async function smsInbound(env, ctx, { from, to, text, eventId, nowMs = Da
   const fromN = e164(from); const body = String(text || '').slice(0, 1600);
   if (!fromN && !leadId) return { ok: true, ignored: 'no_from' };
   if (fromN && (fromN === OUR_NUMBER || fromN === e164(s.TELNYX_FROM))) { await log(db, 'sms_in_own', null, `from our number ${mask(fromN)}`); return { ok: true, own_number: true }; }
+  const toN = e164(to);
+  const ours = toN && (toN === OUR_NUMBER || toN === e164(s.TELNYX_FROM));
+  if (to && !ours) { await log(db, 'sms_in_other_number', null, `to ${mask(toN)}`); return { ok: true, other_number: true }; } // another number on the profile: not the setter
   const nowIso = iso(nowMs);
   // 1. opt-out, before anything else: every lead on this number, all SMS and all AI calls, everything queued cancelled
   const opt = optOutKind(body);
   if (opt) {
     const v = fromN ? phoneVariants(fromN) : [];
     const ids = leadId ? [leadId] : ((await db.prepare(`SELECT id FROM b2b_leads WHERE phone IN (${v.map(() => '?').join(', ')})`).bind(...v).all()).results || []).map((r) => r.id);
+    // the SMS opt-out first and on its own: nothing after it (new column, Telnyx cancel) can lose it
+    for (const id of ids) await db.prepare('UPDATE b2b_leads SET sms_opt_out_at = COALESCE(sms_opt_out_at, ?), updated_at = ? WHERE id = ?').bind(nowIso, nowIso, id).run();
     for (const id of ids) {
-      await db.prepare('UPDATE b2b_leads SET sms_opt_out_at = COALESCE(sms_opt_out_at, ?), voice_opt_out_at = COALESCE(voice_opt_out_at, ?), updated_at = ? WHERE id = ?').bind(nowIso, nowIso, nowIso, id).run();
+      await db.prepare('UPDATE b2b_leads SET voice_opt_out_at = COALESCE(voice_opt_out_at, ?) WHERE id = ?').bind(nowIso, id).run();
       await db.prepare("UPDATE b2b_sms_thread SET status = 'cancelled', error = 'opted out', updated_at = ? WHERE lead_id = ? AND status = 'queued'").bind(nowIso, id).run();
       await setterCancel(env, id, 'opted out (STOP)', nowMs);
     }
-    const main = ids.length ? await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(ids[0]).first() : null;
+    const main = !ids.length ? null : leadId ? await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(leadId).first() : await leadByPhone(db, fromN);
     if (main) {
       await recordIn(db, main.id, body, eventId, nowMs, main.is_test);
       // Carrier keywords: Telnyx's default opt-out handling already replies (no autoresp config on the profile), so we
@@ -426,7 +446,8 @@ export async function smsInbound(env, ctx, { from, to, text, eventId, nowMs = Da
   const tz = validTz(conv.tz) || tz0;
   let bookings = [];
   if (conv.state === 'await_pick') { try { bookings = JSON.parse(conv.bookings_json || '[]'); } catch { bookings = []; } }
-  else if (conv.state !== 'closed') bookings = await leadBookings(env, lead, nowMs, lead.is_test ? fakeBookings : null);
+  else if (conv.state !== 'closed') bookings = await leadBookings(env, lead, nowMs, lead.is_test ? (fakeBookings || []).concat(fakeBookings ? [] : [lead.call_at].filter(Boolean)) : null); // test rows: never a Cal.com request
+  bookings = bookings.map((b) => ({ ...b, label: `${dayName(b.startMs, tz)} ${timeShort(b.startMs, tz)}` })); // the same words the lead sees, for the dashboard
   const d = decide(conv, body, links, bookings, tz);
   if (d.flag) { await flagJon(db, lead.id, d.flag, nowMs, body); return { ok: true, lead_id: lead.id, links: saved, reply: 0, needs_jon: d.flag }; }
   if (!d.replies.length) return { ok: true, lead_id: lead.id, links: saved, reply: 0 };
@@ -473,6 +494,8 @@ export async function smsSimulate(env, body, nowMs = Date.now()) {
   const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   const action = String(body.action || 'inbound');
   if (action === 'lead') { // a fresh is_test "QC Test" lead with consent and a booking time (no Cal.com booking is made)
+    const made = await db.prepare("SELECT COUNT(*) AS n FROM b2b_leads WHERE source = 'QC' AND is_test = 1 AND created_at >= ?").bind(iso(nowMs - 24 * 3600e3)).first();
+    if (Number(made?.n || 0) >= 20) return json({ ok: false, error: 'rate_limited' }, 429);
     const hex = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
     const id = `l_${hex}`; const callAt = Date.parse(body.call_at || '') || nowMs + 2 * 24 * 3600e3;
     const phone = `+1555010${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`; // 555-01xx: fictional, never routable
