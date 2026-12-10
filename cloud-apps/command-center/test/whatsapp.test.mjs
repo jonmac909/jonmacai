@@ -226,7 +226,7 @@ test('/dash/whatsapp: signed out goes to sign-in; signed in lists members by day
 test('migration backfill marks WhatsApp-looking stored answers as existing, skips links and countries', async () => {
   const { readFileSync } = await import('node:fs');
   const e = env();
-  const sql = readFileSync(new URL('../migrations/0069_wa_welcome.sql', import.meta.url), 'utf8');
+  const sql = readFileSync(new URL('../migrations/0070_wa_welcome.sql', import.meta.url), 'utf8');
   for (const [email, ans] of [['a@x.co', '7606982033'], ['b@x.co', 'United States'], ['c@x.co', 'https://youtu.be/HH3A8PgYpwU?t=1234567']]) {
     await e.DB.prepare('INSERT INTO skool_answers (email, answer, at) VALUES (?, ?, ?)').bind(email, ans, '2026-12-09T00:00:00Z').run();
   }

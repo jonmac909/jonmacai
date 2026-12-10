@@ -3,7 +3,7 @@
 // "Hi {{1}}, Jon here, welcome to the community! Quick question: Are you here to learn AI, or to get AI agents doing real work
 // in your business and life?"
 // - Intake: the Skool "Answered Membership Questions" zap -> /track/api/answer (src/skool.js) -> waIntake: one wa_contacts row
-//   per normalized number (migration 0069).
+//   per normalized number (migration 0070).
 // - Send: from the intake request via ctx.waitUntil, no cron. Only when skool_settings wa_autosend = 'on', wa_template is set and
 //   the secrets WA_TOKEN + WA_PHONE_NUMBER_ID exist. Default OFF: rows stay pending. wa_test_numbers (optional, comma list):
 //   when set, only those numbers are sent to. One message per number ever; a failure is retried once, then marked failed.
