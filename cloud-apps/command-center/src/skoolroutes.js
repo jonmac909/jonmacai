@@ -28,7 +28,7 @@ export const SHORT_PLATFORMS = { '': ['youtube', 'YouTube'], x: ['x', 'X'], li: 
 // Plus a word's Instagram link for one account's comment DM (t_79df0d2d752b40cc), e.g. jonmac.ai/vaultigdaily = @jonmacdaily:
 // same Skool tags as <word>ig, its own Track row (POST /track/api/words ties it, also for a word already registered).
 export const IG_ACCOUNT_SUFFIXES = { igreels: 'Instagram @jonmacreels', igdaily: 'Instagram @jonmacdaily', igai: 'Instagram @jonmac.ai' };
-export const WORD_IG_ACCOUNTS = { designrepos: ['igreels'], vault: ['igdaily'], videorepos: ['igai'], uncensored: ['igdaily'], animrepos: ['igreels'], secondbrain: ['igdaily'], textcad: ['igdaily'], motionrepos: ['igai'], faceless: ['igai'], animate: ['igreels'], editor: ['igreels'], collage: ['igreels'], style: ['igreels'], blender: ['igreels'], trace: ['igai'], watch: ['igai'] };
+export const WORD_IG_ACCOUNTS = { designrepos: ['igreels'], vault: ['igdaily'], videorepos: ['igai'], uncensored: ['igdaily'], animrepos: ['igreels'], secondbrain: ['igdaily'], textcad: ['igdaily'], motionrepos: ['igai'], faceless: ['igai'], animate: ['igreels'], editor: ['igreels'], collage: ['igreels'], style: ['igreels'], blender: ['igreels'], trace: ['igai'], watch: ['igai'], upgrade: ['igdaily'], capcut: ['igreels'] };
 export const suffixesOf = (word) => ({ ...SHORT_PLATFORMS, ...Object.fromEntries((WORD_IG_ACCOUNTS[word] || []).map((s) => [s, ['instagram', IG_ACCOUNT_SUFFIXES[s]]])) });
 // Account-link-only words (t_db73daa86711447a): the bare word is another app's page (jonmac.ai/watch = Viral View), so the word
 // is never registered (no jonmac.ai/<word>* route, no <word>/x/li/fb/ig/tt links). Only its WORD_IG_ACCOUNTS links exist, each
