@@ -266,7 +266,7 @@ form.addEventListener('click',function(e){var b=e.target.closest('[data-go]');if
  var order={q4:'bottleneck',q5:'readiness'};
  if(order[go]){var prev={q4:'q3',q5:'q4'}[go];if(!val(order[go])){err(prev,'Please pick one.');return}err(prev);show(go);return}
  if(go==='finish'){var ph=val('phone').replace(/[^\\d+]/g,'');if(!/^\\+?\\d{7,15}$/.test(ph)){err('q5','Please add a mobile number with area code.');return}err('q5');b.disabled=true;
-  post({step:'finish',lead_id:lead.id,edit_key:lead.key,bottleneck:val('bottleneck'),readiness:val('readiness'),phone:ph}).then(function(j){b.disabled=false;
+  post({step:'finish',lead_id:lead.id,edit_key:lead.key,bottleneck:val('bottleneck'),readiness:val('readiness'),phone:ph,sms_consent:!!(form.querySelector('[name=sms_consent]')||{}).checked,tz:(function(){try{return Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(_){return ''}})()}).then(function(j){b.disabled=false;
    if(!j.ok){err('q5','Something went wrong. Please try again.');return}
    if(j.booking_url){var f=document.getElementById('bookFrame'),l=document.getElementById('bookLink');var u=new URL(j.booking_url);l.href=u.toString();var eu=new URL(u.toString());if(/(^|\\.)cal\\.com$/.test(eu.hostname))eu.searchParams.set('embed','true');if(/calendly\\.com$/.test(eu.hostname))eu.searchParams.set('embed_domain',location.hostname);f.src=eu.toString();show('book')}else show('text')}).catch(function(){b.disabled=false;err('q5','Network problem. Please try again.')});return}
 });
@@ -279,8 +279,12 @@ const nav = (back, go, label = 'Continue') => `<p class="err" role="alert"></p><
 // Copy from Jon's offer doc (Transfers/fac93a67.../jon-offer-doc.txt) and Neon's spec (msg fac93a67, 12-10).
 // Jon's rules: never mention the price; every CTA is "Book a Call". The only money figure allowed is his $500M+ track record.
 const CTA_TEXT = 'Book a Call';
+// Call/SMS consent on /apply step 5 (Telnyx AI setter, card t_fe7bb2f41eb147f7): unchecked by default, not required.
+// Saved on the lead with a timestamp and this version; change the version whenever the wording changes.
+export const CONSENT_VERSION = 'sms-call-v1-2026-12-10';
+export const CONSENT_TEXT = 'Yes, Jon Mac’s team (including an AI assistant) may call and text me about my application at this number. Msg & data rates may apply. Reply STOP to opt out. Not a condition of purchase.';
 
-const CRED = [
+export const CRED = [
   ['Since 2013', 'Online marketing &amp; AI since 2013'],
   ['Founder', 'Founder of CommerceHQ (sold in 2025 to a publicly traded company)'],
   ['Track record', 'Software &amp; systems helped 10,000+ people generate $500M+ online'],
@@ -288,7 +292,7 @@ const CRED = [
   ['Proof', 'Every video on Jon&rsquo;s own channels is made with MacFrames'],
 ];
 
-const GET = [
+export const GET = [
   ['Your Private MacFrames Studio (1 Brand/Channel)', 'Jon Mac’s video engine set up for your brand: your Long & Short styles, real logos, and scripts written to sound like you.'],
   ['Presenter & Audio', 'An AI clone of you, your own clips, or fully faceless. Cloned voice, matched loudness, licensed music & sound effects.'],
   ['Token-Saver Router', 'Jobs split across Gemini, Claude, and Codex so you stop hitting AI usage limits.'],
@@ -300,7 +304,7 @@ const GET = [
   ['Bonus: Comment-to-Call DM Scripts', 'Ready-made DM and follow-up scripts.', true],
 ];
 
-const MONTHS = [
+export const MONTHS = [
   ['Month 1', 'Install & Launch', ['Kickoff call, your style & voice locked', 'Studio & DM flows set up', 'You approve sample clips', 'First Shorts & Longs live in 7 days', 'Full 15 Shorts + 2 Longs live by Day 30']],
   ['Month 2', 'Tune', ['We review real click & DM numbers', 'Sharpen titles, thumbnails and DM wording', 'You run your first batch yourself, with our review']],
   ['Month 3', 'Hand Off', ['Live 60-minute training for your VA or team', 'A library of short how-to SOP videos for your setup']],
@@ -320,7 +324,7 @@ const NO = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="
 export const GUARANTEE = 'If your studio, token-saver router, DM flows and videos are not installed and running to spec, we keep working free until they are, and add 30 extra days of support.';
 export const DISCLAIMER = 'We don’t promise views or income. Nobody honest can. (Timeline assumes you finish the intake form, connect your tool accounts and reply to approvals within 48 business hours.)';
 
-const FAQS = [
+export const FAQS = [
   ['What exactly do you install?', 'Your private MacFrames studio for 1 brand or channel: your Long & Short styles, presenter and voice, the Token-Saver Router, Outlier Scout & Packaging Studio, and a Comment-to-DM lead engine on 1 social account.'],
   ['How fast do my videos go live?', 'Your first Shorts and Longs go live in 7 days. The full launch batch of 15 Shorts/Reels + 2 Long videos, with title and thumbnail packs, is live by Day 30.'],
   ['How much of my time does it take?', 'About 2–3 hours total in Month 1: the intake form, the kickoff call, approving sample clips and reviewing the launch batch.'],
@@ -441,6 +445,7 @@ ${nav('q1', 'gate')}</div>
 <div class="step" data-step="q5" data-n="5" hidden><h2>Step 5 of 5: Direct mobile number</h2>
 <p class="mut sm">For a short call reminder.</p>
 <label class="f"><span>Mobile number</span><input type="tel" name="phone" autocomplete="tel" inputmode="tel" maxlength="20" placeholder="+1 555 123 4567"></label>
+<label class="consent" style="display:flex;gap:10px;align-items:flex-start;margin:12px 0 4px;font-size:14px;line-height:1.45;cursor:pointer"><input type="checkbox" name="sms_consent" value="1" style="margin-top:3px;flex:0 0 auto;width:18px;height:18px"><span>${esc(CONSENT_TEXT)}</span></label>
 ${nav('q4', 'finish', CTA_TEXT)}</div>
 <div class="step" data-step="book" data-n="5" hidden><h2>Pick a time for your call</h2>
 <iframe id="bookFrame" class="book" title="Book a call" loading="lazy"></iframe>

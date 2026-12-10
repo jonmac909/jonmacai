@@ -85,6 +85,7 @@ function leadCard(l, nowMs, selectedId) {
   if (l.source) chips.push(`<span class="chip" title="source">${esc(l.source)}</span>`);
   if (l.ref) chips.push(`<span class="chip" title="partner ref">ref: ${esc(l.ref)}</span>`);
   if (l.v) chips.push(`<span class="chip" title="video word">v: ${esc(l.v)}</span>`);
+  if (l.call_outcome) chips.push(`<span class="chip" title="AI call outcome">call: ${esc(l.call_outcome)}</span>`);
   if (l.is_test) chips.push('<span class="chip test">test</span>');
   const sel = selectedId != null && String(selectedId) === String(l.id) ? ' sel' : '';
   return `<button type="button" class="lc${sel}" data-id="${esc(l.id)}">` +
@@ -155,6 +156,9 @@ const FIELD_ORDER = [
   ['readiness', 'Readiness'], ['source', 'Source'], ['ref', 'Partner ref'], ['v', 'Video word'],
   ['demo_slug', 'Demo slug'], ['demo_url', 'Demo', 'link'], ['demo_views', 'Demo views'],
   ['deal_cents', 'Deal', 'money'], ['is_test', 'Test row', 'bool'], ['updated_at', 'Updated', 'date'],
+  ['sms_consent_at', 'Call/SMS consent', 'date'], ['sms_consent_version', 'Consent text'], ['sms_opt_out_at', 'Opted out (STOP)', 'date'], ['tz', 'Time zone'],
+  ['call_outcome', 'AI call outcome'], ['call_summary', 'AI call summary'], ['call_duration_s', 'AI call seconds'],
+  ['call_recording_url', 'AI call recording', 'link'], ['call_insight_at', 'AI call result at', 'date'],
 ];
 
 function present(v) {
@@ -248,6 +252,33 @@ export function renderSettings(data, opts = {}) {
     `<div class="row"><button type="submit" class="btn">Save</button></div><div data-role="cfgmsg">${msg}</div></form></details>`;
 }
 
+// Telnyx AI Setter section (src/telnyx_setter.js). Never shows a key value, only set / not set.
+export const E164_RE = /^\+[1-9]\d{7,14}$/;
+export function renderSetter(data, opts = {}) {
+  const s = (data && data.setter) || {};
+  const yes = (b) => `<span class="${b ? 'ok' : 'muted'}">${b ? 'set' : 'not set'}</span>`;
+  const msg = opts.msg ? `<p class="msg ${opts.msgKind === 'err' ? 'err' : 'ok'}">${esc(opts.msg)}</p>` : '<p class="msg"></p>';
+  const num = s.number ? esc(s.number) : 'No number yet';
+  const noNum = !s.number;
+  return `<details class="settings card setter"${opts.open ? ' open' : ''}><summary>Telnyx AI Setter</summary>` +
+    `<form data-role="setter" novalidate>` +
+    `<div class="field"><label class="chk"><input type="checkbox" id="st-enabled"${s.enabled ? ' checked' : ''}> Master toggle: AI calls and texts to leads</label>` +
+    `<div class="help">Off by default. On: leads who ticked the consent box get a confirmation text, an AI confirmation call 20 minutes after booking (up to 3 tries) and show-up texts, only 9am-7pm their time.</div>` +
+    `<p class="sendnote">Status: <b data-role="st-state">${s.enabled ? 'ON' : 'OFF'}</b></p></div>` +
+    `<dl class="fields"><dt>Telnyx key</dt><dd>${yes(s.key_set)}</dd><dt>Tool secret</dt><dd>${yes(s.tool_secret_set)}</dd><dt>Webhook public key</dt><dd>${yes(s.public_key_set)}</dd>` +
+    `<dt>Cal.com key</dt><dd>${yes(s.calcom_key_set)}</dd><dt>Number</dt><dd data-role="st-number">${num}</dd><dt>Voice</dt><dd>${esc(s.voice || '')}</dd></dl>` +
+    `<div class="field"><label for="st-persona">Persona name</label><input type="text" id="st-persona" maxlength="30" value="${esc(s.persona || 'Emily')}"><div class="help">Saving a new name updates the assistant's greeting and instructions in Telnyx.</div></div>` +
+    `<div class="field"><label for="st-assistant">Assistant ID</label><input type="text" id="st-assistant" value="${esc(s.assistant_id || '')}"></div>` +
+    `<div class="field"><label for="st-number">Assigned number (E.164)</label><input type="text" id="st-number" placeholder="No number yet" value="${esc(s.number || '')}"></div>` +
+    `<div class="field"><label for="st-mp">Messaging profile ID</label><input type="text" id="st-mp" value="${esc(s.messaging_profile_id || '')}"></div>` +
+    `<div class="field"><label for="st-cal">Cal.com event type ID</label><input type="text" id="st-cal" inputmode="numeric" value="${esc(s.calcom_event_type_id || '')}"></div>` +
+    `<div class="row"><button type="submit" class="btn">Save setter</button></div>` +
+    `<div class="field"><label for="st-test">Run Test Call (your own phone)</label><input type="tel" id="st-test" placeholder="+15551234567"${noNum ? ' disabled' : ''}>` +
+    `<div class="help">${noNum ? 'No number yet: buy and assign a Telnyx number first.' : 'Calls this number in about 1 minute. Max 3 per 10 minutes.'}</div></div>` +
+    `<div class="row"><button type="button" class="btn ghost" data-act="testcall"${noNum ? ' disabled' : ''}>${noNum ? 'No number yet' : 'Run Test Call'}</button></div>` +
+    `<div data-role="stmsg">${msg}</div></form></details>`;
+}
+
 /* ---------------- DOM ---------------- */
 
 const state = { data: null, selectedId: null, showTest: false, leadMsg: null, cfgMsg: null };
@@ -281,7 +312,7 @@ async function api(path, body) {
 
 function signedOut() {
   setStatus('You are signed out. <a href="/dash/">Sign in</a>', true);
-  for (const id of ['kpis', 'pipeline', 'attribution', 'settings']) { const el = $(id); if (el) el.innerHTML = ''; }
+  for (const id of ['kpis', 'pipeline', 'attribution', 'settings', 'setter']) { const el = $(id); if (el) el.innerHTML = ''; }
   const lp = $('lead'); if (lp) { lp.hidden = true; lp.innerHTML = ''; }
 }
 
@@ -308,6 +339,11 @@ function render() {
   if (!document.querySelector('[data-role="cfg"]') || state.cfgMsg) {
     $('settings').innerHTML = renderSettings(d, { open: wasOpen || !!state.cfgMsg, ...(state.cfgMsg || {}) });
     state.cfgMsg = null;
+  }
+  const sd = document.querySelector('details.setter');
+  if (!document.querySelector('[data-role="setter"]') || state.stMsg) {
+    $('setter').innerHTML = renderSetter(d, { open: (sd ? sd.open : false) || !!state.stMsg, ...(state.stMsg || {}) });
+    state.stMsg = null;
   }
   renderLeadPanel();
 }
@@ -401,6 +437,31 @@ async function onLeadClick(e) {
   }
 }
 
+async function onSetter(e) {
+  const form = e.target.closest('[data-role="setter"]');
+  if (!form) return;
+  const isTest = e.type === 'click';
+  if (isTest && !e.target.closest('[data-act="testcall"]')) return;
+  e.preventDefault();
+  const box = form.querySelector('[data-role="stmsg"]');
+  let r;
+  if (isTest) {
+    const phone = $('st-test').value.trim();
+    if (!E164_RE.test(phone)) { box.innerHTML = '<p class="msg err">Use E.164 form, e.g. +15551234567.</p>'; return; }
+    box.innerHTML = '<p class="msg muted">Scheduling…</p>';
+    r = await api('/api/b2b/crm/setter/test-call', { phone });
+  } else {
+    box.innerHTML = '<p class="msg muted">Saving…</p>';
+    r = await api('/api/b2b/crm/setter', { enabled: $('st-enabled').checked, persona: $('st-persona').value, assistant_id: $('st-assistant').value,
+      number: $('st-number').value, messaging_profile_id: $('st-mp').value, calcom_event_type_id: $('st-cal').value });
+  }
+  if (r.status === 401) return signedOut();
+  const err = { no_number: 'No number yet.', rate_limited: 'Too many test calls: wait 10 minutes.', assistant_not_ready: 'Assistant or Telnyx key not set.', invalid: 'Check: ' + ((r.json.fields || []).join(', ')) };
+  if (!r.json.ok) { box.innerHTML = `<p class="msg err">${esc(err[r.json.error] || ('Could not save (' + (r.json.error || r.status) + ').'))}</p>`; return; }
+  state.stMsg = { msg: isTest ? 'Test call scheduled.' : 'Saved', msgKind: 'ok' };
+  await load();
+}
+
 async function onCfgSubmit(e) {
   const form = e.target.closest('[data-role="cfg"]');
   if (!form) return;
@@ -437,6 +498,8 @@ function init() {
   });
   $('lead').addEventListener('click', onLeadClick);
   $('settings').addEventListener('submit', onCfgSubmit);
+  $('setter').addEventListener('submit', onSetter);
+  $('setter').addEventListener('click', onSetter);
   load();
 }
 

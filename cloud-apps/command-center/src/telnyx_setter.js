@@ -1,0 +1,603 @@
+// Telnyx AI appointment setter for the MacFrames B2B funnel (card t_fe7bb2f41eb147f7). 100% Telnyx: AI Assistant
+// (Telnyx-hosted model, Telnyx Ultra voice), Telnyx SMS, Telnyx scheduled events. Nothing here calls or texts anyone
+// unless the master toggle SETTER_ENABLED = '1' (b2b_config, default '0') AND the lead ticked the /apply consent box AND
+// has not replied STOP. The dashboard "Run Test Call" is the one exception: Jon triggers it by hand for his own number.
+//
+// Endpoints (no secret in any path):
+//   POST /api/b2b/telnyx/tools/check_cal_availability | book_cal_call | send_sms_link   (assistant webhook tools;
+//        header Authorization: Bearer <TELNYX_TOOL_SECRET>, sent by Telnyx from an integration secret; Telnyx does
+//        not sign tool calls)
+//   POST /api/b2b/telnyx/insights   (post-call insight results, Telnyx Ed25519 signature)
+//   POST /api/b2b/telnyx/events     (call + messaging events incl. inbound STOP, Telnyx Ed25519 signature)
+//   GET|POST /api/b2b/crm/setter, POST /api/b2b/crm/setter/test-call   (dashboard session, via b2b.js crmApi)
+// Secrets (Worker only): TELNYX_API_KEY, TELNYX_TOOL_SECRET, TELNYX_PUBLIC_KEY (account Ed25519 key, base64),
+// CALCOM_API_KEY (optional). Tables: migrations/0068_telnyx_setter.sql.
+import { timingSafeEqualString } from './auth.js';
+import { readConfig, bookingUrl, paymentLinks, httpsUrl } from './b2b.js';
+import { GET, MONTHS, FAQS, CRED, GUARANTEE, DISCLAIMER, CONSENT_VERSION } from './b2b_pages.js';
+
+export const TELNYX_API = 'https://api.telnyx.com/v2';
+export const ASSISTANT_NAME = 'MacFrames AI Setter';
+export const DEFAULT_MODEL = 'zai-org/GLM-5.3-Flash'; // Telnyx-hosted (owned_by Telnyx, recommended for assistants)
+export const DEFAULT_VOICE = 'Telnyx.Ultra.c894559e-d529-4d70-a6fb-3330ecf7ef6b'; // "Iris - Friendly Specialist", female en-US
+export const TOOL_SECRET_ID = 'jonmac_setter_tool'; // Telnyx integration secret identifier (value = TELNYX_TOOL_SECRET)
+export const PRICE_ANSWER = 'Jon’s team walks through that on the strategy call.';
+export const OUTCOMES = ['Confirmed', 'No Answer', 'Rescheduled', 'Booked'];
+export const MAX_CALL_ATTEMPTS = 3;
+export const WINDOW = { startMin: 9 * 60, endMin: 19 * 60 }; // 9am-7pm in the lead's time zone
+export const DEFAULT_TZ = 'America/Vancouver';
+export const TEST_CALL_MAX = 3; // per 10 minutes
+const TEST_CALL_WINDOW_MS = 10 * 60 * 1000;
+const SIG_TOLERANCE_S = 300;
+const SMS_LINK_MAX_PER_DAY = 3;
+const RETRY_GAP_MS = 60 * 60 * 1000;
+
+export const SETTER_DEFAULTS = {
+  SETTER_ENABLED: '0', SETTER_PERSONA: 'Emily', TELNYX_ASSISTANT_ID: '', TELNYX_FROM: '', TELNYX_MESSAGING_PROFILE_ID: '',
+  TELNYX_VOICE: DEFAULT_VOICE, CALCOM_EVENT_TYPE_ID: '',
+};
+
+const NOINDEX = 'noindex, nofollow';
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Robots-Tag': NOINDEX } });
+const iso = (ms = Date.now()) => new Date(ms).toISOString();
+const parseJson = (t) => { try { const v = JSON.parse(t); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; } };
+
+// ---- settings ----
+export async function readSetter(db) {
+  const out = { ...SETTER_DEFAULTS };
+  if (!db) return out;
+  try {
+    const { results } = await db.prepare(`SELECT key, value FROM b2b_config WHERE key IN (${Object.keys(SETTER_DEFAULTS).map(() => '?').join(', ')})`).bind(...Object.keys(SETTER_DEFAULTS)).all();
+    for (const r of results || []) if (r.value != null) out[r.key] = String(r.value);
+  } catch { /* before the migration: defaults */ }
+  if (!out.SETTER_PERSONA) out.SETTER_PERSONA = SETTER_DEFAULTS.SETTER_PERSONA;
+  if (!out.TELNYX_VOICE) out.TELNYX_VOICE = DEFAULT_VOICE;
+  return out;
+}
+async function saveSetter(db, values, nowIso) {
+  await db.batch(Object.entries(values).map(([k, v]) => db.prepare('INSERT INTO b2b_config (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at').bind(k, v, nowIso)));
+}
+export function setterStatus(env, s) {
+  return {
+    enabled: s.SETTER_ENABLED === '1', key_set: !!env.TELNYX_API_KEY, tool_secret_set: !!env.TELNYX_TOOL_SECRET, public_key_set: !!env.TELNYX_PUBLIC_KEY,
+    calcom_key_set: !!env.CALCOM_API_KEY, assistant_id: s.TELNYX_ASSISTANT_ID || null, number: s.TELNYX_FROM || null,
+    messaging_profile_id: s.TELNYX_MESSAGING_PROFILE_ID || null, voice: s.TELNYX_VOICE, persona: s.SETTER_PERSONA, calcom_event_type_id: s.CALCOM_EVENT_TYPE_ID || null,
+  };
+}
+
+// ---- phone numbers, time zones, the 9am-7pm window ----
+export function e164(p) {
+  const s = String(p || '').replace(/[^\d+]/g, '');
+  if (/^\+[1-9]\d{7,14}$/.test(s)) return s;
+  if (/^1\d{10}$/.test(s)) return `+${s}`;
+  if (/^\d{10}$/.test(s)) return `+1${s}`;
+  return null;
+}
+const phoneVariants = (n) => { const d = n.replace(/^\+/, ''); const v = new Set([n, d]); if (/^1\d{10}$/.test(d)) v.add(d.slice(1)); return [...v]; };
+export function validTz(tz) {
+  const t = String(tz || '').trim();
+  if (!t || t.length > 64 || !/^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,2}$/.test(t)) return null;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: t }); return t; } catch { return null; }
+}
+function localMin(ms, tz) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(new Date(ms));
+  const h = Number(parts.find((p) => p.type === 'hour')?.value) % 24; const m = Number(parts.find((p) => p.type === 'minute')?.value);
+  return h * 60 + m;
+}
+export const inWindow = (ms, tz) => { const m = localMin(ms, tz); return m >= WINDOW.startMin && m < WINDOW.endMin; };
+// First minute at or after ms inside the window.
+export function nextInWindow(ms, tz = DEFAULT_TZ) {
+  let t = Math.ceil(ms / 60000) * 60000;
+  for (let i = 0; i < 6 && !inWindow(t, tz); i++) {
+    const m = localMin(t, tz);
+    t += (m < WINDOW.startMin ? WINDOW.startMin - m : 1440 - m + WINDOW.startMin) * 60000;
+  }
+  return t;
+}
+// Last minute at or before ms inside the window (reminders must not slide past the call).
+export function lastInWindow(ms, tz = DEFAULT_TZ) {
+  let t = Math.floor(ms / 60000) * 60000;
+  for (let i = 0; i < 6 && !inWindow(t, tz); i++) {
+    const m = localMin(t, tz);
+    t -= (m >= WINDOW.endMin ? m - WINDOW.endMin + 1 : m + 1 + (1440 - WINDOW.endMin)) * 60000;
+  }
+  return t;
+}
+const fmtLocal = (ms, tz) => new Date(ms).toLocaleString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+export function normalizeOutcome(v) {
+  const s = String(v ?? '').trim().replace(/[."'\s]+$/g, '').replace(/^["'\s]+/, '').toLowerCase();
+  return OUTCOMES.find((o) => o.toLowerCase() === s) || 'Other';
+}
+
+// ---- the assistant (instructions only from the live /apply copy in b2b_pages.js; never any price) ----
+const plain = (s) => String(s).replace(/&amp;/g, '&').replace(/&rsquo;/g, '’').replace(/<[^>]+>/g, '');
+// "$500M+" is Jon's track record, not a price; spoken as words so the assistant has no "$" anywhere.
+const spoken = (s) => plain(s).replace(/\$500M\+/g, 'more than 500 million dollars');
+export function buildInstructions(persona = 'Emily') {
+  const faqs = FAQS.filter(([q]) => !/pay|price|cost/i.test(q));
+  return [
+    `You are ${persona}, Jon Mac's AI assistant for MacFrames. You are an AI assistant, not a person. Say that you are Jon Mac's AI assistant at the start of every call, and say it again any time someone asks if you are a real person, a bot or an AI.`,
+    'Your goal on every call: confirm the lead\'s MacFrames strategy call with Jon\'s team, or book one if they have no time booked yet. Be warm, brief and plain-spoken. Ask one question at a time. Keep the call under 3 minutes.',
+    `The lead's first name is {{lead_first_name}} and their booked call is {{call_time}}. If they confirm, thank them and end the call.`,
+    `If anyone asks how much MacFrames is, about money, budget, payment terms or what it takes to join, say exactly: "${PRICE_ANSWER}" Then go back to confirming or booking the strategy call. Never say any number about money.`,
+    'Never promise views, income or results: we don\'t promise views or income; nobody honest can. Only use the facts below. If you do not know, say Jon\'s team will cover it on the strategy call.',
+    'Booking: use check_cal_availability to find open times and book_cal_call to book the time the person picks. If a tool says the calendar is not connected, offer to text the booking link with send_sms_link. send_sms_link only texts the number on file for this lead: never ask for, repeat back or accept another phone number, email or link.',
+    'If the person asks not to be called or texted again, first use the do_not_contact tool, then say sorry, tell them they will not be contacted again, and end the call. If you reach voicemail, end the call without leaving a message.',
+    '',
+    'MacFrames, as described on jonmac.ai/apply:',
+    'Your first Shorts and Longs go live in 7 days, with a Comment-to-DM lead engine and 4 months of hands-on support.',
+    ...GET.map(([t, d]) => `- ${spoken(t)}: ${spoken(d)}`),
+    'Your 4 months:',
+    ...MONTHS.map(([m, t, items]) => `- ${m}, ${t}: ${items.map(spoken).join('; ')}.`),
+    `The 120-Day Guarantee: ${spoken(GUARANTEE)} ${spoken(DISCLAIMER)}`,
+    'About Jon:',
+    ...CRED.map(([, d]) => `- ${spoken(d)}`),
+    'Common questions:',
+    ...faqs.map(([q, a]) => `- ${spoken(q)} ${spoken(a)}`),
+  ].join('\n');
+}
+export const buildGreeting = (persona = 'Emily') => `Hi {{lead_first_name}}, this is ${persona}, Jon Mac's AI assistant. I'm calling about your MacFrames strategy call with Jon's team. Do you have a quick minute?`;
+export function buildTools(origin = 'https://jonmac.ai') {
+  const headers = [
+    { name: 'Authorization', value: `Bearer {{#integration_secret}}${TOOL_SECRET_ID}{{/integration_secret}}` },
+    { name: 'X-Setter-End-User', value: '{{telnyx_end_user_target}}' },
+  ];
+  const hook = (name, description, properties, required) => ({ type: 'webhook', webhook: { name, description, url: `${origin}/api/b2b/telnyx/tools/${name}`, method: 'POST', headers, body_parameters: { type: 'object', properties, required } } });
+  return [
+    hook('check_cal_availability', 'Find open times for the MacFrames strategy call. Optional day as YYYY-MM-DD.', { day: { type: 'string', description: 'Day to check, YYYY-MM-DD (optional)' } }, []),
+    hook('book_cal_call', 'Book the MacFrames strategy call at one of the exact start times returned by check_cal_availability.', { start: { type: 'string', description: 'Exact start time (ISO 8601) from check_cal_availability' } }, ['start']),
+    hook('send_sms_link', 'Text the booking link (or the checkout link) to the phone number on file for this lead. Never pass a phone number or URL.', { link: { type: 'string', enum: ['booking', 'checkout'], description: 'Which link to text' } }, ['link']),
+    hook('do_not_contact', 'The person asked not to be called or texted again: stop all calls and texts to them. Call this before ending the call.', { confirm: { type: 'boolean', description: 'Always true' } }, []),
+    { type: 'hangup', hangup: { description: 'End the call when the conversation is finished, the person asks to stop, or you reach voicemail.' } },
+  ];
+}
+export function buildAssistant({ persona = 'Emily', origin = 'https://jonmac.ai', voice = DEFAULT_VOICE, model = DEFAULT_MODEL, insightGroupId = null, messagingProfileId = null } = {}) {
+  const a = {
+    name: ASSISTANT_NAME, model, instructions: buildInstructions(persona), greeting: buildGreeting(persona), tools: buildTools(origin),
+    voice_settings: { voice }, enabled_features: ['telephony', 'messaging'],
+    dynamic_variables: { lead_first_name: 'there', call_time: 'your booked time' },
+  };
+  if (insightGroupId) a.insight_settings = { insight_group_id: insightGroupId };
+  if (messagingProfileId) a.messaging_settings = { default_messaging_profile_id: messagingProfileId };
+  return a;
+}
+
+// ---- Telnyx API (fetch is looked up at call time so tests can stub it) ----
+async function telnyx(env, method, path, body) {
+  const res = await fetch(`${TELNYX_API}${path}`, { method, headers: { Authorization: `Bearer ${env.TELNYX_API_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  let data = null; try { data = await res.json(); } catch { /* empty */ }
+  return { ok: res.ok, status: res.status, data: data?.data ?? data };
+}
+async function sendSms(env, s, to, text) {
+  const body = { from: s.TELNYX_FROM, to, text };
+  if (s.TELNYX_MESSAGING_PROFILE_ID) body.messaging_profile_id = s.TELNYX_MESSAGING_PROFILE_ID;
+  return telnyx(env, 'POST', '/messages', body);
+}
+async function scheduleEvent(env, s, { channel, to, atMs, text, metadata, vars }) {
+  const body = { telnyx_conversation_channel: channel, telnyx_end_user_target: to, telnyx_agent_target: s.TELNYX_FROM, scheduled_at_fixed_datetime: iso(atMs), conversation_metadata: metadata || {} };
+  if (text) body.text = text;
+  if (vars) body.dynamic_variables = vars;
+  const r = await telnyx(env, 'POST', `/ai/assistants/${encodeURIComponent(s.TELNYX_ASSISTANT_ID)}/scheduled_events`, body);
+  return { ...r, id: r.data?.scheduled_event_id || r.data?.id || null };
+}
+const telnyxReady = (env, s) => !!(env.TELNYX_API_KEY && s.TELNYX_ASSISTANT_ID && e164(s.TELNYX_FROM));
+
+// ---- booking flow ----
+// Who may be contacted automatically: toggle ON, consent ticked, not opted out, a real phone, not a test row.
+export function contactable(s, lead) {
+  if (s.SETTER_ENABLED !== '1') return 'toggle_off';
+  if (!lead) return 'no_lead';
+  if (!lead.sms_consent_at) return 'no_consent';
+  if (lead.sms_opt_out_at) return 'opted_out';
+  if (!e164(lead.phone)) return 'no_phone';
+  if (lead.is_test) return 'test_row';
+  return null;
+}
+// Plan of setter steps for one booking (pure; tested). Times already moved into the 9am-7pm window.
+export function planJobs(lead, booking, nowMs, tz) {
+  const startMs = Date.parse(booking.start || '');
+  const jobs = [];
+  const add = (kind, channel, atMs, attempt = 1) => jobs.push({ kind, channel, due: atMs, attempt });
+  if (lead.email) add('confirm_email', 'email', nowMs); // the lead just booked: answer at once
+  add('confirm_sms', 'sms', nextInWindow(nowMs, tz));
+  const callAt = nextInWindow(nowMs + 20 * 60 * 1000, tz);
+  if (!Number.isFinite(startMs) || callAt < startMs - 15 * 60 * 1000) add('ai_call', 'phone', callAt, 1);
+  if (Number.isFinite(startMs)) {
+    const before = (h, kind) => { const t = lastInWindow(startMs - h * 3600e3, tz); if (t > nowMs + 30 * 60 * 1000 && t < startMs) add(kind, 'sms', t); };
+    if (startMs - nowMs > 3 * 24 * 3600e3) before(72, 'sms_72h');
+    before(24, 'sms_24h');
+    before(1, 'sms_1h');
+  }
+  return jobs;
+}
+export function smsText(kind, lead, booking, persona, tz, origin = 'https://jonmac.ai') {
+  const name = String(lead.name || '').split(/\s+/)[0] || 'there';
+  const startMs = Date.parse(booking?.start || lead.call_at || '');
+  const when = Number.isFinite(startMs) ? fmtLocal(startMs, tz) : 'your booked time';
+  const tail = ' Reply STOP to opt out.';
+  if (kind === 'confirm_sms') return `Hi ${name}, this is ${persona}, Jon Mac's AI assistant. Your MacFrames strategy call is booked for ${when}. Prep: ${origin}/apply/booked${tail}`;
+  if (kind === 'sms_72h') return `Hi ${name}, ${persona} here (Jon Mac's AI assistant). Your MacFrames strategy call is on ${when}. See you there!${tail}`;
+  if (kind === 'sms_24h') return `Hi ${name}, reminder: your MacFrames strategy call with Jon's team is tomorrow, ${when}.${tail}`;
+  if (kind === 'sms_1h') return `Hi ${name}, your MacFrames strategy call starts in about 1 hour (${when}). Talk soon!${tail}`;
+  return '';
+}
+async function insertJob(db, j, leadId, bookingUid, status, eventId, error, nowIso, seq = 0) {
+  const r = await db.prepare(`INSERT INTO b2b_setter_jobs (lead_id, booking_uid, kind, attempt, channel, due_at, status, telnyx_event_id, error, created_at, updated_at, cancel_seq)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(leadId, bookingUid, j.kind, j.attempt || 1, j.channel, iso(j.due), status, eventId, error, nowIso, nowIso, seq).run();
+  return r?.meta?.last_row_id;
+}
+async function runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs, seq = 0) {
+  const to = e164(lead.phone); const nowIso = iso(nowMs); const bookingUid = booking.uid || null;
+  try {
+    if (j.channel === 'email') {
+      if (!(env.RESEND_API_KEY && cfg.RESEND_FROM)) return insertJob(db, j, lead.id, bookingUid, 'skipped', null, 'email not set up', nowIso);
+      const when = Number.isFinite(Date.parse(booking.start || '')) ? fmtLocal(Date.parse(booking.start), tz) : 'the booked time';
+      const name = String(lead.name || '').split(/\s+/)[0] || 'there';
+      const res = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: cfg.RESEND_FROM, to: [lead.email], subject: 'Your MacFrames strategy call is booked', text: `Hi ${name},\n\nYour MacFrames strategy call with Jon's team is booked for ${when}.\n\nBefore the call, please watch the short pre-call video and skim the 1-page spec:\n${origin}/apply/booked\n${origin}/apply/spec\n\nJon Mac's team` }) });
+      return insertJob(db, j, lead.id, bookingUid, res.ok ? 'sent' : 'failed', null, res.ok ? null : `resend ${res.status}`, nowIso);
+    }
+    if (!telnyxReady(env, s)) return insertJob(db, j, lead.id, bookingUid, 'skipped', null, 'telnyx not set up', nowIso);
+    if (j.channel === 'sms' && j.kind === 'confirm_sms' && j.due <= nowMs + 60 * 1000) {
+      const r = await sendSms(env, s, to, smsText(j.kind, lead, booking, s.SETTER_PERSONA, tz, origin));
+      return insertJob(db, j, lead.id, bookingUid, r.ok ? 'sent' : 'failed', r.data?.id || null, r.ok ? null : `telnyx ${r.status}`, nowIso);
+    }
+    const id = await insertJob(db, j, lead.id, bookingUid, 'queued', null, null, nowIso, seq);
+    const r = await scheduleEvent(env, s, j.channel === 'phone'
+      ? { channel: 'phone_call', to, atMs: j.due, metadata: { lead_id: lead.id, job_id: String(id), attempt: String(j.attempt) }, vars: { lead_first_name: String(lead.name || '').split(/\s+/)[0] || 'there', call_time: Number.isFinite(Date.parse(booking.start || '')) ? fmtLocal(Date.parse(booking.start), tz) : 'your booked time' } }
+      : { channel: 'sms_chat', to, atMs: j.due, text: smsText(j.kind, lead, booking, s.SETTER_PERSONA, tz, origin), metadata: { lead_id: lead.id, job_id: String(id) } });
+    const upd = await db.prepare("UPDATE b2b_setter_jobs SET status = ?, telnyx_event_id = ?, telnyx_assistant_id = ?, error = ?, updated_at = ? WHERE id = ? AND status = 'queued'").bind(r.ok && r.id ? 'scheduled' : 'failed', r.id, s.TELNYX_ASSISTANT_ID, r.ok ? (r.id ? null : 'telnyx returned no event id') : `telnyx ${r.status}`, nowIso, id).run();
+    if (upd?.meta?.changes && r.ok) { // scheduled: if any cancel started since this flow began, or the lead stopped being contactable, undo it
+      const cur = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(lead.id).first();
+      if (!cur || Number(cur.setter_cancel_seq || 0) !== seq || contactable(await readSetter(db), cur)) {
+        const del = r.id ? await telnyx(env, 'DELETE', `/ai/assistants/${encodeURIComponent(s.TELNYX_ASSISTANT_ID)}/scheduled_events/${encodeURIComponent(r.id)}`).catch(() => ({ ok: false, status: 0 })) : { ok: false, status: 0 };
+        const okDel = del.ok || del.status === 404;
+        await db.prepare("UPDATE b2b_setter_jobs SET status = ?, error = ?, updated_at = ? WHERE id = ? AND status = 'scheduled'").bind(okDel ? 'cancelled' : 'cancel_failed', okDel ? 'cancelled while scheduling' : `telnyx ${del.status}`, nowIso, id).run();
+      }
+    }
+    if (!upd?.meta?.changes && r.ok && r.id) { // cancelled (STOP / cancel / toggle OFF) while Telnyx was scheduling it: take it back out
+      const del = await telnyx(env, 'DELETE', `/ai/assistants/${encodeURIComponent(s.TELNYX_ASSISTANT_ID)}/scheduled_events/${encodeURIComponent(r.id)}`).catch(() => ({ ok: false, status: 0 }));
+      await db.prepare('UPDATE b2b_setter_jobs SET telnyx_event_id = ?, telnyx_assistant_id = ?, status = ?, error = ?, updated_at = ? WHERE id = ?').bind(r.id, s.TELNYX_ASSISTANT_ID, del.ok || del.status === 404 ? 'cancelled' : 'cancel_failed', del.ok || del.status === 404 ? 'cancelled while scheduling' : `telnyx ${del.status}`, nowIso, id).run();
+    }
+    return id;
+  } catch (err) { return insertJob(db, j, lead.id, bookingUid, 'failed', null, String(err.message).slice(0, 200), nowIso); }
+}
+// Called by b2b.js after a booking is saved. Toggle OFF / no consent: returns at once, nothing queued, nothing sent.
+// seqAfterCancel: the counter value returned by the setterCancel that b2b.js ran just before (a cancel in between stops this flow).
+export async function setterOnBooked(env, lead, booking, origin = 'https://jonmac.ai', nowMs = Date.now(), seqAfterCancel = null) {
+  const db = env.DB; if (!db || !lead) return { queued: 0, reason: 'no_lead' };
+  const s = await readSetter(db);
+  const why = contactable(s, lead);
+  if (why) return { queued: 0, reason: why };
+  const cfg = await readConfig(db);
+  const tz = validTz(lead.tz) || DEFAULT_TZ;
+  const plan = planJobs(lead, booking, nowMs, tz);
+  const seq = seqAfterCancel ?? Number((await db.prepare('SELECT setter_cancel_seq FROM b2b_leads WHERE id = ?').bind(lead.id).first())?.setter_cancel_seq || 0);
+  let queued = 0;
+  for (const j of plan) {
+    // re-check before every step: a STOP, cancel, reschedule or toggle OFF landing mid-loop stops the rest
+    const now = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(lead.id).first();
+    if (!now || Number(now.setter_cancel_seq || 0) !== seq || contactable(await readSetter(db), now)) break;
+    await runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs, seq); queued++;
+  }
+  return { queued };
+}
+// Cancel everything still waiting for a lead: Telnyx scheduled events and the B2B reminder rows.
+export async function setterCancel(env, leadId, reason, nowMs = Date.now(), onlyFailed = false) {
+  const db = env.DB; if (!db || !leadId) return { cancelled: 0 };
+  const nowIso = iso(nowMs);
+  const s = await readSetter(db);
+  // first: tell any booking flow or retry still running for this lead to stop and undo (see runJob)
+  const bumped = onlyFailed ? null : await db.prepare('UPDATE b2b_leads SET setter_cancel_seq = COALESCE(setter_cancel_seq, 0) + 1 WHERE id = ? RETURNING setter_cancel_seq').bind(leadId).first();
+  const { results } = await db.prepare(`SELECT * FROM b2b_setter_jobs WHERE lead_id = ? AND status IN (${onlyFailed ? "'cancel_failed'" : "'queued', 'scheduled', 'cancel_failed'"})`).bind(leadId).all();
+  let cancelled = 0;
+  for (const row of results || []) {
+    // Compare-and-set on the status + event id just read: if runJob changed the row meanwhile (queued -> scheduled with
+    // an event id), read it again and handle the new state, so a live Telnyx event is never left behind.
+    for (let tries = 0; tries < 3; tries++) {
+      const j = await db.prepare('SELECT * FROM b2b_setter_jobs WHERE id = ?').bind(row.id).first();
+      if (!j || !['queued', 'scheduled', 'cancel_failed'].includes(j.status)) break;
+      let status = 'cancelled'; let error = reason ? String(reason).slice(0, 100) : null;
+      const aid = j.telnyx_assistant_id || s.TELNYX_ASSISTANT_ID; // the assistant the event was created under
+      if (j.telnyx_event_id && Date.parse(j.due_at) < nowMs - 10 * 60 * 1000) { status = 'expired'; error = 'already due before the cancel'; }
+      else if (j.telnyx_event_id) {
+        try {
+          const r = env.TELNYX_API_KEY && aid ? await telnyx(env, 'DELETE', `/ai/assistants/${encodeURIComponent(aid)}/scheduled_events/${encodeURIComponent(j.telnyx_event_id)}`) : { ok: false, status: 0 };
+          if (!r.ok && r.status !== 404) { status = 'cancel_failed'; error = `telnyx ${r.status}`; }
+        } catch (err) { status = 'cancel_failed'; error = String(err.message).slice(0, 100); }
+      }
+      const u = await db.prepare("UPDATE b2b_setter_jobs SET status = ?, error = ?, updated_at = ? WHERE id = ? AND status = ? AND COALESCE(telnyx_event_id, '') = ?")
+        .bind(status, error, nowIso, j.id, j.status, j.telnyx_event_id || '').run();
+      if (u?.meta?.changes) { if (status === 'cancelled' || status === 'expired') cancelled++; break; }
+      if (tries === 2) console.error('setter cancel: row kept changing', row.id);
+    }
+  }
+  if (!onlyFailed) try { await db.prepare("UPDATE b2b_reminders SET status = 'cancelled', error = ? WHERE lead_id = ? AND status = 'queued'").bind(reason ? String(reason).slice(0, 100) : 'cancelled', leadId).run(); } catch { /* table missing in old envs */ }
+  return { cancelled, seq: bumped ? Number(bumped.setter_cancel_seq) : null };
+}
+// Cron: retry Telnyx deletes that failed earlier (a cancelled call or text must not fire). No rows = no request.
+export async function retryFailedCancels(env, nowMs = Date.now()) {
+  if (!env.DB) return { retried: 0 };
+  let leads = [];
+  try { leads = (await env.DB.prepare("SELECT lead_id, MIN(updated_at) AS u FROM b2b_setter_jobs WHERE status = 'cancel_failed' GROUP BY lead_id ORDER BY u LIMIT 20").all()).results || []; } catch { return { retried: 0 }; }
+  let retried = 0;
+  for (const r of leads) retried += (await setterCancel(env, r.lead_id, 'retry cancel', nowMs, true)).cancelled; // only the failed rows, never a newer booking
+  return { retried };
+}
+
+// A confirmation call was not answered: schedule the next attempt (max 3 in total), inside the window, before the call.
+export async function setterMissed(env, jobId, leadId, nowMs = Date.now()) {
+  const db = env.DB;
+  const j = await db.prepare("SELECT * FROM b2b_setter_jobs WHERE id = ? AND lead_id = ? AND kind = 'ai_call'").bind(jobId, leadId).first();
+  if (!j) return { retried: false, reason: 'no_job' };
+  const nowIso = iso(nowMs);
+  // claim the job once: a repeated insight or hangup event for the same call stops here
+  const claim = await db.prepare("UPDATE b2b_setter_jobs SET status = 'missed', outcome = 'No Answer', updated_at = ? WHERE id = ? AND status = 'scheduled'").bind(nowIso, j.id).run();
+  if (!claim?.meta?.changes) return { retried: false, reason: 'already_handled' };
+  if (j.attempt >= MAX_CALL_ATTEMPTS) return { retried: false, reason: 'max_attempts' };
+  const lead = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(j.lead_id).first();
+  const s = await readSetter(db);
+  const why = contactable(s, lead);
+  if (why) return { retried: false, reason: why };
+  const tz = validTz(lead.tz) || DEFAULT_TZ;
+  const at = nextInWindow(nowMs + RETRY_GAP_MS, tz);
+  const startMs = Date.parse(lead.call_at || '');
+  if (Number.isFinite(startMs) && at >= startMs - 15 * 60 * 1000) return { retried: false, reason: 'too_close_to_call' };
+  // a cancel since this call was scheduled (seq stored on the job) means no retry
+  if (Number(lead.setter_cancel_seq || 0) !== Number(j.cancel_seq || 0)) return { retried: false, reason: 'cancelled' };
+  const cfg = await readConfig(db);
+  await runJob(env, db, s, cfg, lead, { uid: j.booking_uid, start: lead.call_at }, { kind: 'ai_call', channel: 'phone', due: at, attempt: j.attempt + 1 }, tz, 'https://jonmac.ai', nowMs, Number(j.cancel_seq || 0));
+  return { retried: true, attempt: j.attempt + 1 };
+}
+
+// ---- auth ----
+const b64bytes = (s) => { try { return Uint8Array.from(atob(String(s).trim()), (c) => c.charCodeAt(0)); } catch { return null; } };
+export async function verifyTelnyx(publicKeyB64, raw, sigB64, ts, nowS = Math.floor(Date.now() / 1000)) {
+  if (!publicKeyB64 || !sigB64 || !/^\d{9,11}$/.test(String(ts || '')) || Math.abs(nowS - Number(ts)) > SIG_TOLERANCE_S) return false;
+  const key = b64bytes(publicKeyB64); const sig = b64bytes(sigB64);
+  if (!key || key.length !== 32 || !sig || sig.length !== 64) return false;
+  try {
+    const k = await crypto.subtle.importKey('raw', key, { name: 'Ed25519' }, false, ['verify']);
+    return await crypto.subtle.verify({ name: 'Ed25519' }, k, sig, new TextEncoder().encode(`${ts}|${raw}`));
+  } catch { return false; }
+}
+function toolAuthOk(request, env) {
+  const m = /^Bearer\s+(\S+)$/i.exec(request.headers.get('Authorization') || '');
+  return !!m && timingSafeEqualString(m[1], env.TELNYX_TOOL_SECRET);
+}
+async function readRaw(request, max = 256 * 1024) {
+  if (Number(request.headers.get('Content-Length') || 0) > max) return null;
+  const t = await request.text();
+  return t.length > max ? null : t;
+}
+async function leadByPhone(db, phone) {
+  const n = e164(phone); if (!n) return null;
+  const v = phoneVariants(n);
+  return db.prepare(`SELECT * FROM b2b_leads WHERE phone IN (${v.map(() => '?').join(', ')}) ORDER BY (sms_consent_at IS NOT NULL) DESC, created_at DESC LIMIT 1`).bind(...v).first();
+}
+async function log(db, kind, leadId, detail) {
+  await db.prepare('INSERT INTO b2b_setter_log (kind, at, lead_id, detail) VALUES (?, ?, ?, ?)').bind(kind, iso(), leadId || null, detail ? String(detail).slice(0, 300) : null).run();
+}
+
+// ---- webhook tools (answers are plain text the assistant can say) ----
+const say = (result, extra = {}) => json({ ok: extra.ok ?? false, result, ...extra });
+const NOT_CONNECTED = 'The live calendar is not connected yet. Offer to text the booking link to the number on file using send_sms_link.';
+const URL_OR_PHONE = /https?:\/\/|www\.|[a-z0-9-]+\.(?:com|ai|io|net|org|co|me|ly)\b|\+?\d[\d\s().-]{6,}\d/i;
+async function calSlots(env, s, fromMs, toMs, tz) {
+  const u = new URL('https://api.cal.com/v2/slots');
+  u.searchParams.set('eventTypeId', s.CALCOM_EVENT_TYPE_ID); u.searchParams.set('start', iso(fromMs)); u.searchParams.set('end', iso(toMs)); u.searchParams.set('timeZone', tz);
+  const res = await fetch(u.toString(), { headers: { Authorization: `Bearer ${env.CALCOM_API_KEY}`, 'cal-api-version': '2024-09-04' } });
+  if (!res.ok) return null;
+  const j = await res.json().catch(() => null);
+  const out = [];
+  for (const list of Object.values(j?.data || {})) for (const x of Array.isArray(list) ? list : []) { const t = Date.parse(x.start || x.time || ''); if (Number.isFinite(t)) out.push(t); }
+  return out.sort((a, b) => a - b);
+}
+async function toolRoute(request, env, name) {
+  if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405);
+  if (!env.TELNYX_TOOL_SECRET || !env.DB) return json({ ok: false, error: 'not_configured' }, 503);
+  if (!toolAuthOk(request, env)) return json({ ok: false, error: 'unauthorized' }, 401);
+  const raw = await readRaw(request, 16 * 1024);
+  if (raw == null) return json({ ok: false, error: 'too_large' }, 413);
+  const body = raw.trim() ? parseJson(raw) : {};
+  if (!body) return json({ ok: false, error: 'invalid_json' }, 400);
+  const db = env.DB;
+  const s = await readSetter(db);
+  // The lead is the person on this call: Telnyx fills X-Setter-End-User from the call itself, never the model.
+  const lead = await leadByPhone(db, request.headers.get('X-Setter-End-User'));
+  const tz = validTz(lead?.tz) || DEFAULT_TZ;
+  if (name === 'do_not_contact') {
+    if (!lead) return say('Noted. Nobody will contact this number from our list.', { ok: true, lead_id: null });
+    const nowIso = iso();
+    const v = phoneVariants(e164(lead.phone));
+    const { results } = await db.prepare(`SELECT id FROM b2b_leads WHERE phone IN (${v.map(() => '?').join(', ')})`).bind(...v).all();
+    for (const l of results || []) {
+      await db.prepare('UPDATE b2b_leads SET sms_opt_out_at = COALESCE(sms_opt_out_at, ?), updated_at = ? WHERE id = ?').bind(nowIso, nowIso, l.id).run();
+      await setterCancel(env, l.id, 'asked not to be contacted (call)');
+    }
+    await log(db, 'do_not_contact', lead.id, 'asked on a call');
+    return say('Done. They will not be called or texted again. Say sorry and end the call.', { ok: true });
+  }
+  if (name === 'send_sms_link') {
+    const keys = Object.keys(body);
+    if (keys.some((k) => k !== 'link') || Object.values(body).some((v) => URL_OR_PHONE.test(String(v)))) {
+      await log(db, 'sms_link_refused', lead?.id, 'model supplied a number, url or extra field');
+      return say('I can only text the link to the number we have on file. I cannot use another number or link.');
+    }
+    const kind = body.link === 'checkout' ? 'checkout' : body.link === 'booking' ? 'booking' : null;
+    if (!kind) return say('Say which link to send: booking or checkout.');
+    const why = contactable(s, lead);
+    if (why) { await log(db, 'sms_link_refused', lead?.id, why); return say(why === 'toggle_off' ? 'Texting is switched off right now. Tell them Jon\'s team will follow up by email.' : 'I can\'t text this number. Tell them Jon\'s team will follow up by email.', { reason: why }); }
+    if (!telnyxReady(env, s)) return say('Texting is not set up yet. Tell them Jon\'s team will follow up by email.', { reason: 'not_set_up' });
+    const cfg = await readConfig(db);
+    const url = kind === 'booking' ? bookingUrl(cfg.BOOKING_URL, lead) : (paymentLinks(cfg)[0]?.url || null);
+    if (!url || !httpsUrl(url)) return say('That link is not set up yet. Tell them Jon\'s team will follow up by email.', { reason: 'no_link' });
+    const day = await db.prepare("SELECT COUNT(*) AS n FROM b2b_setter_log WHERE kind = 'sms_link' AND lead_id = ? AND at >= ?").bind(lead.id, iso(Date.now() - 24 * 3600e3)).first();
+    if ((day?.n || 0) >= SMS_LINK_MAX_PER_DAY) return say('The link was already texted a few times today. Ask them to check their messages.', { reason: 'rate_limited' });
+    const text = kind === 'booking' ? `Here is the link to book your MacFrames strategy call with Jon's team: ${url} Reply STOP to opt out.` : `Here is your MacFrames link from Jon's team: ${url} Reply STOP to opt out.`;
+    const r = await sendSms(env, s, e164(lead.phone), text);
+    await log(db, r.ok ? 'sms_link' : 'sms_link_failed', lead.id, `${kind} ${r.status}`);
+    return r.ok ? say('Done. The link is on its way by text to the number on file.', { ok: true }) : say('The text did not go through. Tell them Jon\'s team will follow up by email.', { reason: 'send_failed' });
+  }
+  if (!env.CALCOM_API_KEY || !s.CALCOM_EVENT_TYPE_ID) return say(NOT_CONNECTED, { reason: 'calendar_not_connected' });
+  if (name === 'check_cal_availability') {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(String(body.day || '')) ? Date.parse(`${body.day}T00:00:00Z`) : NaN;
+    const from = Number.isFinite(day) && day > Date.now() - 24 * 3600e3 ? Math.max(day - 14 * 3600e3, Date.now()) : Date.now();
+    const slots = await calSlots(env, s, from, from + (Number.isFinite(day) ? 36 : 5 * 24) * 3600e3, tz);
+    if (!slots) return say(NOT_CONNECTED, { reason: 'calendar_error' });
+    if (!slots.length) return say('No open times in that range. Offer another day or to text the booking link.');
+    const pick = slots.filter((t) => t > Date.now() + 2 * 3600e3).slice(0, 6);
+    return say(`Open times (${tz}): ${pick.map((t) => fmtLocal(t, tz)).join('; ')}`, { ok: true, slots: pick.map((t) => ({ start: iso(t), label: fmtLocal(t, tz) })) });
+  }
+  if (name === 'book_cal_call') {
+    if (!lead || !lead.email) return say('I can\'t find this lead\'s details. Offer to text the booking link instead.', { reason: 'no_lead' });
+    // Only on a call we placed (caller ID can be spoofed on inbound calls): an AI call for this lead was due in the last 2 hours.
+    const ours = await db.prepare("SELECT id FROM b2b_setter_jobs WHERE lead_id = ? AND kind = 'ai_call' AND status IN ('scheduled', 'done', 'missed') AND due_at BETWEEN ? AND ? LIMIT 1").bind(lead.id, iso(Date.now() - 2 * 3600e3), iso(Date.now() + 60e3)).first();
+    if (!ours) return say('I can\'t book from this call. Offer to text the booking link instead.', { reason: 'not_our_call' });
+    const t = Date.parse(String(body.start || ''));
+    if (!Number.isFinite(t) || t < Date.now()) return say('That time is not valid. Check availability again and pick one of the listed times.');
+    const slots = await calSlots(env, s, t - 3600e3, t + 3600e3, tz);
+    if (!slots) return say(NOT_CONNECTED, { reason: 'calendar_error' });
+    if (!slots.includes(t)) return say('That time is no longer open. Check availability again.');
+    const res = await fetch('https://api.cal.com/v2/bookings', { method: 'POST', headers: { Authorization: `Bearer ${env.CALCOM_API_KEY}`, 'cal-api-version': '2024-08-13', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ start: iso(t), eventTypeId: Number(s.CALCOM_EVENT_TYPE_ID), attendee: { name: lead.name || 'Guest', email: lead.email, timeZone: tz }, metadata: { lead_id: lead.id } }) });
+    await log(db, res.ok ? 'cal_booked' : 'cal_book_failed', lead.id, `${res.status}`);
+    return res.ok ? say(`Booked for ${fmtLocal(t, tz)}. A confirmation is on its way.`, { ok: true }) : say('The booking did not go through. Offer to text the booking link instead.', { reason: 'book_failed' });
+  }
+  return json({ ok: false, error: 'not_found' }, 404);
+}
+
+// ---- signed Telnyx webhooks: insights + call/message events ----
+async function signedRoute(request, env, kind) {
+  if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405);
+  if (!env.TELNYX_PUBLIC_KEY || !env.DB) return json({ ok: false, error: 'not_configured' }, 503);
+  const raw = await readRaw(request);
+  if (raw == null) return json({ ok: false, error: 'too_large' }, 413);
+  const ok = await verifyTelnyx(env.TELNYX_PUBLIC_KEY, raw, request.headers.get('telnyx-signature-ed25519'), request.headers.get('telnyx-timestamp'));
+  if (!ok) return json({ ok: false, error: 'bad_signature' }, 401);
+  const ev = parseJson(raw);
+  if (!ev) return json({ ok: false, error: 'invalid_json' }, 400);
+  const d = ev.data && typeof ev.data === 'object' ? ev.data : ev;
+  const type = String(d.event_type || ev.event_type || '');
+  const p = d.payload || ev.payload || {};
+  const eventId = String(d.id || ev.id || p.request_id || '') || `sig:${[...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(request.headers.get('telnyx-signature-ed25519') || '')))].map((x) => x.toString(16).padStart(2, '0')).join('')}`;
+  const db = env.DB; const nowIso = iso();
+  {
+    const r = await db.prepare('INSERT OR IGNORE INTO b2b_webhook_log (provider, event_id, event_type, received_at, status) VALUES (?, ?, ?, ?, ?)').bind(`telnyx_${kind}`, eventId, type.slice(0, 80), nowIso, 'ok').run();
+    if (!r?.meta?.changes) return json({ ok: true, duplicate: true });
+  }
+  const md = p.metadata || p.conversation_metadata || {};
+  if (kind === 'insights') {
+    if (type && type !== 'conversation_insight_result') return json({ ok: true, ignored: type });
+    let lead = /^l_[0-9a-f]{16}$/.test(String(md.lead_id || '')) ? await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(md.lead_id).first() : null;
+    if (!lead) lead = await leadByPhone(db, md.telnyx_end_user_target || md.to || md.from);
+    if (!lead) return json({ ok: true, lead_id: null });
+    const results = (Array.isArray(p.results) ? p.results : []).map((r) => (typeof r?.result === 'string' ? r.result : JSON.stringify(r?.result ?? ''))).filter(Boolean);
+    const outRaw = results.find((r) => normalizeOutcome(r) !== 'Other');
+    const outcome = outRaw ? normalizeOutcome(outRaw) : 'Other';
+    const summary = results.filter((r) => r !== outRaw).sort((a, b) => b.length - a.length)[0] || null;
+    const dur = Number(md.call_duration_s ?? md.duration_s ?? p.duration_s);
+    const rec = httpsUrl(md.recording_url || p.recording_url)?.toString() || null;
+    await db.prepare('UPDATE b2b_leads SET call_summary = ?, call_outcome = ?, call_insight_at = ?, call_conversation_id = ?, call_duration_s = COALESCE(?, call_duration_s), call_recording_url = COALESCE(?, call_recording_url), updated_at = ? WHERE id = ?')
+      .bind(summary ? summary.slice(0, 2000) : null, outcome, nowIso, String(p.conversation_id || '').slice(0, 80) || null, Number.isFinite(dur) ? Math.round(dur) : null, rec, nowIso, lead.id).run();
+    const jobId = Number(md.job_id);
+    if (Number.isInteger(jobId) && jobId > 0) {
+      if (outcome === 'No Answer') await setterMissed(env, jobId, lead.id);
+      else await db.prepare("UPDATE b2b_setter_jobs SET status = 'done', outcome = ?, updated_at = ? WHERE id = ? AND lead_id = ? AND status = 'scheduled'").bind(outcome, nowIso, jobId, lead.id).run();
+    }
+    return json({ ok: true, lead_id: lead.id, outcome });
+  }
+  // events
+  if (type === 'message.received') {
+    const from = e164(p.from?.phone_number);
+    const text = String(p.text || '').trim();
+    if (from && /^(stop|stopall|unsubscribe|cancel|end|quit|opt ?out|revoke)\b/i.test(text)) {
+      const v = phoneVariants(from);
+      const { results } = await db.prepare(`SELECT id FROM b2b_leads WHERE phone IN (${v.map(() => '?').join(', ')})`).bind(...v).all();
+      for (const l of results || []) {
+        await db.prepare('UPDATE b2b_leads SET sms_opt_out_at = COALESCE(sms_opt_out_at, ?), updated_at = ? WHERE id = ?').bind(nowIso, nowIso, l.id).run();
+        await setterCancel(env, l.id, 'opted out (STOP)');
+      }
+      return json({ ok: true, opted_out: (results || []).length });
+    }
+    if (from && /^(start|unstop)\b/i.test(text)) {
+      const v = phoneVariants(from);
+      await db.prepare(`UPDATE b2b_leads SET sms_opt_out_at = NULL, updated_at = ? WHERE phone IN (${v.map(() => '?').join(', ')})`).bind(nowIso, ...v).run();
+      return json({ ok: true, opted_in: true });
+    }
+    return json({ ok: true });
+  }
+  if (type === 'call.hangup' || type === 'call.recording.saved') {
+    const other = e164(p.direction === 'incoming' ? p.from : p.to) || e164(p.to);
+    const lead = await leadByPhone(db, other);
+    if (!lead) return json({ ok: true, lead_id: null });
+    if (type === 'call.recording.saved') {
+      const rec = httpsUrl(p.public_recording_urls?.mp3 || p.recording_urls?.mp3)?.toString() || null;
+      if (rec) await db.prepare('UPDATE b2b_leads SET call_recording_url = ?, updated_at = ? WHERE id = ?').bind(rec, nowIso, lead.id).run();
+      return json({ ok: true, lead_id: lead.id });
+    }
+    const a = Date.parse(p.start_time || ''); const b = Date.parse(p.end_time || '');
+    if (Number.isFinite(a) && Number.isFinite(b) && b >= a) await db.prepare('UPDATE b2b_leads SET call_duration_s = ?, updated_at = ? WHERE id = ?').bind(Math.round((b - a) / 1000), nowIso, lead.id).run();
+    if (/no_answer|busy|timeout|call_rejected|originator_cancel|unanswered/i.test(String(p.hangup_cause || '')) || String(p.sip_hangup_cause || '') === '480') {
+      const job = await db.prepare("SELECT id FROM b2b_setter_jobs WHERE lead_id = ? AND kind = 'ai_call' AND status = 'scheduled' AND due_at <= ? ORDER BY due_at DESC LIMIT 1").bind(lead.id, nowIso).first();
+      if (job) return json({ ok: true, lead_id: lead.id, ...(await setterMissed(env, job.id, lead.id)) });
+    }
+    return json({ ok: true, lead_id: lead.id });
+  }
+  return json({ ok: true, ignored: type });
+}
+
+// ---- dashboard: settings section + Run Test Call (b2b.js crmApi checks the session first) ----
+const PERSONA_RE = /^[A-Za-z][A-Za-z .'-]{0,29}$/;
+export async function setterCrm(env, path, body, origin = 'https://jonmac.ai') {
+  const db = env.DB; const nowIso = iso();
+  const s = await readSetter(db);
+  if (path === '/crm/setter') {
+    const v = {}; const bad = [];
+    if ('enabled' in body) { if (typeof body.enabled !== 'boolean') bad.push('enabled'); else v.SETTER_ENABLED = body.enabled ? '1' : '0'; }
+    if ('assistant_id' in body) { const x = String(body.assistant_id || '').trim(); if (x && !/^[A-Za-z0-9_-]{6,80}$/.test(x)) bad.push('assistant_id'); else v.TELNYX_ASSISTANT_ID = x; }
+    if ('number' in body) { const x = String(body.number || '').trim(); if (x && !/^\+[1-9]\d{7,14}$/.test(x)) bad.push('number'); else v.TELNYX_FROM = x; }
+    if ('messaging_profile_id' in body) { const x = String(body.messaging_profile_id || '').trim(); if (x && !/^[A-Za-z0-9-]{6,80}$/.test(x)) bad.push('messaging_profile_id'); else v.TELNYX_MESSAGING_PROFILE_ID = x; }
+    if ('calcom_event_type_id' in body) { const x = String(body.calcom_event_type_id || '').trim(); if (x && !/^\d{1,12}$/.test(x)) bad.push('calcom_event_type_id'); else v.CALCOM_EVENT_TYPE_ID = x; }
+    let persona = null;
+    if ('persona' in body) { persona = String(body.persona || '').trim(); if (!PERSONA_RE.test(persona)) bad.push('persona'); }
+    if (bad.length) return json({ ok: false, error: 'invalid', fields: bad }, 400);
+    if (persona && persona !== s.SETTER_PERSONA) {
+      const aid = v.TELNYX_ASSISTANT_ID ?? s.TELNYX_ASSISTANT_ID;
+      if (!env.TELNYX_API_KEY || !aid) return json({ ok: false, error: 'assistant_not_ready', fields: ['persona'] }, 409);
+      // Rename the persona in the live assistant first; only a confirmed update is saved here.
+      const r = await telnyx(env, 'POST', `/ai/assistants/${encodeURIComponent(aid)}`, { instructions: buildInstructions(persona), greeting: buildGreeting(persona) });
+      if (!r.ok) return json({ ok: false, error: 'telnyx_update_failed', status: r.status }, 502);
+      v.SETTER_PERSONA = persona;
+    }
+    if (Object.keys(v).length) await saveSetter(db, v, nowIso);
+    let cancelled = 0;
+    if (v.SETTER_ENABLED === '0') { // the master toggle is a kill switch: nothing already scheduled may still go out
+      const { results } = await db.prepare("SELECT DISTINCT lead_id FROM b2b_setter_jobs WHERE status IN ('queued', 'scheduled', 'cancel_failed')").all();
+      for (const r of results || []) cancelled += (await setterCancel(env, r.lead_id, 'master toggle off')).cancelled;
+    }
+    return json({ ok: true, cancelled, setter: setterStatus(env, await readSetter(db)) });
+  }
+  if (path === '/crm/setter/test-call') {
+    const to = String(body.phone || '').trim();
+    if (!/^\+[1-9]\d{7,14}$/.test(to)) return json({ ok: false, error: 'invalid', fields: ['phone'] }, 400);
+    if (!e164(s.TELNYX_FROM)) return json({ ok: false, error: 'no_number' }, 409);
+    if (!env.TELNYX_API_KEY || !s.TELNYX_ASSISTANT_ID) return json({ ok: false, error: 'assistant_not_ready' }, 409);
+    // one statement: count and claim a slot together, so parallel clicks cannot pass the limit
+    const claim = await db.prepare("INSERT INTO b2b_setter_log (kind, at, detail) SELECT 'test_call', ?, ? WHERE (SELECT COUNT(*) FROM b2b_setter_log WHERE kind = 'test_call' AND at >= ?) < ?")
+      .bind(nowIso, `to ${to.slice(0, 4)}…${to.slice(-2)}`, iso(Date.now() - TEST_CALL_WINDOW_MS), TEST_CALL_MAX).run();
+    if (!claim?.meta?.changes) return json({ ok: false, error: 'rate_limited' }, 429);
+    const r = await scheduleEvent(env, s, { channel: 'phone_call', to, atMs: Date.now() + 60 * 1000, metadata: { test: 'dashboard' }, vars: { lead_first_name: 'there', call_time: 'a test call' } });
+    return r.ok ? json({ ok: true, scheduled: true, event_id: r.id }) : json({ ok: false, error: 'telnyx_failed', status: r.status }, 502);
+  }
+  return json({ ok: false, error: 'not_found' }, 404);
+}
+
+// Entry from b2b.js routeB2B for /api/b2b/telnyx/*.
+export async function routeTelnyx(request, env, rest) {
+  const tool = /^\/telnyx\/tools\/(check_cal_availability|book_cal_call|send_sms_link|do_not_contact)$/.exec(rest);
+  if (tool) return toolRoute(request, env, tool[1]);
+  if (rest === '/telnyx/insights') return signedRoute(request, env, 'insights');
+  if (rest === '/telnyx/events') return signedRoute(request, env, 'events');
+  return null;
+}
