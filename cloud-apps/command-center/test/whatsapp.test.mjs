@@ -1,5 +1,5 @@
 // WhatsApp welcome (card t_b9b675e27feb49b6): intake from the Skool answer zap, number cleanup, the off-by-default sender,
-// the Meta webhook and the /dash/whatsapp list. No real request leaves the test: graph.facebook.com is stubbed.
+// the Zernio webhook and the /dash/whatsapp list. No real request leaves the test: zernio.com is stubbed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
@@ -12,19 +12,19 @@ import './dnsstub.mjs';
 const SECRET = 'test-session-secret-32-bytes-ok!';
 const TOKEN = 'zap-token-for-tests';
 const env = (extra = {}) => ({ DB: sqliteD1(), SESSION_SECRET: SECRET, SKOOL_ZAP_TOKEN: TOKEN, ...extra });
-const META = { WA_TOKEN: 'fake-wa-token', WA_PHONE_NUMBER_ID: '1234567890' };
+const META = { ZERNIO_API_KEY: 'fake-zernio-key', ZERNIO_WA_ACCOUNT_ID: 'acc_wa' }; // Zernio (was Meta Graph)
 
-// graph.facebook.com stub: each test sets `meta.reply` (a function returning [status, json]); calls are recorded.
-const meta = { calls: [], reply: () => [200, { messages: [{ id: `wamid.${meta.calls.length}` }] }] };
+// zernio.com stub: each test sets `meta.reply` (a function returning [status, json]); calls are recorded.
+const meta = { calls: [], reply: () => [201, { success: true, data: { messageId: `wamid.${meta.calls.length}` } }] };
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' ? input : input.url);
-  if (url.hostname !== 'graph.facebook.com') return realFetch(input, init);
+  if (url.hostname !== 'zernio.com') return realFetch(input, init);
   meta.calls.push({ url: url.href, init, body: JSON.parse(init.body) });
   const [status, j] = meta.reply();
   return new Response(JSON.stringify(j), { status, headers: { 'Content-Type': 'application/json' } });
 };
-const resetMeta = (reply) => { meta.calls.length = 0; meta.reply = reply || (() => [200, { messages: [{ id: `wamid.${meta.calls.length}` }] }]); };
+const resetMeta = (reply) => { meta.calls.length = 0; meta.reply = reply || (() => [201, { success: true, data: { messageId: `wamid.${meta.calls.length}` } }]); };
 
 async function go(e, path, { method = 'GET', body, raw, jon, headers = {} } = {}) {
   const h = new Headers(headers);
@@ -111,8 +111,8 @@ test('an unclear number is kept once as needs_look and never sent', async () => 
   assert.equal(meta.calls.length, 0);
 });
 
-test('auto-send off by default: no keys, no setting or no template means no request to Meta', async () => {
-  for (const [extra, s] of [[{}, true], [META, false], [{ WA_TOKEN: 'x' }, true]]) {
+test('auto-send off by default: no keys, no setting or no template means no request to Zernio', async () => {
+  for (const [extra, s] of [[{}, true], [META, false], [{ WA_TOKEN: 'x', WA_PHONE_NUMBER_ID: '1' }, true]]) {
     resetMeta();
     const e = env(extra);
     if (s) await goLive(e); else await setting(e, 'wa_autosend', 'on'); // template missing
@@ -128,13 +128,9 @@ test('auto-send on: one template message, first name as {{1}}, then never again 
   await answer(e, { email: 'ann@mail.co', first_name: 'Ann', last_name: 'Lee', whatsapp: '760 555 0142', country: 'US' });
   assert.equal(meta.calls.length, 1);
   const c = meta.calls[0];
-  assert.match(c.url, /^https:\/\/graph\.facebook\.com\/v\d+\.\d\/1234567890\/messages$/);
-  assert.equal(c.init.headers.Authorization, 'Bearer fake-wa-token');
-  assert.equal(c.body.to, '17605550142');
-  assert.equal(c.body.type, 'template');
-  assert.equal(c.body.template.name, 'jon_welcome');
-  assert.equal(c.body.template.language.code, 'en');
-  assert.deepEqual(c.body.template.components, [{ type: 'body', parameters: [{ type: 'text', text: 'Ann' }] }]);
+  assert.equal(c.url, 'https://zernio.com/api/v1/inbox/conversations');
+  assert.equal(c.init.headers.Authorization, 'Bearer fake-zernio-key');
+  assert.deepEqual(c.body, { accountId: 'acc_wa', participantId: '17605550142', templateName: 'jon_welcome', templateLanguage: 'en', templateParams: ['Ann'] });
   let [row] = await rows(e);
   assert.equal(row.status, 'sent');
   assert.equal(row.wamid, 'wamid.1');
@@ -145,7 +141,7 @@ test('auto-send on: one template message, first name as {{1}}, then never again 
   assert.equal((await rows(e)).length, 1);
   resetMeta();
   await answer(e, { email: 'nobody@mail.co', whatsapp: '7605550144' }); // no name -> "there"
-  assert.equal(meta.calls[0].body.template.components[0].parameters[0].text, 'there');
+  assert.deepEqual(meta.calls[0].body.templateParams, ['there']);
 });
 
 test('wa_test_numbers: only those numbers are sent to; others stay pending', async () => {
@@ -170,36 +166,34 @@ test('a failed send is retried once, then marked failed; a second success is kep
   assert.equal(r.status, 'failed'); assert.equal(r.attempts, 2); assert.match(r.last_error, /500 boom/);
   assert.equal(meta.calls.length, 2); assert.deepEqual(sleeps, [5]);
   assert.equal(await trySend(e, a, Date.now(), opts), 'skip'); // failed rows are not sent again
-  resetMeta(() => (meta.calls.length === 1 ? [400, { error: { message: 'x' } }] : [200, { messages: [{ id: 'wamid.ok' }] }]));
+  resetMeta(() => (meta.calls.length === 1 ? [400, { error: { message: 'x' } }] : [201, { success: true, data: { messageId: 'wamid.ok' } }]));
   const b = await id('+17605550151');
   assert.equal(await trySend(e, b, Date.now(), opts), 'sent');
   r = await e.DB.prepare('SELECT * FROM wa_contacts WHERE id = ?').bind(b).first();
   assert.equal(r.status, 'sent'); assert.equal(r.attempts, 2); assert.equal(r.wamid, 'wamid.ok'); assert.equal(r.last_error, null);
 });
 
-test('webhook: verify handshake, signature check, delivery status by wamid, STOP -> opted_out and never messaged', async () => {
+test('webhook (Zernio): signature check, delivery status by wamid, STOP -> opted_out and never messaged', async () => {
   resetMeta();
-  const e = env({ ...META, WA_VERIFY_TOKEN: 'verify-me', WA_APP_SECRET: 'app-secret' }); await goLive(e);
-  const ok = await go(e, '/track/api/wa-webhook?hub.mode=subscribe&hub.verify_token=verify-me&hub.challenge=42');
-  assert.equal(ok.status, 200); assert.equal(await ok.text(), '42');
-  assert.equal((await go(e, '/track/api/wa-webhook?hub.mode=subscribe&hub.verify_token=nope&hub.challenge=42')).status, 403);
-  assert.equal((await go(env(), '/track/api/wa-webhook?hub.mode=subscribe&hub.verify_token=&hub.challenge=42')).status, 403); // no token set
+  const e = env({ ...META, ZERNIO_WEBHOOK_SECRET: 'hook-secret' }); await goLive(e);
+  assert.equal((await go(e, '/track/api/wa-webhook?hub.mode=subscribe&hub.verify_token=x&hub.challenge=42')).status, 405); // no Meta handshake any more
   await answer(e, { email: 'ann@mail.co', first_name: 'Ann', whatsapp: '7605550142' });
-  const post = (obj, sig) => { const raw = JSON.stringify(obj); return go(e, '/track/api/wa-webhook', { method: 'POST', raw, headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sig ?? `sha256=${createHmac('sha256', 'app-secret').update(raw).digest('hex')}` } }); };
-  const wrap = (value) => ({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value }] }] });
-  assert.equal((await post(wrap({ statuses: [{ id: 'wamid.1', status: 'delivered' }] }), 'sha256=00')).status, 403);
+  const post = (obj, sig) => { const raw = JSON.stringify(obj); return go(e, '/track/api/wa-webhook', { method: 'POST', raw, headers: { 'Content-Type': 'application/json', 'X-Zernio-Signature': sig ?? createHmac('sha256', 'hook-secret').update(raw).digest('hex') } }); };
+  const status = (event, wamid, extra = {}) => ({ id: `ev-${event}`, event, message: { platform: 'whatsapp', direction: 'outgoing', platformMessageId: wamid }, ...extra });
+  const inbound = (from, text) => ({ id: `ev-${from}`, event: 'message.received', message: { platform: 'whatsapp', direction: 'incoming', text, sender: { id: from, phoneNumber: `+${from}` } } });
+  assert.equal((await post(status('message.delivered', 'wamid.1'), '00')).status, 403);
   assert.equal((await rows(e))[0].delivery, null);
-  assert.equal((await post(wrap({ statuses: [{ id: 'wamid.1', status: 'delivered' }] }))).status, 200);
+  assert.equal((await post(status('message.delivered', 'wamid.1'))).status, 200);
   assert.equal((await rows(e))[0].delivery, 'delivered');
-  await post(wrap({ messages: [{ from: '447911123456', type: 'text', text: { body: 'STOP' } }] })); // opted out before ever joining
-  await post(wrap({ messages: [{ from: '17605550142', type: 'text', text: { body: 'Unsubscribe' } }] }));
-  await post(wrap({ messages: [{ from: '17605550145', type: 'text', text: { body: 'stop sending me videos?' } }] })); // not an opt-out
+  await post(inbound('447911123456', 'STOP')); // opted out before ever joining
+  await post(inbound('17605550142', 'Unsubscribe'));
+  await post(inbound('17605550145', 'stop sending me videos?')); // not an opt-out
   const rs = await rows(e);
   assert.deepEqual(rs.map((r) => [r.number, r.status]), [['+17605550142', 'opted_out'], ['+447911123456', 'opted_out']]);
   await answer(e, { email: 'uk@mail.co', whatsapp: '+44 7911 123456' });
   assert.equal(meta.calls.length, 1); // only Ann's first welcome
   assert.equal((await rows(e)).find((r) => r.number === '+447911123456').status, 'opted_out');
-  await post(wrap({ statuses: [{ id: 'wamid.1', status: 'failed', errors: [{ title: 'Re-engagement' }] }] })); // a late failure keeps the opt-out
+  await post(status('message.failed', 'wamid.1', { error: { code: 131047, message: 'Re-engagement' } })); // a late failure keeps the opt-out
   const ann = (await rows(e)).find((r) => r.number === '+17605550142');
   assert.equal(ann.status, 'opted_out'); assert.equal(ann.delivery, 'failed');
 });
