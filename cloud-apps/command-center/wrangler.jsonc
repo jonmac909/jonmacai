@@ -131,6 +131,12 @@
     // jonmac.ai/<word>* route by API (re-made after each deploy). Secret LINK_REGISTER_TOKEN = D:\AgentTeam\secrets\link-register.token on GPU1.
     // Registered words are also checked in below (scripts/word-routes.mjs --write, run by deploy.ps1) so a deploy never drops them.
     { "pattern": "jonmac.ai/neon*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/agi*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/banana*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/bitcoin*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/github*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/meta*", "zone_name": "jonmac.ai" },
+    { "pattern": "jonmac.ai/projects*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/anthropics*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/designskills*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/desktop*", "zone_name": "jonmac.ai" },
