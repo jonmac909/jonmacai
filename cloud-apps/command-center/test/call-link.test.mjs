@@ -1,4 +1,4 @@
-// jonmac.ai/call (t_386c0bb2f85b4957, 12-10): Jon's Cal.com booking page, a tracked web piece like /call (migration 0067).
+// jonmac.ai/call (t_386c0bb2f85b4957, 12-10): Jon's Cal.com booking page, a tracked web piece like /dfy (migration 0067).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
