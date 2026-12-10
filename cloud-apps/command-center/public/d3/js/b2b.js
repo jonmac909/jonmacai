@@ -89,6 +89,9 @@ function leadCard(l, nowMs, selectedId) {
   if (l.v) chips.push(`<span class="chip" title="video word">v: ${esc(l.v)}</span>`);
   if (l.call_outcome) chips.push(`<span class="chip" title="AI call outcome">call: ${esc(l.call_outcome)}</span>`);
   if (l.is_test) chips.push('<span class="chip test">test</span>');
+  const sm = l.sms || null;
+  if (sm && sm.needs_jon_at) chips.push('<span class="chip warn" title="SMS needs Jon">SMS: needs Jon</span>');
+  if (sm && sm.dup && Array.isArray(sm.dup.others) && sm.dup.others.length) chips.push('<span class="chip warn" title="Duplicate Cal.com booking">dup booking</span>');
   const sel = selectedId != null && String(selectedId) === String(l.id) ? ' sel' : '';
   return `<button type="button" class="lc${sel}" data-id="${esc(l.id)}">` +
     `<div class="nm">${esc(l.name || l.email || 'Unnamed lead')}</div>` +
@@ -161,7 +164,60 @@ const FIELD_ORDER = [
   ['sms_consent_at', 'Call/SMS consent', 'date'], ['sms_consent_version', 'Consent text'], ['sms_opt_out_at', 'Opted out (STOP)', 'date'], ['tz', 'Time zone'],
   ['call_outcome', 'AI call outcome'], ['call_summary', 'AI call summary'], ['call_duration_s', 'AI call seconds'],
   ['call_recording_url', 'AI call recording', 'link'], ['call_insight_at', 'AI call result at', 'date'],
+  ['voice_opt_out_at', 'AI calls off (STOP)', 'date'],
 ];
+
+// Two-way SMS thread (src/sms_flow.js). Every value escaped; bodies as text only.
+const SMS_STATUS = { dry_run: 'dry run', queued: 'queued', sending: 'sending', sent: 'sent', failed: 'failed', cancelled: 'cancelled', skipped: 'skipped', received: '' };
+function fmtTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+}
+function fmtBooking(b, tz) {
+  const t = b && Number(b.startMs);
+  if (!Number.isFinite(t)) return '';
+  try { return new Date(t).toLocaleString('en-US', { timeZone: tz || undefined, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }); } catch { return new Date(t).toISOString(); }
+}
+export function renderSmsThread(sms, lead) {
+  const s = sms || {};
+  const rows = Array.isArray(s.thread) ? s.thread : [];
+  const flags = [];
+  if (s.needs_jon_at) flags.push(`<div class="smsflag warn"><b>Needs Jon</b> · ${esc(s.needs_jon_why || '')} · ${esc(fmtDate(s.needs_jon_at))}${s.needs_jon_text ? `<div class="q">“${esc(s.needs_jon_text)}”</div>` : ''}</div>`);
+  const dup = s.dup && Array.isArray(s.dup.others) && s.dup.others.length ? s.dup : null;
+  if (dup) {
+    flags.push(dup.keep
+      ? `<div class="smsflag warn"><b>Duplicate booking</b> · lead picked ${esc(fmtBooking(dup.keep, s.tz))}. Cancel by hand in Cal.com (not done automatically): ${dup.others.map((b) => esc(fmtBooking(b, s.tz) + (b.uid ? ' (' + b.uid + ')' : ''))).join(', ')}</div>`
+      : `<div class="smsflag warn"><b>Duplicate bookings</b> · waiting for the lead to pick: ${dup.others.map((b) => esc(fmtBooking(b, s.tz))).join(', ')}</div>`);
+  }
+  const meta = [s.state ? 'state ' + s.state : '', s.turns != null ? 'auto replies ' + s.turns + '/3' : '', s.tz ? s.tz : ''].filter(Boolean).join(' · ');
+  const bubbles = rows.map((r) => {
+    const st = SMS_STATUS[r.status] ?? r.status;
+    const dry = r.mode === 'dry_run' || r.status === 'dry_run';
+    const when = fmtTime(r.sent_at || r.send_at || r.created_at);
+    const tag = [dry && r.direction === 'out' ? 'dry run' : '', st && st !== 'dry run' ? st : ''].filter(Boolean).join(' · ');
+    return `<div class="bub ${r.direction === 'in' ? 'in' : 'out'}${dry ? ' dry' : ''}${r.status === 'failed' || r.status === 'cancelled' ? ' off' : ''}">` +
+      `<div class="bt">${esc(r.body)}</div><div class="bm">${esc(when)}${tag ? ' · ' + esc(tag) : ''}</div></div>`;
+  }).join('');
+  const sim = lead && lead.is_test
+    ? `<div class="simbox"><label for="sim-text" class="muted sm">Simulate inbound (dry run, test lead only)</label>` +
+      `<div class="row"><input type="text" id="sim-text" maxlength="640" placeholder="e.g. that's it"><button type="button" class="btn ghost" data-act="sim-in">Send as lead</button>` +
+      `<button type="button" class="btn ghost" data-act="sim-burst">Simulate booking burst</button></div>` +
+      `<div class="help">Nothing is sent: bubbles are recorded as dry run.</div></div>`
+    : '';
+  if (!rows.length && !flags.length && !sim) return '';
+  return `<div class="blk"><h3>SMS thread</h3>${meta ? `<p class="muted sm">${esc(meta)}</p>` : ''}${flags.join('')}` +
+    `<div class="thread">${bubbles || '<p class="muted">No texts yet.</p>'}</div>${sim}</div>`;
+}
+// Leads whose SMS needs Jon (unclear reply, cap, duplicate booking), newest first.
+export function renderSmsFlags(data) {
+  const leads = Array.isArray(data && data.leads) ? data.leads : [];
+  const hit = leads.filter((l) => l.sms && (l.sms.needs_jon_at || (l.sms.dup && Array.isArray(l.sms.dup.others) && l.sms.dup.others.length)));
+  if (!hit.length) return '';
+  return `<h2>SMS: needs Jon (${esc(hit.length)})</h2><div class="card"><ul class="smslist">${hit.map((l) => `<li><button type="button" class="linkbtn" data-open="${esc(l.id)}">${esc(l.name || l.email || l.id)}</button> · ` +
+    `${esc(l.sms.needs_jon_at ? (l.sms.needs_jon_why || 'needs Jon') : 'duplicate booking')}${l.sms.needs_jon_text ? ` · “${esc(l.sms.needs_jon_text)}”` : ''}</li>`).join('')}</ul></div>`;
+}
 
 // macframes.io/booked pre-call prep (Step 3 answers + links). Every value escaped; links only as http(s) hrefs.
 const AREAS = [['publishing', 'Publishing consistency'], ['hours', 'Hours spent filming & editing'], ['calls', 'Turning views into booked calls'], ['topics', 'Knowing what topics will perform']];
@@ -242,6 +298,7 @@ export function renderLead(lead, data, opts = {}) {
     (utm.length ? `<div class="blk"><h3>UTM</h3>${dl(utm)}</div>` : '') +
     `<div class="blk"><h3>Timeline</h3>${dl(tl)}</div>` +
     (Array.isArray(l.precall) && l.precall.length ? `<div class="blk"><h3>Pre-call prep (macframes.io/booked)</h3>${l.precall.map(renderPrecall).join('')}</div>` : '') +
+    renderSmsThread(l.sms, l) +
     `<div class="blk"><h3><label for="lp-notes">Notes</label></h3><textarea id="lp-notes">${esc(l.notes || '')}</textarea>` +
     `<div class="row"><button type="button" class="btn" data-act="notes">Save notes</button></div></div>` +
     `<div class="blk"><h3>Payment links</h3>${pay}</div>` +
@@ -270,6 +327,10 @@ export function renderSettings(data, opts = {}) {
       return `<div class="${cls}">${input}${help}${extra}</div>`;
     }
     const lab = `<label for="${esc(id)}">${esc(k.label || k.key)}</label>`;
+    if (k.kind === 'choice') {
+      const opts = (Array.isArray(k.options) ? k.options : []).map((o) => `<option value="${esc(o)}"${String(v) === String(o) ? ' selected' : ''}>${esc(o)}</option>`).join('');
+      return `<div class="${cls}">${lab}<select id="${esc(id)}" data-key="${esc(k.key)}" data-kind="choice">${opts}</select>${help}</div>`;
+    }
     if (k.kind === 'lines') input = `<textarea id="${esc(id)}" data-key="${esc(k.key)}" data-kind="lines">${esc(v)}</textarea>`;
     else input = `<input type="${k.kind === 'url' ? 'url' : 'text'}" id="${esc(id)}" data-key="${esc(k.key)}" data-kind="${esc(k.kind || 'text')}" value="${esc(v)}">`;
     return `<div class="${cls}">${lab}${input}${help}</div>`;
@@ -362,7 +423,7 @@ function render() {
   $('kpis').innerHTML = renderKpis(d);
   $('pipeline').innerHTML = renderPipeline(d, { selectedId: state.selectedId });
   $('attribution').innerHTML = renderAttribution(d);
-  if ($('precall')) $('precall').innerHTML = renderPrecallList(d);
+  if ($('precall')) $('precall').innerHTML = renderSmsFlags(d) + renderPrecallList(d);
   const det = document.querySelector('details.settings');
   const wasOpen = det ? det.open : false;
   if (!document.querySelector('[data-role="cfg"]') || state.cfgMsg) {
@@ -457,6 +518,16 @@ async function onLeadClick(e) {
     await postLead({ stage }, 'Moved to ' + stage + '.');
   } else if (act === 'notes') {
     await postLead({ notes: $('lp-notes').value }, 'Notes saved.');
+  } else if (act === 'sim-in' || act === 'sim-burst') {
+    const text = act === 'sim-in' ? ($('sim-text') ? $('sim-text').value.trim() : '') : '';
+    if (act === 'sim-in' && !text) { leadMsg('Type the lead text first.', 'err'); return; }
+    leadMsg('Simulating (dry run)…', 'ok');
+    const r = await api('/api/b2b/crm/sms/simulate', act === 'sim-in' ? { action: 'inbound', lead_id: lead.id, text } : { action: 'booked', lead_id: lead.id });
+    if (r.status === 401) return signedOut();
+    if (!r.json.ok) { leadMsg('Could not simulate: ' + (r.json.error || 'error ' + r.status), 'err'); return; }
+    state.leadMsg = { msg: 'Dry run recorded. Nothing was sent.', msgKind: 'ok' };
+    await load();
+    state.leadMsg = null;
   } else if (act === 'copy') {
     const p = (state.data.payment_links || [])[Number(b.dataset.i)];
     if (!p) return;
@@ -526,6 +597,7 @@ function init() {
     if (c) openLead(c.dataset.id);
   });
   $('lead').addEventListener('click', onLeadClick);
+  $('precall').addEventListener('click', (e) => { const b = e.target.closest('[data-open]'); if (b) openLead(b.dataset.open); });
   $('settings').addEventListener('submit', onCfgSubmit);
   $('setter').addEventListener('submit', onSetter);
   $('setter').addEventListener('click', onSetter);

@@ -15,6 +15,7 @@
 import { timingSafeEqualString } from './auth.js';
 import { readConfig, bookingUrl, paymentLinks, httpsUrl, newLeadId } from './b2b.js';
 import { GET, MONTHS, FAQS, CRED, GUARANTEE, DISCLAIMER, CONSENT_VERSION } from './b2b_pages.js';
+import { smsInbound } from './sms_flow.js';
 
 export const TELNYX_API = 'https://api.telnyx.com/v2';
 export const ASSISTANT_NAME = 'MacFrames AI Setter';
@@ -79,7 +80,7 @@ export function e164(p) {
   if (/^\d{10}$/.test(s)) return `+1${s}`;
   return null;
 }
-const phoneVariants = (n) => { const d = n.replace(/^\+/, ''); const v = new Set([n, d]); if (/^1\d{10}$/.test(d)) v.add(d.slice(1)); return [...v]; };
+export const phoneVariants = (n) => { const d = n.replace(/^\+/, ''); const v = new Set([n, d]); if (/^1\d{10}$/.test(d)) v.add(d.slice(1)); return [...v]; };
 export function validTz(tz) {
   const t = String(tz || '').trim();
   if (!t || t.length > 64 || !/^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,2}$/.test(t)) return null;
@@ -191,7 +192,7 @@ async function telnyx(env, method, path, body) {
   let data = null; try { data = await res.json(); } catch { /* empty */ }
   return { ok: res.ok, status: res.status, data: data?.data ?? data };
 }
-async function sendSms(env, s, to, text) {
+export async function sendSms(env, s, to, text) {
   const body = { from: s.TELNYX_FROM, to, text };
   if (s.TELNYX_MESSAGING_PROFILE_ID) body.messaging_profile_id = s.TELNYX_MESSAGING_PROFILE_ID;
   return telnyx(env, 'POST', '/messages', body);
@@ -291,14 +292,16 @@ async function runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs, seq 
 }
 // Called by b2b.js after a booking is saved. Toggle OFF / no consent: returns at once, nothing queued, nothing sent.
 // seqAfterCancel: the counter value returned by the setterCancel that b2b.js ran just before (a cancel in between stops this flow).
-export async function setterOnBooked(env, lead, booking, origin = 'https://jonmac.ai', nowMs = Date.now(), seqAfterCancel = null) {
+// opts.skipConfirmSms: the conversational SMS burst (src/sms_flow.js) is live for this lead and replaces the confirmation text.
+export async function setterOnBooked(env, lead, booking, origin = 'https://jonmac.ai', nowMs = Date.now(), seqAfterCancel = null, opts = {}) {
   const db = env.DB; if (!db || !lead) return { queued: 0, reason: 'no_lead' };
   const s = await readSetter(db);
   const why = contactable(s, lead);
   if (why) return { queued: 0, reason: why };
   const cfg = await readConfig(db);
   const tz = validTz(lead.tz) || DEFAULT_TZ;
-  const plan = planJobs(lead, booking, nowMs, tz);
+  // a lead who texted STOP keeps AI calls off even after START (START re-enables SMS only)
+  const plan = planJobs(lead, booking, nowMs, tz).filter((j) => !(j.channel === 'phone' && lead.voice_opt_out_at) && !(opts.skipConfirmSms && j.kind === 'confirm_sms'));
   const seq = seqAfterCancel ?? Number((await db.prepare('SELECT setter_cancel_seq FROM b2b_leads WHERE id = ?').bind(lead.id).first())?.setter_cancel_seq || 0);
   let queued = 0;
   for (const j of plan) {
@@ -366,6 +369,7 @@ export async function setterMissed(env, jobId, leadId, nowMs = Date.now()) {
   const s = await readSetter(db);
   const why = contactable(s, lead);
   if (why) return { retried: false, reason: why };
+  if (lead.voice_opt_out_at) return { retried: false, reason: 'voice_opted_out' };
   const tz = validTz(lead.tz) || DEFAULT_TZ;
   const at = nextInWindow(nowMs + RETRY_GAP_MS, tz);
   const startMs = Date.parse(lead.call_at || '');
@@ -397,7 +401,7 @@ async function readRaw(request, max = 256 * 1024) {
   const t = await request.text();
   return t.length > max ? null : t;
 }
-async function leadByPhone(db, phone) {
+export async function leadByPhone(db, phone) {
   const n = e164(phone); if (!n) return null;
   const v = phoneVariants(n);
   return db.prepare(`SELECT * FROM b2b_leads WHERE phone IN (${v.map(() => '?').join(', ')}) ORDER BY (sms_consent_at IS NOT NULL) DESC, created_at DESC LIMIT 1`).bind(...v).first();
@@ -554,7 +558,7 @@ async function toolRoute(request, env, name) {
 }
 
 // ---- signed Telnyx webhooks: insights + call/message events ----
-async function signedRoute(request, env, kind) {
+async function signedRoute(request, env, kind, ctx) {
   if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405);
   if (!env.TELNYX_PUBLIC_KEY || !env.DB) return json({ ok: false, error: 'not_configured' }, 503);
   const raw = await readRaw(request);
@@ -595,23 +599,11 @@ async function signedRoute(request, env, kind) {
   }
   // events
   if (type === 'message.received') {
-    const from = e164(p.from?.phone_number);
-    const text = String(p.text || '').trim();
-    if (from && /^(stop|stopall|unsubscribe|cancel|end|quit|opt ?out|revoke)\b/i.test(text)) {
-      const v = phoneVariants(from);
-      const { results } = await db.prepare(`SELECT id FROM b2b_leads WHERE phone IN (${v.map(() => '?').join(', ')})`).bind(...v).all();
-      for (const l of results || []) {
-        await db.prepare('UPDATE b2b_leads SET sms_opt_out_at = COALESCE(sms_opt_out_at, ?), updated_at = ? WHERE id = ?').bind(nowIso, nowIso, l.id).run();
-        await setterCancel(env, l.id, 'opted out (STOP)');
-      }
-      return json({ ok: true, opted_out: (results || []).length });
-    }
-    if (from && /^(start|unstop)\b/i.test(text)) {
-      const v = phoneVariants(from);
-      await db.prepare(`UPDATE b2b_leads SET sms_opt_out_at = NULL, updated_at = ? WHERE phone IN (${v.map(() => '?').join(', ')})`).bind(nowIso, ...v).run();
-      return json({ ok: true, opted_in: true });
-    }
-    return json({ ok: true });
+    // Two-way SMS (src/sms_flow.js): opt-out first (all SMS + AI calls), START, unknown / own number = log only,
+    // then the deterministic reply rules for a known booked lead. Event id already deduped above.
+    if (String(p.direction || 'inbound') !== 'inbound') return json({ ok: true, ignored: 'outbound' });
+    const r = await smsInbound(env, ctx, { from: p.from?.phone_number, to: Array.isArray(p.to) ? p.to[0]?.phone_number : p.to, text: p.text, eventId });
+    return json(r);
   }
   if (type === 'call.hangup' || type === 'call.recording.saved') {
     const other = e164(p.direction === 'incoming' ? p.from : p.to) || e164(p.to);
@@ -680,10 +672,10 @@ export async function setterCrm(env, path, body, origin = 'https://jonmac.ai') {
 }
 
 // Entry from b2b.js routeB2B for /api/b2b/telnyx/*.
-export async function routeTelnyx(request, env, rest) {
+export async function routeTelnyx(request, env, rest, ctx) {
   const tool = /^\/telnyx\/tools\/(check_cal_availability|book_cal_call|send_sms_link|do_not_contact)$/.exec(rest);
   if (tool) return toolRoute(request, env, tool[1]);
   if (rest === '/telnyx/insights') return signedRoute(request, env, 'insights');
-  if (rest === '/telnyx/events') return signedRoute(request, env, 'events');
+  if (rest === '/telnyx/events') return signedRoute(request, env, 'events', ctx);
   return null;
 }
