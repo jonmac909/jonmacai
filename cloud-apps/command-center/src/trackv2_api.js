@@ -466,10 +466,14 @@ export async function saveAttribution(db, { all = false, limit = 5000 } = {}, no
   if (want && !want.size) return { checked: 0, written: 0, changed: 0 };
   // A sale matchSale credited before this rule (stored match, no rule yet): re-run it under the rule; it keeps the pure
   // last click in raw_last_click_piece. None on live D1 at the rule's start (2026-12-10: matched_piece NULL on every sale).
-  const old = ((await db.prepare("SELECT id FROM tr_sales WHERE matched_piece IS NOT NULL AND attribution_rule IS NULL AND kind <> 'renewal' LIMIT 50").all()).results || [])
+  const old = ((await db.prepare("SELECT id FROM tr_sales WHERE matched_piece IS NOT NULL AND attribution_rule IS NULL AND kind <> 'renewal' LIMIT 10").all()).results || [])
     .filter((r) => !want || want.has(r.id));
-  for (const r of old) await matchSale(db, r.id);
-  const prev =new Map(((await db.prepare('SELECT id, attributed_piece FROM tr_sales').all()).results || []).map((r) => [r.id, r.attributed_piece]));
+  for (const r of old) {
+    // Keep the old pick first, so it survives even if the re-run finds no click any more.
+    await db.prepare('UPDATE tr_sales SET raw_last_click_piece = matched_piece WHERE id = ?').bind(r.id).run();
+    await matchSale(db, r.id);
+  }
+  const prev = new Map(((await db.prepare('SELECT id, attributed_piece FROM tr_sales').all()).results || []).map((r) => [r.id, r.attributed_piece]));
   const list = (await salesAttributed(db, rg, Math.max(limit, prev.size), nowMs, want)).filter((s) => s.id && prev.has(s.id) && (!want || want.has(s.id)));
   const stmts = list.map(({ id, out }) => db.prepare('UPDATE tr_sales SET attributed_piece = ?, attribution_rule = ?, raw_last_click_piece = ?, attributed_at = ? WHERE id = ?')
     .bind(out.attributed_piece, out.attribution_rule, out.raw_last_click_piece, iso(nowMs), id));
