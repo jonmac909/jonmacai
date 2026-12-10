@@ -334,7 +334,8 @@ window.mfBook=function(url,lead,opt){
  var w=box.querySelector('.calwait');
  ns("inline",{elementOrSelector:"#calInline",calLink:link,config:cfg});
  ns("ui",{theme:th,hideEventTypeDetails:false,layout:"month_view",cssVarsPerTheme:{dark:{"cal-brand":"#2563EB","cal-brand-emphasis":"#3B82F6","cal-brand-text":"#FFFFFF","cal-bg":"#111113","cal-bg-muted":"#0A0A0A","cal-border":"#34343B"},light:{"cal-brand":"#2563EB","cal-brand-emphasis":"#1D4ED8","cal-brand-text":"#FFFFFF","cal-bg":"#FFFFFF","cal-bg-muted":"#F5F6F8","cal-border":"#DADDE3"}}});
- if(W.addEventListener)W.addEventListener("mf-theme",function(){var t=TH();if(t!==th){th=t;ns("ui",{theme:t})}});
+ // Cal.com ignores a later ui({theme}) on an open inline calendar, so a switch re-renders it in the new theme (prefill kept).
+ if(W.addEventListener)W.addEventListener("mf-theme",function(){var t=TH();if(t===th||done)return;th=t;cfg=Object.assign({},cfg,{theme:t});box.innerHTML='';ns("inline",{elementOrSelector:"#calInline",calLink:link,config:cfg});ns("ui",{theme:t})});
  ns("on",{action:"linkReady",callback:function(){ready=true;if(w&&w.parentNode)w.parentNode.removeChild(w);box.hidden=false;fb.hidden=true}});
  ns("on",{action:"linkFailed",callback:function(){ready=false;fallback()}});
  ns("on",{action:"bookingSuccessfulV2",callback:booked});

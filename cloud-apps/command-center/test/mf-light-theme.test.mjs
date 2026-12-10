@@ -119,5 +119,8 @@ test('the inline Cal.com calendar gets theme light or dark from the saved choice
   const th = { v: 'dark' }; const h = calHarness(th);
   th.v = 'light'; h.fire();
   assert.deepEqual(h.calls.filter((c) => c[0] === 'ui').map((c) => c[1].theme), ['dark', 'light'], 're-themes while open');
+  const inl = h.calls.filter((c) => c[0] === 'inline').map((c) => c[1]);
+  assert.deepEqual(inl.map((c) => c.config.theme), ['dark', 'light'], 're-renders the inline calendar in the new theme');
+  assert.equal(inl[1].config.name, 'QC Test', 'prefill kept'); assert.equal(inl[1].elementOrSelector, '#calInline');
   h.fire(); assert.equal(h.calls.filter((c) => c[0] === 'ui').length, 2, 'no repeat for the same theme');
 });
