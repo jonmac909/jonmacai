@@ -429,7 +429,7 @@ export function applyPage(cfg, paths = APPLY_PATHS) {
 <main>
 <section class="wrap hero" id="top">
 <h1>Install My AI Content Machine Inside Your Business</h1>
-<p class="sub">Your first Shorts and Longs go live in 7 days &mdash; with a Comment-to-DM lead engine and 4 months of hands-on support.</p>
+<p class="sub">Your reels and long videos go live in 7 days &mdash; with a DM lead engine and 4 months of hands-on support.</p>
 <div class="stage">${vslPlayer(cfg.VSL_URL)}</div>
 ${ctaBtn()}
 </section>
