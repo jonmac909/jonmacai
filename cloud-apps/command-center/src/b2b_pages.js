@@ -125,7 +125,7 @@ ${canonical ? `<link rel="canonical" href="${canonical}"><meta property="og:url"
 // The light theme shows the black-wordmark copy (LOGO_LIGHT) instead; CSS picks one by data-theme, the other is display:none.
 export const LOGO_DARK = '/apply/brand/macframes-logo-dark.png';
 export const LOGO_LIGHT = '/apply/brand/macframes-logo-light.png';
-const logoImg = (h) => { const w = Math.round(493 * h / 128); return `<img class="lg-d" src="${LOGO_DARK}" alt="MacFrames" width="${w}" height="${h}"><img class="lg-l" src="${LOGO_LIGHT}" alt="MacFrames" width="${w}" height="${h}" loading="lazy">`; };
+const logoImg = (h) => { const w = Math.round(493 * h / 128); return `<img class="lg-d" src="${LOGO_DARK}" alt="MacFrames" width="${w}" height="${h}"><img class="lg-l" src="${LOGO_LIGHT}" alt="MacFrames" width="${w}" height="${h}" fetchpriority="low">`; };
 const header = (right = '', cls = '') => `<header class="hdr${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="logo">${logoImg(30)}</span>${right}</div></header>`;
 const footer = (text, links = '', cls = '') => `<footer class="foot${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="flogo">${logoImg(20)}<span>${text}</span></span>${links ? `<span>${links}</span>` : ''}${themeSwitch()}</div></footer>`;
 
@@ -322,7 +322,7 @@ window.mfBook=function(url,lead,opt){
  fl.href=u.toString();
  function fallback(){if(ready||done)return;box.hidden=true;fb.hidden=false}
  function booked(){if(done)return;done=true;W.location.href=${JSON.stringify(BOOKED_URL)}+(lead?'?lead='+encodeURIComponent(lead):'')}
- W.setTimeout(fallback,opt.timeout||15000);
+ var ft=W.setTimeout(fallback,opt.timeout||15000);
  if(!/(^|\\.)cal\\.com$/.test(u.hostname)){var f=D.createElement('iframe'),eu=new URL(u.toString());if(/calendly\\.com$/.test(eu.hostname))eu.searchParams.set('embed_domain',W.location.hostname);
   f.className='book';f.title='Book a call';f.src=eu.toString();f.onload=function(){ready=true};box.innerHTML='';box.appendChild(f);return}
  var TH=function(){var r=D.documentElement;return r&&r.getAttribute('data-theme')==='light'?'light':'dark'},th=TH();
@@ -337,7 +337,7 @@ window.mfBook=function(url,lead,opt){
  ns("ui",UI(th));
  // Cal.com ignores a later ui({theme}) on an open inline calendar, so a switch re-renders it in the new theme (prefill kept).
  // One handler per page (a second mfBook call replaces it). ready resets and the fallback timer re-arms for the new render.
- if(W.addEventListener){if(W.__mfCalTheme)W.removeEventListener("mf-theme",W.__mfCalTheme);W.__mfCalTheme=function(){var t=TH();if(t===th||done)return;th=t;cfg=Object.assign({},cfg,{theme:t});ready=false;box.innerHTML='';box.hidden=false;fb.hidden=true;W.setTimeout(fallback,opt.timeout||15000);ns("inline",{elementOrSelector:"#calInline",calLink:link,config:cfg});ns("ui",UI(t))};W.addEventListener("mf-theme",W.__mfCalTheme)}
+ if(W.addEventListener){if(W.__mfCalTheme)W.removeEventListener("mf-theme",W.__mfCalTheme);W.__mfCalTheme=function(){var t=TH();if(t===th||done)return;th=t;cfg=Object.assign({},cfg,{theme:t});ready=false;box.innerHTML='';box.hidden=false;fb.hidden=true;if(W.clearTimeout)W.clearTimeout(ft);ft=W.setTimeout(fallback,opt.timeout||15000);ns("inline",{elementOrSelector:"#calInline",calLink:link,config:cfg});ns("ui",UI(t))};W.addEventListener("mf-theme",W.__mfCalTheme)}
  ns("on",{action:"linkReady",callback:function(){ready=true;if(w&&w.parentNode)w.parentNode.removeChild(w);box.hidden=false;fb.hidden=true}});
  ns("on",{action:"linkFailed",callback:function(){ready=false;fallback()}});
  ns("on",{action:"bookingSuccessfulV2",callback:booked});
