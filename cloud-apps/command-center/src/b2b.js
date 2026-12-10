@@ -242,24 +242,15 @@ export async function applyApi(request, env) {
   const a = attribution(body, request);
   const website = /^https?:\/\//i.test(lead.company || '') ? lead.company : null;
   const editKey = randHex(16);
+  // The public form never edits an existing row (anyone can type any email): every submit is a new row. A demo lead with
+  // the same email only moves forward to Applied, and the new row notes the link for the CRM.
   const existing = await env.DB.prepare('SELECT id, stage FROM b2b_leads WHERE email = ? ORDER BY created_at DESC LIMIT 1').bind(lead.email).first();
-  let id;
-  if (existing) {
-    id = existing.id;
-    const stage = forwardStage(existing.stage, 'Applied');
-    await env.DB.prepare(`UPDATE b2b_leads SET updated_at = ?, stage = ?, stage_at = CASE WHEN stage = ? THEN stage_at ELSE ? END,
-      name = ?, company = ?, website = COALESCE(?, website), social_url = COALESCE(?, social_url), revenue_band = ?, tier = ?, ip_hash = ?, edit_key = ?,
-      ${ATTR.map((k) => `${k} = COALESCE(${k}, ?)`).join(', ')}, visitor_id = COALESCE(visitor_id, ?), landing = COALESCE(landing, ?), referrer = COALESCE(referrer, ?),
-      source = COALESCE(source, ?) WHERE id = ?`)
-      .bind(nowIso, stage, stage, nowIso, lead.name, lead.company, website, lead.social_url, band, tier, ipHash, editKey,
-        ...ATTR.map((k) => a[k]), a.visitor_id, a.landing, a.referrer, sourceOf(a), id).run();
-  } else {
-    id = newLeadId();
-    await env.DB.prepare(`INSERT INTO b2b_leads (id, created_at, updated_at, stage, stage_at, name, email, company, website, social_url, revenue_band, tier,
-      source, ${ATTR.join(', ')}, visitor_id, landing, referrer, ip_hash, edit_key) VALUES (?, ?, ?, 'Applied', ?, ?, ?, ?, ?, ?, ?, ?, ?, ${ATTR.map(() => '?').join(', ')}, ?, ?, ?, ?, ?)`)
-      .bind(id, nowIso, nowIso, nowIso, lead.name, lead.email, lead.company, website, lead.social_url, band, tier, sourceOf(a),
-        ...ATTR.map((k) => a[k]), a.visitor_id, a.landing, a.referrer, ipHash, editKey).run();
-  }
+  const id = newLeadId();
+  await env.DB.prepare(`INSERT INTO b2b_leads (id, created_at, updated_at, stage, stage_at, name, email, company, website, social_url, revenue_band, tier,
+    source, ${ATTR.join(', ')}, visitor_id, landing, referrer, ip_hash, edit_key, notes) VALUES (?, ?, ?, 'Applied', ?, ?, ?, ?, ?, ?, ?, ?, ?, ${ATTR.map(() => '?').join(', ')}, ?, ?, ?, ?, ?, ?)`)
+    .bind(id, nowIso, nowIso, nowIso, lead.name, lead.email, lead.company, website, lead.social_url, band, tier, sourceOf(a),
+      ...ATTR.map((k) => a[k]), a.visitor_id, a.landing, a.referrer, ipHash, editKey, existing ? `Same email as earlier lead ${existing.id}` : null).run();
+  if (existing && ['New Lead', 'Demo Sent', 'Demo Viewed'].includes(existing.stage)) await setStage(env.DB, existing.id, 'Applied', nowIso);
   return json({ ok: true, lead_id: id, edit_key: tier === 'qualified' ? editKey : undefined, tier, next: nextFor(tier, cfg) });
 }
 function nextFor(tier, cfg) {
@@ -341,7 +332,8 @@ export async function demosApi(request, env, path) {
   if (!env.DB) return json({ ok: false, error: 'not_configured' }, 503);
   const origin = new URL(request.url).origin;
   if (request.method === 'GET') {
-    const slug = decodeURIComponent(path.replace(/^\/demos\/?/, ''));
+    let slug = '';
+    try { slug = decodeURIComponent(path.replace(/^\/demos\/?/, '')); } catch { slug = ''; }
     if (!slug) return json({ ok: false, error: 'not_found' }, 404);
     const p = await env.DB.prepare('SELECT p.slug, p.lead_id, p.views, p.first_viewed_at, p.last_viewed_at, p.updated_at, l.stage FROM b2b_demo_pages p LEFT JOIN b2b_leads l ON l.id = p.lead_id WHERE p.slug = ?').bind(slug).first();
     if (!p) return json({ ok: false, error: 'not_found' }, 404);
@@ -548,7 +540,8 @@ async function webhookRoute(request, env, provider) {
     if (type !== 'invitee.created') { await logEvent(db, provider, eventId, type, null, 'ignored', null); return json({ ok: true, ignored: type }); }
     const tr = p.tracking || {}; const se = p.scheduled_event || {};
     return bookingBooked(db, provider, eventId, type, { uid: String(p.uri || eventId), start: se.start_time || null, email: p.email || null, name: p.name || null,
-      lead_id: tr.salesforce_uuid, join_url: se.location?.join_url || null, ...Object.fromEntries(UTM.map((k) => [k, tr[k]])) }, origin);
+      lead_id: tr.salesforce_uuid, join_url: se.location?.join_url || null, ...Object.fromEntries(UTM.map((k) => [k, tr[k]])),
+      ref: (/ref:([^|]+)/.exec(tr.utm_content || '') || [])[1]?.replace(/^-$/, '') || null, click_id: (/cid:([^|]+)/.exec(tr.utm_content || '') || [])[1]?.replace(/^-$/, '') || null }, origin);
   }
   // stripe
   const type = String(ev.type || '');
@@ -564,18 +557,18 @@ async function webhookRoute(request, env, provider) {
     await db.prepare("INSERT INTO b2b_leads (id, created_at, updated_at, stage, stage_at, name, email, source) VALUES (?, ?, ?, 'New Lead', ?, ?, ?, 'Stripe')").bind(id, nowIso, nowIso, nowIso, clip(s.customer_details?.name, 120), lower(email)).run();
     lead = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(id).first();
   }
-  if (!(await logEvent(db, provider, eventId, type, lead?.id || null, 'ok', `session ${s.id || '?'} ${s.amount_total ?? '?'} ${s.currency || ''}`))) return json({ ok: true, duplicate: true });
   const dealId = `d_${randHex(8)}`;
   const ins = await db.prepare(`INSERT OR IGNORE INTO b2b_deals (id, lead_id, status, amount_cents, currency, stripe_session_id, email, source, ref, v, created_at, closed_at, is_test)
     VALUES (?, ?, 'won', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(dealId, lead?.id || null, Number.isFinite(s.amount_total) ? s.amount_total : null, s.currency || null, s.id || eventId, lower(email),
     lead ? sourceOf(lead) : null, lead?.ref || null, lead?.v || null, nowIso, nowIso, lead?.is_test || 0).run();
-  if (!ins?.meta?.changes) return json({ ok: true, duplicate: true });
+  if (!ins?.meta?.changes) { await logEvent(db, provider, eventId, type, lead?.id || null, 'duplicate', null); return json({ ok: true, duplicate: true }); }
   if (lead) {
     await db.prepare("UPDATE b2b_leads SET stage = 'Closed Won', stage_at = ?, won_at = COALESCE(won_at, ?), updated_at = ? WHERE id = ?").bind(nowIso, nowIso, nowIso, lead.id).run();
   }
   const items = ['Client Intake Form', 'Kickoff booking link', 'Recording Cheat Sheet PDF', 'Notify Jon + Onboarding Engineer to spin up the server'];
   await db.prepare("INSERT OR IGNORE INTO b2b_onboarding (lead_id, deal_id, day, status, items_json, created_at, is_test) VALUES (?, ?, 'Day-0', 'queued', ?, ?, ?)")
     .bind(lead?.id || null, dealId, JSON.stringify(items), nowIso, lead?.is_test || 0).run();
+  await logEvent(db, provider, eventId, type, lead?.id || null, 'ok', `session ${s.id || '?'} ${s.amount_total ?? '?'} ${s.currency || ''}`);
   return json({ ok: true, lead_id: lead?.id || null, deal_id: dealId, stage: 'Closed Won' });
 }
 
@@ -616,13 +609,13 @@ export async function sendDueReminders(env, nowMs = Date.now(), doFetch = fetch)
 }
 
 // ---- CRM (dashboard session) ----
-async function crmData(db, withTest, env) {
+async function crmData(db, withTest, env, origin = '') {
   const cfg = await readConfig(db);
   const { results: rows } = await db.prepare(`SELECT l.*, p.slug AS demo_slug, p.views AS demo_views,
       (SELECT SUM(amount_cents) FROM b2b_deals d WHERE d.lead_id = l.id AND d.status = 'won') AS deal_cents
     FROM b2b_leads l LEFT JOIN b2b_demo_pages p ON p.slug = (SELECT slug FROM b2b_demo_pages WHERE lead_id = l.id ORDER BY created_at DESC LIMIT 1)
     ${withTest ? '' : 'WHERE l.is_test = 0'} ORDER BY l.created_at DESC LIMIT 1000`).all();
-  const leads = (rows || []).map(({ edit_key, ip_hash, ...l }) => ({ ...l, demo_url: l.demo_slug ? `/demo/${l.demo_slug}` : null }));
+  const leads = (rows || []).map(({ edit_key, ip_hash, ...l }) => ({ ...l, demo_url: l.demo_slug ? `${origin}/demo/${l.demo_slug}` : null }));
   const counts = Object.fromEntries(ALL_STAGES.map((s) => [s, 0]));
   const reached = Object.fromEntries(STAGES.map((s) => [s, 0]));
   for (const l of leads) {
@@ -650,7 +643,7 @@ async function crmApi(request, env, path) {
   if (!(await readSession(request, env))) return json({ ok: false, error: 'signed_out' }, 401);
   if (!env.DB) return json({ ok: false, error: 'not_configured' }, 503);
   const db = env.DB;
-  if (path === '/crm' && request.method === 'GET') return json(await crmData(db, new URL(request.url).searchParams.get('test') === '1', env));
+  if (path === '/crm' && request.method === 'GET') return json(await crmData(db, new URL(request.url).searchParams.get('test') === '1', env, new URL(request.url).origin));
   if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405);
   if (!/^application\/json\b/i.test(request.headers.get('Content-Type') || '')) return json({ ok: false, error: 'content_type' }, 415);
   const { text, tooBig } = await readBody(request, MAX_JSON);

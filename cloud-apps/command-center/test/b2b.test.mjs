@@ -318,3 +318,20 @@ test('sample thumbnails: /demo/s/1..3.svg are plain labelled SVGs; others 404', 
   assert.match(await r.text(), /Sample concept 2 \(example\)/);
   assert.equal((await call(env, '/demo/s/4.svg')).status, 404);
 });
+
+test('apply never edits an existing lead: a second submit with the same email is a new row; a demo lead only moves to Applied', async () => {
+  const env = makeEnv();
+  const { lead_id: demoLead } = await (await call(env, '/api/b2b/demos', post(DEMO, auth))).json();
+  const first = (await rows(env, 'SELECT * FROM b2b_leads WHERE id = ?', demoLead))[0];
+  const r = await (await call(env, '/api/b2b/apply', post({ step: 'start', name: 'Attacker', email: DEMO.email, company: 'Evil', revenue: 'under_15k' }))).json();
+  assert.notEqual(r.lead_id, demoLead);
+  const after = (await rows(env, 'SELECT * FROM b2b_leads WHERE id = ?', demoLead))[0];
+  assert.equal(after.name, first.name); assert.equal(after.company, first.company); assert.equal(after.tier, first.tier); assert.equal(after.edit_key, null);
+  assert.equal(after.stage, 'Applied');
+  const q = await (await call(env, '/api/b2b/apply', post({ step: 'start', name: 'A', email: 'z@z.test', company: 'Z', revenue: '30k_100k' }, { 'CF-Connecting-IP': '198.51.100.77' }))).json();
+  await call(env, '/api/b2b/apply', post({ step: 'finish', lead_id: q.lead_id, edit_key: q.edit_key, video_spend: '$0', bottleneck: 'No time to film', readiness: 'Yes, ready now', phone: '+16045550000' }));
+  const q2 = await (await call(env, '/api/b2b/apply', post({ step: 'start', name: 'B', email: 'z@z.test', company: 'Z2', revenue: '30k_100k' }, { 'CF-Connecting-IP': '198.51.100.78' }))).json();
+  assert.notEqual(q2.lead_id, q.lead_id);
+  assert.equal((await rows(env, 'SELECT phone, company FROM b2b_leads WHERE id = ?', q.lead_id))[0].phone, '+16045550000');
+  assert.equal((await call(env, '/api/b2b/demos/%E0%A4%A', { headers: auth })).status, 404);
+});
