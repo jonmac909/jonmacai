@@ -691,6 +691,11 @@ export async function routeB2B(request, env, ctx, url) {
     if (p.startsWith('/apply/spec')) return html(specPage());
     return html(applyPage(cfg));
   }
+  // Static files for the pages (public/apply): studio screenshots and the self-hosted Poppins font.
+  if (/^\/apply\/(img\/studio-[a-z]+-\d+\.webp|fonts\/poppins-\d{3}\.woff2)$/.test(p) && env.ASSETS && (request.method === 'GET' || request.method === 'HEAD')) {
+    const r = await env.ASSETS.fetch(request);
+    if (r.ok) { const out = new Response(r.body, r); out.headers.set('Cache-Control', 'public, max-age=604800'); return out; }
+  }
   if (p.startsWith('/apply/')) return html(notFoundPage(), 404);
   if (p.startsWith('/demo/')) return demoRoute(request, env, ctx, p.slice('/demo'.length));
   if (p === '/demo') return html(notFoundPage(), 404);

@@ -262,7 +262,7 @@ test('pages: /apply placeholder when no VSL, booked + spec render, other paths a
   const a = await call(env, '/apply');
   assert.equal(a.status, 200);
   const t = await a.text();
-  assert.match(t, /Video coming soon/); assert.doesNotMatch(t, /<iframe src=/);
+  assert.match(t, /data-showcase/); assert.doesNotMatch(t, /coming soon/i); assert.doesNotMatch(t, /<iframe src=/);
   assert.match(t, /Install Your Own Private AI YouTube &amp; Reels Studio in 14 Days/);
   assert.match(await (await call(env, '/apply/booked')).text(), /Calendar checklist/);
   assert.match(await (await call(env, '/apply/spec')).text(), /MacFrames ROI &amp; Install Spec/);
