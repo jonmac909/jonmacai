@@ -88,6 +88,11 @@ for (const [table, rows, linkCol] of [['skool_clicks', T.sc, 'slug'], ['tr_click
     else { const sp = T.slugpieces.find((s) => s.slug === link); posted.set(link, sp ? piecePosted.get(String(sp.piece_id)) : undefined); }
   }
   const exempt = (r) => igInApp(r) || lead(table, r) || buyer(table, r);
+  // Track's read-time sweep (reasonSql sweep): buckets over every row of the table with 3+ different links.
+  const sweepKey = (r) => { const at = String(r.at); return r.ip == null && r.ua == null ? `n|${at.slice(0, 17)}${Math.floor(Number(at.slice(17, 19)) / 2)}` : `v|${r.ip ?? ''}|${r.ua ?? ''}|${at.slice(0, 18)}`; };
+  const sweepLinks = new Map();
+  for (const r of rows) { const k = sweepKey(r); if (!sweepLinks.has(k)) sweepLinks.set(k, new Set()); sweepLinks.get(k).add(String(r[linkCol])); }
+  const sweepAll = new Set([...sweepLinks].filter(([, s]) => s.size >= 3).map(([k]) => k));
   const nb = flagNeighbours(rows.map((r) => ({ ...r, link: r[linkCol], platform: platOf(table, r) })), new Map([...posted].filter(([, v]) => v)),
     rowBotReason, onYouTubeLink, exempt);
   for (const r of rows) {
@@ -101,7 +106,9 @@ for (const [table, rows, linkCol] of [['skool_clicks', T.sc, 'slug'], ['tr_click
       if (!CLEAR.has(reason)) reason = null;
     }
     // A stored scanner that no longer matches, or a stored burst / publish on a click that is now a lead, buyer or IG in-app.
-    const rescan = oldBot === 1 && reason !== r.bot_reason && (r.bot_reason === 'scanner' || (['burst', 'publish'].includes(r.bot_reason) && exempt(r)));
+    // Team rows keep their flag; a row Track's read-time sweep drops (it groups every row, team and flagged too) becomes sweep.
+    if (!team && oldBot === 1 && !reason && sweepAll.has(sweepKey(r))) reason = 'sweep';
+    const rescan = !team && oldBot === 1 && reason !== r.bot_reason && (r.bot_reason === 'scanner' || (['burst', 'publish'].includes(r.bot_reason) && exempt(r)));
     const bot = rescan ? (reason ? 1 : 0) : oldBot || (reason ? 1 : 0);
     const now = team ? 'team' : bot ? `bot:${oldBot && !rescan ? r.bot_reason : reason}` : 'kept';
     bump(counts, `${table}|${now}`);

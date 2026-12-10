@@ -101,7 +101,7 @@ async function repoint(db, word, vid, nowMs) {
   }
   const now = await db.prepare('SELECT piece_id FROM tr_slug_pieces WHERE slug = ?').bind(word).first();
   // The word now follows this piece's posted_at: its stored scanner flags too (t_9eb850bfd6ec4fbe).
-  if (now?.piece_id === piece.id) await syncScannerFlags(db, { pieceIds: [piece.id] }).catch((err) => console.error('scanner sync', err?.message || err));
+  if (now?.piece_id === piece.id) await syncScannerFlags(db, { pieceIds: [piece.id], max: 0 }).catch((err) => console.error('scanner sync', err?.message || err));
   return now?.piece_id === piece.id ? done(true) : { error: `jonmac.ai/${word} changed while it was being tied; try again` };
 }
 // Collector tick: every word with a video URL still on a placeholder (or no piece) moves once the video is collected.

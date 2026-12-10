@@ -211,3 +211,26 @@ test('review: the cron scope follows pieces updated since (ingestPublic / collec
   assert.equal(js.get(rows[0].id), 'scanner');
   await sameKept(db);
 });
+test('review 3: a burst fleet stored as scanner is relabelled burst (not cleared) when posted_at moves 30 s earlier', async () => {
+  const db = sqliteD1();
+  for (let i = 1; i <= 3; i++) await click(db, 'xx', T0 + i * 1000, { ip: `203.0.113.${60 + i}` });
+  await wordPiece(db, 'xx', iso(T0));
+  await TF.syncScannerFlags(db);
+  assert.deepEqual((await all(db)).map(flag), ['scanner', 'scanner', 'scanner']);
+  await upsertPiece(db, { platform: 'instagram', external_id: 'p-xx', posted_at: iso(T0 - 30000) });
+  assert.deepEqual((await all(db)).map(flag), ['burst', 'burst', 'burst']);
+  await sameKept(db);
+});
+
+test('review 3 (backfill): a stale scanner that Track still drops as sweep (team rows in its bucket) is relabelled sweep, not cleared', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bf-fix2s-'));
+  const row = (id, slug, s, extra) => ({ id, slug, at: iso(T0 + s * 1000), referrer: null, country: 'US', ip: '203.0.113.50', ua: UA.win, team: null, visitor_id: null, asn: 7922, as_org: 'Comcast', is_bot: 0, bot_reason: null, ...extra });
+  const sc = [row(1, 'aa', 1, { is_bot: 1, bot_reason: 'scanner' }), row(2, 'bb', 2, { team: 1 }), row(3, 'cc', 3, { team: 1 })];
+  const data = { sc, tc: [], pieces: [{ id: 1, platform: 'ig', posted_at: iso(T0 - 3600e3) }], slugpieces: [{ slug: 'aa', piece_id: 1 }], leads: [], words: [], links: [], sales: [] };
+  for (const [k, v] of Object.entries(data)) writeFileSync(join(dir, `${k}.json`), JSON.stringify(v));
+  const r = spawnSync(process.execPath, ['scripts/botfilter-backfill.mjs', '--data', dir, '--out', join(dir, 'out')], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, r.stderr);
+  const upd = readFileSync(join(dir, 'out', 'updates.sql'), 'utf8');
+  assert.match(upd, /SET bot_reason = 'sweep' WHERE bot_reason = 'scanner' AND id IN \(1\)/);
+  assert.doesNotMatch(upd, /is_bot = 0/);
+});
