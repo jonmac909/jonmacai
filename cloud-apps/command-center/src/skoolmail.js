@@ -144,8 +144,14 @@ export const LIST_COPY = {
 };
 const fill = (s, v) => s.replace(/\{\{video\}\}/g, v.video).replace(/\{\{price\}\}/g, PRICE_LINE);
 
+// The postal address in every lead email footer (Jon, 2026-12-10, card t_0e8981d2bf164aaf). One constant, used by
+// renderEmail below for every day and every lead kind, so no email can leave without it.
+export const POSTAL_ADDRESS = '2475 Dobbin Rd, West Kelowna, BC V4T 2E9';
+
 // One email, ready to send: { subject, text, html }. title is the video the lead came from (may be empty).
-export function renderEmail(day, { title = '', slug = '', unsubUrl, business, address }) {
+// The footer address is always POSTAL_ADDRESS; the env SKOOL_ADDRESS var only gates real sends (skoolseq.js).
+export function renderEmail(day, { title = '', slug = '', unsubUrl, business }) {
+  const address = POSTAL_ADDRESS;
   const e = EMAILS[day];
   if (!e) throw new Error(`No email for day ${day}`);
   const v = { video: (title || 'my video').trim() };

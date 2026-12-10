@@ -84,7 +84,7 @@ test('day 0 goes out to the lead: right sender, their video, unsubscribe headers
   assert.match(body.text, /https:\/\/jonmac\.ai\/track\/unsub\?e=sam%40gmail\.com&t=[0-9a-f]{32}/);
   assert.match(body.headers['List-Unsubscribe'], /^<https:\/\/jonmac\.ai\/track\/unsub\?e=/);
   assert.equal(body.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
-  assert.match(body.text, /1 Test Street, Kelowna BC/);
+  assert.match(body.text, /2475 Dobbin Rd, West Kelowna, BC V4T 2E9/); // the footer always prints POSTAL_ADDRESS
   assert.equal(JSON.stringify(body).includes(KEY), false);
   assert.deepEqual(await sends(e), [{ email: 'sam@gmail.com', day: 0, status: 'sent', attempts: 1, resend_id: 're-1' }]);
 });
@@ -294,7 +294,7 @@ test('copy rules: every email has a P.S., one Skool link tagged with its day, an
     const r = renderEmail(d, { title: 'Vid', slug: 'vid-one', unsubUrl: 'https://jonmac.ai/track/unsub?e=a&t=b', business: 'Biz Inc.', address: '[ADDRESS]' });
     assert.match(r.text, /\nP\.S\. /);
     assert.match(r.text, /Unsubscribe in one click: https:\/\/jonmac\.ai\/track\/unsub/);
-    assert.match(r.text, /Biz Inc\.\n\[ADDRESS\]/);
+    assert.match(r.text, /Biz Inc\.\n2475 Dobbin Rd, West Kelowna, BC V4T 2E9/);
     assert.match(r.html, /<a href="https:\/\/jonmac\.ai\/track\/unsub[^"]*"[^>]*>Unsubscribe in one click<\/a>/);
     const links = r.text.match(/https?:\/\/\S+/g).filter((u) => !u.includes('jonmac.ai/track/unsub'));
     assert.equal(links.length, 1, 'one Skool link');

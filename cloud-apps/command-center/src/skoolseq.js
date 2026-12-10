@@ -18,7 +18,7 @@ export const TEST_TO = 'jon@thejonmac.com';
 export const DEFAULT_FROM = 'Jon Mac <support@viralview.io>'; // the sender domain the clone app already uses on Resend; override with SKOOL_FROM
 export const DEFAULT_REPLY_TO = 'jon@thejonmac.com';
 export const DEFAULT_BUSINESS = 'Ecomm House Inc.'; // from rules/facts/people.md; override with SKOOL_BUSINESS
-export const ADDRESS_PLACEHOLDER = '[ADDRESS]'; // Jon's mailing address is not in rules/facts; set the SKOOL_ADDRESS var
+export const ADDRESS_PLACEHOLDER = '[ADDRESS]'; // real sends stay paused while the SKOOL_ADDRESS var is unset or this; the footer itself prints POSTAL_ADDRESS (skoolmail.js)
 export const SEND_HOUR = 7; // every email goes out at 7am Kelowna time; day N+1 on the first 7am after day N's date
 export const SEND_TZ = 'America/Vancouver'; // never America/Los_Angeles
 export const MAX_AGE_MS = 7 * 864e5; // a lead older than this when the sequence runs is not enrolled: day 0 says "you came over from my video"
@@ -36,7 +36,6 @@ const sender = (env) => ({
   from: env.SKOOL_FROM || DEFAULT_FROM,
   replyTo: env.SKOOL_REPLY_TO || DEFAULT_REPLY_TO,
   business: env.SKOOL_BUSINESS || DEFAULT_BUSINESS,
-  address: env.SKOOL_ADDRESS || ADDRESS_PLACEHOLDER,
   origin: env.SKOOL_ORIGIN || ORIGIN,
 });
 export const addressIsPlaceholder = (env) => !env.SKOOL_ADDRESS || env.SKOOL_ADDRESS.includes('[ADDRESS]');
@@ -88,7 +87,7 @@ export async function resendSend(env, msg, fetchImpl = fetch, idempotencyKey = '
 async function message(env, email, day, title, slug, subjectPrefix = '') {
   const s = sender(env);
   const un = await unsubUrl(env, email);
-  const mail = renderEmail(day, { title, slug, unsubUrl: un, business: s.business, address: s.address });
+  const mail = renderEmail(day, { title, slug, unsubUrl: un, business: s.business });
   return {
     from: s.from, to: [email], reply_to: s.replyTo, subject: subjectPrefix + mail.subject, html: mail.html, text: mail.text,
     headers: { 'List-Unsubscribe': `<${un}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
