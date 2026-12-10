@@ -316,17 +316,21 @@ export function flagNeighbours(rows, postedAt = new Map(), rowReason = rowBotRea
 // else it is cleared (is_bot = 0). Run where posted_at is written (upsertPiece, ingestPublic) and after each Track
 // collector run (the existing 10-minute cron). Scope (else every click): pieceIds = only these pieces' clicks; piecesSince =
 // clicks of pieces updated since (ISO); recentSince = also clicks from that time on (ISO).
-export const SYNC_RECHECK_MAX = 25; // re-checks per table per run, 2 queries each (the rest on the next run; D1: 1000 a request)
+export const SYNC_RECHECK_MAX = 25; // re-checks per table per run, up to 3 queries each (the rest on the next run; D1: 1000 a request)
 export async function syncScannerFlags(db, { pieceIds = null, piecesSince = null, recentSince = null } = {}) {
   const out = {};
   for (const [table, link] of Object.entries(CLICK_TABLES)) {
-    const scanner = reasonSql(table).scanner;
+    const { scanner, sweep: sweepSql } = reasonSql(table);
     const inPieces = (sub) => (table === 'tr_clicks' ? `piece_id IN (${sub})` : `slug IN (SELECT slug FROM tr_slug_pieces WHERE piece_id IN (${sub}))`);
     let scope = '', b = [];
     if (pieceIds != null) { scope = ` AND ${inPieces('SELECT value FROM json_each(?)')}`; b = [JSON.stringify(pieceIds.map(Number))]; }
     else if (piecesSince != null) {
-      scope = ` AND (${inPieces('SELECT id FROM tr_pieces WHERE updated_at >= ?')}${recentSince != null ? ' OR at >= ?' : ''})`;
-      b = recentSince != null ? [piecesSince, recentSince] : [piecesSince];
+      // recentSince also takes in every buyer's click (tr_sales is small) and every click on a slug with a lead since then.
+      const more = recentSince == null ? '' : ` OR at >= ? OR visitor_id IN (SELECT visitor_id FROM tr_sales WHERE visitor_id IS NOT NULL)`
+        + ` OR ${table === 'tr_clicks' ? 'id' : '-id'} IN (SELECT matched_click FROM tr_sales WHERE matched_click IS NOT NULL)`
+        + (table === 'skool_clicks' ? ' OR slug IN (SELECT slug FROM skool_leads WHERE at >= ?)' : '');
+      scope = ` AND (${inPieces('SELECT id FROM tr_pieces WHERE updated_at >= ?')}${more})`;
+      b = recentSince == null ? [piecesSince] : table === 'skool_clicks' ? [piecesSince, recentSince, recentSince] : [piecesSince, recentSince];
     }
     const on = await db.prepare(`UPDATE ${table} SET is_bot = 1, bot_reason = 'scanner' WHERE COALESCE(is_bot, 0) = 0 AND COALESCE(team, 0) = 0${scope} AND ${scanner}`).bind(...b).run();
     const stale = (await db.prepare(`SELECT id, ${link} AS link, at, ip, ua, referrer, visitor_id, country, team, asn, as_org, is_bot, bot_reason FROM ${table}
@@ -337,7 +341,9 @@ export async function syncScannerFlags(db, { pieceIds = null, piecesSince = null
       // scanner, burst and publish are blocked here (the SQL above decides scanner); only rules Track also reads or stores
       // from one row or a sweep / self_test of its neighbours can keep it flagged.
       const near = await nearClicks(db, table, r);
-      const why = rowBotReason(r) || flagNeighbours(near, new Map(), rowBotReason, () => true, () => true).get(r.id) || null;
+      let why = rowBotReason(r) || flagNeighbours(near, new Map(), rowBotReason, () => true, () => true).get(r.id) || null;
+      // Track's read-time sweep groups every row (team and flagged ones too): if it drops this click, keep it flagged.
+      if (!why && (await db.prepare(`SELECT ${sweepSql} AS s FROM ${table} WHERE id = ?`).bind(r.id).first())?.s) why = 'sweep';
       await db.prepare(`UPDATE ${table} SET is_bot = ?, bot_reason = ? WHERE id = ? AND bot_reason = ?`).bind(why ? 1 : 0, why, r.id, r.bot_reason).run();
       if (why) relabelled++; else cleared++;
     }

@@ -11,10 +11,9 @@ import { syncChargeWatch } from './chargewatch.js';
 import { pullFx } from './fx.js';
 import { syncSlugRoutes } from './skoolroutes.js';
 import { syncScannerFlags } from './trackfilter.js';
-
-const SCANNER_SYNC_DAYS = 3; // a lead or sale more than 3 days after its click waits for the backfill
 import { runTick as runTrackCollectors, TRACK_COLLECT_PATH, ingestPublic } from './trackv2_collect.js';
 
+const SCANNER_SYNC_DAYS = 3; // clicks re-synced each run: the last 3 days, every buyer's click, slugs with a lead in that time
 const VIRAL_URL = 'https://app.viralview.io/api/internal/dashboard-summary';
 const MONEY_URL = 'https://moneyclaw.jonmac.ai/api/internal/dashboard-summary';
 export function sourceCollectedAt(source, data, fetchedAt) {

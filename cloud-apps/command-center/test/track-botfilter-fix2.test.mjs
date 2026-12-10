@@ -65,15 +65,19 @@ test('planted fault 1 (backfill): stored reasons match Track; a lead in the burs
   const dir = mkdtempSync(join(tmpdir(), 'bf-fix2-'));
   const sc = [1, 2, 3].map((i) => ({ id: i, slug: 'zzfix', at: iso(t0 + i * 1000), referrer: null, country: 'US', ip: `203.0.113.${i}`, ua: UA.iphone, team: null, visitor_id: null, asn: 7922, as_org: 'Comcast', is_bot: 0, bot_reason: null }));
   sc.push({ id: 4, slug: 'zzfix', at: iso(t0 + 30000), referrer: null, country: 'US', ip: '203.0.113.9', ua: UA.ig, team: null, visitor_id: null, asn: 7922, as_org: 'Comcast', is_bot: 1, bot_reason: 'scanner' });
+  // A buyer's click stored as publish at insert (the sale came later): cleared, never flag buyers.
+  sc.push({ id: 5, slug: 'zzfix', at: iso(t0 + 90000), referrer: null, country: 'US', ip: '203.0.113.10', ua: UA.ff, team: null, visitor_id: 'vbuyer', asn: 7922, as_org: 'Comcast', is_bot: 1, bot_reason: 'publish' });
   const data = { sc, tc: [], pieces: [{ id: 1, platform: 'ig', posted_at: iso(t0) }], slugpieces: [{ slug: 'zzfix', piece_id: 1 }],
-    leads: [{ slug: 'zzfix', at: iso(t0 + 60000), ip: '203.0.113.1', ua: 'lead-only browser' }], words: [], links: [], sales: [] };
+    leads: [{ slug: 'zzfix', at: iso(t0 + 60000), ip: '203.0.113.1', ua: 'lead-only browser' }], words: [], links: [], sales: [{ matched_click: null, visitor_id: 'vbuyer' }] };
   for (const [k, v] of Object.entries(data)) writeFileSync(join(dir, `${k}.json`), JSON.stringify(v));
   const r = spawnSync(process.execPath, ['scripts/botfilter-backfill.mjs', '--data', dir, '--out', join(dir, 'out')], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stderr);
   const csv = existsSync(join(dir, 'out', 'changes.csv')) ? readFileSync(join(dir, 'out', 'changes.csv'), 'utf8').trim().split('\n').slice(1) : [];
   const byId = Object.fromEntries(csv.map((l) => { const c = l.split(',').map((x) => x.replace(/^"|"$/g, '')); return [c[1], c.at(-1)]; }));
-  assert.deepEqual(byId, { 2: 'scanner', 3: 'scanner', 4: 'rescan:clear' }); // id 1 is the lead: kept, as Track keeps it
-  assert.match(readFileSync(join(dir, 'out', 'updates.sql'), 'utf8'), /SET is_bot = 0, bot_reason = NULL WHERE bot_reason = 'scanner' AND id IN \(4\)/);
+  assert.deepEqual(byId, { 2: 'scanner', 3: 'scanner', 4: 'rescan:scanner:clear', 5: 'rescan:publish:clear' }); // id 1 is the lead: kept, as Track keeps it
+  const upd = readFileSync(join(dir, 'out', 'updates.sql'), 'utf8');
+  assert.match(upd, /SET is_bot = 0, bot_reason = NULL WHERE bot_reason = 'scanner' AND id IN \(4\)/);
+  assert.match(upd, /SET is_bot = 0, bot_reason = NULL WHERE bot_reason = 'publish' AND id IN \(5\)/);
 });
 
 test('planted risk 2: posted_at filled in after the click flags it scanner; moved away, the flag is cleared', async () => {
@@ -145,6 +149,39 @@ test('review: a stored scanner that is also a sweep is relabelled sweep (not cle
   assert.deepEqual((await all(db)).map(flag), ['scanner', 'sweep', 'sweep']);
   await upsertPiece(db, { platform: 'instagram', external_id: 'p-aa', posted_at: iso(T0 - 3600e3) });
   assert.deepEqual((await all(db)).map(flag), ['sweep', 'sweep', 'sweep']);
+  await sameKept(db);
+});
+
+test('review: a stale scanner whose read-time sweep needs team rows stays flagged (sweep), so stored kept = Track kept', async () => {
+  const db = sqliteD1();
+  await click(db, 'aa', T0 + 1000);
+  for (const [slug, at] of [['bb', T0 + 2000], ['cc', T0 + 3000]]) {
+    await db.prepare('INSERT INTO skool_clicks (slug, at, ip, ua, country, team, is_bot) VALUES (?, ?, ?, ?, ?, 1, 0)').bind(slug, iso(at), '203.0.113.50', UA.win, 'US').run();
+  }
+  await wordPiece(db, 'aa', iso(T0));
+  await TF.syncScannerFlags(db);
+  assert.equal(flag((await all(db))[0]), 'scanner');
+  await upsertPiece(db, { platform: 'instagram', external_id: 'p-aa', posted_at: iso(T0 - 3600e3) });
+  assert.equal(flag((await all(db))[0]), 'sweep');
+  await sameKept(db);
+});
+
+test('review: the cron run re-syncs a buyer click older than 3 days and a click on a slug with a recent lead', async () => {
+  const db = sqliteD1();
+  const old = Date.now() - 20 * 864e5;
+  await click(db, 'neonig', old, { ip: '203.0.113.90', reason: 'scanner' });
+  await click(db, 'neonig', old + 1000, { ip: '203.0.113.91', ua: UA.ff, reason: 'scanner' });
+  await db.prepare('INSERT INTO tr_pieces (platform, external_id, posted_at, tags, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').bind('ig', 'p-old', iso(old - 2000), '{}', iso(old), iso(old)).run();
+  const pid = (await db.prepare("SELECT id FROM tr_pieces WHERE external_id = 'p-old'").first()).id;
+  await db.prepare('INSERT INTO tr_slug_pieces (slug, piece_id, created_at) VALUES (?, ?, ?)').bind('neonig', pid, iso(old)).run();
+  const [a, b] = await all(db);
+  await db.prepare('INSERT INTO tr_sales (id, source, kind, amount, currency, email, visitor_id, matched_piece, matched_click, at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind('s-old', 'skool', 'join', 79, 'USD', 'buyer@gmail.com', null, null, -a.id, iso(Date.now()), iso(Date.now())).run();
+  await db.prepare('INSERT INTO skool_leads (slug, email, at, email_check, last_at, ip, ua) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind('neonig', 'reader@gmail.com', iso(Date.now()), 'ok', iso(Date.now()), '203.0.113.91', 'other').run();
+  await CRON.startTrackCollectors({ DB: db }, null, async () => {});
+  assert.deepEqual((await all(db)).map(flag), ['kept', 'kept']);
+  assert.ok(b.id);
   await sameKept(db);
 });
 

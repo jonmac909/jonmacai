@@ -100,13 +100,14 @@ for (const [table, rows, linkCol] of [['skool_clicks', T.sc, 'slug'], ['tr_click
       guard.push({ table, id: r.id, at: r.at, link: r[linkCol], plat, reason, guard: g.join('+'), action: CLEAR.has(reason) ? 'flagged' : 'kept', ip: r.ip, ua: (r.ua || '').slice(0, 90), referrer: r.referrer });
       if (!CLEAR.has(reason)) reason = null;
     }
-    const rescan = oldBot === 1 && r.bot_reason === 'scanner' && reason !== 'scanner'; // stored scanner no longer matches
+    // A stored scanner that no longer matches, or a stored burst / publish on a click that is now a lead, buyer or IG in-app.
+    const rescan = oldBot === 1 && reason !== r.bot_reason && (r.bot_reason === 'scanner' || (['burst', 'publish'].includes(r.bot_reason) && exempt(r)));
     const bot = rescan ? (reason ? 1 : 0) : oldBot || (reason ? 1 : 0);
     const now = team ? 'team' : bot ? `bot:${oldBot && !rescan ? r.bot_reason : reason}` : 'kept';
     bump(counts, `${table}|${now}`);
     if (now === 'kept') bump(platKept, `${table}|${plat}`);
     if (team !== oldTeam || bot !== oldBot || rescan) {
-      const kind = team !== oldTeam ? 'team' : rescan ? `rescan:${reason || 'clear'}` : reason;
+      const kind = team !== oldTeam ? 'team' : rescan ? `rescan:${r.bot_reason}:${reason || 'clear'}` : reason;
       changes.push({ table, id: r.id, plat, at: r.at, old_team: r.team ?? '', old_is_bot: oldBot, new_team: team, new_is_bot: bot, reason: kind });
       bump(counts, `CHANGED ${table}|${kind}|${plat}`);
     }
@@ -124,11 +125,11 @@ for (const [k, ids] of [...groups].sort(([a], [b]) => (a.endsWith('|team') ? -1 
   const [table, reason] = k.split('|');
   for (let i = 0; i < ids.length; i += 200) {
     const list = ids.slice(i, i + 200).join(',');
-    const re = reason.startsWith('rescan:') ? reason.slice(7) : null; // a stored scanner flag: relabel or clear
+    const [, was, re] = reason.startsWith('rescan:') ? reason.split(':') : []; // a stored flag (was): relabel to re, or clear
     sql.push(reason === 'team'
       ? `UPDATE ${table} SET team = 1 WHERE COALESCE(team, 0) = 0 AND id IN (${list});`
-      : re === 'clear' ? `UPDATE ${table} SET is_bot = 0, bot_reason = NULL WHERE bot_reason = 'scanner' AND id IN (${list});`
-      : re ? `UPDATE ${table} SET bot_reason = '${re}' WHERE bot_reason = 'scanner' AND id IN (${list});`
+      : re === 'clear' ? `UPDATE ${table} SET is_bot = 0, bot_reason = NULL WHERE bot_reason = '${was}' AND id IN (${list});`
+      : re ? `UPDATE ${table} SET bot_reason = '${re}' WHERE bot_reason = '${was}' AND id IN (${list});`
       : `UPDATE ${table} SET is_bot = 1, bot_reason = '${reason}' WHERE is_bot = 0 AND id IN (${list});`);
   }
 }
