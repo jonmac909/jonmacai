@@ -37,6 +37,8 @@ export const Q5 = ['In the next 7 days', 'Within 30 days', 'In 1–3 months', 'J
 export const CONFIG_KEYS = [
   { key: 'VSL_URL', label: '4-min VSL video', help: 'YouTube, Loom, Vimeo or .mp4 link', kind: 'url' },
   { key: 'PRECALL_VIDEO_URL', label: '2-min pre-call video', help: 'YouTube, Loom or .mp4 link for /apply/booked.', kind: 'url' },
+  { key: 'THANKS_VSL_URL', label: 'macframes.io/booked Step 1 video', help: 'YouTube, Loom, Vimeo or https .mp4 link. Empty: a "coming right up" placeholder.', kind: 'url' },
+  { key: 'BOOKED_VIDEO_URLS', label: 'macframes.io/booked Step 4 videos', help: 'Up to 12 links, one per line (YouTube, Loom, Vimeo or .mp4). Empty: Jon\'s 4 MacFrames showcase videos.', kind: 'lines' },
   { key: 'BOOKING_URL', label: 'Booking link (Cal.com or Calendly)', help: 'Shown inline on macframes.io after the form (Cal.com embed). Empty: the 30 min calendar https://cal.com/jon-mac-7tvk9z/jonmac.', kind: 'url' },
   { key: 'STRIPE_PAYMENT_LINKS', label: 'Stripe payment links', help: 'One per line: label | https://buy.stripe.com/...', kind: 'lines' },
   { key: 'SKOOL_URL', label: 'AI Video Lab (Skool) link', help: 'Where not-fit applicants are sent.', kind: 'url' },
@@ -47,7 +49,7 @@ export const CONFIG_KEYS = [
 ];
 export const CONFIG_DEFAULTS = {
   VSL_URL: '', PRECALL_VIDEO_URL: '', BOOKING_URL: '', STRIPE_PAYMENT_LINKS: '', SKOOL_URL: 'https://www.skool.com/jonmac',
-  EXAMPLE_URLS: '', RESEND_FROM: '', TWILIO_FROM: '', SEND_ENABLED: '0',
+  EXAMPLE_URLS: '', RESEND_FROM: '', TWILIO_FROM: '', SEND_ENABLED: '0', THANKS_VSL_URL: '', BOOKED_VIDEO_URLS: '',
 };
 
 const NOINDEX = 'noindex, nofollow';
@@ -101,6 +103,10 @@ export function checkConfig(key, value) {
   if (key === 'EXAMPLE_URLS') {
     const lines = v.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     return [lines.length <= 4 && lines.every((l) => httpsUrl(l)), lines.join('\n')];
+  }
+  if (key === 'BOOKED_VIDEO_URLS') {
+    const lines = v.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    return [lines.length <= 12 && lines.every((l) => videoEmbed(l) && videoEmbed(l).kind !== 'image'), lines.join('\n')];
   }
   if (key === 'TWILIO_FROM') return [v === '' || /^\+[1-9]\d{6,14}$/.test(v), v];
   return [!/[\r\n]/.test(v), v];
@@ -315,6 +321,105 @@ async function applyFinish(db, body, cfg, nowIso) {
   // A qualified lead always gets a calendar (Jon 2026-12-10): blank or broken BOOKING_URL falls back to the 30 min event.
   const url = bookingUrl(cfg.BOOKING_URL, lead) || bookingUrl(DEFAULT_BOOKING_URL, lead);
   return json({ ok: true, lead_id: id, booking_url: url, screen: 'booking' });
+}
+
+// ---- POST /api/b2b/precall: macframes.io/booked Step 3 answers and the links card (migrations/0071_b2b_precall.sql) ----
+// kind 'answers': up to 3 questions (at least 1) + a grade for each of the 4 areas. kind 'links': 1-10 http(s) links.
+// First post creates a row and returns (id, key); posting again with them updates the same row. The row is linked to a
+// lead by ?lead= / metadata[lead_id], else by a matching email, else it stays a standalone pre-call record.
+// Every field is validated and capped; 10 posts per IP per hour; nothing personal is logged.
+export const GRADE_AREAS = [['publishing', 'Publishing consistency'], ['hours', 'Hours spent filming & editing'], ['calls', 'Turning views into booked calls'], ['topics', 'Knowing what topics will perform']];
+export const GRADE_VALUES = { good: 'Good', ok: 'OK', needs_work: 'Needs work' };
+const PRECALL_RATE_MAX = 10;
+const PRECALL_WINDOW_MS = 60 * 60 * 1000;
+const PRECALL_MAX_BODY = 16 * 1024;
+const PRECALL_Q_MAX = 500;
+const PRECALL_LINK_MAX = 500;
+export const PRECALL_LINKS_MAX = 10;
+const CTRL = /[\u0000-\u001f\u007f]/g;
+export function webUrl(s) {
+  const t = String(s ?? '').trim();
+  if (!/^https?:\/\//i.test(t) || t.length > PRECALL_LINK_MAX) return null;
+  try { const u = new URL(t); return (u.protocol === 'https:' || u.protocol === 'http:') && !u.username && !u.password && u.hostname.includes('.') ? u.toString() : null; } catch { return null; }
+}
+export function validatePrecall(body) {
+  const bad = []; const out = { kind: body.kind };
+  if (body.kind === 'answers') {
+    const qs = body.questions;
+    if (!Array.isArray(qs) || qs.length > 3 || qs.some((q) => typeof q !== 'string' || q.length > PRECALL_Q_MAX)) bad.push('questions');
+    else { out.questions = [0, 1, 2].map((i) => String(qs[i] || '').replace(CTRL, ' ').trim()); if (!out.questions.some(Boolean)) bad.push('questions'); }
+    const g = body.grades && typeof body.grades === 'object' && !Array.isArray(body.grades) ? body.grades : null;
+    out.grades = {};
+    for (const [k] of GRADE_AREAS) { const v = g ? g[k] : null; if (typeof v === 'string' && Object.hasOwn(GRADE_VALUES, v)) out.grades[k] = v; else bad.push(`grades.${k}`); }
+    if (g && Object.keys(g).some((k) => !GRADE_AREAS.some(([a]) => a === k))) bad.push('grades');
+  } else if (body.kind === 'links') {
+    const ls = body.links;
+    if (!Array.isArray(ls) || ls.length > PRECALL_LINKS_MAX) bad.push('links');
+    else {
+      out.links = [];
+      ls.forEach((l, i) => { if (typeof l !== 'string') { bad.push(`links[${i}]`); return; } if (!l.trim()) return; const u = webUrl(l); if (u) out.links.push(u); else bad.push(`links[${i}]`); });
+      if (!bad.length && !out.links.length) bad.push('links');
+    }
+  } else bad.push('kind');
+  return { bad, v: out };
+}
+async function precallLink(db, body) {
+  const leadId = String(body.lead ?? '');
+  let lead = /^l_[0-9a-f]{16}$/.test(leadId) ? await db.prepare('SELECT id, is_test FROM b2b_leads WHERE id = ?').bind(leadId).first() : null;
+  const em = lower(clip(body.email, 254));
+  const email = em && EMAIL_RE.test(em) ? em : null;
+  if (!lead && email) lead = await db.prepare('SELECT id, is_test FROM b2b_leads WHERE email = ? ORDER BY created_at DESC LIMIT 1').bind(email).first();
+  const ref = String(body.ref ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 120) || null;
+  return { lead_id: lead?.id || null, email, booking_ref: ref, is_test: lead?.is_test ? 1 : 0 };
+}
+export async function precallApi(request, env) {
+  if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405, { Allow: 'POST' });
+  if (!env.DB) return json({ ok: false, error: 'not_configured' }, 503);
+  const { text, tooBig } = await readBody(request, PRECALL_MAX_BODY);
+  if (tooBig) return json({ ok: false, error: 'too_large' }, 413);
+  const body = parseJson(text);
+  if (!body) return json({ ok: false, error: 'invalid_json' }, 400);
+  const { bad, v } = validatePrecall(body);
+  const hasId = body.id != null || body.key != null;
+  const id0 = String(body.id ?? ''); const key0 = String(body.key ?? '');
+  if (hasId && (!/^p_[0-9a-f]{16}$/.test(id0) || !/^[0-9a-f]{32}$/.test(key0))) bad.push('id');
+  if (bad.length) return json({ ok: false, error: 'invalid', fields: bad }, 400);
+  const db = env.DB; const now = Date.now(); const nowIso = iso(now);
+  const ipHash = await sha256Hex(`precall|${clientIp(request)}`);
+  // Log first, then count (parallel bursts cannot all slip under the limit). Rows older than a day are pruned now and then.
+  await db.prepare('INSERT INTO b2b_precall_posts (ip_hash, at) VALUES (?, ?)').bind(ipHash, nowIso).run();
+  const recent = await db.prepare('SELECT COUNT(*) AS n FROM b2b_precall_posts WHERE ip_hash = ? AND at >= ?').bind(ipHash, iso(now - PRECALL_WINDOW_MS)).first();
+  if ((recent?.n || 0) > (Number(env.B2B_PRECALL_RATE_MAX) || PRECALL_RATE_MAX)) return json({ ok: false, error: 'rate_limited' }, 429, { 'Retry-After': '3600' });
+  if (Math.random() < 0.05) await db.prepare('DELETE FROM b2b_precall_posts WHERE at < ?').bind(iso(now - 24 * PRECALL_WINDOW_MS)).run();
+  let row = null;
+  if (hasId) {
+    row = await db.prepare('SELECT * FROM b2b_precall WHERE id = ?').bind(id0).first();
+    if (!row || !timingSafeEqualString(row.edit_key, key0)) return json({ ok: false, error: 'not_found' }, 404);
+  }
+  const link = await precallLink(db, body);
+  const set = v.kind === 'answers'
+    ? { questions_json: JSON.stringify(v.questions), grades_json: JSON.stringify(v.grades), answers_at: nowIso }
+    : { links_json: JSON.stringify(v.links), links_at: nowIso };
+  if (!row) {
+    const id = `p_${randHex(8)}`; const key = randHex(16);
+    const cols = { id, edit_key: key, ...link, ...set, created_at: nowIso, updated_at: nowIso, ip_hash: ipHash };
+    await db.prepare(`INSERT INTO b2b_precall (${Object.keys(cols).join(', ')}) VALUES (${Object.keys(cols).map(() => '?').join(', ')})`).bind(...Object.values(cols)).run();
+    return json({ ok: true, id, key });
+  }
+  // Same row: new answers or links replace the old ones; a lead/email/ref seen now fills a gap but never re-links.
+  await db.prepare(`UPDATE b2b_precall SET ${Object.keys(set).map((c) => `${c} = ?`).join(', ')}, lead_id = COALESCE(lead_id, ?), email = COALESCE(email, ?),
+    booking_ref = COALESCE(booking_ref, ?), is_test = MAX(is_test, ?), updated_at = ? WHERE id = ?`)
+    .bind(...Object.values(set), link.lead_id, link.email, link.booking_ref, link.is_test, nowIso, row.id).run();
+  return json({ ok: true, id: row.id, key: key0 });
+}
+// /dash/b2b: pre-call records, newest first, parsed; never the edit key or IP hash.
+async function precallRows(db, withTest) {
+  try {
+    const { results } = await db.prepare(`SELECT id, lead_id, email, booking_ref, questions_json, grades_json, links_json, answers_at, links_at, created_at, updated_at, is_test
+      FROM b2b_precall ${withTest ? '' : 'WHERE is_test = 0'} ORDER BY updated_at DESC LIMIT 500`).all();
+    const p = (s, d) => { try { return JSON.parse(s) ?? d; } catch { return d; } };
+    return (results || []).map(({ questions_json, grades_json, links_json, ...r }) => ({ ...r, questions: p(questions_json, []), grades: p(grades_json, {}), links: p(links_json, []) }));
+  } catch { return []; } // before the migration
 }
 
 // ---- publish API: POST /api/b2b/demos, GET /api/b2b/demos/<slug> ----
@@ -677,7 +782,12 @@ async function crmData(db, withTest, env, origin = '') {
       (SELECT SUM(amount_cents) FROM b2b_deals d WHERE d.lead_id = l.id AND d.status = 'won') AS deal_cents
     FROM b2b_leads l LEFT JOIN b2b_demo_pages p ON p.slug = (SELECT slug FROM b2b_demo_pages WHERE lead_id = l.id ORDER BY created_at DESC LIMIT 1)
     ${withTest ? '' : 'WHERE l.is_test = 0'} ORDER BY l.created_at DESC LIMIT 1000`).all();
-  const leads = (rows || []).map(({ edit_key, ip_hash, ...l }) => ({ ...l, demo_url: l.demo_slug ? `${origin}/demo/${l.demo_slug}` : null }));
+  const pre = await precallRows(db, withTest);
+  const byLead = new Map();
+  for (const r of pre) if (r.lead_id) byLead.set(r.lead_id, [...(byLead.get(r.lead_id) || []), r]);
+  const leads = (rows || []).map(({ edit_key, ip_hash, ...l }) => ({ ...l, demo_url: l.demo_slug ? `${origin}/demo/${l.demo_slug}` : null, precall: byLead.get(l.id) || [] }));
+  const shown = new Set(leads.map((l) => l.id));
+  const precallStandalone = pre.filter((r) => !r.lead_id || !shown.has(r.lead_id));
   const counts = Object.fromEntries(ALL_STAGES.map((s) => [s, 0]));
   const reached = Object.fromEntries(STAGES.map((s) => [s, 0]));
   for (const l of leads) {
@@ -699,6 +809,7 @@ async function crmData(db, withTest, env, origin = '') {
   const totals = { leads: leads.length, qualified: leads.filter((l) => l.tier === 'qualified').length, booked: leads.filter((l) => l.booked_at || RANK[l.stage] >= RANK['Call Booked']).length, won: counts['Closed Won'], won_cents: leads.reduce((s, l) => s + (Number(l.deal_cents) || 0), 0) };
   return { ok: true, stages: STAGES, all_stages: ALL_STAGES, counts, reached, conversion, totals, leads,
     attribution: { source: group((l) => l.source || sourceOf(l)), v: group((l) => l.v), ref: group((l) => l.ref) },
+    precall_standalone: precallStandalone, grade_areas: GRADE_AREAS, grade_values: GRADE_VALUES,
     config: cfg, config_keys: CONFIG_KEYS, payment_links: paymentLinks(cfg), send: sendReady(env, cfg), setter: setterStatus(env, await readSetter(db)) };
 }
 async function crmApi(request, env, path) {
@@ -787,6 +898,9 @@ export async function macframesSite(request, env, ctx, url) {
   if (p === '/api/b2b/apply') {
     try { return await applyApi(request, env); } catch (err) { console.error('b2b api /apply (macframes.io)', err.message); return json({ ok: false, error: 'server_error' }, 500); }
   }
+  if (p === '/api/b2b/precall') {
+    try { return await precallApi(request, env); } catch (err) { console.error('b2b api /precall (macframes.io)', String(err?.message || err).slice(0, 120)); return json({ ok: false, error: 'server_error' }, 500); }
+  }
   return html(notFoundPage(MF_PATHS), 404);
 }
 
@@ -804,6 +918,7 @@ export async function routeB2B(request, env, ctx, url) {
     const rest = p.slice('/api/b2b'.length);
     try {
       if (rest === '/apply') return await applyApi(request, env);
+      if (rest === '/precall') return await precallApi(request, env);
       if (rest === '/demos' || rest.startsWith('/demos/')) return await demosApi(request, env, rest);
       const wh = /^\/webhooks\/(calcom|calendly|stripe)$/.exec(rest);
       if (wh) return await webhookRoute(request, env, wh[1]);

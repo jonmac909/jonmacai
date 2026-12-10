@@ -163,6 +163,31 @@ const FIELD_ORDER = [
   ['call_recording_url', 'AI call recording', 'link'], ['call_insight_at', 'AI call result at', 'date'],
 ];
 
+// macframes.io/booked pre-call prep (Step 3 answers + links). Every value escaped; links only as http(s) hrefs.
+const AREAS = [['publishing', 'Publishing consistency'], ['hours', 'Hours spent filming & editing'], ['calls', 'Turning views into booked calls'], ['topics', 'Knowing what topics will perform']];
+const LEVELS = { good: 'Good', ok: 'OK', needs_work: 'Needs work' };
+export function renderPrecall(rec) {
+  const r = rec || {};
+  const qs = (Array.isArray(r.questions) ? r.questions : []).filter((q) => q);
+  const g = r.grades && typeof r.grades === 'object' ? r.grades : {};
+  const links = (Array.isArray(r.links) ? r.links : []).filter((u) => u);
+  const parts = [];
+  if (qs.length) parts.push(`<div class="pc-q"><b>Questions</b><ol>${qs.map((q) => `<li>${esc(q)}</li>`).join('')}</ol></div>`);
+  const gr = AREAS.filter(([k]) => g[k]).map(([k, lab]) => `<dt>${esc(lab)}</dt><dd>${esc(LEVELS[g[k]] || g[k])}</dd>`).join('');
+  if (gr) parts.push(`<div class="pc-g"><b>Content system grades</b><dl class="fields">${gr}</dl></div>`);
+  if (links.length) parts.push(`<div class="pc-l"><b>Links</b><ul>${links.map((u) => `<li>${extLink(u)}</li>`).join('')}</ul></div>`);
+  const when = [r.answers_at ? 'answers ' + fmtDate(r.answers_at) : '', r.links_at ? 'links ' + fmtDate(r.links_at) : ''].filter(Boolean).join(' · ');
+  return `<div class="precall">${parts.join('') || '<p class="muted">Nothing sent yet.</p>'}${when ? `<p class="muted sm">${esc(when)}</p>` : ''}</div>`;
+}
+export function renderPrecallList(data) {
+  const rows = Array.isArray(data && data.precall_standalone) ? data.precall_standalone : [];
+  const body = rows.length
+    ? rows.map((r) => `<div class="card"><h3>${esc(r.email || 'No email')}${r.is_test ? ' <span class="chip test">test</span>' : ''}</h3>` +
+      `<p class="muted sm">${esc(r.id)}${r.booking_ref ? ' · booking ' + esc(r.booking_ref) : ''} · ${esc(fmtDate(r.created_at))}</p>${renderPrecall(r)}</div>`).join('')
+    : '<div class="card empty"><p>None yet. Answers and links sent on macframes.io/booked without a known lead show here.</p></div>';
+  return `<h2>Pre-call prep (no matching lead)</h2>${body}`;
+}
+
 function present(v) {
   return v !== null && v !== undefined && v !== '';
 }
@@ -216,6 +241,7 @@ export function renderLead(lead, data, opts = {}) {
     `<div class="blk"><h3>Details</h3>${dl(main)}</div>` +
     (utm.length ? `<div class="blk"><h3>UTM</h3>${dl(utm)}</div>` : '') +
     `<div class="blk"><h3>Timeline</h3>${dl(tl)}</div>` +
+    (Array.isArray(l.precall) && l.precall.length ? `<div class="blk"><h3>Pre-call prep (macframes.io/booked)</h3>${l.precall.map(renderPrecall).join('')}</div>` : '') +
     `<div class="blk"><h3><label for="lp-notes">Notes</label></h3><textarea id="lp-notes">${esc(l.notes || '')}</textarea>` +
     `<div class="row"><button type="button" class="btn" data-act="notes">Save notes</button></div></div>` +
     `<div class="blk"><h3>Payment links</h3>${pay}</div>` +
@@ -314,7 +340,7 @@ async function api(path, body) {
 
 function signedOut() {
   setStatus('You are signed out. <a href="/dash/">Sign in</a>', true);
-  for (const id of ['kpis', 'pipeline', 'attribution', 'settings', 'setter']) { const el = $(id); if (el) el.innerHTML = ''; }
+  for (const id of ['kpis', 'pipeline', 'attribution', 'precall', 'settings', 'setter']) { const el = $(id); if (el) el.innerHTML = ''; }
   const lp = $('lead'); if (lp) { lp.hidden = true; lp.innerHTML = ''; }
 }
 
@@ -336,6 +362,7 @@ function render() {
   $('kpis').innerHTML = renderKpis(d);
   $('pipeline').innerHTML = renderPipeline(d, { selectedId: state.selectedId });
   $('attribution').innerHTML = renderAttribution(d);
+  if ($('precall')) $('precall').innerHTML = renderPrecallList(d);
   const det = document.querySelector('details.settings');
   const wasOpen = det ? det.open : false;
   if (!document.querySelector('[data-role="cfg"]') || state.cfgMsg) {

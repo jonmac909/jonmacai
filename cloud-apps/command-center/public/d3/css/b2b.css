@@ -102,3 +102,7 @@ details.settings > summary { cursor: pointer; font-weight: 600; font-size: 17px;
 @media (min-width: 1100px) {
   .pipe { grid-auto-columns: minmax(0, 1fr); }
 }
+
+/* macframes.io/booked pre-call prep (Step 3 answers + links) */
+.precall ol,.precall ul{margin:4px 0 10px;padding-left:20px}.precall li{margin:0 0 4px;overflow-wrap:anywhere}.precall>div{margin:0 0 8px}
+#precall .card{margin:0 0 12px}

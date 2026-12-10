@@ -81,11 +81,11 @@ test('static assets: studio WebPs and Poppins come from ASSETS with a cache head
   assert.equal(seen.length, 2);
 });
 
-test('review fixes: booked page without a pre-call video shows the studio, never points at a missing video; with one it shows it', () => {
+test('booked page (4-step page, 2026-12-10): no Step 1 video set shows the placeholder card, never a broken player; with one it shows it', () => {
   const none = bookedPage({});
-  assert.match(none, /data-showcase/); assert.doesNotMatch(none, /watch this 2-minute|Watch the 2-minute|In the video/i);
-  const withVid = bookedPage({ PRECALL_VIDEO_URL: 'https://youtu.be/abcdefghijk' });
-  assert.match(withVid, /youtube-nocookie\.com\/embed\/abcdefghijk/); assert.match(withVid, /Watch the 2-minute pre-call video/); assert.doesNotMatch(withVid, /data-showcase/);
+  assert.match(none, /data-vsl="placeholder"/); assert.doesNotMatch(none, /<iframe/);
+  const withVid = bookedPage({ THANKS_VSL_URL: 'https://youtu.be/abcdefghijk' });
+  assert.match(withVid, /youtube-nocookie\.com\/embed\/abcdefghijk/); assert.doesNotMatch(withVid, /data-vsl="placeholder"/);
 });
 
 test('review fixes: asset 304 revalidation passes through; proof caption follows EXAMPLE_URLS', async () => {

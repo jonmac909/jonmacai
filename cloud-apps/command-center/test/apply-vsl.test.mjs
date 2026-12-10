@@ -103,8 +103,7 @@ test('VSL_URL setting: hint text, saves any https link, read per request (no red
   assert.match(await (await get(env, '/apply')).text(), /player\.vimeo\.com\/video\/123456789/);
 });
 
-test('/apply/booked keeps its studio switcher when no pre-call video is set', () => {
+test('/booked (4-step page, 2026-12-10) shows Jon\'s 4 playable showcase videos in Step 4', () => {
   const b = bookedPage({});
-  assert.match(b, /data-showcase/); assert.match(b, /\.tabs\{/); assert.match(b, /querySelectorAll\('\[data-showcase\]'\)/);
-  assert.equal((b.match(/role="tab"/g) || []).length, 3);
+  assert.equal((b.match(/class="vplay"/g) || []).length, 4); assert.match(b, /id="step-4"/);
 });

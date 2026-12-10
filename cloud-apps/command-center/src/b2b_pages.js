@@ -540,30 +540,212 @@ ${footer('by Jon Mac', `<a href="${paths.spec}">1-page spec</a> &middot; <a href
   return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS, script: BOOK_JS + APPLY_JS + MEDIA_JS + VSL_JS, canonical: CANONICAL });
 }
 
+// ---- macframes.io/booked: the 4-step thank-you page after booking (Jon 2026-12-10, card t_a22587f7cc79496c) ----
+// Structure follows the askmyalpha thank-you page (urgent bar, steps, prep form, videos, links); every word is from the
+// card brief. Step 1 video = THANKS_VSL_URL (read per request), Step 3 + links post to /api/b2b/precall, Step 4 videos =
+// BOOKED_VIDEO_URLS or Jon's 4 showcase videos (same click-to-play players and sources as macframes.io).
+export const BOOKED_COPY = {
+  urgent: 'Important: your call is booked, but not confirmed yet. Complete the 4 steps below.',
+  h1: 'Your call with Jon\'s team is booked',
+  s1: 'Watch this video',
+  vslPlaceholder: 'Watch your 2-minute call prep video — coming right up',
+  s2: 'Add the call to your calendar and invite anyone who decides with you',
+  s2a: 'Google may send the invite as "Invitation from an unknown sender". Open it, click Add to calendar, then Yes.',
+  s2b: 'To invite someone, open the event in your calendar and add their email under Add guests.',
+  s2check: 'Join from a computer, somewhere quiet, with your camera on, not while driving. Plan for 30 minutes. If someone decides with you, like a partner, add them to the invite.',
+  s3: 'Send us 3 questions and grade your content system',
+  s3sub: 'Add 3 questions you want answered on our call, then rate 4 areas of your content system so Jon\'s team starts the call with what matters most to you.',
+  s3q: '3 questions you want answered on our call',
+  s3grade: 'Grade 4 areas of your content system today',
+  s3send: 'Send my answers',
+  s3done: 'Thanks. Jon\'s team will review these before your call.',
+  s3change: 'Change my answers',
+  s4: 'Watch these videos so you show up prepared',
+  links: 'Share your channel or content links for your call',
+  linksSub: 'If you haven\'t shared your links yet, send them at least 24 hours before our call so we can review your channel before we meet.',
+  linksAdd: '+ Add another link',
+  linksSend: 'Send links',
+  linksDone: 'Got it. We\'ll review these before your call.',
+  linksMore: 'Add more links',
+};
+export const GRADES = [
+  ['publishing', 'Publishing consistency', ['We publish Shorts and Longs every week on schedule.', 'We post when we find time.', 'Months go by or we stopped posting.']],
+  ['hours', 'Hours spent filming & editing', ['Under 2 hours a week.', '5–10 hours a week.', 'It feels like a full-time job for me or my team.']],
+  ['calls', 'Turning views into booked calls', ['Automated DM funnel brings leads every week.', 'Bio links or manual DMs only.', 'Views don\'t turn into calls.']],
+  ['topics', 'Knowing what topics will perform', ['Backed by live niche outlier data.', 'Rough gut feel.', 'Guessing from scratch every week.']],
+];
+const GRADE_LEVELS = [['good', 'Good'], ['ok', 'OK'], ['needs_work', 'Needs work']];
+export const SPEEDS = ['1', '1.25', '1.5', '2'];
+
+// Step 1 player: provider-aware so the speed selector can drive it. Loom has no speed API: no selector.
+export function thanksVsl(url) {
+  const e = videoEmbed(url);
+  const title = 'Your 2-minute call prep video';
+  const speed = `<div class="speed" role="group" aria-label="Playback speed">${SPEEDS.map((s, i) => `<button type="button" data-rate="${s}" aria-pressed="${i === 0}">${s}x</button>`).join('')}</div>`;
+  if (e?.kind === 'video') return `<div class="vsl" data-provider="mp4"><video src="${esc(e.src)}" controls playsinline preload="metadata" title="${esc(title)}"></video></div>${speed}`;
+  if (e?.kind === 'iframe') {
+    const yt = /youtube-nocookie\.com\/embed\//.test(e.src); const vm = /player\.vimeo\.com\//.test(e.src);
+    const src = yt ? `${e.src}&enablejsapi=1&playsinline=1&origin=${encodeURIComponent('https://macframes.io')}` : vm ? `${e.src}${e.src.includes('?') ? '&' : '?'}api=1` : e.src;
+    return `<div class="vsl" data-provider="${yt ? 'youtube' : vm ? 'vimeo' : 'loom'}"><iframe src="${esc(src)}" title="${esc(title)}" allow="${esc(VSL_ALLOW)}" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>${yt || vm ? speed : ''}`;
+  }
+  return `<div class="vsl" data-vsl="placeholder"><div class="vsl-ph tph"><span class="vsl-play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span><p>${esc(BOOKED_COPY.vslPlaceholder)}</p></div></div>`;
+}
+
+// Step 4 tile: the same click-to-play YouTube player as macframes.io, in a uniform 16:9 frame (Shorts letterboxed).
+function prepCard(v) {
+  const kind = v.short ? 'Short' : 'Long';
+  return `<figure class="vcard"><div class="video"><button type="button" class="vplay" data-yt="${esc(v.id)}" aria-label="Play: ${esc(v.title || kind)}"><img src="https://i.ytimg.com/vi/${esc(v.id)}/hqdefault.jpg" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"${v.short ? ' style="object-fit:contain"' : ''}>${PLAY}</button></div><figcaption>${v.title ? `<b>${esc(v.title)}</b><br>` : ''}<span class="mut">${esc([kind, v.channel].filter(Boolean).join(' · '))}</span></figcaption></figure>`;
+}
+export function prepVideos(cfg) {
+  const urls = String(cfg.BOOKED_VIDEO_URLS || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 12);
+  const tiles = urls.map((u, i) => {
+    const id = ytId(u);
+    if (id) return prepCard({ id, short: /\/shorts\//.test(u), title: '', channel: `Video ${i + 1}` });
+    const slot = videoSlot(u, `Video ${i + 1}`);
+    return slot ? `<figure class="vcard">${slot}</figure>` : '';
+  }).filter(Boolean);
+  return (tiles.length ? tiles : PROOF_VIDEOS.map(prepCard)).join('');
+}
+
+const BOOKED_CSS = `
+.urgent{background:#2563EB;color:#fff;text-align:center;font-weight:600;font-size:14.5px;line-height:1.45;padding:10px 16px}
+.bk{max-width:calc(960px + 2 * var(--pad))}
+.bk h1{margin:clamp(24px,5vw,40px) 0 8px}
+.stp{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:clamp(18px,4.5vw,32px);margin:0 0 20px}
+.stp>h2{text-align:left;font-size:clamp(20px,3.6vw,26px);margin:0 0 10px}
+.sn{display:inline-block;font-size:12.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--blue-text);background:var(--blue-soft);border:1px solid rgba(59,130,246,0.5);border-radius:999px;padding:4px 12px;margin:0 0 10px}
+.vsl{position:relative;width:100%;aspect-ratio:16/9;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#0B0B0F}
+.vsl iframe,.vsl video{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
+.tph{position:absolute;inset:0;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;padding:16px;text-align:center;background:radial-gradient(ellipse 60% 70% at 50% 42%,rgba(37,99,235,0.18),transparent 70%),linear-gradient(160deg,#16161B 0%,#0E0E12 55%,#09090B 100%)}
+.tph p{margin:0;color:var(--muted);font-weight:600;font-size:clamp(14px,2.2vw,17px)}
+.vsl-play{width:clamp(56px,9vw,76px);height:clamp(56px,9vw,76px);border-radius:50%;background:#2563EB;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 8px rgba(37,99,235,0.16)}
+.vsl-play svg{width:38%;height:38%;margin-left:6%}
+.speed{display:flex;gap:8px;justify-content:center;margin:12px 0 0}.speed[hidden]{display:none}
+.speed button{min-width:56px;min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:600 14px var(--font);cursor:pointer}
+.speed button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+.ul2{margin:0 0 14px;padding-left:20px}.ul2 li{margin:0 0 8px}
+.hl{background:var(--blue-soft);border:1px solid rgba(59,130,246,0.55);border-radius:12px;padding:14px 18px;margin:0}
+.hl b{color:var(--blue-text)}
+.fld{margin:0 0 16px}fieldset{border:0;padding:0;margin:0 0 18px;min-width:0}
+legend{font-weight:600;font-size:15px;padding:0;margin:0 0 8px}
+.stp input[type=text],.stp input[type=url]{width:100%;min-height:50px;padding:12px 14px;margin:0 0 10px;border:1px solid var(--line);border-radius:11px;font:16px var(--font);background:var(--card);color:var(--ink)}
+.stp input::placeholder{color:#8B8B94}
+.stp input[type=text]:focus,.stp input[type=url]:focus{border-color:var(--blue-hover);outline:2px solid var(--blue-text);outline-offset:1px}
+.gh{font-size:17px;margin:22px 0 12px}
+.g3{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:760px){.g3{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.gopt{position:relative;display:flex;flex-direction:column;gap:4px;padding:14px 16px 14px 46px;border:1px solid var(--line);border-radius:11px;background:var(--card);cursor:pointer;min-height:64px}
+.gopt input{position:absolute;left:16px;top:17px;width:20px;height:20px;margin:0;accent-color:#2563EB}
+.gopt .gl{font-weight:700}.gopt .gd{color:var(--muted);font-size:14px;line-height:1.45}
+.gopt:hover{border-color:#52525B}
+.gopt:has(input:checked){border-color:var(--blue);background:var(--blue-soft);box-shadow:0 0 0 1px var(--blue)}
+.gopt:has(input:focus-visible){outline:2px solid var(--blue-text);outline-offset:2px}
+.err{color:#F87171;font-size:14px;margin:0 0 10px}.err:empty{display:none}
+.okbox{background:rgba(74,222,128,0.08);border:1px solid rgba(74,222,128,0.3);border-radius:11px;padding:18px}
+.okbox p{margin:0 0 12px;font-weight:600}.okbox[hidden],form[hidden]{display:none}
+.acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.vgrid{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:760px){.vgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.vgrid .vplay img{background:#000}
+`;
+
+const PRECALL_LINKS_MAX_UI = 10; // = PRECALL_LINKS_MAX in b2b.js
+const BOOKED_JS = `
+(function(){
+var box=document.querySelector('[data-provider]'),sp=document.querySelector('.speed');
+if(box&&sp){var pv=box.getAttribute('data-provider'),m=box.querySelector('video,iframe');
+ function send(o){try{m.contentWindow.postMessage(JSON.stringify(o),'*')}catch(e){}}
+ function rate(r){if(pv==='mp4')m.playbackRate=r;else if(pv==='youtube')send({event:'command',func:'setPlaybackRate',args:[r]});else if(pv==='vimeo')send({method:'setPlaybackRate',value:r})}
+ if(pv==='youtube')m.addEventListener('load',function(){send({event:'listening',id:'mf-vsl'})});
+ if(pv==='vimeo'){sp.hidden=true;m.addEventListener('load',function(){send({method:'setPlaybackRate',value:1})});
+  window.addEventListener('message',function(e){var d;try{if(new URL(e.origin).hostname.slice(-9)!=='vimeo.com')return;d=typeof e.data==='string'?JSON.parse(e.data):e.data}catch(x){return}
+  if(!d)return;if(d.event==='error'&&d.data&&d.data.method==='setPlaybackRate'){sp.hidden=true}else if(d.method==='setPlaybackRate'){sp.hidden=false}})}
+ sp.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-rate]');if(!b)return;rate(Number(b.getAttribute('data-rate')));[].forEach.call(sp.querySelectorAll('[data-rate]'),function(x){x.setAttribute('aria-pressed',String(x===b))})});
+}
+var q=new URLSearchParams(location.search);
+function pick(){for(var i=0;i<arguments.length;i++){var v=q.get(arguments[i]);if(v)return v.slice(0,254)}return ''}
+var cx={lead:pick('lead','lead_id','metadata[lead_id]'),email:pick('email','attendee_email','attendeeEmail'),ref:pick('uid','bookingUid','booking_uid','bookingId')};
+if(!/^l_[0-9a-f]{16}$/.test(cx.lead))cx.lead='';
+var KEY='mf_precall',st={};try{st=JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(e){st={}}
+if((cx.lead&&st.lead&&st.lead!==cx.lead)||(cx.email&&st.email&&st.email!==cx.email.toLowerCase()))st={};
+function keep(){try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}}
+function post(body,again){body.lead=cx.lead||st.lead||'';body.email=cx.email;body.ref=cx.ref;if(st.id){body.id=st.id;body.key=st.key}else{delete body.id;delete body.key}
+ return fetch('/api/b2b/precall',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){j._s=r.status;return j})}).then(function(j){
+  if(j._s===404&&st.id&&!again){st={lead:st.lead};keep();return post(body,true)}
+  if(j.ok){st.id=j.id;st.key=j.key;if(cx.lead)st.lead=cx.lead;if(cx.email)st.email=cx.email.toLowerCase();keep()}return j})}
+function bad(j){return j._s===429?'Too many tries from this connection. Please wait a bit and try again.':'Something went wrong. Please check your answers and try again.'}
+function done(f,d,on){f.hidden=on;d.hidden=!on;if(on){var p=d.querySelector('p');p.setAttribute('tabindex','-1');p.focus({preventScroll:false})}}
+var pf=document.getElementById('pf'),pd=document.getElementById('pfDone'),pe=pf.querySelector('.err'),AR=['publishing','hours','calls','topics'];
+function fill(a){if(!a)return;[0,1,2].forEach(function(i){pf.elements['q'+(i+1)].value=(a.questions||[])[i]||''});AR.forEach(function(k){var r=pf.querySelector('input[name="'+k+'"][value="'+((a.grades||{})[k]||'x')+'"]');if(r)r.checked=true})}
+if(st.answers){fill(st.answers);pf.hidden=true;pd.hidden=false}
+pf.addEventListener('submit',function(e){e.preventDefault();pe.textContent='';var qs=[1,2,3].map(function(i){return pf.elements['q'+i].value.trim().slice(0,500)}),g={},miss=[];
+ AR.forEach(function(k){var r=pf.querySelector('input[name="'+k+'"]:checked');if(r)g[k]=r.value;else miss.push(k)});
+ if(!qs.some(Boolean)){pe.textContent='Please add at least one question.';pf.elements.q1.focus();return}
+ if(miss.length){pe.textContent='Please grade all 4 areas.';pf.querySelector('input[name="'+miss[0]+'"]').focus();return}
+ var b=pf.querySelector('[type=submit]');b.disabled=true;
+ post({kind:'answers',questions:qs,grades:g}).then(function(j){b.disabled=false;if(!j.ok){pe.textContent=bad(j);return}st.answers={questions:qs,grades:g};keep();done(pf,pd,true)}).catch(function(){b.disabled=false;pe.textContent='Network problem. Please try again.'})});
+document.getElementById('pfEdit').addEventListener('click',function(){fill(st.answers);pd.hidden=true;pf.hidden=false;pf.elements.q1.focus()});
+var lf=document.getElementById('lf'),ld=document.getElementById('lfDone'),le=lf.querySelector('.err'),list=document.getElementById('lfList'),add=document.getElementById('lfAdd'),MAX=${PRECALL_LINKS_MAX_UI};
+function ins(){return list.querySelectorAll('input')}
+function row(v){var n=ins().length;if(n>=MAX)return null;var d=document.createElement('div'),id='lk-'+n;d.innerHTML='<label class="vh" for="'+id+'">Link '+(n+1)+'</label><input type="url" id="'+id+'" name="link" inputmode="url" maxlength="500" autocomplete="url" placeholder="https://youtube.com/@yourchannel">';var i=d.querySelector('input');i.value=v||'';list.appendChild(d);add.hidden=ins().length>=MAX;return i}
+function setRows(ls){list.innerHTML='';(ls&&ls.length?ls:['']).slice(0,MAX).forEach(function(v){row(v)});add.hidden=ins().length>=MAX}
+function norm(v){v=v.trim();var l=v.toLowerCase();if(v&&l.indexOf('http://')!==0&&l.indexOf('https://')!==0)v='https://'+v;return v}
+function okUrl(v){try{var u=new URL(v);return(u.protocol==='https:'||u.protocol==='http:')&&u.hostname.indexOf('.')>0&&v.length<=500}catch(e){return false}}
+add.addEventListener('click',function(){var i=row('');if(i)i.focus()});
+if(st.links){setRows(st.links);lf.hidden=true;ld.hidden=false}
+lf.addEventListener('submit',function(e){e.preventDefault();le.textContent='';var ls=[],first=null;
+ [].forEach.call(ins(),function(i){var v=norm(i.value);i.value=v;if(!v)return;if(okUrl(v)){ls.push(v);i.removeAttribute('aria-invalid')}else{i.setAttribute('aria-invalid','true');if(!first)first=i}});
+ if(first){le.textContent='Please check this link. It should look like https://youtube.com/@yourchannel';first.focus();return}
+ if(!ls.length){le.textContent='Please add at least one link.';ins()[0].focus();return}
+ var b=lf.querySelector('[type=submit]');b.disabled=true;
+ post({kind:'links',links:ls}).then(function(j){b.disabled=false;if(!j.ok){le.textContent=bad(j);return}st.links=ls;keep();done(lf,ld,true)}).catch(function(){b.disabled=false;le.textContent='Network problem. Please try again.'})});
+document.getElementById('lfMore').addEventListener('click',function(){setRows(st.links);var i=row('');ld.hidden=true;lf.hidden=false;(i||ins()[0]).focus()});
+})();
+`;
+
 export function bookedPage(cfg, paths = APPLY_PATHS) {
-  // With no pre-call video set, the page shows the live studio screenshots and drops every line that points at a video.
-  const vid = videoSlot(cfg.PRECALL_VIDEO_URL, 'The 2-minute pre-call video');
-  const top = vid
-    ? `<p class="sub">Please watch this 2-minute pre-call video before the call.</p></section>
-<section style="padding-top:0">${vid}</section>`
-    : `<p class="sub">Before we talk, take a look inside the live MacFrames studio.</p></section>
-<section style="padding-top:0">${showcase()}</section>`;
-  const body = `${header()}
-<main class="wrap narrow">
-<section><p class="eyebrow center">You are booked</p><h1>Your call is booked. One last step before we talk.</h1>
-${top}
-<section style="padding-top:0"><div class="card"><p class="eyebrow">Download</p><h2>MacFrames 1-page spec</h2><p class="mut">One page: what gets installed, your 4 months, what you own after Month 4, and the 120-day guarantee.</p>
-<div class="row" style="justify-content:flex-start"><a class="btn" href="${paths.spec}?print=1" target="_blank" rel="noopener">Download the 1-page spec (PDF)</a><a class="btn ghost" href="${paths.spec}">View it</a></div></div></section>
-<section style="padding-top:0"><div class="card"><p class="eyebrow">Before the call</p><h2>Calendar checklist</h2>
-<ul class="tl" style="counter-reset:s">
-<li><h3>Accept the calendar invite</h3><p class="mut sm">It has the call link.</p></li>
-${vid ? '<li><h3>Watch the 2-minute pre-call video</h3><p class="mut sm">Above on this page.</p></li>\n' : ''}<li><h3>Skim the 1-page spec</h3><p class="mut sm">So we can use the call on your channel.</p></li>
-<li><h3>Reply YES to the confirmation email</h3><p class="mut sm">It arrives 24 hours before the call.</p></li>
-<li><h3>Keep your phone handy</h3><p class="mut sm">A short SMS reminder comes 2 hours before.</p></li>
-<li><h3>Join from a computer</h3><p class="mut sm">You will see the studio run live on outliers from your niche.</p></li>
-</ul></div></section>
-</main>${footer('by Jon Mac')}`;
-  return shell('You are booked · MacFrames', body, { extraCss: SHOWCASE_CSS, script: vid ? '' : SHOWCASE_JS + MEDIA_JS });
+  const c = BOOKED_COPY;
+  const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
+  const grades = GRADES.map(([k, label, desc], n) => `<fieldset class="grade"><legend>${n + 1}. ${esc(label)}</legend><div class="g3">${GRADE_LEVELS.map(([v, lab], i) => `<label class="gopt"><input type="radio" name="${k}" value="${v}"><span class="gl">${lab}</span><span class="gd">${esc(desc[i])}</span></label>`).join('')}</div></fieldset>`).join('\n');
+  const body = `<div class="urgent" role="status">${esc(c.urgent)}</div>
+${header()}
+<main class="wrap bk">
+<h1>${esc(c.h1)}</h1>
+<section class="stp" id="step-1" aria-labelledby="s1h"><span class="sn">Step 1</span><h2 id="s1h">${esc(c.s1)}</h2>
+${thanksVsl(cfg.THANKS_VSL_URL)}
+</section>
+<section class="stp" id="step-2" aria-labelledby="s2h"><span class="sn">Step 2</span><h2 id="s2h">${esc(c.s2)}</h2>
+<ul class="ul2"><li>${esc(c.s2a)}</li><li>${esc(c.s2b)}</li></ul>
+<p class="hl"><b>Before your call:</b> ${esc(c.s2check)}</p>
+</section>
+<section class="stp" id="step-3" aria-labelledby="s3h"><span class="sn">Step 3</span><h2 id="s3h">${esc(c.s3)}</h2>
+<p class="mut">${esc(c.s3sub)}</p>
+<form id="pf" novalidate>
+<fieldset><legend>${esc(c.s3q)}</legend>
+${[1, 2, 3].map((i) => `<label class="vh" for="q${i}">Question ${i}</label><input type="text" id="q${i}" name="q${i}" maxlength="500" placeholder="Question ${i}">`).join('\n')}
+</fieldset>
+<h3 class="gh">${esc(c.s3grade)}</h3>
+${grades}
+<p class="err" role="alert"></p>
+<button type="submit" class="btn">${esc(c.s3send)}</button>
+</form>
+<div class="okbox" id="pfDone" hidden><p>${esc(c.s3done)}</p><button type="button" class="btn ghost" id="pfEdit">${esc(c.s3change)}</button></div>
+</section>
+<section class="stp" id="step-4" aria-labelledby="s4h"><span class="sn">Step 4</span><h2 id="s4h">${esc(c.s4)}</h2>
+<div class="vgrid">${prepVideos(cfg)}</div>
+</section>
+<section class="stp" id="links" aria-labelledby="lh"><h2 id="lh">${esc(c.links)}</h2>
+<p class="mut">${esc(c.linksSub)}</p>
+<form id="lf" novalidate>
+<div id="lfList"><div><label class="vh" for="lk-0">Link 1</label><input type="url" id="lk-0" name="link" inputmode="url" maxlength="500" autocomplete="url" placeholder="https://youtube.com/@yourchannel"></div></div>
+<p class="err" role="alert"></p>
+<div class="acts"><button type="button" class="btn ghost" id="lfAdd">${esc(c.linksAdd)}</button><button type="submit" class="btn">${esc(c.linksSend)}</button></div>
+</form>
+<div class="okbox" id="lfDone" hidden><p>${esc(c.linksDone)}</p><button type="button" class="btn ghost" id="lfMore">${esc(c.linksMore)}</button></div>
+</section>
+</main>
+${footer('by Jon Mac', `<a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`)}`;
+  return shell('Your call is booked · MacFrames', body, { extraCss: BOOKED_CSS, script: BOOKED_JS + MEDIA_JS });
 }
 
 const SPEC_CSS = `
