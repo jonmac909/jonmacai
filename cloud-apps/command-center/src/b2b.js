@@ -31,7 +31,7 @@ export const Q4 = ['No time to film', 'Slow/expensive editors', 'Views not turni
 export const Q5 = ['In the next 7 days', 'Within 30 days', 'In 1–3 months', 'Just exploring'];
 
 export const CONFIG_KEYS = [
-  { key: 'VSL_URL', label: '4-min VSL video', help: 'YouTube, Loom or .mp4 link. Empty shows a calm placeholder on /apply.', kind: 'url' },
+  { key: 'VSL_URL', label: '4-min VSL video', help: 'YouTube, Loom, Vimeo or .mp4 link', kind: 'url' },
   { key: 'PRECALL_VIDEO_URL', label: '2-min pre-call video', help: 'YouTube, Loom or .mp4 link for /apply/booked.', kind: 'url' },
   { key: 'BOOKING_URL', label: 'Booking link (Cal.com or Calendly)', help: 'Empty: qualified leads are saved and told we will text them a time.', kind: 'url' },
   { key: 'STRIPE_PAYMENT_LINKS', label: 'Stripe payment links', help: 'One per line: label | https://buy.stripe.com/...', kind: 'lines' },
@@ -109,7 +109,7 @@ function parsePayLine(l) {
 }
 export const paymentLinks = (cfg) => String(cfg.STRIPE_PAYMENT_LINKS || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map(parsePayLine).filter(Boolean);
 
-// ---- video embeds: YouTube, Loom, MP4 (else null = placeholder) ----
+// ---- video embeds: YouTube, Loom, Vimeo, MP4 (else null = placeholder) ----
 export function videoEmbed(raw) {
   const u = httpsUrl(raw);
   if (!u) return null;
@@ -123,6 +123,10 @@ export function videoEmbed(raw) {
   if (host === 'loom.com') {
     const m = /^\/(?:share|embed)\/([0-9a-f]{20,40})/i.exec(u.pathname);
     if (m) return { kind: 'iframe', src: `https://www.loom.com/embed/${m[1]}` };
+  }
+  if (host === 'vimeo.com' || host === 'player.vimeo.com') {
+    const m = /^\/(?:video\/|channels\/[\w-]+\/)?(\d{4,12})(?:\/([0-9a-f]{6,20}))?\/?$/i.exec(u.pathname);
+    if (m) { const h = m[2] || (/^[0-9a-f]{6,20}$/i.test(u.searchParams.get('h') || '') ? u.searchParams.get('h') : ''); return { kind: 'iframe', src: `https://player.vimeo.com/video/${m[1]}${h ? `?h=${h}` : ''}` }; }
   }
   if (/\.mp4$/i.test(u.pathname)) return { kind: 'video', src: u.toString() };
   if (/\.(png|jpe?g|webp|gif)$/i.test(u.pathname)) return { kind: 'image', src: u.toString() };
