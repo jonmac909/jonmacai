@@ -109,6 +109,17 @@ export function lastInWindow(ms, tz = DEFAULT_TZ) {
   }
   return t;
 }
+// UTC ms of 00:00 local time on the local day that contains ms (right on daylight-saving days too).
+function tzOffsetMs(ms, tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(new Date(ms)).map((x) => [x.type, Number(x.value)]));
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+}
+export function localMidnight(ms, tz) {
+  const local = new Date(ms + tzOffsetMs(ms, tz));
+  const guess = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate());
+  const first = guess - tzOffsetMs(guess, tz);
+  return guess - tzOffsetMs(first, tz);
+}
 const fmtLocal = (ms, tz) => new Date(ms).toLocaleString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 export function normalizeOutcome(v) {
   const s = String(v ?? '').trim().replace(/[."'\s]+$/g, '').replace(/^["'\s]+/, '').toLowerCase();
@@ -128,7 +139,7 @@ export function buildInstructions(persona = 'Emily') {
     `If anyone asks how much MacFrames is, about money, budget, payment terms or what it takes to join, say exactly: "${PRICE_ANSWER}" Then go back to confirming or booking the strategy call. Never say any number about money.`,
     'Never promise views, income or results: we don\'t promise views or income; nobody honest can. Only use the facts below. If you do not know, say Jon\'s team will cover it on the strategy call.',
     'Booking: the strategy call is a 30 minute call. Use check_cal_availability to find open times, offer only times it returns, and use book_cal_call to book the time the person picks. If a tool says the calendar is not connected, offer to text the booking link with send_sms_link. send_sms_link only texts the number on file for this lead: never ask for, repeat back or accept another phone number or link.',
-    'Inbound calls (the person called this number): greet them, say you are Jon Mac\'s AI assistant, and ask how you can help; if they want a strategy call, book the 30 minute call. check_cal_availability tells you if the caller is already on file. If they are not on file, before you use book_cal_call ask for their full name (first and last) and their email address, spell the email back to check it, and pass name and email to book_cal_call with the start time. Never pass a phone number. If book_cal_call asks for details, ask for them and try again. After booking, confirm the day and time back to them and say a confirmation email is on its way. If book_cal_call says it cannot book from this number, read them the open times and ask them to call back from their normal phone number. If it says they already booked today, tell them politely that Jon\'s team will see them at the time already booked.',
+    'Inbound calls (the person called this number): greet them and ask how you can help; if they want a strategy call, book the 30 minute call. check_cal_availability tells you if the caller is already on file. If they are not on file, before you use book_cal_call ask for their full name (first and last) and their email address, spell the email back to check it, and pass name and email to book_cal_call with the start time. Never pass a phone number. If book_cal_call asks for details, ask for them and try again. After booking, confirm the day and time back to them and say a confirmation email is on its way. If book_cal_call says it cannot book from this number, read them the open times and ask them to call back from their normal phone number. If it says they already booked today, tell them politely that Jon\'s team will see them at the time already booked.',
     'If the person asks not to be called or texted again, first use the do_not_contact tool, then say sorry, tell them they will not be contacted again, and end the call. If you reach voicemail, end the call without leaving a message.',
     '',
     'MacFrames, as described on macframes.io:',
@@ -433,8 +444,12 @@ async function toolRoute(request, env, name) {
   // The lead is the person on this call: Telnyx fills X-Setter-End-User (and, for the calendar tools, the preset body
   // field "caller") from the call itself, never the model. On an inbound call that is the caller ID.
   const calTool = name === 'check_cal_availability' || name === 'book_cal_call';
-  let caller = e164(request.headers.get('X-Setter-End-User'));
-  if (calTool) { if (!caller) caller = e164(body.caller); delete body.caller; }
+  // The preset body field is used only when Telnyx left the header template unfilled (or sent no header): a filled
+  // header, even "anonymous", is final, so a number the model puts in the body can never stand in for a hidden one.
+  const hdr = request.headers.get('X-Setter-End-User');
+  const hdrUnfilled = hdr == null || !hdr.trim() || hdr.includes('{{');
+  let caller = e164(hdr);
+  if (calTool) { const preset = String(body.caller ?? ''); if (!caller && hdrUnfilled && !preset.includes('{{')) caller = e164(preset); delete body.caller; }
   if (caller && caller === e164(s.TELNYX_FROM)) caller = null; // our own number is never a caller
   const lead = caller ? await leadByPhone(db, caller) : null;
   const tz = validTz(lead?.tz) || DEFAULT_TZ;
@@ -505,15 +520,17 @@ async function toolRoute(request, env, name) {
     if (!slots) return say(NOT_CONNECTED, { reason: 'calendar_error' });
     if (!slots.includes(t)) return say('That time is no longer open. Check availability again.');
     // Rate limit: claim one of today's bookings for this phone in the same statement that counts them (parallel-safe).
-    const dayStart = iso(Math.floor(Date.now() / 60000) * 60000 - localMin(Date.now(), BOOKING_DAY_TZ) * 60000);
+    const dayStart = iso(localMidnight(Date.now(), BOOKING_DAY_TZ));
     const claim = await db.prepare("INSERT INTO b2b_setter_log (kind, at, lead_id, detail) SELECT 'cal_booked', ?, ?, ? WHERE (SELECT COUNT(*) FROM b2b_setter_log WHERE kind = 'cal_booked' AND detail = ? AND at >= ?) < ?")
       .bind(iso(), lead?.id || null, caller, caller, dayStart, BOOKINGS_PER_PHONE_PER_DAY).run();
     if (!claim?.meta?.changes) return say('This number already booked the most calls allowed for today. Tell them politely that Jon\'s team will see them at the time already booked, and that they can call back tomorrow to change it.', { reason: 'rate_limited' });
     const claimId = claim.meta.last_row_id;
+    const release = (detail) => db.prepare("UPDATE b2b_setter_log SET kind = 'cal_book_failed', detail = ? WHERE id = ?").bind(detail, claimId).run();
     const nowIso = iso();
     let leadRow = lead;
+    try {
     if (!leadRow) { // new caller: attach to a lead with this email, else add an inbound lead so it shows in the CRM
-      leadRow = await db.prepare('SELECT * FROM b2b_leads WHERE email = ? ORDER BY created_at DESC LIMIT 1').bind(email).first();
+      leadRow = await db.prepare('SELECT * FROM b2b_leads WHERE lower(email) = ? ORDER BY created_at DESC LIMIT 1').bind(email).first();
       if (leadRow) await db.prepare("UPDATE b2b_leads SET phone = ?, updated_at = ? WHERE id = ? AND (phone IS NULL OR phone = '')").bind(caller, nowIso, leadRow.id).run();
       else {
         const id = newLeadId();
@@ -523,13 +540,14 @@ async function toolRoute(request, env, name) {
     } else if (!leadRow.email) await db.prepare("UPDATE b2b_leads SET email = ?, updated_at = ? WHERE id = ? AND (email IS NULL OR email = '')").bind(email, nowIso, leadRow.id).run();
     if (!leadRow.name && name) await db.prepare("UPDATE b2b_leads SET name = ?, updated_at = ? WHERE id = ? AND (name IS NULL OR name = '')").bind(name, nowIso, leadRow.id).run();
     await db.prepare('UPDATE b2b_setter_log SET lead_id = ? WHERE id = ?').bind(leadRow.id, claimId).run();
+    } catch (err) { await release('lead save failed'); console.error('book_cal_call lead save', String(err?.message || err).slice(0, 120)); return say('The booking did not go through. Offer to text the booking link instead.', { reason: 'book_failed' }); }
     let res;
     try {
       res = await fetch('https://api.cal.com/v2/bookings', { method: 'POST', headers: { Authorization: `Bearer ${env.CALCOM_API_KEY}`, 'cal-api-version': '2024-08-13', 'Content-Type': 'application/json' },
         body: JSON.stringify({ start: iso(t), eventTypeId: Number(CALCOM_EVENT_TYPE_30), attendee: { name, email, timeZone: tz }, metadata: { lead_id: leadRow.id } }) });
     } catch { res = { ok: false, status: 0 }; }
     // a failed booking gives the allowance back (the claim row becomes a failure log row)
-    if (!res.ok) await db.prepare("UPDATE b2b_setter_log SET kind = 'cal_book_failed', detail = ? WHERE id = ?").bind(`${res.status}`, claimId).run();
+    if (!res.ok) await release(`${res.status}`);
     return res.ok ? say(`Booked for ${fmtLocal(t, tz)}. Confirm the day and time back to them; a confirmation email is on its way.`, { ok: true }) : say('The booking did not go through. Offer to text the booking link instead.', { reason: 'book_failed' });
   }
   return json({ ok: false, error: 'not_found' }, 404);

@@ -216,3 +216,43 @@ test('assistant: book tool takes name + email, instructions ask for them on inbo
   assert.doesNotMatch(ins, /15 min/i);
   assert.doesNotMatch(ins, /never ask for, repeat back or accept another phone number, email/);
 });
+
+test('review fix: the phone never comes from the model; the preset body field only stands in for an unfilled header', async () => {
+  const env = await setup();
+  const lead = await addLead(env);
+  stubCal();
+  // hidden caller ID + a number in the body (model-supplied): no booking, the lead on file is not used
+  for (const hdr of ['anonymous', 'Restricted', '+1']) {
+    const r = await book(env, hdr, { start: isoT(SLOTS[0]), caller: LEAD_PHONE });
+    assert.equal(r.reason, 'no_caller_id', hdr);
+  }
+  // a filled header wins over a body number
+  assert.equal((await book(env, JON_CELL, { start: isoT(SLOTS[0]), caller: LEAD_PHONE })).reason, 'need_details');
+  // a preset that Telnyx left unfilled is not a number either
+  assert.equal((await book(env, '{{telnyx_end_user_target}}', { start: isoT(SLOTS[0]), caller: '{{telnyx_end_user_target}}' })).reason, 'no_caller_id');
+  assert.equal(bookings().length, 0);
+  // Telnyx left the header template unfilled but filled the preset body field: that is the caller
+  const ok = await book(env, '{{telnyx_end_user_target}}', { start: isoT(SLOTS[0]), caller: LEAD_PHONE });
+  assert.equal(ok.ok, true, ok.result);
+  assert.equal(bookings()[0].body.metadata.lead_id, lead.id);
+});
+
+test('review fix: Vancouver day start is right on daylight-saving days; attach by email ignores case', async () => {
+  // DST rules checked on a zone with stable ones (Toronto); Vancouver checked by its own wall clock (BC's rules change).
+  const mid = (z, tz) => new Date(setter.localMidnight(Date.parse(z), tz)).toISOString();
+  assert.equal(mid('2026-03-08T17:00:00Z', 'America/Toronto'), '2026-03-08T05:00:00.000Z'); // spring forward day (EST midnight)
+  assert.equal(mid('2026-11-01T17:00:00Z', 'America/Toronto'), '2026-11-01T04:00:00.000Z'); // fall back day (EDT midnight)
+  assert.equal(mid('2026-12-10T04:59:00Z', 'America/Toronto'), '2026-12-09T05:00:00.000Z');
+  const wall = (ms) => new Date(ms).toLocaleString('en-CA', { timeZone: 'America/Vancouver', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  for (const z of ['2026-12-10T21:29:00Z', '2026-12-10T07:59:00Z', '2026-03-08T19:00:00Z', '2026-11-01T20:00:00Z', '2027-07-01T06:30:00Z']) {
+    const now = Date.parse(z); const m = setter.localMidnight(now, 'America/Vancouver');
+    assert.match(wall(m), /, 00:00$/, z); assert.equal(wall(m).slice(0, 10), wall(now).slice(0, 10), z); assert.ok(m <= now && now - m < 25 * HOUR, z);
+  }
+  const env = await setup();
+  const l = await addLead(env, { phone: null, email: 'Pat.Lee@Example.com', name: 'Pat Lee' });
+  stubCal();
+  assert.equal((await book(env, '+16045550199', { start: isoT(SLOTS[0]), name: 'Pat Lee', email: 'pat.lee@example.com' })).ok, true);
+  const all = await rows(env, 'SELECT id, phone FROM b2b_leads');
+  assert.equal(all.length, 1, 'no duplicate lead');
+  assert.equal(all[0].id, l.id); assert.equal(all[0].phone, '+16045550199');
+});
