@@ -12,7 +12,8 @@ import { renderLead, bandLabel } from '../public/d3/js/b2b.js';
 import { priceProblems } from './apply-offer.test.mjs';
 
 const BASE = 'https://jonmac.ai';
-const call = (env, path, init) => routeB2B(new Request(`${BASE}${path}`, init), env, undefined, new URL(`${BASE}${path}`));
+import { b2bCall } from './mfsite.mjs';
+const call = (env, path, init) => b2bCall(BASE, path, init, env);
 const page = async () => (await call({ DB: sqliteD1() }, '/apply')).text();
 const post = (env, body) => call(env, '/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const CONSENT = 'Yes, MacFrames can text and call me about my strategy call. Reply STOP to opt out.';

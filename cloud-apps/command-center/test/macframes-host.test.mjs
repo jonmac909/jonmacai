@@ -32,20 +32,19 @@ async function call(href, init = {}, db = sqliteD1()) {
 test('macframes.io/ serves the same /apply page; /booked and /spec are the /apply/booked and /apply/spec pages', async () => {
   const mf = await call('https://macframes.io/');
   assert.equal(mf.status, 200);
-  const old = await call('https://jonmac.ai/apply');
-  assert.equal(old.status, 200);
-  const a = await mf.text(), b = await old.text();
+  const a = await mf.text();
+  assert.match(a, /<link rel="canonical" href="https:\/\/macframes\.io\/"><meta property="og:url" content="https:\/\/macframes\.io\/">/);
   assert.match(a, /id="qualify"/, 'booking form');
   assert.match(a, /\/apply\/brand\/macframes-logo-dark\.png/, 'logo');
   assert.match(a, /rel="icon"[^>]*macframes-icon-32\.png/, 'favicon');
-  assert.equal(a, b.replace('href="/apply/spec"', 'href="/spec"'), 'same page; only the spec link is the macframes.io path');
+  assert.match(a, /<a href="\/spec">1-page spec<\/a>/);
   for (const [mfPath, oldPath, h1] of [['/booked', '/apply/booked', /Your call is booked/], ['/spec', '/apply/spec', /1-page spec/]]) {
     const r = await call(`https://macframes.io${mfPath}`);
     assert.equal(r.status, 200, mfPath);
     const t = await r.text();
     assert.match(t, h1);
     assert.doesNotMatch(t, /href="\/apply(?!\/(brand|fonts|img)\/)[/"#?]/, `${mfPath} links stay on macframes.io paths`);
-    assert.equal((await call(`https://jonmac.ai${oldPath}`)).status, 200);
+    assert.equal((await call(`https://jonmac.ai${oldPath}`)).status, 301);
   }
   assert.match(await (await call('https://macframes.io/spec')).text(), /<a href="\/#apply">[^<]+<\/a> at macframes\.io\./);
 });
@@ -121,4 +120,54 @@ test('jonmac.ai keeps its pages: /apply files, /mf, /dash/version unchanged by t
   for (const p of ['/apply/brand/macframes-icon-32.png', '/mf/']) assert.equal((await call(`https://jonmac.ai${p}`)).status, 200, p);
   assert.equal((await call('https://jonmac.ai/apply/nope')).status, 404);
   assert.notEqual((await call('https://jonmac.ai/dash/version')).status, 404);
+});
+
+// The flip: jonmac.ai/apply* moves to macframes.io. Only the four pages move; their files, the API, webhooks and every
+// other jonmac.ai page stay as they were.
+test('jonmac.ai /apply, /apply/, /apply/booked, /apply/spec 301 to macframes.io with every query param byte for byte', async () => {
+  const qs = ['', '?utm_source=test&fbclid=abc&utm_campaign=c', '?gclid=Cj0KCQ_x-Y&utm_medium=cpc&utm_content=a%2Fb&utm_term=x+y&dup=1&dup=2&empty=', '?lead=L1&utm_source=demo&utm_campaign=acme'];
+  for (const [from, to] of [['/apply', '/'], ['/apply/', '/'], ['/apply/booked', '/booked'], ['/apply/booked/', '/booked'], ['/apply/spec', '/spec'], ['/apply/spec/', '/spec']]) {
+    for (const q of qs) {
+      for (const method of ['GET', 'HEAD']) {
+        const r = await call(`https://jonmac.ai${from}${q}`, { method });
+        assert.equal(r.status, 301, `${method} ${from}${q}`);
+        assert.equal(r.headers.get('Location'), `https://macframes.io${to}${q}`, `${from}${q}`);
+      }
+    }
+  }
+  assert.equal((await call('https://jonmac.ai/apply?utm_source=test&fbclid=abc&utm_campaign=c')).headers.get('Location'), 'https://macframes.io/?utm_source=test&fbclid=abc&utm_campaign=c');
+});
+
+test('after the flip jonmac.ai keeps everything else: page files, API, webhooks, 404s, other routes', async () => {
+  for (const p of ['/apply/brand/macframes-logo-light.png', '/apply/fonts/poppins-400.woff2', '/apply/img/studio-packaging-800.webp']) assert.equal((await call(`https://jonmac.ai${p}`)).status, 200, p);
+  for (const p of ['/apply/nope', '/apply/bookedx', '/applyx']) assert.notEqual((await call(`https://jonmac.ai${p}`)).status, 301, p);
+  assert.equal((await call('https://jonmac.ai/api/b2b/webhooks/calcom', { method: 'POST', body: '{}' })).status, 503, 'Cal.com webhook still answers (secret unset in tests)');
+  assert.equal((await call('https://jonmac.ai/api/b2b/crm')).status, 401);
+  const neon = await call('https://jonmac.ai/neon');
+  assert.equal(neon.status, 302);
+  assert.match(neon.headers.get('Location') || '', /skool\.com/);
+  assert.equal((await call('https://jonmac.ai/vca')).status, 200);
+});
+
+test('demo pages: Book a Call goes to macframes.io when no booking link is set', async () => {
+  const db = sqliteD1();
+  const env = { DB: db, ASSETS, APEX, B2B_PUBLISH_TOKEN: 't'.repeat(32) };
+  const body = { slug: 'acme-mf', name: 'Mike', company: 'Acme', email: 'm@acme.test', outlier: { title: 'T' }, thumbnails: [{ url: 'https://example.com/1.png' }, { url: 'https://example.com/2.png' }, { url: 'https://example.com/3.png' }], hook: 'h', bullets: ['a', 'b', 'c', 'd', 'e'] };
+  const pub = await worker.fetch(new Request('https://jonmac.ai/api/b2b/demos', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${'t'.repeat(32)}` }, body: JSON.stringify(body) }), env, { waitUntil() {} });
+  assert.equal(pub.status, 201, await pub.clone().text());
+  const { slug } = await pub.json();
+  const demo = await (await worker.fetch(new Request(`https://jonmac.ai/demo/${slug}`, { headers: { 'User-Agent': 'curl/8' } }), env, { waitUntil() {} })).text();
+  const links = [...demo.matchAll(/<a class="btn[^"]*" href="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(links.length, 2);
+  for (const l of links) assert.match(l, new RegExp(`^https://macframes\\.io/\\?lead=[^&]*&amp;utm_source=demo&amp;utm_campaign=${slug}#apply$`));
+});
+
+test('Telnyx setter booking SMS and email link to macframes.io, not jonmac.ai/apply', async () => {
+  const { smsText } = await import('../src/telnyx_setter.js');
+  const s = smsText('confirm_sms', { name: 'Ann Lee', first_name: 'Ann' }, { start: '2026-12-11T18:00:00Z' }, 'Emily', 'America/New_York', 'https://jonmac.ai');
+  assert.match(s, /Prep: https:\/\/macframes\.io\/booked/);
+  assert.doesNotMatch(s, /jonmac\.ai\/apply/);
+  const src = readFileSync(join(ROOT, 'src', 'telnyx_setter.js'), 'utf8');
+  assert.doesNotMatch(src, /\$\{origin\}\/apply\//, 'no origin-based /apply links left');
+  assert.match(src, /\$\{MF_SITE\}\/booked[^`]*\$\{MF_SITE\}\/spec/);
 });

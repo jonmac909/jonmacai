@@ -472,7 +472,7 @@ async function demoRoute(request, env, ctx, path) {
   const cfg = await readConfig(env.DB);
   const lead = page.lead_id ? await env.DB.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(page.lead_id).first() : null;
   const cta = bookingUrl(cfg.BOOKING_URL, { ...(lead || {}), id: page.lead_id, utm_source: lead?.utm_source || 'demo', utm_medium: lead?.utm_medium || 'demo-page', utm_campaign: lead?.utm_campaign || page.slug })
-    || `/apply?lead=${encodeURIComponent(page.lead_id || '')}&utm_source=demo&utm_campaign=${encodeURIComponent(page.slug)}#apply`;
+    || `${MF_SITE}/?lead=${encodeURIComponent(page.lead_id || '')}&utm_source=demo&utm_campaign=${encodeURIComponent(page.slug)}#apply`;
   if (request.method === 'GET' && isHumanView(request, !!page.is_test)) {
     const p = logView(env, page, request).catch((err) => console.error('b2b view', err.message));
     if (ctx?.waitUntil) ctx.waitUntil(p); else await p;
@@ -507,7 +507,7 @@ export function reminderRows(lead, booking, nowMs, origin) {
   const phone = lead?.phone || null;
   const rows = [
     { kind: 'T+0', channel: 'email', due: nowMs, to: email, subject: 'Your MacFrames live demo is booked',
-      body: `Hi ${name},\n\nYour 20-min live MacFrames walkthrough is booked for ${when}.\n\nBefore the call, please watch the 2-minute pre-call video and skim the 1-page MacFrames ROI & Install Spec:\n${origin}/apply/booked\n${origin}/apply/spec\n\nJon` },
+      body: `Hi ${name},\n\nYour 20-min live MacFrames walkthrough is booked for ${when}.\n\nBefore the call, please watch the 2-minute pre-call video and skim the 1-page MacFrames ROI & Install Spec:\n${MF_SITE}/booked\n${MF_SITE}/spec\n\nJon` },
     { kind: 'T-24h', channel: 'email', due: Number.isFinite(startMs) ? startMs - 24 * 3600e3 : null, to: email, subject: 'Our call tomorrow',
       body: `Hi ${name},\n\nPrepping 3 live outliers from ${niche} for our call tomorrow at ${when}. Reply 'YES' to confirm we're still on.\n\nJon` },
     { kind: 'T-2h', channel: 'sms', due: Number.isFinite(startMs) ? startMs - 2 * 3600e3 : null, to: phone, subject: null,
@@ -750,6 +750,7 @@ async function applyAsset(request, env, p) {
 // with the query string kept byte for byte. Only the pages, their files and the form endpoint answer here: every other
 // path is a 404, so the dashboard and the private pages never open on this host. worker.js sends both hosts here first.
 export const MF_HOST = 'macframes.io';
+export const MF_SITE = `https://${MF_HOST}`;
 export const MF_HOSTS = new Set([MF_HOST, `www.${MF_HOST}`]);
 const MF_PAGES = new Map([['/', 'apply'], ['/booked', 'booked'], ['/booked/', 'booked'], ['/spec', 'spec'], ['/spec/', 'spec']]);
 const MF_OLD = new Map([['/apply', '/'], ['/apply/', '/'], ['/apply/booked', '/booked'], ['/apply/booked/', '/booked'], ['/apply/spec', '/spec'], ['/apply/spec/', '/spec']]);
@@ -786,13 +787,9 @@ export async function macframesSite(request, env, ctx, url) {
 // Entry from worker.js: a Response for every path this module owns, else null.
 export async function routeB2B(request, env, ctx, url) {
   const p = url.pathname;
-  if (p === '/apply' || p === '/apply/' || p === '/apply/booked' || p === '/apply/booked/' || p === '/apply/spec' || p === '/apply/spec/') {
-    if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': NOINDEX } });
-    const cfg = await readConfig(env.DB);
-    if (p.startsWith('/apply/booked')) return html(bookedPage(cfg));
-    if (p.startsWith('/apply/spec')) return html(specPage());
-    return html(applyPage(cfg));
-  }
+  // The funnel moved to macframes.io (Jon 2026-12-10): the old pages 301 there with every query param kept byte for byte.
+  // Their files (/apply/brand, /apply/fonts, /apply/img) stay here: /dash/b2b and /mf use the logo and favicon too.
+  if (MF_OLD.has(p)) return moved(`${MF_SITE}${MF_OLD.get(p)}${rawSearch(request.url)}`);
   { const a = await applyAsset(request, env, p); if (a) return a; }
   if (p.startsWith('/apply/')) return html(notFoundPage(), 404);
   if (p.startsWith('/demo/')) return demoRoute(request, env, ctx, p.slice('/demo'.length));

@@ -4,10 +4,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
 import { routeB2B } from '../src/b2b.js';
-import { demoPage, specPage, bookedPage, notFoundPage, PROOF_VIDEOS, STUDIO_SHOTS } from '../src/b2b_pages.js';
+import { demoPage, specPage, bookedPage, notFoundPage, PROOF_VIDEOS, STUDIO_SHOTS, MF_PATHS } from '../src/b2b_pages.js';
 
 const BASE = 'https://jonmac.ai';
-const get = (env, path) => routeB2B(new Request(`${BASE}${path}`), env, undefined, new URL(`${BASE}${path}`));
+import { b2bCall } from './mfsite.mjs';
+const get = (env, path) => b2bCall(BASE, path, undefined, env);
 
 export function pageProblems(html) {
   const out = [];
@@ -50,7 +51,7 @@ test('dark + blue design on /apply, /apply/booked, /apply/spec, /demo/* and 404'
     nf: notFoundPage(),
   };
   for (const [k, h] of Object.entries(pages)) assert.deepEqual(pageProblems(h), [], `${k} passes`);
-  assert.equal(specPage(), pages.spec); assert.equal(bookedPage({}), pages.booked);
+  assert.equal(specPage(MF_PATHS), pages.spec); assert.equal(bookedPage({}, MF_PATHS), pages.booked); // served on macframes.io
 });
 
 test('/apply keeps the offer doc content in the askmyalpha 9-section flow (12-10)', async () => {

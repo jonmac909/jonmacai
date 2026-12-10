@@ -8,7 +8,8 @@ import { routeB2B, videoEmbed, checkConfig, CONFIG_KEYS } from '../src/b2b.js';
 import { applyPage, bookedPage, vslPlayer, esc } from '../src/b2b_pages.js';
 
 const BASE = 'https://jonmac.ai';
-const get = (env, path) => routeB2B(new Request(`${BASE}${path}`), env, undefined, new URL(`${BASE}${path}`));
+import { b2bCall } from './mfsite.mjs';
+const get = (env, path) => b2bCall(BASE, path, undefined, env);
 const H1 = 'Install My AI Content Machine Inside Your Business';
 
 // Everything wrong with an /apply hero, as a list (empty = pass).

@@ -123,7 +123,7 @@ test('mf is reserved (never a Skool slug) and has its wildcard route', () => {
 });
 
 test('routes around it keep their status', async () => {
-  assert.equal((await call('/apply')).status, 200);
+  assert.equal((await call('/apply')).status, 301); // moved to macframes.io (test/macframes-host.test.mjs)
   const neon = await call('/neon');
   assert.equal(neon.status, 302);
   assert.match(neon.headers.get('Location') || '', /skool\.com/);

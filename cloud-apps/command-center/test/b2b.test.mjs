@@ -11,11 +11,10 @@ const SECRETS = { CALCOM_WEBHOOK_SECRET: 'cal-secret', CALENDLY_SIGNING_KEY: 'ca
 const HUMAN_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36';
 const BASE = 'https://jonmac.ai';
 
+import { b2bCall } from './mfsite.mjs';
 function makeEnv(extra = {}) { return { DB: sqliteD1(), B2B_PUBLISH_TOKEN: TOKEN, SESSION_SECRET: 'sess', ...SECRETS, ...extra }; }
 async function call(env, path, init = {}, ctx = undefined) {
-  const req = new Request(`${BASE}${path}`, init);
-  const res = await routeB2B(req, env, ctx, new URL(req.url));
-  return res;
+  return b2bCall(BASE, path, init, env, ctx); // the /apply pages are fetched on macframes.io (test/mfsite.mjs)
 }
 const post = (body, headers = {}) => ({ method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.9', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
 const rows = async (env, sql, ...a) => (await env.DB.prepare(sql).bind(...a).all()).results;
