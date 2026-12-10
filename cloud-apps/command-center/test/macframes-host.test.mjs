@@ -69,11 +69,20 @@ test('www.macframes.io/* 301s to https://macframes.io/* keeping path and query',
     ['https://www.macframes.io/', 'https://macframes.io/'],
     ['https://www.macframes.io/apply?utm_source=fb&fbclid=Z_9-', 'https://macframes.io/apply?utm_source=fb&fbclid=Z_9-'],
     ['http://www.macframes.io/spec', 'https://macframes.io/spec'],
+    ['https://www.macframes.io//evil.com', 'https://macframes.io//evil.com'],
+    ['https://www.macframes.io/%5Cevil.com?a=1', 'https://macframes.io/%5Cevil.com?a=1'],
+    ['https://www.macframes.io.//x', 'https://macframes.io//x'],
   ]) {
-    const r = await call(from);
-    assert.equal(r.status, 301, from);
-    assert.equal(r.headers.get('Location'), to, from);
+    for (const method of ['GET', 'HEAD', 'POST']) {
+      const r = await call(from, { method, ...(method === 'POST' ? { body: 'x' } : {}) });
+      assert.equal(r.status, 301, `${method} ${from}`);
+      assert.equal(r.headers.get('Location'), to, from);
+      assert.ok(r.headers.get('Location').startsWith('https://macframes.io/'), 'never another host');
+    }
   }
+  // A trailing-dot Host is still macframes.io: never the jonmac.ai router.
+  for (const p of ['/dashboard', '/dash/b2b', '/api/b2b/crm']) assert.equal((await call(`https://macframes.io.${p}`)).status, 301, p);
+  assert.equal((await call('https://macframes.io/', { method: 'HEAD' })).status, 200);
 });
 
 test('nothing else opens on macframes.io: dashboard, private pages and other routes are a 404, never the main site', async () => {

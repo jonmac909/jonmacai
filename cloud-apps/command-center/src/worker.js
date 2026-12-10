@@ -145,7 +145,7 @@ export default {
     // Only the separate preview Worker (wrangler --env preview, its own D1) answers on workers.dev.
     if (url.hostname.endsWith('.workers.dev') && env.PREVIEW !== '1') return new Response('Not found', { status: 404 });
     // macframes.io and www (Worker custom domains): only the MacFrames funnel, before any other route (src/b2b.js macframesSite).
-    if (MF_HOSTS.has(url.hostname)) return macframesSite(request, env, ctx, url);
+    if (MF_HOSTS.has(url.hostname.replace(/\.$/, ''))) return macframesSite(request, env, ctx, url); // a trailing-dot Host (macframes.io.) too
     // Track v2 collectors' own invocation, called by the cron through the SELF service binding (src/cron.js).
     if (url.pathname === TRACK_COLLECT_PATH) return trackCollectRoute(request, env);
     if (url.pathname === TRACK_INGEST_PATH) return trackIngestRoute(request, env);
