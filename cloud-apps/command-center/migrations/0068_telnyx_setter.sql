@@ -11,6 +11,8 @@ ALTER TABLE b2b_leads ADD COLUMN call_duration_s INTEGER;
 ALTER TABLE b2b_leads ADD COLUMN call_recording_url TEXT;
 ALTER TABLE b2b_leads ADD COLUMN call_insight_at TEXT;
 ALTER TABLE b2b_leads ADD COLUMN call_conversation_id TEXT;
+-- Bumped by every setter cancel; a booking flow or retry that sees it change stops and cancels what it just scheduled.
+ALTER TABLE b2b_leads ADD COLUMN setter_cancel_seq INTEGER NOT NULL DEFAULT 0;
 
 -- Every setter step for a booking: confirmation SMS/email, AI confirmation call attempts (max 3), show-up SMS.
 -- telnyx_event_id = the Telnyx scheduled event, cancelled on cancel/reschedule/STOP.

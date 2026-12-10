@@ -499,3 +499,18 @@ test('booking loop re-checks consent: an opt-out during the loop stops the remai
   await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(5)));
   assert.ok((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE channel != 'email'")).length <= 1, 'at most the step in flight');
 });
+
+test('cancel during the gap between the step check and the insert: the new job undoes itself', async () => {
+  const env = makeEnv();
+  await setCfg(env, READY);
+  const lead = await addLead(env);
+  stubFetch();
+  const realFetch = globalThis.fetch;
+  let n = 0;
+  // the first Telnyx request is in flight when a cancel (e.g. a reschedule of another booking) bumps the counter
+  globalThis.fetch = async (u, i) => { if (++n === 1) env.DB.sqlite.prepare('UPDATE b2b_leads SET setter_cancel_seq = setter_cancel_seq + 1').run(); return realFetch(u, i); };
+  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(5)));
+  assert.equal((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE status IN ('queued', 'scheduled')")).length, 0, 'nothing left live');
+  const evs = calls.filter((c) => c.method === 'POST' && c.url.endsWith('/scheduled_events')).length;
+  assert.equal(calls.filter((c) => c.method === 'DELETE').length, evs, 'every event created was deleted');
+});

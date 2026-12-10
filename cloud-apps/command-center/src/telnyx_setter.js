@@ -226,7 +226,7 @@ async function insertJob(db, j, leadId, bookingUid, status, eventId, error, nowI
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(leadId, bookingUid, j.kind, j.attempt || 1, j.channel, iso(j.due), status, eventId, error, nowIso, nowIso).run();
   return r?.meta?.last_row_id;
 }
-async function runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs) {
+async function runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs, seq = 0) {
   const to = e164(lead.phone); const nowIso = iso(nowMs); const bookingUid = booking.uid || null;
   try {
     if (j.channel === 'email') {
@@ -247,6 +247,14 @@ async function runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs) {
       ? { channel: 'phone_call', to, atMs: j.due, metadata: { lead_id: lead.id, job_id: String(id), attempt: String(j.attempt) }, vars: { lead_first_name: String(lead.name || '').split(/\s+/)[0] || 'there', call_time: Number.isFinite(Date.parse(booking.start || '')) ? fmtLocal(Date.parse(booking.start), tz) : 'your booked time' } }
       : { channel: 'sms_chat', to, atMs: j.due, text: smsText(j.kind, lead, booking, s.SETTER_PERSONA, tz, origin), metadata: { lead_id: lead.id, job_id: String(id) } });
     const upd = await db.prepare("UPDATE b2b_setter_jobs SET status = ?, telnyx_event_id = ?, error = ?, updated_at = ? WHERE id = ? AND status = 'queued'").bind(r.ok ? 'scheduled' : 'failed', r.id, r.ok ? null : `telnyx ${r.status}`, nowIso, id).run();
+    if (upd?.meta?.changes && r.ok) { // scheduled: if any cancel started since this flow began, or the lead stopped being contactable, undo it
+      const cur = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(lead.id).first();
+      if (!cur || Number(cur.setter_cancel_seq || 0) !== seq || contactable(await readSetter(db), cur)) {
+        const del = r.id ? await telnyx(env, 'DELETE', `/ai/assistants/${encodeURIComponent(s.TELNYX_ASSISTANT_ID)}/scheduled_events/${encodeURIComponent(r.id)}`).catch(() => ({ ok: false, status: 0 })) : { ok: false, status: 0 };
+        const okDel = del.ok || del.status === 404;
+        await db.prepare("UPDATE b2b_setter_jobs SET status = ?, error = ?, updated_at = ? WHERE id = ? AND status = 'scheduled'").bind(okDel ? 'cancelled' : 'cancel_failed', okDel ? 'cancelled while scheduling' : `telnyx ${del.status}`, nowIso, id).run();
+      }
+    }
     if (!upd?.meta?.changes && r.ok && r.id) { // cancelled (STOP / cancel / toggle OFF) while Telnyx was scheduling it: take it back out
       const del = await telnyx(env, 'DELETE', `/ai/assistants/${encodeURIComponent(s.TELNYX_ASSISTANT_ID)}/scheduled_events/${encodeURIComponent(r.id)}`).catch(() => ({ ok: false, status: 0 }));
       await db.prepare('UPDATE b2b_setter_jobs SET telnyx_event_id = ?, status = ?, error = ?, updated_at = ? WHERE id = ?').bind(r.id, del.ok || del.status === 404 ? 'cancelled' : 'cancel_failed', del.ok || del.status === 404 ? 'cancelled while scheduling' : `telnyx ${del.status}`, nowIso, id).run();
@@ -263,12 +271,13 @@ export async function setterOnBooked(env, lead, booking, origin = 'https://jonma
   const cfg = await readConfig(db);
   const tz = validTz(lead.tz) || DEFAULT_TZ;
   const plan = planJobs(lead, booking, nowMs, tz);
+  const seq = Number((await db.prepare('SELECT setter_cancel_seq FROM b2b_leads WHERE id = ?').bind(lead.id).first())?.setter_cancel_seq || 0);
   let queued = 0;
   for (const j of plan) {
-    // re-check before every step: a STOP, cancel or toggle OFF landing mid-loop stops the rest
+    // re-check before every step: a STOP, cancel, reschedule or toggle OFF landing mid-loop stops the rest
     const now = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(lead.id).first();
-    if (contactable(await readSetter(db), now)) break;
-    await runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs); queued++;
+    if (!now || Number(now.setter_cancel_seq || 0) !== seq || contactable(await readSetter(db), now)) break;
+    await runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs, seq); queued++;
   }
   return { queued };
 }
@@ -277,6 +286,8 @@ export async function setterCancel(env, leadId, reason, nowMs = Date.now(), only
   const db = env.DB; if (!db || !leadId) return { cancelled: 0 };
   const nowIso = iso(nowMs);
   const s = await readSetter(db);
+  // first: tell any booking flow or retry still running for this lead to stop and undo (see runJob)
+  if (!onlyFailed) await db.prepare('UPDATE b2b_leads SET setter_cancel_seq = COALESCE(setter_cancel_seq, 0) + 1 WHERE id = ?').bind(leadId).run();
   const { results } = await db.prepare(`SELECT * FROM b2b_setter_jobs WHERE lead_id = ? AND status IN (${onlyFailed ? "'cancel_failed'" : "'queued', 'scheduled', 'cancel_failed'"})`).bind(leadId).all();
   let cancelled = 0;
   for (const row of results || []) {
@@ -295,6 +306,7 @@ export async function setterCancel(env, leadId, reason, nowMs = Date.now(), only
       const u = await db.prepare("UPDATE b2b_setter_jobs SET status = ?, error = ?, updated_at = ? WHERE id = ? AND status = ? AND COALESCE(telnyx_event_id, '') = ?")
         .bind(status, error, nowIso, j.id, j.status, j.telnyx_event_id || '').run();
       if (u?.meta?.changes) { if (status === 'cancelled') cancelled++; break; }
+      if (tries === 2) console.error('setter cancel: row kept changing', row.id);
     }
   }
   if (!onlyFailed) try { await db.prepare("UPDATE b2b_reminders SET status = 'cancelled', error = ? WHERE lead_id = ? AND status = 'queued'").bind(reason ? String(reason).slice(0, 100) : 'cancelled', leadId).run(); } catch { /* table missing in old envs */ }
@@ -329,7 +341,7 @@ export async function setterMissed(env, jobId, leadId, nowMs = Date.now()) {
   const startMs = Date.parse(lead.call_at || '');
   if (Number.isFinite(startMs) && at >= startMs - 15 * 60 * 1000) return { retried: false, reason: 'too_close_to_call' };
   const cfg = await readConfig(db);
-  await runJob(env, db, s, cfg, lead, { uid: j.booking_uid, start: lead.call_at }, { kind: 'ai_call', channel: 'phone', due: at, attempt: j.attempt + 1 }, tz, 'https://jonmac.ai', nowMs);
+  await runJob(env, db, s, cfg, lead, { uid: j.booking_uid, start: lead.call_at }, { kind: 'ai_call', channel: 'phone', due: at, attempt: j.attempt + 1 }, tz, 'https://jonmac.ai', nowMs, Number(lead.setter_cancel_seq || 0));
   return { retried: true, attempt: j.attempt + 1 };
 }
 
