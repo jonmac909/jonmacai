@@ -11,7 +11,6 @@ import { agenthqRedirect, callRedirect, chatRedirect, checkoutRedirect, dfyRedir
 import { addonsPage, viralGuidePage } from './resources.js';
 import { hubPage, guideRoute } from './guides.js';
 import { skoolRedirect, skoolHome, handleTracker, isBuiltIn } from './skool.js';
-import { toSkoolPlans } from './skoolplans.js';
 import { waDashPage } from './whatsapp.js';
 import { syncOnNewVersion, SOCIAL_SLUGS, shortWords } from './skoolroutes.js';
 import { runSequence, SEQ_CRON } from './skoolseq.js';
@@ -141,8 +140,8 @@ function versionResponse(env) {
   });
 }
 
-const app = {
-  async route(request, env, ctx) {
+export default {
+  async fetch(request, env, ctx) {
     syncOnNewVersion(env, ctx); // once per isolate: a new version puts back the Skool slug routes its deploy dropped
     const url = new URL(request.url);
     // Only the separate preview Worker (wrangler --env preview, its own D1) answers on workers.dev.
@@ -305,13 +304,6 @@ const app = {
     const html = assetPath === '/index.html' || assetPath === '/login.html' || assetPath === '/call.html';
     if (html && assetPath !== '/login.html') return signedInPage(request, env, assetPath, '/login.html');
     return asset(request, env, assetPath);
-  },
-};
-
-// Skool stop-gap (t_3e346234dc2f4791): a redirect to skool.com/jonmac/about (CloudFront 403 for everyone) goes to /jonmac/plans, query kept (src/skoolplans.js).
-export default {
-  async fetch(request, env, ctx) {
-    return toSkoolPlans(await app.route(request, env, ctx)); // revert to /about when Skool fixes the 403
   },
   async scheduled(event, env, ctx) {
     // The Skool email sequence has its own 15-minute trigger (src/skoolseq.js); everything else runs on the 10-minute one.

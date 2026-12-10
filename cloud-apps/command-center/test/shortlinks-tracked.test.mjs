@@ -20,7 +20,7 @@ const M0051 = readFileSync(new URL('../migrations/0051_track_ig2_link.sql', impo
 const M0055 = readFileSync(new URL('../migrations/0055_track_ig_account_links.sql', import.meta.url), 'utf8'); // the four extra Instagram accounts
 const M0057 = readFileSync(new URL('../migrations/0057_track_igreels_link.sql', import.meta.url), 'utf8'); // /igreels, @jonmacreels
 const M0063 = readFileSync(new URL('../migrations/0063_track_watchigai_link.sql', import.meta.url), 'utf8'); // /watchigai, @jonmac.ai (account-only word watch)
-const GEMINI_TO = 'https://www.skool.com/jonmac/plans?utm_source=youtube&utm_medium=video&utm_campaign=gemini'; // as live 12-01
+const GEMINI_TO = 'https://www.skool.com/jonmac/about?utm_source=youtube&utm_medium=video&utm_campaign=gemini'; // as live 12-01
 const apex = { async fetch() { return new Response('apex', { status: 404 }); } };
 
 async function go(env, path, { method = 'GET', body, jon, bearer } = {}) {
@@ -65,7 +65,7 @@ test('/gemini logs a Track click for yt-200 and 302s to https://www.skool.com/jo
   const r = await go(env, '/gemini');
   assert.equal(r.status, 302);
   const to = new URL(r.headers.get('Location'));
-  assert.equal(to.origin + to.pathname, 'https://www.skool.com/jonmac/plans');
+  assert.equal(to.origin + to.pathname, 'https://www.skool.com/jonmac/about');
   assert.equal(to.href, GEMINI_TO);
   assert.equal((await db.prepare("SELECT COUNT(*) n FROM skool_clicks WHERE slug = 'gemini'").first()).n, 1);
   const view = await api(env, `/pieces/${piece.id}?range=all`);
@@ -89,7 +89,7 @@ test('migration 0050 ties every built-in and registered link, /skool logs a Trac
   assert.equal(neonx.external_id, 'link:neonx');
   assert.equal(neonx.title, 'jonmac.ai/neonx');
   const r = await go(env, '/skool');
-  assert.equal(r.headers.get('Location'), 'https://www.skool.com/jonmac/plans?utm_source=jonmacai&utm_medium=website&utm_campaign=skool'); // unchanged
+  assert.equal(r.headers.get('Location'), 'https://www.skool.com/jonmac/about?utm_source=jonmacai&utm_medium=website&utm_campaign=skool'); // unchanged
   const sk = await db.prepare("SELECT id FROM tr_pieces WHERE platform = 'web' AND external_id = 'skool'").first();
   assert.equal((await db.prepare('SELECT COUNT(*) n FROM tr_clicks WHERE piece_id = ?').bind(sk.id).first()).n, 1);
   assert.match(r.headers.get('Set-Cookie') || '', /jm_vid=[0-9a-f]{32}/);
@@ -99,7 +99,7 @@ test('/skool without its piece (before 0050) still forwards to the same place, j
   const db = sqliteD1();
   const r = await go({ DB: db }, '/skool?utm_source=ig');
   assert.equal(r.status, 302);
-  assert.equal(r.headers.get('Location'), 'https://www.skool.com/jonmac/plans?utm_source=ig&utm_medium=website&utm_campaign=skool');
+  assert.equal(r.headers.get('Location'), 'https://www.skool.com/jonmac/about?utm_source=ig&utm_medium=website&utm_campaign=skool');
   assert.equal((await db.prepare('SELECT COUNT(*) n FROM tr_clicks').first()).n, 0);
 });
 

@@ -117,7 +117,7 @@ test('planted: ?p=desc and ?p=pin are stored with asn, as_org and Sec-Fetch-Mode
     const r = await visit({ DB: db }, `/neon?p=${p}&utm_x=1`, { headers: { 'Sec-Fetch-Mode': mode } });
     assert.equal(r.status, 302);
     const to = new URL(r.headers.get('Location'));
-    assert.equal(to.origin + to.pathname, 'https://www.skool.com/jonmac/plans');
+    assert.equal(to.origin + to.pathname, 'https://www.skool.com/jonmac/about');
     assert.equal(to.searchParams.get('p'), null, `p=${p} forwarded`);
     assert.deepEqual(Object.fromEntries(to.searchParams), { utm_source: 'youtube', utm_medium: 'video', utm_campaign: 'neon' }); // as today
   }
@@ -157,7 +157,7 @@ test('planted: a prefetch (Purpose or Sec-Purpose) gets its redirect but stores 
   for (const headers of [{ Purpose: 'prefetch' }, { 'Sec-Purpose': 'prefetch' }, { 'Sec-Purpose': 'prefetch;prerender' }]) {
     const w = await visit({ DB: db }, '/neon?p=desc', { headers });
     assert.equal(w.status, 302);
-    assert.match(w.headers.get('Location'), /^https:\/\/www\.skool\.com\/jonmac\/plans\?/);
+    assert.match(w.headers.get('Location'), /^https:\/\/www\.skool\.com\/jonmac\/about\?/);
     const g = await visit({ DB: db }, link.path, { headers });
     assert.equal(g.status, 302);
     assert.match(g.headers.get('Location'), /utm_campaign=/);
