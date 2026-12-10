@@ -53,20 +53,19 @@ test('dark + blue design on /apply, /apply/booked, /apply/spec, /demo/* and 404'
   assert.equal(specPage(), pages.spec); assert.equal(bookedPage({}), pages.booked);
 });
 
-test('/apply follows the section order and content of the 12-10 offer doc steer', async () => {
+test('/apply keeps the offer doc content in the askmyalpha 9-section flow (12-10)', async () => {
   const h = await (await get({ DB: sqliteD1() }, '/apply')).text();
-  const order = ['class="hdr"', '<h1>Install My AI Content Machine Inside Your Business</h1>', 'data-vsl="placeholder"', 'class="cred"', 'id="proof"', 'id="get"', 'id="months"', 'id="guarantee"', 'id="fit"', 'id="compare"', 'id="faq"', 'id="apply"', 'class="foot"'];
+  const order = ['class="hdr"', '<h1>Install My AI Content Machine Inside Your Business</h1>', 'data-vsl="placeholder"', 'id="qualify"', 'id="proof"', 'class="credline"', 'id="what-you-get"', 'id="how-it-works"', 'class="gbar"', 'id="compare"', 'id="questions"', 'id="get-started"', 'class="foot"'];
   let at = -1; for (const s of order) { const i = h.indexOf(s); assert.ok(i > at, `${s} in order`); at = i; }
   assert.match(h, /<p class="sub">Your first Shorts and Longs go live in 7 days &mdash; with a Comment-to-DM lead engine and 4 months of hands-on support\.<\/p>/);
-  for (const a of ['#get', '#months', '#faq', '#apply']) assert.ok(h.includes(`href="${a}"`), `header anchor ${a}`);
+  for (const a of ['#how-it-works', '#compare', '#questions', '#qualify']) assert.ok(h.includes(`href="${a}"`), `header anchor ${a}`);
   assert.equal((h.match(/<tbody>[\s\S]*?<\/tbody>/)[0].match(/<tr>/g) || []).length, 8, '8 compare rows');
-  assert.equal((h.match(/class="day"/g) || []).length, 4, '4 month cards');
-  assert.equal((h.match(/<li><b>/g) || []).length, 5, '5 credibility items');
-  assert.equal((h.match(/<div class="card( bonus)?"><h3>/g) || []).length, 9, '9 what-you-get cards');
-  assert.equal((h.match(/<details>/g) || []).length, 8);
+  assert.equal((h.match(/<span class="m">Month \d<\/span>/g) || []).length, 4, '4 month steps');
+  assert.equal((h.match(/<span class="n" aria-hidden="true">/g) || []).length, 4, '4 what-you-get cards');
+  assert.equal((h.match(/aria-expanded="true"/g) || []).length, 9, '8 FAQs + Who is this for');
   assert.equal((h.match(/class="vplay"/g) || []).length, PROOF_VIDEOS.length);
   assert.equal((h.match(/role="tab"/g) || []).length, 0, 'no studio tab switcher on /apply');
-  assert.ok(h.includes('class="logo"><span class="m" aria-hidden="true">M</span>MacFrames<'), 'MacFrames wordmark (macframes.ai does not resolve)');
+  assert.ok(h.includes('<span class="logo"><img src="/apply/brand/macframes-logo-dark.png" alt="MacFrames" width="116" height="30"></span>'), 'official MacFrames logo in the header');
 });
 
 test('static assets: studio WebPs and Poppins come from ASSETS with a cache header; anything else under /apply/ is a 404 page', async () => {

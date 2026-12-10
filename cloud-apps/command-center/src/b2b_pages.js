@@ -3,7 +3,7 @@
 // no invented numbers, reviews or testimonials; anything shown as an example says so.
 // Look (Jon 12-10): dark #0A0A0A with a soft blue top glow, Poppins, blue accents. Only the visual system was taken from
 // the reference site; none of its text, logo, images or code.
-import { videoEmbed, FIT_ANSWERS, Q4, Q5 } from './b2b.js';
+import { videoEmbed } from './b2b.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -22,8 +22,9 @@ a{color:var(--blue-text)}img,video,iframe{max-width:100%;display:block}
 .narrow{max-width:calc(680px + 2 * var(--pad))}
 .hdr{position:sticky;top:0;z-index:20;background:rgba(10,10,10,0.88);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
 .hdr .wrap{height:72px;display:flex;align-items:center;justify-content:space-between;gap:16px}
-.logo{display:inline-flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;font-weight:700;font-size:19px;letter-spacing:-.01em;white-space:nowrap}
-.logo .m{width:32px;height:32px;flex-shrink:0;border-radius:9px;background:var(--blue);color:#fff;display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:700}
+.logo{display:inline-flex;align-items:center;flex-shrink:0;text-decoration:none}
+.logo img{display:block;height:30px;width:auto}
+.foot .flogo{display:inline-flex;align-items:center;gap:10px}.foot .flogo img{display:block;height:20px;width:auto}
 .nav{display:flex;align-items:center;gap:26px}
 .nav a{color:var(--ink);text-decoration:none;font-size:14px}.nav a:hover{color:var(--blue-text)}
 .nav .pill{display:inline-flex;align-items:center;min-height:48px;padding:8px 18px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-weight:600;white-space:nowrap}
@@ -42,6 +43,7 @@ p{margin:0 0 12px}
 .center{text-align:center}
 .mut{color:var(--muted)}.sm{font-size:14px}
 section{padding-block:clamp(28px,5vw,44px);scroll-margin-top:84px}
+.anc{display:block;height:0;scroll-margin-top:84px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:clamp(18px,4vw,24px)}
 .grid{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
 @media(min-width:760px){.g2{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}.g4{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -80,12 +82,16 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:10px 8px;
 const shell = (title, body, { extraCss = '', script = '', robots = 'noindex, nofollow' } = {}) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="${robots}"><title>${esc(title)}</title><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#0A0A0A">
+<link rel="icon" type="image/png" sizes="32x32" href="/apply/brand/macframes-icon-32.png"><link rel="apple-touch-icon" sizes="180x180" href="/apply/brand/macframes-icon-180.png">
 <link rel="preload" href="/apply/fonts/poppins-600.woff2" as="font" type="font/woff2" crossorigin>
 <style>${CSS}${extraCss}</style></head><body>${body}${script ? `<script>${script}</script>` : ''}</body></html>`;
 
-// macframes.ai does not resolve (checked 2026-12-10), so the wordmark is plain "MacFrames".
-const header = (right = '', cls = '') => `<header class="hdr${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="logo"><span class="m" aria-hidden="true">M</span>MacFrames</span>${right}</div></header>`;
-const footer = (text, links = '') => `<footer class="foot"><div class="wrap"><span>${text}</span>${links ? `<span>${links}</span>` : ''}</div></footer>`;
+// Official MacFrames logo (Jon, 2026-12-10, from macframes-logos-nb3/font-2.png): 3 blue frames + white wordmark,
+// shown at 30px (header) / 20px (footer), so it stays crisp on 2x screens (493x128 web copy of Neon's export in Shared/macframes-brand-logo). width/height set so nothing shifts while it loads.
+export const LOGO_DARK = '/apply/brand/macframes-logo-dark.png';
+const logoImg = (h) => `<img src="${LOGO_DARK}" alt="MacFrames" width="${Math.round(493 * h / 128)}" height="${h}">`;
+const header = (right = '', cls = '') => `<header class="hdr${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="logo">${logoImg(30)}</span>${right}</div></header>`;
+const footer = (text, links = '') => `<footer class="foot"><div class="wrap"><span class="flogo">${logoImg(20)}<span>${text}</span></span>${links ? `<span>${links}</span>` : ''}</div></footer>`;
 
 // A video slot: YouTube, Loom or MP4 from config, else '' (the caller shows the studio showcase instead).
 export function videoSlot(url, label) {
@@ -174,8 +180,16 @@ document.addEventListener('click',function(e){var b=e.target.closest&&e.target.c
 })();
 `;
 
+// /apply follows the askmyalpha.com flow (Jon 12-10, Neon msg 3d6fc77d): header, hero + VSL, booking form right under the
+// hero (#qualify), proof, what you get, how it works, compare, questions, final CTA. Layout only; copy and colours are ours.
 const APPLY_CSS = `
-.hero{padding-top:clamp(28px,6vw,60px);text-align:center}
+.hdr .wrap{height:72px}
+.nav .hb{display:inline-flex;align-items:center;min-height:44px;padding:8px 18px;border-radius:10px;background:var(--blue);border:1px solid var(--blue);color:#fff;font-weight:700;font-size:14px;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
+.nav .hb:hover{background:var(--blue-hover);border-color:var(--blue-hover);color:#fff}
+@media(max-width:759px){.nav .nl{display:none}}
+.hero{padding-top:clamp(28px,5vw,48px);padding-bottom:clamp(20px,3vw,28px);text-align:center}
+.hero h1{font-weight:700;max-width:1200px;margin-inline:auto}
+.hero .sub{max-width:1000px}
 .vsl{position:relative;width:100%;aspect-ratio:16/9;border-radius:14px;overflow:hidden;border:1px solid #34343B;background:#0B0B0F;box-shadow:0 0 0 1px rgba(59,130,246,0.14),0 0 44px rgba(37,99,235,0.2)}
 .vsl iframe,.vsl video{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
 .vsl-ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;cursor:pointer;background:radial-gradient(ellipse 60% 70% at 50% 42%,rgba(37,99,235,0.18),transparent 70%),linear-gradient(160deg,#16161B 0%,#0E0E12 55%,#09090B 100%);-webkit-tap-highlight-color:transparent}
@@ -187,57 +201,66 @@ const APPLY_CSS = `
 .vsl-bar svg{flex:none;width:16px;height:16px}
 .vsl-track{flex:1;min-width:0;height:3px;border-radius:3px;background:rgba(255,255,255,0.2)}
 .vsl-track i{display:block;width:0;height:100%;border-radius:3px;background:#2563EB}
-.kicker{display:inline-block;padding:6px 14px;border-radius:999px;background:var(--blue-soft);color:var(--blue-text);border:1px solid rgba(59,130,246,0.35);font-size:13px;font-weight:600;margin:0 0 16px}
-.stage{max-width:960px;margin:0 auto;text-align:left}
-.qual{max-width:680px;margin:0 auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:clamp(20px,5vw,32px)}
-.qual h2{margin:0 0 16px}
-.steps{display:flex;gap:6px;margin:0 0 22px}.steps i{flex:1;height:4px;border-radius:4px;background:var(--bubble)}.steps i.on{background:var(--blue)}
-.step[hidden]{display:none}
-label.f{display:block;margin:0 0 14px;font-weight:600;font-size:14.5px}
-label.f span{display:block;margin-bottom:6px}
-input[type=text],input[type=email],input[type=url],input[type=tel],select,textarea{width:100%;min-height:50px;padding:12px 14px;border:1px solid var(--line);border-radius:11px;font:16px var(--font);font-size:16px;background:var(--card);color:var(--ink)}
+.stage{max-width:900px;margin:0 auto;text-align:left}
+.hero .cta{margin-top:22px}
+#qualify{padding-top:8px}
+.qual{max-width:720px;margin:0 auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:clamp(20px,5vw,36px);scroll-margin-top:84px}
+.qual h2{text-align:center;margin:0 0 6px}
+.qual .lead{margin-bottom:22px}
+.two{display:grid;gap:0 14px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:760px){.two{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.fld{margin:0 0 16px}
+.fld>label,.fld legend{display:block;margin:0 0 6px;font-weight:600;font-size:14.5px;padding:0}
+fieldset.fld{border:0;padding:0;min-width:0}
+input[type=text],input[type=email],input[type=tel]{width:100%;min-height:50px;padding:12px 14px;border:1px solid var(--line);border-radius:11px;font:16px var(--font);font-size:16px;background:var(--card);color:var(--ink)}
 input::placeholder{color:#8B8B94}
-input[type=text]:focus,input[type=email]:focus,input[type=url]:focus,input[type=tel]:focus{border-color:var(--blue-hover);outline:2px solid var(--blue-text);outline-offset:1px}
-.opts{display:grid;gap:10px;margin:0 0 16px}
-.opt{display:flex;gap:12px;align-items:center;min-height:54px;padding:12px 16px;border:1px solid var(--line);border-radius:11px;background:var(--card);cursor:pointer;font-weight:500}
+input[type=text]:focus,input[type=email]:focus,input[type=tel]:focus{border-color:var(--blue-hover);outline:2px solid var(--blue-text);outline-offset:1px}
+input[aria-invalid=true]{border-color:#F87171}
+.yn{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.opt{display:flex;gap:12px;align-items:center;min-height:50px;padding:12px 16px;border:1px solid var(--line);border-radius:11px;background:var(--card);cursor:pointer;font-weight:500}
 .opt:hover{border-color:#52525B}
 .opt input{width:20px;height:20px;accent-color:#2563EB;flex:none;margin:0}
 .opt:has(input:checked){border-color:var(--blue);background:var(--blue-soft);box-shadow:0 0 0 1px var(--blue)}
 .opt:has(input:focus-visible){outline:2px solid var(--blue-text);outline-offset:2px}
-.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}
-.err{color:#F87171;font-size:14px;min-height:20px;margin:0 0 8px}
+.consent{display:flex;gap:12px;align-items:flex-start;font-size:14.5px;line-height:1.5;cursor:pointer;margin:0}
+.consent input{width:20px;height:20px;margin:2px 0 0;flex:none;accent-color:#2563EB}
+.fine{font-size:12.5px;line-height:1.5;color:var(--muted);margin:6px 0 18px 32px}
+.ferr{color:#F87171;font-size:14px;margin:6px 0 0}.ferr:empty{margin:0}
+.err{color:#F87171;font-size:14px;margin:0 0 10px}.err:empty{display:none}
+.qual .btn{width:100%}
 .hp{position:absolute!important;left:-10000px!important;width:1px;height:1px;overflow:hidden}
+.screen[hidden]{display:none}
 .done{background:rgba(74,222,128,0.08);border:1px solid rgba(74,222,128,0.3);border-radius:11px;padding:18px}
 .book{width:100%;height:720px;border:1px solid var(--line);border-radius:11px;background:#fff}
 .shorts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}
 @media(min-width:760px){.shorts{grid-template-columns:repeat(2,minmax(0,280px));justify-content:center;gap:24px}}
-.day{display:inline-block;font-size:13px;font-weight:600;color:var(--blue-text);background:var(--blue-soft);border-radius:999px;padding:4px 12px;margin:0 0 14px}
 @media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
-.cred{list-style:none;margin:0 auto;padding:0;display:grid;gap:10px;grid-template-columns:minmax(0,1fr);max-width:1100px}
-@media(min-width:760px){.cred{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(min-width:1100px){.cred{grid-template-columns:repeat(5,minmax(0,1fr))}}
-.cred li{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-size:14px;line-height:1.45;color:var(--ink)}
-.cred li b{display:block;color:var(--blue-text);font-weight:600;font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:4px}
-.get .card h3{margin-bottom:8px}.get .card.bonus{border-color:rgba(59,130,246,0.5)}
-.month .card{display:flex;flex-direction:column}.month .ticks{font-size:14.5px;margin:6px 0 0}
-.callout{margin:16px auto 0;max-width:820px;text-align:center;font-size:15px;color:var(--ink);background:var(--blue-soft);border:1px solid rgba(59,130,246,0.45);border-radius:12px;padding:12px 16px}
-.guar{max-width:880px;margin:0 auto;text-align:center;border:2px solid var(--blue);background:radial-gradient(ellipse at top,rgba(37,99,235,0.2),transparent 70%),var(--surface);box-shadow:0 0 48px rgba(37,99,235,0.2)}
-.guar .big{font-size:clamp(18px,3vw,22px);line-height:1.5;font-weight:600;margin:0 0 14px}
-.fit .card h3{margin-bottom:14px}
+.credline{margin:26px auto 0;max-width:1000px;text-align:center;color:var(--muted);font-size:14.5px;line-height:1.7}
+.credline span{white-space:nowrap}.credline span+span:before{content:'\\00B7';margin:0 10px;color:var(--blue-text)}
+@media(max-width:759px){.credline span{display:block;white-space:normal}.credline span+span:before{content:none}}
+.what .card{background:var(--card)}.what .card h3{margin-bottom:8px}.what .n{display:inline-flex;width:32px;height:32px;border-radius:50%;align-items:center;justify-content:center;background:var(--blue-soft);border:1px solid rgba(59,130,246,0.5);color:var(--blue-text);font-size:13px;font-weight:600;margin:0 0 12px}
+.steps4 .card{background:var(--card)}.steps4 .m{display:inline-block;font-size:13px;font-weight:600;color:var(--blue-text);background:var(--blue-soft);border-radius:999px;padding:4px 12px;margin:0 0 12px}
+.gbar{max-width:980px;margin:20px auto 0;display:flex;gap:10px 14px;align-items:flex-start;background:var(--surface);border:1px solid rgba(59,130,246,0.5);border-radius:12px;padding:14px 18px;font-size:14.5px;line-height:1.5}
+.gbar b{color:var(--blue-text);white-space:nowrap}
+@media(max-width:759px){.gbar{flex-direction:column}}
 .cmp{max-width:980px;margin:0 auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
 .cmp table{table-layout:fixed;font-size:15px}
 .cmp th,.cmp td{padding:14px 18px;border-bottom:1px solid var(--line);vertical-align:middle;color:var(--ink)}
-.cmp tbody tr:last-child td{border-bottom:0}
+.cmp tbody tr:last-child td,.cmp tbody tr:last-child th{border-bottom:0}
 .cmp th{font-size:15px}.cmp .c{width:22%;text-align:center}.cmp .c svg{display:inline-block;vertical-align:middle}
 .cmp .hi{background:var(--blue-soft)}
 @media(max-width:759px){.cmp table{font-size:13.5px}.cmp th,.cmp td{padding:12px 10px}.cmp .c{width:26%;padding-inline:4px}.cmp th{font-size:13px}}
 .faq{max-width:calc(820px + 2 * var(--pad))}
-.faq details{background:#F5F5F7;color:#0A0A0A;border-radius:var(--r);margin:0 0 12px}
-.faq summary{min-height:56px;padding:16px 20px;font-weight:600;cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px}
-.faq summary::-webkit-details-marker{display:none}.faq summary:after{content:'+';font-size:24px;line-height:1;color:#3F3F46;flex-shrink:0}.faq details[open] summary:after{content:'\\2212'}
-.faq summary:focus-visible{outline:3px solid var(--blue-hover);outline-offset:3px}
-.faq details p{padding:0 20px 18px;margin:0;color:#3F3F46}
+.faq .qa{background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin:0 0 12px}
+.faq h3{margin:0;font-size:16px}
+.faq h3 button{width:100%;min-height:56px;padding:16px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:none;border:0;border-radius:var(--r);color:var(--ink);font:600 16px/1.4 var(--font);text-align:left;cursor:pointer}
+.faq h3 button:after{content:'+';font-size:24px;line-height:1;color:var(--blue-text);flex-shrink:0}
+.faq h3 button[aria-expanded=true]:after{content:'\\2212'}
+.faq h3 button:focus-visible{outline:2px solid var(--blue-text);outline-offset:2px}
+.faq .ans{padding:0 20px 18px;color:var(--muted)}.faq .ans p{margin:0}
 .final .card{text-align:center;background:radial-gradient(ellipse at top,rgba(37,99,235,0.22),transparent 70%),var(--surface);padding:clamp(28px,6vw,56px) clamp(20px,5vw,40px)}
-.final .card h2{text-align:center;font-size:clamp(26px,5vw,40px)}
+.final .card h2{text-align:center}
+.final .card p{color:var(--muted);margin:0}
 `;
 
 const APPLY_JS = `
@@ -249,48 +272,49 @@ KEYS.forEach(function(k){var x=q.get(k)||(k==='click_id'?q.get('cid'):null);if(x
 if(!attr.landing)attr.landing=(location.pathname+location.search).slice(0,300);
 if(!attr.referrer&&document.referrer)attr.referrer=document.referrer.slice(0,300);
 try{sessionStorage.setItem('b2b_attr',JSON.stringify(attr))}catch(e){}
-var form=document.getElementById('qf'),steps=[].slice.call(form.querySelectorAll('.step')),bars=[].slice.call(document.querySelectorAll('.steps i'));
-var lead={};
-function show(name){steps.forEach(function(s){s.hidden=s.dataset.step!==name});var n=+((form.querySelector('[data-step="'+name+'"]')||{}).dataset||{}).n||0;bars.forEach(function(b,i){b.classList.toggle('on',i<n)});var h=form.querySelector('[data-step="'+name+'"] h2');if(h){h.setAttribute('tabindex','-1');h.focus({preventScroll:true})}document.getElementById('apply').scrollIntoView({behavior:'smooth',block:'start'})}
-function val(n){var el=form.querySelector('[name="'+n+'"]:checked')||form.querySelector('[name="'+n+'"]');return el?(el.type==='radio'&&!el.checked?'':el.value.trim()):''}
-function err(step,msg){var e=form.querySelector('[data-step="'+step+'"] .err');if(e)e.textContent=msg||''}
+var lead=null,form=document.getElementById('qf'),box=document.getElementById('apply'),msg=form.querySelector('.err'),sub=form.querySelector('[type=submit]');
+function rm(){return window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches}
+function val(n){var el=form.querySelector('[name="'+n+'"]:checked')||form.querySelector('[name="'+n+'"]');return el?(el.type==='radio'&&!el.checked?'':String(el.value).trim()):''}
+function tz(){try{return Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){return ''}}
+function screen(name){form.hidden=true;[].forEach.call(box.querySelectorAll('.screen'),function(s){s.hidden=s.dataset.screen!==name});var s=box.querySelector('[data-screen="'+name+'"]'),h=s&&s.querySelector('h2');if(h){h.setAttribute('tabindex','-1');h.focus({preventScroll:true})}box.scrollIntoView({behavior:rm()?'auto':'smooth',block:'start'})}
 function post(body){return fetch('/api/b2b/apply',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){j._status=r.status;return j})})}
-form.addEventListener('submit',function(e){e.preventDefault()});
-form.addEventListener('click',function(e){var b=e.target.closest('[data-go]');if(!b)return;e.preventDefault();var go=b.dataset.go;
- if(go==='back'){show(b.dataset.to);return}
- if(go==='q2'){var em=val('email');if(!val('name')||!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(em)||!val('company')){err('q1','Please add your name, a work email and your company or website.');return}err('q1');show('q2');return}
- if(go==='gate'){var rev=val('revenue');if(!rev){err('q2','Please pick the one that sounds most like you.');return}err('q2');b.disabled=true;
-  var body={step:'start',name:val('name'),email:val('email'),company:val('company'),social_url:val('social_url'),revenue:rev,website_hp:val('website_hp')};KEYS.forEach(function(k){if(attr[k])body[k]=attr[k]});body.landing=attr.landing;body.referrer=attr.referrer;
-  post(body).then(function(j){b.disabled=false;if(!j.ok){err('q2',j.error==='rate_limited'?'Too many tries from this connection. Please wait a few minutes.':'Something went wrong. Please check your answers and try again.');return}
-   lead={id:j.lead_id,key:j.edit_key};if(j.tier==='downsell'){var a=document.getElementById('skoolLink');if(j.next&&j.next.skool_url)a.href=j.next.skool_url;show('downsell')}else if(j.tier==='waitlist')show('waitlist');else show('q3')}).catch(function(){b.disabled=false;err('q2','Network problem. Please try again.')});return}
- var order={q4:'bottleneck',q5:'readiness'};
- if(order[go]){var prev={q4:'q3',q5:'q4'}[go];if(!val(order[go])){err(prev,'Please pick one.');return}err(prev);show(go);return}
- if(go==='finish'){var ph=val('phone').replace(/[^\\d+]/g,'');if(!/^\\+?\\d{7,15}$/.test(ph)){err('q5','Please add a mobile number with area code.');return}err('q5');b.disabled=true;
-  post({step:'finish',lead_id:lead.id,edit_key:lead.key,bottleneck:val('bottleneck'),readiness:val('readiness'),phone:ph,sms_consent:!!(form.querySelector('[name=sms_consent]')||{}).checked,tz:(function(){try{return Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(_){return ''}})()}).then(function(j){b.disabled=false;
-   if(!j.ok){err('q5','Something went wrong. Please try again.');return}
-   if(j.booking_url){var f=document.getElementById('bookFrame'),l=document.getElementById('bookLink');var u=new URL(j.booking_url);l.href=u.toString();var eu=new URL(u.toString());if(/(^|\\.)cal\\.com$/.test(eu.hostname))eu.searchParams.set('embed','true');if(/calendly\\.com$/.test(eu.hostname))eu.searchParams.set('embed_domain',location.hostname);f.src=eu.toString();show('book')}else show('text')}).catch(function(){b.disabled=false;err('q5','Network problem. Please try again.')});return}
-});
+var RULES=[['first_name',function(v){return v?'':'Please add your first name.'}],['last_name',function(v){return v?'':'Please add your last name.'}],
+ ['email',function(v){return /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(v)?'':'Please add a valid business email.'}],
+ ['phone',function(v){return /^\\+?\\d{7,15}$/.test(v.replace(/[^\\d+]/g,''))?'':'Please add a cell phone number with area code.'}],
+ ['established',function(v){return v?'':'Please pick Yes or No.'}],
+ ['social_url',function(v){return /\\S\\.\\S/.test(v)?'':'Please add your YouTube, Instagram, or website link.'}]];
+var SRV={name:'first_name',first_name:'first_name',last_name:'last_name',email:'email',phone:'phone',social_url:'social_url',revenue:'established'};
+function setErr(n,m){var e=document.getElementById('e-'+n);if(e)e.textContent=m;[].forEach.call(form.querySelectorAll('[name="'+n+'"]'),function(i){if(m)i.setAttribute('aria-invalid','true');else i.removeAttribute('aria-invalid')})}
+function check(){var first=null;RULES.forEach(function(r){var m=r[1](val(r[0]));setErr(r[0],m);if(m&&!first)first=r[0]});return first}
+form.addEventListener('input',function(e){var n=e.target.name;RULES.forEach(function(r){if(r[0]===n&&document.getElementById('e-'+n).textContent)setErr(n,r[1](val(n)))})});
+form.addEventListener('change',function(e){if(e.target.name==='established')setErr('established','')});
+form.addEventListener('submit',function(e){e.preventDefault();msg.textContent='';var bad=check();if(bad){var el=form.querySelector('[name="'+bad+'"]');if(el)el.focus();return}
+ sub.disabled=true;var ph=val('phone').replace(/[^\\d+]/g,''),consent=!!form.querySelector('[name=sms_consent]').checked,fn=val('first_name'),ln=val('last_name');
+ var body={step:'start',name:(fn+' '+ln).trim(),first_name:fn,last_name:ln,email:val('email'),phone:ph,social_url:val('social_url'),revenue:val('established')==='yes'?'est_yes':'est_no',sms_consent:consent,tz:tz(),website_hp:val('website_hp')};
+ KEYS.forEach(function(k){if(attr[k])body[k]=attr[k]});body.landing=attr.landing;body.referrer=attr.referrer;
+ function fail(t){sub.disabled=false;msg.textContent=t}
+ function finish(){return post({step:'finish',lead_id:lead.id,edit_key:lead.key,phone:ph,sms_consent:consent,tz:tz()}).then(function(k){
+   if(!k.ok){fail('Something went wrong. Please try again.');return}
+   if(k.booking_url){var f=document.getElementById('bookFrame'),l=document.getElementById('bookLink');var u=new URL(k.booking_url);l.href=u.toString();var eu=new URL(u.toString());if(/(^|\\.)cal\\.com$/.test(eu.hostname))eu.searchParams.set('embed','true');if(/calendly\\.com$/.test(eu.hostname))eu.searchParams.set('embed_domain',location.hostname);f.src=eu.toString();screen('book')}else screen('text')})
+ }
+ // A retry after a failed finish only repeats finish (the lead row from start is reused) unless the answers changed since.
+ var sig=JSON.stringify([body.name,body.email,body.phone,body.social_url,body.revenue]);if(lead&&lead.sig!==sig)lead=null;
+ (lead?finish():post(body).then(function(j){if(!j.ok){var bf=(j.fields||[]).map(function(f){return SRV[f]}).filter(Boolean);
+   bf.forEach(function(n){var r=RULES.filter(function(x){return x[0]===n})[0];setErr(n,(r&&r[1]('')))});
+   if(bf.length){var el=form.querySelector('[name="'+bf[0]+'"]');if(el)el.focus()}
+   fail(j.error==='rate_limited'?'Too many tries from this connection. Please wait a few minutes.':'Something went wrong. Please check your answers and try again.');return}
+  if(j.tier==='downsell'){var a=document.getElementById('skoolLink');if(j.next&&j.next.skool_url)a.href=j.next.skool_url;screen('downsell');return}
+  if(j.tier==='waitlist'){screen('waitlist');return}
+  if(!j.lead_id){screen('text');return}
+  lead={id:j.lead_id,key:j.edit_key,sig:sig};return finish()})).catch(function(){fail('Network problem. Please try again.')})});
+[].forEach.call(document.querySelectorAll('.faq h3 button'),function(b){b.setAttribute('aria-expanded','false');document.getElementById(b.getAttribute('aria-controls')).hidden=true;b.addEventListener('click',function(){var on=b.getAttribute('aria-expanded')!=='true';b.setAttribute('aria-expanded',String(on));document.getElementById(b.getAttribute('aria-controls')).hidden=!on})});
 })();
 `;
-
-const opt = (name, value, label = value) => `<label class="opt"><input type="radio" name="${esc(name)}" value="${esc(value)}"><span>${esc(label)}</span></label>`;
-const nav = (back, go, label = 'Continue') => `<p class="err" role="alert"></p><div class="row">${back ? `<button type="button" class="btn ghost" data-go="back" data-to="${back}">Back</button>` : '<span></span>'}<button type="button" class="btn" data-go="${go}">${label}</button></div>`;
 
 // Copy from Jon's offer doc (Transfers/fac93a67.../jon-offer-doc.txt) and Neon's spec (msg fac93a67, 12-10).
 // Jon's rules: never mention the price; every CTA is "Book a Call". The only money figure allowed is his $500M+ track record.
 const CTA_TEXT = 'Book a Call';
-// Call/SMS consent on /apply step 5 (Telnyx AI setter, card t_fe7bb2f41eb147f7): unchecked by default, not required.
-// Saved on the lead with a timestamp and this version; change the version whenever the wording changes.
-export const CONSENT_VERSION = 'sms-call-v1-2026-12-10';
-export const CONSENT_TEXT = 'Yes, Jon Mac’s team (including an AI assistant) may call and text me about my application at this number. Msg & data rates may apply. Reply STOP to opt out. Not a condition of purchase.';
 
-export const CRED = [
-  ['Since 2013', 'Online marketing &amp; AI since 2013'],
-  ['Founder', 'Founder of CommerceHQ (sold in 2025 to a publicly traded company)'],
-  ['Track record', 'Software &amp; systems helped 10,000+ people generate $500M+ online'],
-  ['Community', 'Runs AI Video Lab on Skool (1,000+ members)'],
-  ['Proof', 'Every video on Jon&rsquo;s own channels is made with MacFrames'],
-];
 
 export const GET = [
   ['Your Private MacFrames Studio (1 Brand/Channel)', 'Jon Mac’s video engine set up for your brand: your Long & Short styles, real logos, and scripts written to sound like you.'],
@@ -332,7 +356,7 @@ export const FAQS = [
   ['Who pays for the AI tools?', 'You run everything on your own tool accounts (AI plans, HeyGen if on camera, Cartesia, Epidemic Sound) and pay them directly. Zero markup from us.'],
   ['What happens after Month 4?', 'You keep the studio, templates, SOPs and accounts. There is no monthly retainer to us. Your VA or team runs it after the Month 3 handoff training.'],
   ['What does the 120-day guarantee cover?', `${GUARANTEE} We don’t promise views or income. Nobody honest can.`],
-  ['How do I get started?', 'Book a call. Answer a few quick questions below and we will find a time to talk about your channel.'],
+  ['How do I get started?', 'Book a call. Answer a few quick questions at the top of this page and we will find a time to talk about your channel.'],
 ];
 
 // /apply hero player: VSL_URL from CRM Settings (read live per request). YouTube, Loom, Vimeo or https .mp4;
@@ -345,118 +369,129 @@ export function vslPlayer(url) {
   if (e?.kind === 'iframe') return `<div class="vsl" data-vsl="embed"><iframe src="${esc(e.src)}" title="${esc(VSL_TITLE)}" allow="${esc(VSL_ALLOW)}" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`;
   if (e?.kind === 'video') return `<div class="vsl" data-vsl="video"><video src="${esc(e.src)}" controls playsinline preload="metadata" title="${esc(VSL_TITLE)}"></video></div>`;
   const bar = `<div class="vsl-bar" aria-hidden="true">${GLYPH('M8 5v14l11-7z')}<span>0:00</span><span class="vsl-track"><i></i></span>${GLYPH('M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z')}${GLYPH('M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z')}</div>`;
-  return `<div class="vsl" data-vsl="placeholder"><div class="vsl-ph" role="button" tabindex="0" aria-label="Watch the overview (scrolls to booking)"><span class="vsl-play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span>${bar}</div></div>`;
+  return `<div class="vsl" data-vsl="placeholder"><div class="vsl-ph" role="button" tabindex="0" aria-label="Watch the overview (scrolls to the booking form)"><span class="vsl-play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span>${bar}</div></div>`;
 }
 
 // Placeholder player: click, tap, Enter or Space scrolls to the booking card.
 const VSL_JS = `
 (function(){
-var ph=document.querySelector('.vsl-ph'),t=document.getElementById('apply');if(!ph||!t)return;
+var ph=document.querySelector('.vsl-ph'),t=document.getElementById('qualify');if(!ph||!t)return;
 function go(){var rm=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;t.scrollIntoView({behavior:rm?'auto':'smooth',block:'start'})}
 ph.addEventListener('click',go);
 ph.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '||e.key==='Spacebar'){e.preventDefault();go()}});
 })();
 `;
-// Every CTA: smooth scroll to the booking card, or straight to BOOKING_URL when Jon sets one.
-const bookHref = (cfg) => (/^https:\/\/[^\s"'<>]+$/.test(String(cfg?.BOOKING_URL || '').trim()) ? String(cfg.BOOKING_URL).trim() : '#apply');
-const ctaBtn = (cfg, cls = 'btn lg') => { const h = bookHref(cfg); return `<p class="cta"><a class="${cls}" href="${esc(h)}"${h === '#apply' ? '' : ' rel="noopener"'}>${CTA_TEXT}</a></p>`; };
+// Every CTA scrolls to the booking form under the hero (BOOKING_URL is the calendar shown after the form).
+const ctaBtn = (cls = 'btn lg') => `<p class="cta"><a class="${cls}" href="#qualify">${CTA_TEXT}</a></p>`;
+
+// The 4 "What you get" cards (Neon 12-10), all facts from the offer copy above.
+// Jon's credentials: no longer separate boxes on /apply (the credibility strip replaces them), still read by the
+// Telnyx AI setter's call script (telnyx_setter.js).
+export const CRED = [
+  ['Since 2013', 'Online marketing &amp; AI since 2013'],
+  ['Founder', 'Founder of CommerceHQ (sold in 2025 to a publicly traded company)'],
+  ['Track record', 'Software &amp; systems helped 10,000+ people generate $500M+ online'],
+  ['Community', 'Runs AI Video Lab on Skool (1,000+ members)'],
+  ['Proof', 'Every video on Jon&rsquo;s own channels is made with MacFrames'],
+];
+
+const WHAT = [
+  ['Private MacFrames Studio & Launch Batch', '15 Shorts + 2 Longs live by Day 30. An AI clone of you, your own clips, or fully faceless, with your voice matched and licensed music & sound effects.'],
+  ['Outlier Scout & 10-Pack Packaging', 'Finds the breakout videos in your niche, plus 10 titles and 10 thumbnails for every Long video.'],
+  ['Comment-to-DM Lead Engine', '1 social account, 3 keyword flows: video comments turn into automatic DMs with your booking link, plus ready-made DM scripts.'],
+  ['Token-Saver Router & 4 Months Support', 'Jobs split across Gemini, Claude & Codex so you stop hitting AI usage caps, plus 4 months of hands-on support and 3 years of AI Video Lab access.'],
+];
+const HOW = [
+  ['Month 1', 'Install & Launch', 'Studio & DM flows set up, first Shorts & Longs live in 7 days. Only 2–3 hrs of your time.'],
+  ['Month 2', 'Tune', 'We review real click & DM numbers and sharpen titles, thumbnails and DM wording.'],
+  ['Month 3', 'Hand Off', 'Live 60-minute training for your VA or team, plus short how-to SOP videos.'],
+  ['Month 4', 'Audit & Full Ownership', '90-day channel review, then you own everything, with zero ongoing monthly retainer to us.'],
+];
+const CRED_LINE = ['Online since 2013', 'Founder of CommerceHQ (sold 2025)', 'Helped 10,000+ generate $500M+', 'AI Video Lab 1,000+ members'];
+
+// Call/SMS consent on the /apply form (Telnyx/TCPA): unchecked by default, never required. Stored with its version.
+export const CONSENT_VERSION = 'sms-call-v2-2026-12-10';
+export const CONSENT_TEXT = 'Yes, MacFrames can text and call me about my strategy call. Reply STOP to opt out.';
+export const CONSENT_FINE = 'Msg & data rates may apply. Calls may use an AI assistant. Consent is not a condition of purchase.';
+
+const field = (name, label, type, extra = '') => `<div class="fld"><label for="f-${name}">${label}</label><input type="${type}" id="f-${name}" name="${name}" required aria-describedby="e-${name}" ${extra}><p class="ferr" id="e-${name}" aria-live="polite"></p></div>`;
 
 export function applyPage(cfg) {
   const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
-  const href = esc(bookHref(cfg));
-  const navHtml = `<nav class="nav" aria-label="Page"><a class="nl" href="#get">What you get</a><a class="nl" href="#months">Your 4 months</a><a class="nl" href="#faq">Questions</a><a class="pill" href="${href}">${CTA_TEXT}</a></nav>`;
+  const navHtml = `<nav class="nav" aria-label="Page"><a class="nl" href="#how-it-works">How it works</a><a class="nl" href="#compare">Compare</a><a class="nl" href="#questions">Questions</a><a class="hb" href="#qualify">${CTA_TEXT}</a></nav>`;
+  const faqs = [...FAQS, ['Who is this for?', `Founders, creators and teams serious about building a brand, channel or business with video, who want steady video and inbound leads without spending 20 hours a week editing, and a system they own (not another course or forever agency retainer). You will want a VA or team member who can run it by Month 3. Love building this yourself? <a href="${skool}" rel="noopener">AI Video Lab on Skool</a> is a better fit. Need custom software outside video and social lead capture? This is not it.`, true]];
   const body = `${header(navHtml)}
 <main>
-<section class="wrap hero">
-<p class="kicker">MacFrames &middot; AI Content Machine</p>
+<section class="wrap hero" id="top">
 <h1>Install My AI Content Machine Inside Your Business</h1>
 <p class="sub">Your first Shorts and Longs go live in 7 days &mdash; with a Comment-to-DM lead engine and 4 months of hands-on support.</p>
 <div class="stage">${vslPlayer(cfg.VSL_URL)}</div>
-${ctaBtn(cfg)}
+${ctaBtn()}
 </section>
-<section class="wrap" id="about" style="padding-top:0" aria-label="About Jon Mac">
-<ul class="cred">${CRED.map(([k, v]) => `<li><b>${k}</b>${v}</li>`).join('')}</ul>
-</section>
-<section class="wrap" id="proof">
-<p class="eyebrow center">Live proof</p><h2>Real videos made in MacFrames</h2>
-${proofVideos(cfg)}
-</section>
-<section class="wrap get" id="get">
-<p class="eyebrow center">What you get</p><h2>Everything installed for you</h2>
-<p class="lead">Built inside your business, on your own accounts.</p>
-<div class="grid g3">${GET.map(([t, s, bonus]) => `<div class="card${bonus ? ' bonus' : ''}"><h3>${esc(t)}</h3><p class="mut sm" style="margin:0">${esc(s)}</p></div>`).join('')}</div>
-${ctaBtn(cfg)}
-</section>
-<section class="wrap month" id="months">
-<p class="eyebrow center">How it works</p><h2>Your 4 Months</h2>
-<p class="lead">Live in 7 days, handed off to your team by Month 3, fully yours after Month 4.</p>
-<div class="grid g4">${MONTHS.map(([m, t, items]) => `<div class="card"><span class="day" style="align-self:flex-start">${esc(m)}</span><h3>${esc(t)}</h3><ul class="ticks">${items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></div>`).join('')}</div>
-<p class="callout">Your time in Month 1 is only <b>2&ndash;3 hours total</b> (intake form, kickoff call, approving samples, reviewing the launch batch).</p>
-</section>
-<section class="wrap" id="guarantee">
-<div class="card guar"><p class="eyebrow">The 120-Day Guarantee</p><h2 style="text-align:center">Installed and running to spec, or we keep working free</h2>
-<p class="big">${esc(GUARANTEE)}</p>
-<p class="mut sm" style="margin:0">${esc(DISCLAIMER)}</p></div>
-</section>
-<section class="wrap fit" id="fit">
-<h2>Is this for you?</h2>
-<div class="grid g2" style="margin-top:24px">
-<div class="card"><p class="eyebrow">A fit if you</p><ul class="ticks">${FIT.map((f) => `<li>${esc(f)}</li>`).join('')}</ul></div>
-<div class="card"><p class="eyebrow">Not a fit if you</p><ul class="ticks no"><li>Love building this yourself: <a href="${skool}" rel="noopener">AI Video Lab on Skool</a> is a better fit</li><li>Need custom software outside video and social lead capture</li></ul></div>
+<section class="wrap" id="qualify" aria-labelledby="qualify-h">
+<div class="qual" id="apply">
+<h2 id="qualify-h">Book a Call with Jon&rsquo;s team</h2>
+<p class="lead">Under 60 seconds. Then pick a time to talk about your channel.</p>
+<form id="qf" novalidate>
+<div class="two">${field('first_name', 'First name', 'text', 'autocomplete="given-name" maxlength="60"')}${field('last_name', 'Last name', 'text', 'autocomplete="family-name" maxlength="60"')}</div>
+${field('email', 'Business email', 'email', 'autocomplete="email" maxlength="254"')}
+${field('phone', 'Cell phone', 'tel', 'autocomplete="tel" inputmode="tel" maxlength="20" placeholder="+1 555 123 4567"')}
+<label class="consent"><input type="checkbox" name="sms_consent" value="1" aria-describedby="consent-fine"><span>${esc(CONSENT_TEXT)}</span></label>
+<p class="fine" id="consent-fine">${esc(CONSENT_FINE)}</p>
+<fieldset class="fld" aria-describedby="e-established"><legend>Do you run an established business, brand, or channel?</legend>
+<div class="yn"><label class="opt"><input type="radio" name="established" value="yes" required aria-describedby="e-established"><span>Yes</span></label><label class="opt"><input type="radio" name="established" value="no" aria-describedby="e-established"><span>No</span></label></div>
+<p class="ferr" id="e-established" aria-live="polite"></p></fieldset>
+${field('social_url', 'YouTube, Instagram, or Website link', 'text', 'inputmode="url" autocomplete="url" maxlength="300" placeholder="youtube.com/@yourchannel"')}
+<div class="hp" aria-hidden="true"><label>Website<input type="text" name="website_hp" tabindex="-1" autocomplete="off"></label></div>
+<p class="err" role="alert"></p>
+<button type="submit" class="btn lg">${CTA_TEXT}</button>
+</form>
+<div class="screen" data-screen="downsell" hidden><h2>Thanks for your answers</h2>
+<p>From what you told us, a private install is not the best fit right now. AI Video Lab on Skool has Jon&rsquo;s workflows, templates and prompts so you can build it yourself.</p>
+<p><a id="skoolLink" href="${skool}" rel="noopener">Join AI Video Lab on Skool &rarr;</a></p></div>
+<div class="screen" data-screen="waitlist" hidden><h2>Thanks, you are on the list</h2>
+<p>We saved your details and you will hear from us first when a spot opens.</p>
+<p class="mut sm">Nothing else to do for now.</p></div>
+<div class="screen" data-screen="book" hidden><h2>Pick a time for your call</h2>
+<iframe id="bookFrame" class="book" title="Book a call" loading="lazy"></iframe>
+<p class="sm" style="margin-top:12px"><a id="bookLink" href="#" target="_blank" rel="noopener">Open the calendar in a new tab</a></p></div>
+<div class="screen done" data-screen="text" hidden><h2>Thanks! We will text you a time</h2>
+<p>Your answers are saved. Jon&rsquo;s team will text you shortly with a time for your call.</p></div>
 </div>
+</section>
+<section class="wrap" id="proof"><span class="anc" id="about"></span>
+<h2>Real videos made in MacFrames</h2>
+${proofVideos(cfg)}
+<p class="credline">${CRED_LINE.map((c) => `<span>${esc(c)}</span>`).join('')}</p>
+</section>
+<section class="wrap what" id="what-you-get"><span class="anc" id="get"></span>
+<h2>What your AI content machine does</h2>
+<p class="lead">Built inside your business, on your own accounts.</p>
+<div class="grid g2">${WHAT.map(([t, s], i) => `<div class="card"><span class="n" aria-hidden="true">${i + 1}</span><h3>${esc(t)}</h3><p class="mut sm" style="margin:0">${esc(s)}</p></div>`).join('')}</div>
+</section>
+<section class="wrap steps4" id="how-it-works"><span class="anc" id="months"></span><span class="anc" id="guarantee"></span>
+<h2>Live in 7 days. Handed off by Month 3. Fully yours after Month 4.</h2>
+<div class="grid g4" style="margin-top:24px">${HOW.map(([m, t, s]) => `<div class="card"><span class="m">${esc(m)}</span><h3>${esc(t)}</h3><p class="mut sm" style="margin:0">${esc(s)}</p></div>`).join('')}</div>
+<p class="gbar"><b>120-Day Guarantee</b><span>${esc(GUARANTEE)}</span></p>
+${ctaBtn()}
 </section>
 <section class="wrap" id="compare">
 <h2>MacFrames vs Agency Retainer</h2>
 <p class="lead">A system you own, side by side with a forever retainer.</p>
 <div class="cmp"><table><thead><tr><th scope="col"><span class="vh">Feature</span></th><th scope="col" class="c hi">MacFrames</th><th scope="col" class="c">Agency retainer</th></tr></thead>
 <tbody>${COMPARE.map((r) => `<tr><th scope="row" style="font-weight:400">${esc(r)}</th><td class="c hi">${YES}</td><td class="c">${NO}</td></tr>`).join('')}</tbody></table></div>
-${ctaBtn(cfg)}
 </section>
-<section class="wrap faq" id="faq">
+<section class="wrap faq" id="questions"><span class="anc" id="faq"></span><span class="anc" id="fit"></span>
 <h2>You've got questions<br>We've got answers</h2>
-<div style="margin-top:24px">${FAQS.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}</div>
+<div style="margin-top:24px">${faqs.map(([q, a, raw], i) => `<div class="qa"><h3><button type="button" id="fq-${i}" aria-expanded="true" aria-controls="fa-${i}">${esc(q)}</button></h3><div class="ans" id="fa-${i}" role="region" aria-labelledby="fq-${i}"><p>${raw ? a : esc(a)}</p></div></div>`).join('')}</div>
 </section>
-<section class="wrap" id="apply">
-<p class="eyebrow center">Book a call</p><h2>Book a Call with Jon&rsquo;s team</h2>
-<p class="lead">Five quick questions, under 60 seconds. Then pick a time to talk about your channel.</p>
-<div class="qual">
-<div class="steps" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i><i></i></div>
-<form id="qf" novalidate>
-<div class="step" data-step="q1" data-n="1"><h2>Step 1 of 5: About you</h2>
-<label class="f"><span>Name</span><input type="text" name="name" autocomplete="name" maxlength="120" required></label>
-<label class="f"><span>Work email</span><input type="email" name="email" autocomplete="email" maxlength="254" required></label>
-<label class="f"><span>Company / website</span><input type="text" name="company" autocomplete="organization" maxlength="200" required></label>
-<label class="f"><span>YouTube or Instagram link</span><input type="url" name="social_url" inputmode="url" maxlength="300" placeholder="https://"></label>
-<div class="hp" aria-hidden="true"><label>Website<input type="text" name="website_hp" tabindex="-1" autocomplete="off"></label></div>
-${nav('', 'q2')}</div>
-<div class="step" data-step="q2" data-n="2" hidden><h2>Step 2 of 5: Which sounds most like you?</h2>
-<div class="opts">${FIT_ANSWERS.map(([v, l]) => opt('revenue', v, l)).join('')}</div>
-${nav('q1', 'gate')}</div>
-<div class="step" data-step="downsell" data-n="5" hidden><h2>Thanks for your answers</h2>
-<p>From what you told us, a private install is not the best fit right now. AI Video Lab on Skool has Jon&rsquo;s workflows, templates and prompts so you can build it yourself.</p>
-<p><a id="skoolLink" href="${skool}" rel="noopener">Join AI Video Lab on Skool &rarr;</a></p></div>
-<div class="step" data-step="waitlist" data-n="5" hidden><h2>Thanks, you are on the list</h2>
-<p>We saved your details and you will hear from us first when a spot opens.</p>
-<p class="mut sm">Nothing else to do for now.</p></div>
-<div class="step" data-step="q3" data-n="3" hidden><h2>Step 3 of 5: Biggest bottleneck</h2>
-<div class="opts">${Q4.map((v) => opt('bottleneck', v)).join('')}</div>${nav('', 'q4')}</div>
-<div class="step" data-step="q4" data-n="4" hidden><h2>Step 4 of 5: When do you want your AI Content Machine live?</h2>
-<div class="opts">${Q5.map((v) => opt('readiness', v)).join('')}</div>${nav('q3', 'q5')}</div>
-<div class="step" data-step="q5" data-n="5" hidden><h2>Step 5 of 5: Direct mobile number</h2>
-<p class="mut sm">For a short call reminder.</p>
-<label class="f"><span>Mobile number</span><input type="tel" name="phone" autocomplete="tel" inputmode="tel" maxlength="20" placeholder="+1 555 123 4567"></label>
-<label class="consent" style="display:flex;gap:10px;align-items:flex-start;margin:12px 0 4px;font-size:14px;line-height:1.45;cursor:pointer"><input type="checkbox" name="sms_consent" value="1" style="margin-top:3px;flex:0 0 auto;width:18px;height:18px"><span>${esc(CONSENT_TEXT)}</span></label>
-${nav('q4', 'finish', CTA_TEXT)}</div>
-<div class="step" data-step="book" data-n="5" hidden><h2>Pick a time for your call</h2>
-<iframe id="bookFrame" class="book" title="Book a call" loading="lazy"></iframe>
-<p class="sm" style="margin-top:12px"><a id="bookLink" href="#" target="_blank" rel="noopener">Open the calendar in a new tab</a></p></div>
-<div class="step done" data-step="text" data-n="5" hidden><h2>Thanks! We will text you a time</h2>
-<p>Your answers are saved. Jon&rsquo;s team will text you shortly with a time for your call.</p></div>
-</form>
-</div>
+<section class="wrap final" id="get-started">
+<div class="card"><h2>Own your AI content machine in 7 days</h2>
+<p>See if you qualify and book your call in under 60 seconds.</p>
+${ctaBtn()}</div>
 </section>
 </main>
-${footer('MacFrames by Jon Mac', `<a href="/apply/spec">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`)}`;
+${footer('by Jon Mac', `<a href="/apply/spec">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`)}`;
   return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS, script: APPLY_JS + MEDIA_JS + VSL_JS });
 }
 
@@ -482,7 +517,7 @@ ${vid ? '<li><h3>Watch the 2-minute pre-call video</h3><p class="mut sm">Above o
 <li><h3>Keep your phone handy</h3><p class="mut sm">A short SMS reminder comes 2 hours before.</p></li>
 <li><h3>Join from a computer</h3><p class="mut sm">You will see the studio run live on outliers from your niche.</p></li>
 </ul></div></section>
-</main>${footer('MacFrames by Jon Mac')}`;
+</main>${footer('by Jon Mac')}`;
   return shell('You are booked · MacFrames', body, { extraCss: SHOWCASE_CSS, script: vid ? '' : SHOWCASE_JS + MEDIA_JS });
 }
 
