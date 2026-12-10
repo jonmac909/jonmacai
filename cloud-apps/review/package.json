@@ -8,7 +8,8 @@
     "test:compare-browser": "node test/compare-browser.mjs",
     "proof": "node test/browser.mjs --live",
     "publish": "node scripts/review_publish.mjs",
-    "test:multi-compare-browser": "node test/multi-compare-browser.mjs"
+    "test:multi-compare-browser": "node test/multi-compare-browser.mjs",
+    "test:draw-browser": "node test/draw-browser.mjs"
   },
   "devDependencies": {
     "miniflare": "4.20260730.0",
