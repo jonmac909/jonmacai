@@ -10,6 +10,7 @@ import { syncReach, syncStats } from './youtube.js';
 import { syncChargeWatch } from './chargewatch.js';
 import { pullFx } from './fx.js';
 import { syncSlugRoutes } from './skoolroutes.js';
+import { syncScannerFlags } from './trackfilter.js';
 import { runTick as runTrackCollectors, TRACK_COLLECT_PATH, ingestPublic } from './trackv2_collect.js';
 
 const VIRAL_URL = 'https://app.viralview.io/api/internal/dashboard-summary';
@@ -59,9 +60,9 @@ export function startTrackCollectors(env, ctx, run = runTrackCollectors) {
     if (env.SELF && env.SESSION_SECRET) {
       const res = await env.SELF.fetch(new Request(`https://internal${TRACK_COLLECT_PATH}`, { method: 'POST', headers: { 'x-collect-key': env.SESSION_SECRET } }));
       if (!res.ok) console.error('track collectors', `internal run answered ${res.status}`);
-      return;
-    }
-    await run(env);
+    } else await run(env);
+    // Collectors write posted_at (and sales); leads arrive any time: stored scanner flags follow the read-time rule.
+    if (env.DB) await syncScannerFlags(env.DB).catch((err) => console.error('scanner sync', err?.message || err));
   })().catch((err) => console.error('track collectors', err?.message || err));
   if (ctx?.waitUntil) ctx.waitUntil(job);
   return job;

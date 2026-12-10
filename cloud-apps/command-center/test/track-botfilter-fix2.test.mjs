@@ -1,0 +1,130 @@
+// Card t_9eb850bfd6ec4fbe, review of #462 (2026-12-09): planted tests for its fault and 2 risks.
+// 1. scanner comes before burst, so a click Track drops as scanner is stored as scanner (never a burst the guard keeps).
+// 2. posted_at set or moved after the click: the stored scanner flag follows it (upsertPiece, and the collector cron run).
+// 3. Lead, buyer and Instagram in-app clicks are never a scanner, stored or read time.
+// Every test also checks stored kept (team = 0 AND is_bot = 0) equals Track's read-time kept.
+// New exports are read from the module object, so on the old code each test fails by assertion, not by an import error.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import worker from '../src/worker.js';
+import { upsertPiece } from '../src/trackv2.js';
+import * as TF from '../src/trackfilter.js';
+import * as CRON from '../src/cron.js';
+import { sqliteD1 } from './sqlited1.mjs';
+import './dnsstub.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const iso = (ms) => new Date(ms).toISOString();
+const CONSUMER = { city: 'Seattle', country: 'US', asn: 7922, asOrganization: 'Comcast Cable Communications, LLC' };
+const UA = {
+  iphone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1',
+  ig: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 410.0.0.32.88 (iPhone16,2; iOS 26_1; en_US; en; scale=3.00; 1179x2556; 812345678)',
+  win: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+  ff: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:161.0) Gecko/20100101 Firefox/161.0',
+};
+let ipN = 0;
+async function visit(db, path, { ua = UA.iphone, ip, headers = {} } = {}) {
+  const req = new Request(`https://jonmac.ai${path}`, { redirect: 'manual', headers: { 'User-Agent': ua, 'CF-Connecting-IP': ip || `203.0.113.${++ipN % 250 + 1}`, ...headers } });
+  Object.defineProperty(req, 'cf', { value: CONSUMER });
+  const waits = [];
+  const r = await worker.fetch(req, { DB: db }, { waitUntil: (p) => waits.push(p) });
+  await Promise.all(waits);
+  return r;
+}
+const all = async (db, table = 'skool_clicks') => (await db.prepare(`SELECT * FROM ${table} ORDER BY id`).all()).results;
+const flag = (r) => (r.is_bot ? r.bot_reason : 'kept');
+// Track's read-time kept ids vs the stored kept ids (team = 0 AND is_bot = 0): must be the same.
+async function sameKept(db, table = 'skool_clicks') {
+  const F = await TF.clickFilter(db, table);
+  const read = (await db.prepare(`SELECT id FROM ${table} WHERE ${F.clause} ORDER BY id`).bind(...F.params).all()).results.map((r) => r.id);
+  const stored = (await db.prepare(`SELECT id FROM ${table} WHERE ${TF.KEPT_SQL} ORDER BY id`).all()).results.map((r) => r.id);
+  assert.deepEqual(stored, read, 'stored kept = Track kept');
+  return read;
+}
+async function wordPiece(db, slug, postedAt) {
+  const piece = await upsertPiece(db, { platform: 'instagram', external_id: `p-${slug}`, title: slug, posted_at: postedAt });
+  await db.prepare('INSERT INTO tr_slug_pieces (slug, piece_id, created_at) VALUES (?, ?, ?)').bind(slug, piece.id, iso(Date.now())).run();
+  return piece;
+}
+
+test('planted fault 1: a burst inside the 0-10 s publish window is stored as scanner, not burst', () => {
+  const t0 = Date.parse('2026-12-09T18:00:00Z');
+  const rows = [1, 2, 3].map((i) => ({ id: i, link: 'neonig', platform: 'ig', at: iso(t0 + i * 1000), ip: `203.0.113.${i}`, ua: UA.iphone, referrer: null }));
+  const got = TF.flagNeighbours(rows, new Map([['neonig', iso(t0)]]));
+  assert.deepEqual([...got.values()], ['scanner', 'scanner', 'scanner']);
+  assert.ok(TF.BOT_REASONS.indexOf('scanner') < TF.BOT_REASONS.indexOf('burst'), 'BOT_REASONS: scanner before burst');
+});
+
+test('planted fault 1 (backfill): stored reasons match Track; a lead in the burst stays kept, the rest are scanner; a stale scanner flag is cleared', () => {
+  const t0 = Date.parse('2026-12-09T18:00:00Z');
+  const dir = mkdtempSync(join(tmpdir(), 'bf-fix2-'));
+  const sc = [1, 2, 3].map((i) => ({ id: i, slug: 'zzfix', at: iso(t0 + i * 1000), referrer: null, country: 'US', ip: `203.0.113.${i}`, ua: UA.iphone, team: null, visitor_id: null, asn: 7922, as_org: 'Comcast', is_bot: 0, bot_reason: null }));
+  sc.push({ id: 4, slug: 'zzfix', at: iso(t0 + 30000), referrer: null, country: 'US', ip: '203.0.113.9', ua: UA.ig, team: null, visitor_id: null, asn: 7922, as_org: 'Comcast', is_bot: 1, bot_reason: 'scanner' });
+  const data = { sc, tc: [], pieces: [{ id: 1, platform: 'ig', posted_at: iso(t0) }], slugpieces: [{ slug: 'zzfix', piece_id: 1 }],
+    leads: [{ slug: 'zzfix', at: iso(t0 + 60000), ip: '203.0.113.1', ua: 'lead-only browser' }], words: [], links: [], sales: [] };
+  for (const [k, v] of Object.entries(data)) writeFileSync(join(dir, `${k}.json`), JSON.stringify(v));
+  const r = spawnSync(process.execPath, ['scripts/botfilter-backfill.mjs', '--data', dir, '--out', join(dir, 'out')], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, r.stderr);
+  const csv = existsSync(join(dir, 'out', 'changes.csv')) ? readFileSync(join(dir, 'out', 'changes.csv'), 'utf8').trim().split('\n').slice(1) : [];
+  const byId = Object.fromEntries(csv.map((l) => { const c = l.split(',').map((x) => x.replace(/^"|"$/g, '')); return [c[1], c.at(-1)]; }));
+  assert.deepEqual(byId, { 2: 'scanner', 3: 'scanner', 4: 'rescan:clear' }); // id 1 is the lead: kept, as Track keeps it
+  assert.match(readFileSync(join(dir, 'out', 'updates.sql'), 'utf8'), /SET is_bot = 0, bot_reason = NULL WHERE bot_reason = 'scanner' AND id IN \(4\)/);
+});
+
+test('planted risk 2: posted_at filled in after the click flags it scanner; moved away, the flag is cleared', async () => {
+  const db = sqliteD1();
+  const piece = await wordPiece(db, 'neonig', null);
+  await visit(db, '/neonig', { ua: UA.win });
+  await visit(db, '/neonig', { ua: UA.iphone, headers: { Referer: 'https://www.youtube.com/' } });
+  assert.deepEqual((await all(db)).map(flag), ['kept', 'kept']);
+  const at = Date.parse((await all(db))[0].at);
+  await upsertPiece(db, { platform: 'instagram', external_id: piece.external_id, posted_at: iso(at - 3000) });
+  assert.deepEqual((await all(db)).map(flag), ['scanner', 'kept']);
+  await sameKept(db);
+  await upsertPiece(db, { platform: 'instagram', external_id: piece.external_id, posted_at: iso(at - 3600 * 1000) });
+  assert.deepEqual((await all(db)).map(flag), ['kept', 'kept']);
+  await sameKept(db);
+});
+
+test('planted risk 2: posted_at written by a collector run is synced at the end of that run (existing cron, no new schedule)', async () => {
+  const db = sqliteD1();
+  const piece = await wordPiece(db, 'neonig', null);
+  await visit(db, '/neonig', { ua: UA.win });
+  const at = Date.parse((await all(db))[0].at);
+  await CRON.startTrackCollectors({ DB: db }, null, async (env) => {
+    await env.DB.prepare('UPDATE tr_pieces SET posted_at = ? WHERE id = ?').bind(iso(at - 2000), piece.id).run();
+  });
+  assert.deepEqual((await all(db)).map(flag), ['scanner']);
+  await sameKept(db);
+});
+
+test('planted risk 3: lead, buyer and Instagram in-app clicks 0-10 s after publish are never scanner, stored or read time', async () => {
+  const db = sqliteD1();
+  await wordPiece(db, 'neonig', iso(Date.now() - 2000));
+  await visit(db, '/neonig', { ua: UA.ig }); // Instagram in-app
+  await visit(db, '/neonig', { ua: UA.win, ip: '203.0.113.200' }); // becomes a lead
+  await visit(db, '/neonig', { ua: UA.iphone, ip: '203.0.113.201' }); // becomes a buyer
+  await visit(db, '/neonig', { ua: UA.ff, ip: '203.0.113.202' }); // a scanner (a lead matches by ip or by the same ua, so not UA.win)
+  const rows = await all(db);
+  assert.deepEqual(rows.map(flag), ['kept', 'scanner', 'scanner', 'scanner']);
+  // The lead and the sale arrive after the clicks: the next sync (collector run, or a posted_at write) clears their scanner
+  // flag; Track reads the stored flag, so both counts move together.
+  await db.prepare('INSERT INTO skool_leads (slug, email, at, email_check, last_at, ip, ua) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind('neonig', 'reader@gmail.com', iso(Date.now()), 'ok', iso(Date.now()), '203.0.113.200', UA.win).run();
+  await db.prepare('INSERT INTO tr_sales (id, source, kind, amount, currency, email, visitor_id, matched_piece, matched_click, at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind('s-fix2', 'skool', 'join', 79, 'USD', 'buyer@gmail.com', null, null, -rows[2].id, iso(Date.now()), iso(Date.now())).run();
+  assert.deepEqual(await sameKept(db), [rows[0].id]);
+  const sync = await TF.syncScannerFlags(db);
+  assert.deepEqual(sync.skool_clicks, { flagged: 0, cleared: 2 });
+  assert.deepEqual((await all(db)).map(flag), ['kept', 'kept', 'kept', 'scanner']);
+  assert.deepEqual(await sameKept(db), [rows[0].id, rows[1].id, rows[2].id]);
+  // A new click from the lead's ip within the window is kept at insert (postInsertCheck reads the lead).
+  await visit(db, '/neonig', { ua: UA.win, ip: '203.0.113.200' });
+  assert.equal(flag((await all(db)).at(-1)), 'kept');
+  await sameKept(db);
+});

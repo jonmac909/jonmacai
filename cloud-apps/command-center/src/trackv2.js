@@ -1,6 +1,6 @@
 // Track v2 (spec t_b186ff189c6741d1): jonmac.ai/go/<platform>-<id> short links, click log with a visitor cookie,
 // piece and link helpers, and last-click sale attribution. Tables: migrations/0040_track_v2.sql.
-import { isBotUA, hasTeamCookie, isPrefetch, edgeCols, clickFlags, postInsertCheck } from './trackfilter.js';
+import { isBotUA, hasTeamCookie, isPrefetch, edgeCols, clickFlags, postInsertCheck, syncScannerFlags } from './trackfilter.js';
 
 export const TZ = 'America/Vancouver';
 export const VID_COOKIE = 'jm_vid';
@@ -50,7 +50,10 @@ export async function upsertPiece(db, p, nowMs = Date.now()) {
       format = COALESCE(excluded.format, format), tags = CASE WHEN excluded.tags = '{}' THEN tags ELSE excluded.tags END,
       updated_at = excluded.updated_at`)
     .bind(platform, externalId, p.title ?? null, url, thumb, p.posted_at ?? null, p.format ?? null, tags, now, now).run();
-  return db.prepare('SELECT * FROM tr_pieces WHERE platform = ? AND external_id = ?').bind(platform, externalId).first();
+  const piece = await db.prepare('SELECT * FROM tr_pieces WHERE platform = ? AND external_id = ?').bind(platform, externalId).first();
+  // posted_at set or changed: the stored scanner flags of this piece's clicks follow it (t_9eb850bfd6ec4fbe).
+  if (p.posted_at != null && piece) await syncScannerFlags(db, [piece.id]).catch((err) => console.error('scanner sync', err?.message || err));
+  return piece;
 }
 
 // Give a piece its short link <platform>-<id> and the https target it sends clicks to. Same code on every call.
