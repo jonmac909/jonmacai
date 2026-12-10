@@ -335,3 +335,14 @@ test('apply never edits an existing lead: a second submit with the same email is
   assert.equal((await rows(env, 'SELECT phone, company FROM b2b_leads WHERE id = ?', q.lead_id))[0].phone, '+16045550000');
   assert.equal((await call(env, '/api/b2b/demos/%E0%A4%A', { headers: auth })).status, 404);
 });
+
+test('views: team visits count only on is_test pages (the labelled sample); bots never', async () => {
+  const env = makeEnv();
+  const team = { 'User-Agent': HUMAN_UA, Cookie: 'jm_team=1' };
+  const real = await (await call(env, '/api/b2b/demos', post(DEMO, auth))).json();
+  const sample = await (await call(env, '/api/b2b/demos', post({ ...DEMO, email: 's@example.com', slug: 'sample-preview', is_test: true }, auth))).json();
+  await call(env, `/demo/${real.slug}`, { headers: team });
+  await call(env, `/demo/${sample.slug}`, { headers: team });
+  await call(env, `/demo/${sample.slug}`, { headers: { 'User-Agent': 'Mozilla/5.0 HeadlessChrome/142' } });
+  assert.deepEqual((await rows(env, 'SELECT slug FROM b2b_demo_views')).map((r) => r.slug), ['sample-preview']);
+});

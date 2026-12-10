@@ -238,7 +238,7 @@ export async function applyApi(request, env) {
   if (String(body.website_hp || '').trim()) return json({ ok: true, tier, lead_id: null, next: nextFor(tier, cfg) }); // honeypot: looks fine, saves nothing
   const ipHash = await sha256Hex(`b2b|${clientIp(request)}`);
   const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM b2b_leads WHERE ip_hash = ? AND updated_at >= ?').bind(ipHash, iso(now - RATE_WINDOW_MS)).first();
-  if ((recent?.n || 0) >= RATE_MAX) return json({ ok: false, error: 'rate_limited' }, 429, { 'Retry-After': '600' });
+  if ((recent?.n || 0) >= (Number(env.B2B_APPLY_RATE_MAX) || RATE_MAX)) return json({ ok: false, error: 'rate_limited' }, 429, { 'Retry-After': '600' });
   const a = attribution(body, request);
   const website = /^https?:\/\//i.test(lead.company || '') ? lead.company : null;
   const editKey = randHex(16);
@@ -391,10 +391,12 @@ export async function demosApi(request, env, path) {
 }
 
 // ---- /demo/<slug> ----
-export function isHumanView(request) {
+// testPage: a page published with is_test (the labelled sample) also counts team visits, so the team can show a view row;
+// bots and prefetches never count.
+export function isHumanView(request, testPage = false) {
   const ua = request.headers.get('User-Agent') || '';
   if (!ua || isBotUA(ua) || CRAWLER_UA_RE.test(ua) || isPrefetch(request)) return false;
-  if (hasTeamCookie(request) || isTeamIp(clientIp(request))) return false;
+  if (!testPage && (hasTeamCookie(request) || isTeamIp(clientIp(request)))) return false;
   return true;
 }
 async function logView(env, page, request) {
@@ -438,7 +440,7 @@ async function demoRoute(request, env, ctx, path) {
   const lead = page.lead_id ? await env.DB.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(page.lead_id).first() : null;
   const cta = bookingUrl(cfg.BOOKING_URL, { ...(lead || {}), id: page.lead_id, utm_source: lead?.utm_source || 'demo', utm_medium: lead?.utm_medium || 'demo-page', utm_campaign: lead?.utm_campaign || page.slug })
     || `/apply?lead=${encodeURIComponent(page.lead_id || '')}&utm_source=demo&utm_campaign=${encodeURIComponent(page.slug)}`;
-  if (request.method === 'GET' && isHumanView(request)) {
+  if (request.method === 'GET' && isHumanView(request, !!page.is_test)) {
     const p = logView(env, page, request).catch((err) => console.error('b2b view', err.message));
     if (ctx?.waitUntil) ctx.waitUntil(p); else await p;
   }
