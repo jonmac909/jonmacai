@@ -55,7 +55,7 @@ test('dark + blue design on /apply, /apply/booked, /apply/spec, /demo/* and 404'
 
 test('/apply follows the section order and content of the 12-10 offer doc steer', async () => {
   const h = await (await get({ DB: sqliteD1() }, '/apply')).text();
-  const order = ['class="hdr"', '<h1>I Install My AI Content Machine Inside Your Business.</h1>', 'data-showcase', 'class="cred"', 'id="proof"', 'id="get"', 'id="months"', 'id="guarantee"', 'id="fit"', 'id="compare"', 'id="faq"', 'id="apply"', 'class="foot"'];
+  const order = ['class="hdr"', '<h1>Install My AI Content Machine Inside Your Business</h1>', 'data-vsl="placeholder"', 'class="cred"', 'id="proof"', 'id="get"', 'id="months"', 'id="guarantee"', 'id="fit"', 'id="compare"', 'id="faq"', 'id="apply"', 'class="foot"'];
   let at = -1; for (const s of order) { const i = h.indexOf(s); assert.ok(i > at, `${s} in order`); at = i; }
   assert.match(h, /<p class="sub">Your first Shorts and Longs go live in 7 days &mdash; with a Comment-to-DM lead engine and 4 months of hands-on support\.<\/p>/);
   for (const a of ['#get', '#months', '#faq', '#apply']) assert.ok(h.includes(`href="${a}"`), `header anchor ${a}`);
@@ -65,7 +65,7 @@ test('/apply follows the section order and content of the 12-10 offer doc steer'
   assert.equal((h.match(/<div class="card( bonus)?"><h3>/g) || []).length, 9, '9 what-you-get cards');
   assert.equal((h.match(/<details>/g) || []).length, 8);
   assert.equal((h.match(/class="vplay"/g) || []).length, PROOF_VIDEOS.length);
-  assert.equal((h.match(/role="tab"/g) || []).length, STUDIO_SHOTS.length);
+  assert.equal((h.match(/role="tab"/g) || []).length, 0, 'no studio tab switcher on /apply');
   assert.ok(h.includes('class="logo"><span class="m" aria-hidden="true">M</span>MacFrames<'), 'MacFrames wordmark (macframes.ai does not resolve)');
 });
 

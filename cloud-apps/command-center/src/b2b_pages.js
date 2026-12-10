@@ -74,14 +74,6 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:10px 8px;
 .tl li{position:relative;padding:0 0 18px 46px}.tl li:before{counter-increment:s;content:counter(s);position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;background:var(--blue-soft);border:1px solid rgba(59,130,246,0.5);color:var(--blue-text);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600}
 .ticks{list-style:none;margin:0;padding:0}.ticks li{position:relative;padding-left:28px;margin:0 0 9px}
 .ticks li:before{content:'';position:absolute;left:3px;top:.5em;width:12px;height:7px;border-left:2.5px solid var(--blue-text);border-bottom:2.5px solid var(--blue-text);transform:rotate(-45deg)}
-.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;margin:0 auto 14px;max-width:680px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
-.tab{min-height:48px;padding:6px 8px;border:0;border-radius:10px;background:transparent;color:var(--muted);font:600 13px/1.25 var(--font);cursor:pointer;text-align:center}
-.tab:hover{color:var(--ink)}.tab[aria-selected=true]{background:var(--blue);color:#fff}
-.panel{margin:0}.panel[hidden]{display:none}
-.shot{aspect-ratio:16/9}.shot img{width:100%;height:100%;object-fit:cover;object-position:top left}
-.badge{position:absolute;top:12px;right:12px;z-index:2;display:inline-flex;align-items:center;gap:7px;padding:6px 13px;border-radius:999px;background:var(--blue);color:#fff;font-size:12px;font-weight:600;line-height:1.2;box-shadow:0 4px 16px rgba(37,99,235,0.45)}
-.badge:before{content:'';width:7px;height:7px;border-radius:50%;background:#fff}
-.panel figcaption{margin-top:12px;font-size:14.5px;color:var(--muted);text-align:center}
 .ticks.no li:before{left:4px;top:.45em;width:12px;height:12px;border:0;transform:none;background:linear-gradient(45deg,transparent 43%,#8A8A93 43%,#8A8A93 57%,transparent 57%),linear-gradient(-45deg,transparent 43%,#8A8A93 43%,#8A8A93 57%,transparent 57%)}
 `;
 
@@ -111,6 +103,18 @@ export const STUDIO_SHOTS = [
   { id: 'outliers', tab: 'Outlier Scout', alt: 'MacFrames Outliers view: niche videos ranked by outlier score, with the tracked channel list', cap: 'Scans 49 niche channels and ranks proven hooks by outlier score (up to 86.7x in this scan)' },
   { id: 'calendar', tab: '14-Channel Calendar', alt: 'MacFrames Calendar week view across 14 channels', cap: 'Publishes Longs & Shorts daily across YouTube, Instagram, TikTok & Facebook' },
 ];
+
+// Studio screenshot switcher: /apply/booked only (when no pre-call video is set).
+const SHOWCASE_CSS = `
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;margin:0 auto 14px;max-width:680px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
+.tab{min-height:48px;padding:6px 8px;border:0;border-radius:10px;background:transparent;color:var(--muted);font:600 13px/1.25 var(--font);cursor:pointer;text-align:center}
+.tab:hover{color:var(--ink)}.tab[aria-selected=true]{background:var(--blue);color:#fff}
+.panel{margin:0}.panel[hidden]{display:none}
+.shot{aspect-ratio:16/9}.shot img{width:100%;height:100%;object-fit:cover;object-position:top left}
+.badge{position:absolute;top:12px;right:12px;z-index:2;display:inline-flex;align-items:center;gap:7px;padding:6px 13px;border-radius:999px;background:var(--blue);color:#fff;font-size:12px;font-weight:600;line-height:1.2;box-shadow:0 4px 16px rgba(37,99,235,0.45)}
+.badge:before{content:'';width:7px;height:7px;border-radius:50%;background:#fff}
+.panel figcaption{margin-top:12px;font-size:14.5px;color:var(--muted);text-align:center}
+`;
 
 export function showcase(title = 'Inside the Live MacFrames Studio') {
   const tabs = STUDIO_SHOTS.map((s, i) => `<button type="button" class="tab" role="tab" id="sc-t-${s.id}" aria-controls="sc-p-${s.id}" aria-selected="${i === 0}"${i ? ' tabindex="-1"' : ''}>${esc(s.tab)}</button>`).join('');
@@ -153,12 +157,18 @@ function proofVideos(cfg) {
   return `<p class="lead">2 Longs and 2 Shorts from Jon's own channels. Tap a video to play it here.</p><div class="grid g2">${longs.map(videoCard).join('')}</div><div class="shorts">${shorts.map(videoCard).join('')}</div>`;
 }
 
-// Shared by /apply and /apply/booked: showcase tabs + click-to-play video cards.
-const MEDIA_JS = `
+// /apply/booked only: the showcase tab switcher.
+const SHOWCASE_JS = `
 (function(){
 [].forEach.call(document.querySelectorAll('[data-showcase]'),function(sc){var tabs=[].slice.call(sc.querySelectorAll('.tab'));
  function sel(t,focus){tabs.forEach(function(x){var on=x===t;x.setAttribute('aria-selected',on);x.tabIndex=on?0:-1;var p=document.getElementById(x.getAttribute('aria-controls'));if(p)p.hidden=!on});if(focus)t.focus()}
  tabs.forEach(function(t,i){t.addEventListener('click',function(){sel(t)});t.addEventListener('keydown',function(e){var d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(d){e.preventDefault();sel(tabs[(i+d+tabs.length)%tabs.length],true)}})})});
+})();
+`;
+
+// Shared by /apply and /apply/booked: click-to-play video cards.
+const MEDIA_JS = `
+(function(){
 document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('.vplay');if(!b)return;var id=b.dataset.yt;if(!/^[\\w-]{6,20}$/.test(id))return;
  var f=document.createElement('iframe');f.src='https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&rel=0&modestbranding=1&playsinline=1';f.title=b.getAttribute('aria-label')||'Video';f.allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen';f.allowFullscreen=true;f.referrerPolicy='strict-origin-when-cross-origin';b.replaceWith(f)});
 })();
@@ -166,6 +176,17 @@ document.addEventListener('click',function(e){var b=e.target.closest&&e.target.c
 
 const APPLY_CSS = `
 .hero{padding-top:clamp(28px,6vw,60px);text-align:center}
+.vsl{position:relative;width:100%;aspect-ratio:16/9;border-radius:14px;overflow:hidden;border:1px solid #34343B;background:#0B0B0F;box-shadow:0 0 0 1px rgba(59,130,246,0.14),0 0 44px rgba(37,99,235,0.2)}
+.vsl iframe,.vsl video{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
+.vsl-ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;cursor:pointer;background:radial-gradient(ellipse 60% 70% at 50% 42%,rgba(37,99,235,0.18),transparent 70%),linear-gradient(160deg,#16161B 0%,#0E0E12 55%,#09090B 100%);-webkit-tap-highlight-color:transparent}
+.vsl-ph:focus-visible{outline:2px solid var(--blue-text);outline-offset:-4px;border-radius:12px}
+.vsl-play{width:clamp(60px,9vw,84px);height:clamp(60px,9vw,84px);flex:none;border-radius:50%;background:#2563EB;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 8px rgba(37,99,235,0.16),0 10px 32px rgba(37,99,235,0.45);transition:transform .15s,background .15s}
+.vsl-play svg{width:38%;height:38%;margin-left:6%}
+.vsl-ph:hover .vsl-play{transform:scale(1.06);background:#3B82F6}
+.vsl-bar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:clamp(8px,1.6vw,14px);padding:clamp(8px,1.6vw,14px) clamp(12px,2.2vw,20px);background:linear-gradient(transparent,rgba(0,0,0,0.55));color:#D4D4D8;font:500 12px/1 var(--font);pointer-events:none}
+.vsl-bar svg{flex:none;width:16px;height:16px}
+.vsl-track{flex:1;min-width:0;height:3px;border-radius:3px;background:rgba(255,255,255,0.2)}
+.vsl-track i{display:block;width:0;height:100%;border-radius:3px;background:#2563EB}
 .kicker{display:inline-block;padding:6px 14px;border-radius:999px;background:var(--blue-soft);color:var(--blue-text);border:1px solid rgba(59,130,246,0.35);font-size:13px;font-weight:600;margin:0 0 16px}
 .stage{max-width:960px;margin:0 auto;text-align:left}
 .qual{max-width:680px;margin:0 auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:clamp(20px,5vw,32px)}
@@ -310,12 +331,33 @@ const FAQS = [
   ['How do I get started?', 'Book a call. Answer a few quick questions below and we will find a time to talk about your channel.'],
 ];
 
+// /apply hero player: VSL_URL from CRM Settings (read live per request). YouTube, Loom, Vimeo or https .mp4;
+// anything else (blank, http:, javascript:, data:, garbage) shows the dark placeholder that scrolls to the booking card.
+const VSL_TITLE = 'MacFrames overview video';
+const VSL_ALLOW = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen';
+const GLYPH = (d) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;
+export function vslPlayer(url) {
+  const e = videoEmbed(url);
+  if (e?.kind === 'iframe') return `<div class="vsl" data-vsl="embed"><iframe src="${esc(e.src)}" title="${esc(VSL_TITLE)}" allow="${esc(VSL_ALLOW)}" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`;
+  if (e?.kind === 'video') return `<div class="vsl" data-vsl="video"><video src="${esc(e.src)}" controls playsinline preload="metadata" title="${esc(VSL_TITLE)}"></video></div>`;
+  const bar = `<div class="vsl-bar" aria-hidden="true">${GLYPH('M8 5v14l11-7z')}<span>0:00</span><span class="vsl-track"><i></i></span>${GLYPH('M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z')}${GLYPH('M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z')}</div>`;
+  return `<div class="vsl" data-vsl="placeholder"><div class="vsl-ph" role="button" tabindex="0" aria-label="Watch the overview (scrolls to booking)"><span class="vsl-play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span>${bar}</div></div>`;
+}
+
+// Placeholder player: click, tap, Enter or Space scrolls to the booking card.
+const VSL_JS = `
+(function(){
+var ph=document.querySelector('.vsl-ph'),t=document.getElementById('apply');if(!ph||!t)return;
+function go(){var rm=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;t.scrollIntoView({behavior:rm?'auto':'smooth',block:'start'})}
+ph.addEventListener('click',go);
+ph.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '||e.key==='Spacebar'){e.preventDefault();go()}});
+})();
+`;
 // Every CTA: smooth scroll to the booking card, or straight to BOOKING_URL when Jon sets one.
 const bookHref = (cfg) => (/^https:\/\/[^\s"'<>]+$/.test(String(cfg?.BOOKING_URL || '').trim()) ? String(cfg.BOOKING_URL).trim() : '#apply');
 const ctaBtn = (cfg, cls = 'btn lg') => { const h = bookHref(cfg); return `<p class="cta"><a class="${cls}" href="${esc(h)}"${h === '#apply' ? '' : ' rel="noopener"'}>${CTA_TEXT}</a></p>`; };
 
 export function applyPage(cfg) {
-  const vsl = videoSlot(cfg.VSL_URL, 'The MacFrames walkthrough');
   const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
   const href = esc(bookHref(cfg));
   const navHtml = `<nav class="nav" aria-label="Page"><a class="nl" href="#get">What you get</a><a class="nl" href="#months">Your 4 months</a><a class="nl" href="#faq">Questions</a><a class="pill" href="${href}">${CTA_TEXT}</a></nav>`;
@@ -323,9 +365,9 @@ export function applyPage(cfg) {
 <main>
 <section class="wrap hero">
 <p class="kicker">MacFrames &middot; AI Content Machine</p>
-<h1>I Install My AI Content Machine Inside Your Business.</h1>
+<h1>Install My AI Content Machine Inside Your Business</h1>
 <p class="sub">Your first Shorts and Longs go live in 7 days &mdash; with a Comment-to-DM lead engine and 4 months of hands-on support.</p>
-<div class="stage">${vsl || showcase()}</div>
+<div class="stage">${vslPlayer(cfg.VSL_URL)}</div>
 ${ctaBtn(cfg)}
 </section>
 <section class="wrap" id="about" style="padding-top:0" aria-label="About Jon Mac">
@@ -410,7 +452,7 @@ ${nav('q4', 'finish', CTA_TEXT)}</div>
 </section>
 </main>
 ${footer('MacFrames by Jon Mac', `<a href="/apply/spec">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`)}`;
-  return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS, script: APPLY_JS + MEDIA_JS });
+  return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS, script: APPLY_JS + MEDIA_JS + VSL_JS });
 }
 
 export function bookedPage(cfg) {
@@ -436,7 +478,7 @@ ${vid ? '<li><h3>Watch the 2-minute pre-call video</h3><p class="mut sm">Above o
 <li><h3>Join from a computer</h3><p class="mut sm">You will see the studio run live on outliers from your niche.</p></li>
 </ul></div></section>
 </main>${footer('MacFrames by Jon Mac')}`;
-  return shell('You are booked · MacFrames', body, { script: vid ? '' : MEDIA_JS });
+  return shell('You are booked · MacFrames', body, { extraCss: SHOWCASE_CSS, script: vid ? '' : SHOWCASE_JS + MEDIA_JS });
 }
 
 const SPEC_CSS = `
