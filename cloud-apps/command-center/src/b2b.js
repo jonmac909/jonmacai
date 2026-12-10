@@ -9,7 +9,7 @@
 import { readSession, timingSafeEqualString } from './auth.js';
 import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './trackfilter.js';
 import { readVid } from './trackv2.js';
-import { applyPage, bookedPage, specPage, demoPage, notFoundPage, CONSENT_VERSION } from './b2b_pages.js';
+import { applyPage, bookedPage, specPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS } from './b2b_pages.js';
 import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterStatus, validTz, retryFailedCancels } from './telnyx_setter.js';
 export { retryFailedCancels };
 
@@ -736,6 +736,53 @@ async function crmApi(request, env, path) {
   return json({ ok: false, error: 'not_found' }, 404);
 }
 
+// Static files for the pages (public/apply): studio screenshots, the self-hosted Poppins font and the MacFrames logo/favicon.
+// Same paths on jonmac.ai and macframes.io (/dash/b2b and /mf also use the logo and favicon).
+const APPLY_ASSET = /^\/apply\/(img\/studio-[a-z]+-\d+\.webp|fonts\/poppins-\d{3}\.woff2|brand\/macframes-(logo-dark|logo-light|icon|icon-32|icon-180)\.png)$/;
+async function applyAsset(request, env, p) {
+  if (!APPLY_ASSET.test(p) || !env.ASSETS || (request.method !== 'GET' && request.method !== 'HEAD')) return null;
+  const r = await env.ASSETS.fetch(request);
+  if (r.ok || r.status === 304) { const out = new Response(r.body, r); out.headers.set('Cache-Control', 'public, max-age=604800'); return out; }
+  return null;
+}
+
+// macframes.io (Jon 2026-12-10): the /apply funnel on its own domain, at the root. www and the old /apply paths 301 to it
+// with the query string kept byte for byte. Only the pages, their files and the form endpoint answer here: every other
+// path is a 404, so the dashboard and the private pages never open on this host. worker.js sends both hosts here first.
+export const MF_HOST = 'macframes.io';
+export const MF_HOSTS = new Set([MF_HOST, `www.${MF_HOST}`]);
+const MF_PAGES = new Map([['/', 'apply'], ['/booked', 'booked'], ['/booked/', 'booked'], ['/spec', 'spec'], ['/spec/', 'spec']]);
+const MF_OLD = new Map([['/apply', '/'], ['/apply/', '/'], ['/apply/booked', '/booked'], ['/apply/booked/', '/booked'], ['/apply/spec', '/spec'], ['/apply/spec/', '/spec']]);
+// The raw query string as the visitor sent it (URL.search re-encodes some characters), without any #fragment.
+export function rawSearch(href) {
+  const q = href.indexOf('?');
+  if (q < 0) return '';
+  const h = href.indexOf('#', q);
+  return h < 0 ? href.slice(q) : href.slice(q, h);
+}
+// 301 with a 1-hour cache, so a rollback is not stuck in browsers for good.
+export const moved = (to) => new Response(null, { status: 301, headers: { Location: to, 'Cache-Control': 'public, max-age=3600', 'X-Robots-Tag': NOINDEX } });
+
+export async function macframesSite(request, env, ctx, url) {
+  const q = rawSearch(request.url);
+  if (url.hostname !== MF_HOST) return moved(`https://${MF_HOST}${url.pathname}${q}`); // www.macframes.io/*
+  const p = url.pathname;
+  if (MF_OLD.has(p)) return moved(`https://${MF_HOST}${MF_OLD.get(p)}${q}`);
+  const page = MF_PAGES.get(p);
+  if (page) {
+    if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': NOINDEX } });
+    const cfg = await readConfig(env.DB);
+    if (page === 'booked') return html(bookedPage(cfg, MF_PATHS));
+    if (page === 'spec') return html(specPage(MF_PATHS));
+    return html(applyPage(cfg, MF_PATHS));
+  }
+  { const a = await applyAsset(request, env, p); if (a) return a; }
+  if (p === '/api/b2b/apply') {
+    try { return await applyApi(request, env); } catch (err) { console.error('b2b api /apply (macframes.io)', err.message); return json({ ok: false, error: 'server_error' }, 500); }
+  }
+  return html(notFoundPage(MF_PATHS), 404);
+}
+
 // Entry from worker.js: a Response for every path this module owns, else null.
 export async function routeB2B(request, env, ctx, url) {
   const p = url.pathname;
@@ -746,11 +793,7 @@ export async function routeB2B(request, env, ctx, url) {
     if (p.startsWith('/apply/spec')) return html(specPage());
     return html(applyPage(cfg));
   }
-  // Static files for the pages (public/apply): studio screenshots, the self-hosted Poppins font and the MacFrames logo/favicon.
-  if (/^\/apply\/(img\/studio-[a-z]+-\d+\.webp|fonts\/poppins-\d{3}\.woff2|brand\/macframes-(logo-dark|logo-light|icon|icon-32|icon-180)\.png)$/.test(p) && env.ASSETS && (request.method === 'GET' || request.method === 'HEAD')) {
-    const r = await env.ASSETS.fetch(request);
-    if (r.ok || r.status === 304) { const out = new Response(r.body, r); out.headers.set('Cache-Control', 'public, max-age=604800'); return out; }
-  }
+  { const a = await applyAsset(request, env, p); if (a) return a; }
   if (p.startsWith('/apply/')) return html(notFoundPage(), 404);
   if (p.startsWith('/demo/')) return demoRoute(request, env, ctx, p.slice('/demo'.length));
   if (p === '/demo') return html(notFoundPage(), 404);

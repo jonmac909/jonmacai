@@ -1,0 +1,124 @@
+// macframes.io replaces jonmac.ai/apply (Jon 2026-12-10, card t_a22587f7cc79496c). The same Worker answers macframes.io
+// and www.macframes.io (custom domains): the /apply funnel at the root, www and old /apply paths 301 with the query kept
+// byte for byte, and nothing else on that host (no dashboard, no private pages, no pass-through to the main site).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import worker from '../src/worker.js';
+import { sqliteD1 } from './sqlited1.mjs';
+import './dnsstub.mjs';
+
+const ROOT = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+const PUBLIC = join(ROOT, 'public');
+const ASSETS = {
+  fetch: async (req) => {
+    const p = new URL(req.url).pathname;
+    const disk = join(PUBLIC, p.replace(/^\/+/, ''));
+    if (!existsSync(disk)) return new Response('missing', { status: 404 });
+    return new Response(readFileSync(disk), { status: 200 });
+  },
+};
+let apexCalls = 0;
+const APEX = { fetch: async () => { apexCalls++; return new Response('apex', { status: 404, headers: { 'X-Apex': '1' } }); } };
+
+async function call(href, init = {}, db = sqliteD1()) {
+  const waits = [];
+  const r = await worker.fetch(new Request(href, { redirect: 'manual', ...init }), { DB: db, ASSETS, APEX }, { waitUntil: (p) => waits.push(p) });
+  await Promise.all(waits);
+  return r;
+}
+
+test('macframes.io/ serves the same /apply page; /booked and /spec are the /apply/booked and /apply/spec pages', async () => {
+  const mf = await call('https://macframes.io/');
+  assert.equal(mf.status, 200);
+  const old = await call('https://jonmac.ai/apply');
+  assert.equal(old.status, 200);
+  const a = await mf.text(), b = await old.text();
+  assert.match(a, /id="qualify"/, 'booking form');
+  assert.match(a, /\/apply\/brand\/macframes-logo-dark\.png/, 'logo');
+  assert.match(a, /rel="icon"[^>]*macframes-icon-32\.png/, 'favicon');
+  assert.equal(a, b.replace('href="/apply/spec"', 'href="/spec"'), 'same page; only the spec link is the macframes.io path');
+  for (const [mfPath, oldPath, h1] of [['/booked', '/apply/booked', /Your call is booked/], ['/spec', '/apply/spec', /1-page spec/]]) {
+    const r = await call(`https://macframes.io${mfPath}`);
+    assert.equal(r.status, 200, mfPath);
+    const t = await r.text();
+    assert.match(t, h1);
+    assert.doesNotMatch(t, /href="\/apply(?!\/(brand|fonts|img)\/)[/"#?]/, `${mfPath} links stay on macframes.io paths`);
+    assert.equal((await call(`https://jonmac.ai${oldPath}`)).status, 200);
+  }
+  assert.match(await (await call('https://macframes.io/spec')).text(), /<a href="\/#apply">[^<]+<\/a> at macframes\.io\./);
+});
+
+test('old /apply paths on macframes.io 301 to the root paths with the raw query string', async () => {
+  // Byte for byte against the URL the runtime hands the Worker (it already percent-encodes a raw ' as %27).
+  const q = "?utm_source=test&fbclid=abc&utm_campaign=c&q=a%20b&x=%27y&e=%E2%9C%93&k=a+b&empty=&dup=1&dup=2";
+  for (const [from, to] of [['/apply', '/'], ['/apply/', '/'], ['/apply/booked', '/booked'], ['/apply/booked/', '/booked'], ['/apply/spec', '/spec'], ['/apply/spec/', '/spec']]) {
+    const r = await call(`https://macframes.io${from}${q}`);
+    assert.equal(r.status, 301, from);
+    assert.equal(r.headers.get('Location'), `https://macframes.io${to}${q}`, from);
+    const plain = await call(`https://macframes.io${from}`);
+    assert.equal(plain.headers.get('Location'), `https://macframes.io${to}`, `${from} no query`);
+  }
+  assert.equal((await call('https://macframes.io/apply?x=1')).headers.get('Location'), 'https://macframes.io/?x=1');
+});
+
+test('www.macframes.io/* 301s to https://macframes.io/* keeping path and query', async () => {
+  for (const [from, to] of [
+    ['https://www.macframes.io/x?a=1', 'https://macframes.io/x?a=1'],
+    ['https://www.macframes.io/', 'https://macframes.io/'],
+    ['https://www.macframes.io/apply?utm_source=fb&fbclid=Z_9-', 'https://macframes.io/apply?utm_source=fb&fbclid=Z_9-'],
+    ['http://www.macframes.io/spec', 'https://macframes.io/spec'],
+    ['https://www.macframes.io//evil.com', 'https://macframes.io//evil.com'],
+    ['https://www.macframes.io/%5Cevil.com?a=1', 'https://macframes.io/%5Cevil.com?a=1'],
+    ['https://www.macframes.io.//x', 'https://macframes.io//x'],
+  ]) {
+    for (const method of ['GET', 'HEAD', 'POST']) {
+      const r = await call(from, { method, ...(method === 'POST' ? { body: 'x' } : {}) });
+      assert.equal(r.status, 301, `${method} ${from}`);
+      assert.equal(r.headers.get('Location'), to, from);
+      assert.ok(r.headers.get('Location').startsWith('https://macframes.io/'), 'never another host');
+    }
+  }
+  // A trailing-dot Host is still macframes.io: never the jonmac.ai router.
+  for (const p of ['/dashboard', '/dash/b2b', '/api/b2b/crm']) assert.equal((await call(`https://macframes.io.${p}`)).status, 301, p);
+  assert.equal((await call('https://macframes.io/', { method: 'HEAD' })).status, 200);
+});
+
+test('nothing else opens on macframes.io: dashboard, private pages and other routes are a 404, never the main site', async () => {
+  apexCalls = 0;
+  for (const p of ['/dashboard', '/dashboard/', '/dash', '/dash/', '/dash/b2b', '/dash/version', '/jacq', '/scripts/', '/monitor', '/track',
+    '/mf/', '/hq', '/call', '/neon', '/macframes', '/demo/sample-preview', '/api/b2b/crm', '/api/b2b/webhooks/calcom', '/dashboard/api/cards',
+    '/review/', '/x', '/apply/nope', '/robots.txt']) {
+    const r = await call(`https://macframes.io${p}`);
+    assert.equal(r.status, 404, p);
+    assert.equal(r.headers.get('X-Apex'), null, p);
+    const t = await r.text();
+    assert.match(t, /Page not found/, p);
+    assert.match(t, /<a class="btn" href="\/">Go to MacFrames<\/a>/, p);
+  }
+  assert.equal(apexCalls, 0, 'never passed through to the jonmac.ai main site');
+  assert.equal((await call('https://macframes.io/', { method: 'POST', body: 'x' })).status, 405);
+});
+
+test('page files and the form endpoint work same-origin on macframes.io', async () => {
+  for (const p of ['/apply/brand/macframes-icon-32.png', '/apply/brand/macframes-logo-dark.png', '/apply/fonts/poppins-600.woff2']) {
+    const r = await call(`https://macframes.io${p}`);
+    assert.equal(r.status, 200, p);
+  }
+  const db = sqliteD1();
+  const body = { step: 'start', name: 'QC Host', first_name: 'QC', last_name: 'Host', email: 'qc-host@example.com', phone: '+1 (555) 010-0199', social_url: 'youtube.com/@qc', revenue: 'est_yes', sms_consent: true, tz: 'America/New_York', website_hp: '', utm_source: 'test', landing: '/?utm_source=test' };
+  const r = await call('https://macframes.io/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.77' }, body: JSON.stringify(body) }, db);
+  const j = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(j));
+  assert.equal(j.ok, true);
+  const row = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(j.lead_id).first();
+  assert.equal(row.email, 'qc-host@example.com');
+  assert.ok(row.sms_consent_at, 'consent stored');
+});
+
+test('jonmac.ai keeps its pages: /apply files, /mf, /dash/version unchanged by the macframes.io host', async () => {
+  for (const p of ['/apply/brand/macframes-icon-32.png', '/mf/']) assert.equal((await call(`https://jonmac.ai${p}`)).status, 200, p);
+  assert.equal((await call('https://jonmac.ai/apply/nope')).status, 404);
+  assert.notEqual((await call('https://jonmac.ai/dash/version')).status, 404);
+});

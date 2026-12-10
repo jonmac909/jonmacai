@@ -19,7 +19,7 @@ import { handleTwilioAnswer, ROUTE as TWILIO_ANSWER } from './twilioanswer.js';
 import { signupRoute, SIGNUP_PATHS } from './signup.js';
 // Root tracker links whose wrangler.jsonc route is <slug>* (so ?utm_source= links reach us); other paths under them pass to the main site.
 const WIDE_SLUG_ROUTES = ['ai-agents-hacking', 'astra-seedance', 'astra-ugc-ads', 'astra62-test', 'fable52-motion', 'jonmacbiz', 'macframes', 'mythos52', 'watchigai'];
-import { routeB2B, sendDueReminders, retryFailedCancels } from './b2b.js';
+import { routeB2B, sendDueReminders, retryFailedCancels, macframesSite, MF_HOSTS } from './b2b.js';
 
 export { CallRelay } from './call.js';
 export { GpuMonitor } from './monitor.js';
@@ -144,6 +144,8 @@ export default {
     const url = new URL(request.url);
     // Only the separate preview Worker (wrangler --env preview, its own D1) answers on workers.dev.
     if (url.hostname.endsWith('.workers.dev') && env.PREVIEW !== '1') return new Response('Not found', { status: 404 });
+    // macframes.io and www (Worker custom domains): only the MacFrames funnel, before any other route (src/b2b.js macframesSite).
+    if (MF_HOSTS.has(url.hostname.replace(/\.$/, ''))) return macframesSite(request, env, ctx, url); // a trailing-dot Host (macframes.io.) too
     // Track v2 collectors' own invocation, called by the cron through the SELF service binding (src/cron.js).
     if (url.pathname === TRACK_COLLECT_PATH) return trackCollectRoute(request, env);
     if (url.pathname === TRACK_INGEST_PATH) return trackIngestRoute(request, env);
