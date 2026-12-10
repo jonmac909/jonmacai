@@ -19,8 +19,9 @@ const call = (path, env = { DB: sqliteD1(), ASSETS }) => b2bCall(BASE, path, und
 const DARK = '/apply/brand/macframes-logo-dark.png';
 const LIGHT = '/apply/brand/macframes-logo-light.png';
 const FAV = '<link rel="icon" type="image/png" sizes="32x32" href="/apply/brand/macframes-icon-32.png"><link rel="apple-touch-icon" sizes="180x180" href="/apply/brand/macframes-icon-180.png">';
-const HDR = `<span class="logo"><img src="${DARK}" alt="MacFrames" width="116" height="30"></span>`;
-const FOOT = `<span class="flogo"><img src="${DARK}" alt="MacFrames" width="77" height="20">`;
+// Light theme (2026-12-10): each logo slot has the dark logo plus the black-wordmark copy, CSS shows one by data-theme.
+const HDR = `<span class="logo"><img class="lg-d" src="${DARK}" alt="MacFrames" width="116" height="30"><img class="lg-l" src="${LIGHT}" alt="MacFrames" width="116" height="30" fetchpriority="low"></span>`;
+const FOOT = `<span class="flogo"><img class="lg-d" src="${DARK}" alt="MacFrames" width="77" height="20"><img class="lg-l" src="${LIGHT}" alt="MacFrames" width="77" height="20" fetchpriority="low">`;
 const png = (rel) => { const b = readFileSync(join(PUB, rel)); assert.equal(b.toString('latin1', 1, 4), 'PNG'); return { w: b.readUInt32BE(16), h: b.readUInt32BE(20), colorType: b[25] }; };
 
 const DEMO = { slug: 'logo-test', company: 'Acme', first_name: 'Ann', niche: 'Fitness', hook: 'h', script: 's', video_url: '', thumb_titles: [], is_test: 1 };
@@ -37,7 +38,8 @@ test('/apply, /apply/booked, /apply/spec, /demo/*: official logo img (alt, size)
     assert.ok(h.includes(HDR), `${k}: header logo`);
     assert.ok(h.includes(FAV), `${k}: MacFrames favicon`);
     assert.doesNotMatch(h, /<span class="m" aria-hidden="true">M<\/span>/, `${k}: old M mark gone`);
-    assert.ok(!h.includes(LIGHT), `${k}: dark pages never use the light logo`);
+    assert.match(h, /\.lg-l\{display:none!important\}html\[data-theme=light\] \.lg-d\{display:none!important\}html\[data-theme=light\] \.lg-l\{display:block!important\}/, `${k}: the light logo shows only in the light theme`);
+    assert.match(h, /<html lang="en" data-theme="dark">/, `${k}: dark by default`);
   }
   for (const k of ['apply', 'booked', 'demo']) assert.ok(docs[k].includes(FOOT), `${k}: footer logo`);
   assert.match(docs.apply, /\.logo img\{display:block;height:30px;width:auto\}/);
