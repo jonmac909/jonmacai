@@ -165,6 +165,8 @@ const FIELD_ORDER = [
   ['call_outcome', 'AI call outcome'], ['call_summary', 'AI call summary'], ['call_duration_s', 'AI call seconds'],
   ['call_recording_url', 'AI call recording', 'link'], ['call_insight_at', 'AI call result at', 'date'],
   ['voice_opt_out_at', 'AI calls off (STOP)', 'date'],
+  ['call_goal', 'AI call: main goal'], ['call_channels', 'AI call: channels / links'], ['call_decision', 'AI call: partner / decision-maker'],
+  ['call_heard', 'AI call: how they heard'], ['call_questions', 'AI call: questions'],
 ];
 
 // Two-way SMS thread (src/sms_flow.js). Every value escaped; bodies as text only.
@@ -358,6 +360,10 @@ export function renderSetter(data, opts = {}) {
     `<dl class="fields"><dt>Telnyx key</dt><dd>${yes(s.key_set)}</dd><dt>Tool secret</dt><dd>${yes(s.tool_secret_set)}</dd><dt>Webhook public key</dt><dd>${yes(s.public_key_set)}</dd>` +
     `<dt>Cal.com key</dt><dd>${yes(s.calcom_key_set)}</dd><dt>Number</dt><dd data-role="st-number">${num}</dd><dt>Voice</dt><dd>${esc(s.voice || '')}</dd></dl>` +
     `<div class="field"><label for="st-persona">Persona name</label><input type="text" id="st-persona" maxlength="30" value="${esc(s.persona || 'Emily')}"><div class="help">Saving a new name updates the assistant's greeting and instructions in Telnyx.</div></div>` +
+    (s.script ? `<details class="field" data-role="st-script"><summary>Emily's script (setter template, same text as the Telnyx assistant)</summary>` +
+      `<p class="help">SHA-256 <code data-role="st-sha">${esc(String(s.script.sha256 || '').slice(0, 12))}</code>. Inbound greeting: ${esc(s.script.inbound_greeting || '')}</p>` +
+      `<p class="help">Outbound greeting: ${esc(s.script.outbound_greeting || '')}</p>` +
+      `<pre class="script" style="white-space:pre-wrap">${esc(s.script.instructions || '')}</pre></details>` : '') +
     `<div class="field"><label for="st-assistant">Assistant ID</label><input type="text" id="st-assistant" value="${esc(s.assistant_id || '')}"></div>` +
     `<div class="field"><label for="st-number">Assigned number (E.164)</label><input type="text" id="st-number" placeholder="No number yet" value="${esc(s.number || '')}"></div>` +
     `<div class="field"><label for="st-mp">Messaging profile ID</label><input type="text" id="st-mp" value="${esc(s.messaging_profile_id || '')}"></div>` +

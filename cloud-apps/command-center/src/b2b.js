@@ -10,7 +10,7 @@ import { readSession, timingSafeEqualString } from './auth.js';
 import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './trackfilter.js';
 import { readVid } from './trackv2.js';
 import { applyPage, bookedPage, specPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL } from './b2b_pages.js';
-import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterStatus, validTz, retryFailedCancels } from './telnyx_setter.js';
+import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterWithScript, validTz, retryFailedCancels } from './telnyx_setter.js';
 import { smsOnBooked, smsOnCancelled, burstDone, modeFor, readSmsCfg, smsForCrm, smsSimulate } from './sms_flow.js';
 import { botOf } from './bots.js';
 export { retryFailedCancels };
@@ -823,7 +823,7 @@ async function crmData(db, withTest, env, origin = '') {
   return { ok: true, stages: STAGES, all_stages: ALL_STAGES, counts, reached, conversion, totals, leads,
     attribution: { source: group((l) => l.source || sourceOf(l)), v: group((l) => l.v), ref: group((l) => l.ref) },
     precall_standalone: precallStandalone, grade_areas: GRADE_AREAS, grade_values: GRADE_VALUES,
-    config: cfg, config_keys: CONFIG_KEYS, payment_links: paymentLinks(cfg), send: sendReady(env, cfg), setter: setterStatus(env, await readSetter(db)) };
+    config: cfg, config_keys: CONFIG_KEYS, payment_links: paymentLinks(cfg), send: sendReady(env, cfg), setter: await setterWithScript(env, await readSetter(db)) };
 }
 async function crmApi(request, env, path) {
   if (!(await readSession(request, env))) return json({ ok: false, error: 'signed_out' }, 401);
