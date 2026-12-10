@@ -165,6 +165,13 @@ test("a word's own Instagram account link (vault -> vaultigdaily) forwards like 
     const r = await go(e, `/${slug}`, { auth: null });
     assert.equal(r.status, 404, slug);
   }
+  // faceless gets the @jonmac.ai account link too (remake-32 comment DM): jonmac.ai/facelessigai 302s with utm_campaign=faceless.
+  assert.equal((await reg(e, { word: 'faceless', title: 'Faceless YouTube channel' })).status, 201);
+  assert.equal(await tied('facelessigai'), 1);
+  const fa = await go(e, '/facelessigai', { auth: null });
+  assert.equal(fa.status, 302);
+  assert.deepEqual(Object.fromEntries(new URL(fa.headers.get('Location')).searchParams), { utm_source: 'instagram', utm_medium: 'video', utm_campaign: 'faceless' });
+  assert.equal(await clicks(e, 'facelessigai'), 1);
   // uncensored gets the @jonmacdaily account link (igdaily), like vault; its other account links stay 404.
   assert.equal((await reg(e, { word: 'uncensored', title: 'Uncensored AI' })).status, 201);
   assert.equal(await tied('uncensoredigdaily'), 1);
