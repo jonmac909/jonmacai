@@ -166,8 +166,8 @@ ${nav('', 'q2')}</div>
 <div class="opts">${opt('revenue', 'under_15k', 'Under $15k/mo')}${opt('revenue', '15k_30k', '$15k–$30k/mo')}${opt('revenue', '30k_100k', '$30k–$100k/mo')}${opt('revenue', '100k_plus', '$100k+/mo')}</div>
 ${nav('q1', 'gate')}</div>
 <div class="step" data-step="downsell" data-n="6" hidden><h2>Thanks for applying</h2>
-<p>MacFrames private installs are built for established $30k+/mo teams. Join AI Income Lab to get our workflows, templates, and prompts today!</p>
-<p><a class="btn" id="skoolLink" href="${esc(cfg.SKOOL_URL)}" rel="noopener">Join AI Income Lab on Skool</a></p></div>
+<p>MacFrames private installs are built for established $30k+/mo teams. Join AI Video Lab to get our workflows, templates, and prompts today!</p>
+<p><a class="btn" id="skoolLink" href="${esc(cfg.SKOOL_URL)}" rel="noopener">Join AI Video Lab on Skool</a></p></div>
 <div class="step" data-step="waitlist" data-n="6" hidden><h2>You are on the Founding Desktop Waitlist</h2>
 <p>MacFrames private installs are built for established $30k+/mo teams. We saved your details for the upcoming MacFrames Desktop release, and you will hear from us first when it opens.</p>
 <p class="mut sm">Nothing else to do for now.</p></div>
