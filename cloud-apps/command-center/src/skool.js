@@ -17,6 +17,7 @@ import { ymdOf, addDays, dayStartUtc, contentSlugs } from './trackv2_api.js';
 import { pieceForward, visitorCookie, cfCity, insertClick, saveIg } from './trackv2.js';
 import { ensureTracked } from './shortlinks.js';
 import { fuzzyAnswer, answerNorm, surveyVideoAnswer, videoKeys } from './trackv2_match.js';
+import { waAnswer, waIntake, handleWaWebhook } from './whatsapp.js';
 
 // Every Skool landing page sends people to the about page, not the email opt-in (Jon 2026-11-25): a GET counts the click and forwards.
 export const SKOOL = 'https://www.skool.com/jonmac/about';
@@ -206,7 +207,7 @@ function when(s, nowMs) {
 }
 
 // POST /track/api/sale and /track/api/answer from Zapier. Token in the X-Track-Token header or Authorization: Bearer <token> (the prefix is required) only.
-async function zapIntake(request, env, kind, nowMs) {
+async function zapIntake(request, env, kind, nowMs, ctx) {
   const given = request.headers.get('X-Track-Token') || (/^Bearer\s+(\S+)\s*$/i.exec(request.headers.get('Authorization') || '') || [])[1]; // header only: a token in the URL ends up in logs
   if (!env.SKOOL_ZAP_TOKEN || !given || !timingSafeEqualString(given, env.SKOOL_ZAP_TOKEN)) return json({ error: 'Bad token' }, 401);
   const b = await body(request);
@@ -215,12 +216,16 @@ async function zapIntake(request, env, kind, nowMs) {
   const answer = answerOf(b).slice(0, 500);
   const saveAnswer = () => env.DB.prepare('INSERT INTO skool_answers (email, answer, at) VALUES (?, ?, ?) ON CONFLICT(email) DO UPDATE SET answer = excluded.answer, at = excluded.at')
     .bind(email, answer, at).run();
+  const name = [field(b, 'first_name', 'firstname'), field(b, 'last_name', 'lastname')].filter(Boolean).join(' ') || field(b, 'name', 'full_name', 'member_name');
   if (kind === 'answer') {
-    if (!email || !answer) return json({ error: 'email and answer are required' }, 400);
-    await saveAnswer();
+    const wa = waAnswer(b); // the WhatsApp join answer (src/whatsapp.js): stored, and sent the welcome only when auto-send is on
+    if (!email || (!answer && !wa.raw)) return json({ error: 'email and answer are required' }, 400);
+    if (answer) await saveAnswer();
+    if (wa.raw) {
+      try { await waIntake(env, ctx, { ...wa, name: name.slice(0, 120), email, nowMs }); } catch (err) { console.error('wa intake', err.message); return json({ error: 'Could not store the WhatsApp answer' }, 500); }
+    }
     return json({ ok: true });
   }
-  const name = [field(b, 'first_name', 'firstname'), field(b, 'last_name', 'lastname')].filter(Boolean).join(' ') || field(b, 'name', 'full_name', 'member_name');
   const id = (field(b, 'transaction_id', 'id', 'member_id', 'payment_id') || (email && `${email}|${at.slice(0, 10)}`)).slice(0, 200);
   if (!id) return json({ error: 'transaction_id or email is required' }, 400);
   if (email && answer) await saveAnswer(); // a New Paid Member zap that carries the join answer credits the video too
@@ -672,11 +677,12 @@ const j=await r.json().catch(()=>({}));if(r.ok){if(j.warning)alert('Link saved, 
 }
 
 // /track and /track/api/*.
-export async function handleTracker(request, env) {
+export async function handleTracker(request, env, ctx) {
   const url = new URL(request.url);
   const nowMs = Date.now();
   const p = url.pathname;
-  if (request.method === 'POST' && (p === '/track/api/sale' || p === '/track/api/answer')) return zapIntake(request, env, p.endsWith('sale') ? 'sale' : 'answer', nowMs);
+  if (request.method === 'POST' && (p === '/track/api/sale' || p === '/track/api/answer')) return zapIntake(request, env, p.endsWith('sale') ? 'sale' : 'answer', nowMs, ctx);
+  if (p === '/track/api/wa-webhook') return handleWaWebhook(request, env, nowMs); // Meta WhatsApp webhook (src/whatsapp.js): verify token / app signature
   // Public: the unsubscribe link in every email (the signed token is the proof) and Resend's webhook (Svix-signed).
   if (p === '/track/unsub' && ['GET', 'POST'].includes(request.method)) return handleUnsub(request, env, nowMs);
   if (p === '/track/api/resend' && request.method === 'POST') return handleResendWebhook(request, env, nowMs);

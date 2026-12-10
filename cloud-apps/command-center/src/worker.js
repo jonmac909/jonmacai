@@ -11,6 +11,7 @@ import { agenthqRedirect, callRedirect, chatRedirect, checkoutRedirect, dfyRedir
 import { addonsPage, viralGuidePage } from './resources.js';
 import { hubPage, guideRoute } from './guides.js';
 import { skoolRedirect, skoolHome, handleTracker, isBuiltIn } from './skool.js';
+import { waDashPage } from './whatsapp.js';
 import { syncOnNewVersion, SOCIAL_SLUGS, shortWords } from './skoolroutes.js';
 import { runSequence, SEQ_CRON } from './skoolseq.js';
 import { FILE_PREFIX, serveProofFile, uploadProofFile } from './prooffiles.js';
@@ -220,7 +221,7 @@ export default {
       }
       return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
     }
-    if (url.pathname === '/track' || url.pathname.startsWith('/track/')) return handleTracker(request, env);
+    if (url.pathname === '/track' || url.pathname.startsWith('/track/')) return handleTracker(request, env, ctx);
     // MacFrames B2B funnel (src/b2b.js): /apply, /demo/<slug>, /api/b2b/*; its CRM page is /dash/b2b below.
     { const b2b = await routeB2B(request, env, ctx, url); if (b2b) return b2b; }
     // Dashboard 2 (docs/dashboard-2.md): its own pages under public/d2; data comes from /dashboard/api/d2.
@@ -249,6 +250,7 @@ export default {
         return new Response(null, { status: 302, headers: { Location: new URL(to, request.url).toString(), ...PRIVATE_HEADERS } });
       }
       if (path === '/' || path === '/index.html') return signedInPage(request, env, '/d3/index.html', '/d3/login.html');
+      if (path === '/whatsapp' || path === '/whatsapp/') return waDashPage(request, env); // WhatsApp welcome daily list (src/whatsapp.js); signed out -> /dash/
       if (path === '/b2b' || path === '/b2b/') return signedInPage(request, env, '/d3/b2b.html', '/d3/login.html'); // B2B CRM (src/b2b.js)
       return D2_FILE.test(path) ? asset(request, env, `/d3${path}`) : notFound();
     }
