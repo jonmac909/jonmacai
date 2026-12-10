@@ -113,7 +113,7 @@ test('other /mf... paths go to the main site unchanged (the route is jonmac.ai/m
 test('the page only reaches Google Fonts outside jonmac.ai', () => {
   const html = readFileSync(join(PUBLIC, 'mf', 'index.html'), 'utf8');
   const hosts = new Set([...html.matchAll(/https?:\/\/([\w.-]+)/g)].map((m) => m[1]));
-  assert.deepEqual([...hosts].sort(), ['fonts.googleapis.com', 'fonts.gstatic.com', 'www.w3.org']);
+  assert.deepEqual([...hosts].sort(), ['fonts.googleapis.com', 'fonts.gstatic.com']);
 });
 
 test('mf is reserved (never a Skool slug) and has its wildcard route', () => {

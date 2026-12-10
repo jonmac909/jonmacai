@@ -14,6 +14,7 @@ a { color: var(--ink); }
 .topnav a { color: var(--ink2); font-size: 13px; text-decoration: none; }
 .topnav a:hover { text-decoration: underline; }
 .head { margin: 16px 0 20px; }
+.head .brandmark { display: block; height: 28px; width: auto; margin: 0 0 10px; }
 h1 { font-size: 28px; line-height: 1.2; margin: 0 0 4px; letter-spacing: -0.01em; }
 h2 { font-size: 17px; margin: 32px 0 12px; }
 h3 { font-size: 14px; margin: 0 0 8px; }

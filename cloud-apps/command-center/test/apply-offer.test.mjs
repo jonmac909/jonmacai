@@ -23,8 +23,8 @@ export function priceProblems(html) {
 // CTA texts on a page: every link/button styled as a CTA (a.btn, nav pill) and the form's final button.
 export function ctaTexts(html) {
   const out = [];
-  for (const m of html.matchAll(/<a class="(btn[^"]*|pill)"[^>]*>([\s\S]*?)<\/a>/g)) out.push(m[2].replace(/<[^>]+>/g, '').trim());
-  for (const m of html.matchAll(/<button type="button" class="btn" data-go="finish">([^<]*)<\/button>/g)) out.push(m[1].trim());
+  for (const m of html.matchAll(/<a class="(btn[^"]*|pill|hb)"[^>]*>([\s\S]*?)<\/a>/g)) out.push(m[2].replace(/<[^>]+>/g, '').trim());
+  for (const m of html.matchAll(/<button type="(?:button|submit)" class="btn[^"]*"(?: data-go="finish")?>([^<]*)<\/button>/g)) out.push(m[1].trim());
   return out;
 }
 
@@ -62,12 +62,12 @@ for (const [label, cfg] of [['default config', null], ['BOOKING_URL set', { BOOK
   });
 }
 
-test('every CTA says Book a Call; buttons go to the booking card, or BOOKING_URL when set', async () => {
+test('every CTA says Book a Call; every button goes to the booking form under the hero (#qualify)', async () => {
   const d = await pages(null);
   const a = ctaTexts(d.apply);
   assert.ok(a.length >= 5, `nav + hero + mid + bottom + submit (${a.length})`);
   for (const t of a) assert.equal(t, 'Book a Call');
-  assert.ok((d.apply.match(/<a class="(btn[^"]*|pill)" href="#apply">/g) || []).length >= 4);
+  assert.ok((d.apply.match(/<a class="(btn[^"]*|hb)" href="#qualify">/g) || []).length >= 4);
   assert.match(d.apply, /scroll-behavior:smooth/);
   for (const t of ctaTexts(d.demo)) assert.equal(t, 'Book a Call');
   assert.equal(ctaTexts(d.demo).length, 2);
@@ -79,17 +79,16 @@ test('every CTA says Book a Call; buttons go to the booking card, or BOOKING_URL
   const dl = [...demo.matchAll(/<a class="btn[^"]*" href="([^"]+)"/g)].map((m) => m[1]);
   assert.equal(dl.length, 2); for (const l of dl) assert.match(l, /^\/apply\?lead=.*#apply$/, 'demo CTA lands on the booking card');
   const s = await pages({ BOOKING_URL: 'https://cal.com/jon/call' });
-  const links = [...s.apply.matchAll(/<a class="(btn[^"]*|pill)" href="([^"]+)"/g)].map((m) => m[2]);
-  assert.ok(links.length >= 4); for (const l of links) assert.equal(l, 'https://cal.com/jon/call');
+  const links = [...s.apply.matchAll(/<a class="(btn[^"]*|hb)" href="([^"]+)"/g)].map((m) => m[2]);
+  assert.ok(links.length >= 4); for (const l of links) assert.equal(l, '#qualify', 'the form comes first even with BOOKING_URL set');
   assert.doesNotMatch(d.apply + d.spec + d.booked, /Skool DMs|I&#39;m in|I'm in/);
 });
 
-test('form: no budget step; asks when the AI Content Machine should be live; not-fit links AI Video Lab with no price', async () => {
+test('form: no budget step; the Who is this for FAQ links DIYers to AI Video Lab with no price', async () => {
   const { apply } = await pages(null);
-  assert.match(apply, /When do you want your AI Content Machine live\?/);
   assert.doesNotMatch(apply, /budget|investment|invest\b|revenue<|video spend/i);
-  for (const v of Q5) assert.ok(apply.includes(`value="${v}"`));
-  assert.match(apply, /Not a fit if you[\s\S]*?<a href="https:\/\/www\.skool\.com\/jonmac"[^>]*>AI Video Lab on Skool<\/a>/);
+  assert.equal(Q5.filter((v) => apply.includes(`value="${v}"`)).length, 0, 'the readiness step is gone');
+  assert.match(apply, /Who is this for\?[\s\S]*?<a href="https:\/\/www\.skool\.com\/jonmac"[^>]*>AI Video Lab on Skool<\/a>/);
   for (const s of ['zero ongoing monthly retainer', 'Zero markup', 'keep the studio, templates, SOPs and accounts', 'We don’t promise views or income']) assert.ok(apply.includes(s), s);
 });
 

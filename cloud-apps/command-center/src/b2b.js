@@ -25,8 +25,10 @@ export const FIT_ANSWERS = [
   ['fit_diy', 'I love building this kind of thing myself'],
   ['fit_custom', 'I need custom software outside video and social lead capture'],
 ];
-export const BANDS = { under_15k: 'downsell', '15k_30k': 'waitlist', '30k_100k': 'qualified', '100k_plus': 'qualified', fit_system: 'qualified', fit_diy: 'downsell', fit_custom: 'downsell' };
-export const BAND_LABELS = { under_15k: 'Under $15k/mo', '15k_30k': '$15k-$30k/mo', '30k_100k': '$30k-$100k/mo', '100k_plus': '$100k+/mo', fit_system: 'Fit: wants a system their team runs', fit_diy: 'Not a fit: builds it themselves', fit_custom: 'Not a fit: needs custom software' };
+export const BANDS = { under_15k: 'downsell', '15k_30k': 'waitlist', '30k_100k': 'qualified', '100k_plus': 'qualified', fit_system: 'qualified', fit_diy: 'downsell', fit_custom: 'downsell',
+  // The one-card /apply form (askmyalpha flow, 12-10): "Do you run an established business, brand, or channel?" Yes / No.
+  est_yes: 'qualified', est_no: 'downsell' };
+export const BAND_LABELS = { under_15k: 'Under $15k/mo', '15k_30k': '$15k-$30k/mo', '30k_100k': '$30k-$100k/mo', '100k_plus': '$100k+/mo', fit_system: 'Fit: wants a system their team runs', fit_diy: 'Not a fit: builds it themselves', fit_custom: 'Not a fit: needs custom software', est_yes: 'Established business: yes', est_no: 'Established business: no' };
 export const Q3 = ['$0', '$2k-$5k', '$5k-$15k', '$15k+'];
 export const Q4 = ['No time to film', 'Slow/expensive editors', 'Views not turning into sales', 'Want multiple channels'];
 // "When do you want your AI Content Machine live?" (replaces the old investment question, Jon 12-10).
@@ -236,18 +238,20 @@ export async function applyApi(request, env) {
   const now = Date.now(); const nowIso = iso(now);
   const cfg = await readConfig(env.DB);
   if (body.step === 'finish') return applyFinish(env.DB, body, cfg, nowIso);
-  // step 'start': Q1 + Q2
+  // step 'start': the /apply form (first/last name, email, phone, consent, established Yes/No, link). The old wizard
+  // payload (name, company, revenue) is still accepted; company, bottleneck and readiness are optional now.
   const band = String(body.revenue || '');
   const tier = BANDS[band];
   const lead = {
-    name: clip(body.name, 120), email: lower(clip(body.email, 254)), company: clip(body.company, 200),
+    name: clip(body.name, 120) || clip([body.first_name, body.last_name].map((x) => String(x ?? '').trim()).filter(Boolean).join(' '), 120), email: lower(clip(body.email, 254)), company: clip(body.company, 200),
     social_url: clip(body.social_url, 300),
   };
   const bad = [];
   if (!lead.name) bad.push('name');
   if (!lead.email || !EMAIL_RE.test(lead.email)) bad.push('email');
-  if (!lead.company) bad.push('company');
   if (!tier) bad.push('revenue');
+  const phone = String(body.phone ?? '').replace(/[^\d+]/g, '').slice(0, 20);
+  if (phone && !/^\+?\d{7,15}$/.test(phone)) bad.push('phone');
   if (bad.length) return json({ ok: false, error: 'invalid', fields: bad }, 400);
   if (String(body.website_hp || '').trim()) return json({ ok: true, tier, lead_id: null, next: nextFor(tier, cfg) }); // honeypot: looks fine, saves nothing
   const ipHash = await sha256Hex(`b2b|${clientIp(request)}`);
@@ -264,8 +268,22 @@ export async function applyApi(request, env) {
     source, ${ATTR.join(', ')}, visitor_id, landing, referrer, ip_hash, edit_key, notes) VALUES (?, ?, ?, 'Applied', ?, ?, ?, ?, ?, ?, ?, ?, ?, ${ATTR.map(() => '?').join(', ')}, ?, ?, ?, ?, ?, ?)`)
     .bind(id, nowIso, nowIso, nowIso, lead.name, lead.email, lead.company, website, lead.social_url, band, tier, sourceOf(a),
       ...ATTR.map((k) => a[k]), a.visitor_id, a.landing, a.referrer, ipHash, editKey, existing ? `Same email as earlier lead ${existing.id}` : null).run();
+  if (phone) await env.DB.prepare('UPDATE b2b_leads SET phone = ? WHERE id = ?').bind(phone, id).run();
+  await saveConsent(env.DB, id, body, nowIso);
   if (existing && ['New Lead', 'Demo Sent', 'Demo Viewed'].includes(existing.stage)) await setStage(env.DB, existing.id, 'Applied', nowIso);
   return json({ ok: true, lead_id: id, edit_key: tier === 'qualified' ? editKey : undefined, tier, next: nextFor(tier, cfg) });
+}
+// Call/SMS consent (unchecked by default, never required): when ticked, the time, the text version shown and the browser
+// time zone (for the calling window). Only sms_consent === true counts. Never blocks the lead: a failure here is logged and skipped.
+async function saveConsent(db, id, body, nowIso) {
+  if (!('sms_consent' in body) && !body.tz) return; // old wizard start payload: nothing to store
+  const consent = body.sms_consent === true;
+  const tz = validTz(body.tz); // the setter's 9am-7pm calling window (telnyx_setter.js), kept as before when missing
+  try {
+    // Ticked: keep the first time it was ticked (start, then finish). Unticked: consent cleared.
+    await db.prepare('UPDATE b2b_leads SET sms_consent_at = CASE WHEN ? = 1 THEN COALESCE(sms_consent_at, ?) ELSE NULL END, sms_consent_version = ?, tz = COALESCE(?, tz) WHERE id = ?')
+      .bind(consent ? 1 : 0, nowIso, consent ? CONSENT_VERSION : null, tz, id).run();
+  } catch (e) { console.error('b2b consent save failed', String(e?.message || e).slice(0, 120)); }
 }
 function nextFor(tier, cfg) {
   if (tier === 'downsell') return { screen: 'downsell', skool_url: httpsUrl(cfg.SKOOL_URL)?.toString() || CONFIG_DEFAULTS.SKOOL_URL };
@@ -281,17 +299,13 @@ async function applyFinish(db, body, cfg, nowIso) {
   const f = { video_spend: String(body.video_spend || ''), bottleneck: String(body.bottleneck || ''), readiness: String(body.readiness || ''), phone: String(body.phone || '').replace(/[^\d+]/g, '').slice(0, 20) };
   const bad = [];
   if (f.video_spend && !Q3.includes(f.video_spend)) bad.push('video_spend'); // optional: /apply no longer asks it
-  if (!Q4.includes(f.bottleneck)) bad.push('bottleneck');
-  if (!Q5.includes(f.readiness)) bad.push('readiness');
+  if (f.bottleneck && !Q4.includes(f.bottleneck)) bad.push('bottleneck'); // optional: the one-card form does not ask it
+  if (f.readiness && !Q5.includes(f.readiness)) bad.push('readiness'); // optional too
   if (!/^\+?\d{7,15}$/.test(f.phone)) bad.push('phone');
   if (bad.length) return json({ ok: false, error: 'invalid', fields: bad }, 400);
   await db.prepare('UPDATE b2b_leads SET video_spend = ?, bottleneck = ?, readiness = ?, phone = ?, updated_at = ? WHERE id = ?')
-    .bind(f.video_spend, f.bottleneck, f.readiness, f.phone, nowIso, id).run();
-  // Call/SMS consent box (unchecked by default, not required) + the browser time zone for the 9am-7pm window.
-  const consent = body.sms_consent === true;
-  const tz = validTz(body.tz);
-  await db.prepare('UPDATE b2b_leads SET sms_consent_at = ?, sms_consent_version = ?, tz = COALESCE(?, tz) WHERE id = ?')
-    .bind(consent ? nowIso : null, consent ? CONSENT_VERSION : null, tz, id).run();
+    .bind(f.video_spend, f.bottleneck || null, f.readiness || null, f.phone, nowIso, id).run();
+  await saveConsent(db, id, body, nowIso);
   const lead = { ...row, ...f };
   const url = bookingUrl(cfg.BOOKING_URL, lead);
   return json({ ok: true, lead_id: id, booking_url: url, screen: url ? 'booking' : 'we_will_text' });
@@ -732,8 +746,8 @@ export async function routeB2B(request, env, ctx, url) {
     if (p.startsWith('/apply/spec')) return html(specPage());
     return html(applyPage(cfg));
   }
-  // Static files for the pages (public/apply): studio screenshots and the self-hosted Poppins font.
-  if (/^\/apply\/(img\/studio-[a-z]+-\d+\.webp|fonts\/poppins-\d{3}\.woff2)$/.test(p) && env.ASSETS && (request.method === 'GET' || request.method === 'HEAD')) {
+  // Static files for the pages (public/apply): studio screenshots, the self-hosted Poppins font and the MacFrames logo/favicon.
+  if (/^\/apply\/(img\/studio-[a-z]+-\d+\.webp|fonts\/poppins-\d{3}\.woff2|brand\/macframes-(logo-dark|logo-light|icon|icon-32|icon-180)\.png)$/.test(p) && env.ASSETS && (request.method === 'GET' || request.method === 'HEAD')) {
     const r = await env.ASSETS.fetch(request);
     if (r.ok || r.status === 304) { const out = new Response(r.body, r); out.headers.set('Cache-Control', 'public, max-age=604800'); return out; }
   }
