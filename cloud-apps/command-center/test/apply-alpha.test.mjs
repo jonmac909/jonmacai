@@ -146,7 +146,7 @@ test('endpoint: the old wizard payload still works unchanged (company, revenue, 
   const s = await (await post(env, { step: 'start', name: 'Old', email: 'old@example.com', company: 'Acme', social_url: 'https://youtube.com/@acme', revenue: 'fit_system', utm_source: 'x' })).json();
   assert.equal(s.tier, 'qualified');
   const f = await (await post(env, { step: 'finish', lead_id: s.lead_id, edit_key: s.edit_key, bottleneck: 'No time to film', readiness: 'Within 30 days', phone: '+15551234567' })).json();
-  assert.equal(f.ok, true); assert.equal(f.screen, 'we_will_text');
+  assert.equal(f.ok, true); assert.equal(f.screen, 'booking'); // no BOOKING_URL: the default 30 min calendar
   const r = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(s.lead_id).first();
   assert.equal(r.company, 'Acme'); assert.equal(r.bottleneck, 'No time to film'); assert.equal(r.readiness, 'Within 30 days'); assert.equal(r.sms_consent_at, null);
   assert.equal((await (await post(env, { step: 'start', name: 'D', email: 'diy@example.com', company: 'D', revenue: 'fit_diy' })).json()).tier, 'downsell');

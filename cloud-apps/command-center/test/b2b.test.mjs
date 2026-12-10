@@ -131,10 +131,10 @@ test('apply: revenue gate routes all 4 bands, saves every submit, booking URL ca
   assert.equal(u.searchParams.get('email'), 'q@ann.test');
   const row = (await rows(env, 'SELECT * FROM b2b_leads WHERE id = ?', s.lead_id))[0];
   assert.equal(row.phone, '+16045551234'); assert.equal(row.video_spend, '$5k-$15k'); assert.equal(row.click_id, vid); assert.equal(row.visitor_id, vid);
-  // empty booking URL: we will text you
+  // empty booking URL: still a calendar, the default 30 min Cal.com event (never "we will text you", Jon 2026-12-10)
   await env.DB.prepare("UPDATE b2b_config SET value = '' WHERE key = 'BOOKING_URL'").run();
   const f2 = await (await call(env, '/api/b2b/apply', post({ step: 'finish', lead_id: s.lead_id, edit_key: s.edit_key, video_spend: '$0', bottleneck: 'No time to film', readiness: 'Within 30 days', phone: '6045551234' }))).json();
-  assert.equal(f2.screen, 'we_will_text'); assert.equal(f2.booking_url, null);
+  assert.equal(f2.screen, 'booking'); assert.match(f2.booking_url, /^https:\/\/cal\.com\/jon-mac-7tvk9z\/jonmac\?/);
 });
 
 test('apply: honeypot saves nothing, bad input 400, rate limit 429', async () => {
