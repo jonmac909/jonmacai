@@ -399,6 +399,7 @@ test('review fixes: do_not_contact tool opts the caller out and cancels queued i
   const j = await (await call(env, '/api/b2b/telnyx/tools/do_not_contact', tool({ confirm: true }))).json();
   assert.equal(j.ok, true);
   assert.ok((await rows(env, 'SELECT sms_opt_out_at FROM b2b_leads WHERE id = ?', lead.id))[0].sms_opt_out_at);
+  assert.ok((await rows(env, 'SELECT voice_opt_out_at FROM b2b_leads WHERE id = ?', lead.id))[0].voice_opt_out_at, 'calls stay off even after a later START (sms-flow-1210)');
   assert.equal((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE status IN ('queued','scheduled')")).length, 0);
   assert.equal((await call(env, '/api/b2b/telnyx/tools/do_not_contact', post({}))).status, 401);
   assert.ok(buildAssistant().tools.some((t) => t.webhook?.name === 'do_not_contact'));

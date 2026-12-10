@@ -21,6 +21,7 @@ import { signupRoute, SIGNUP_PATHS } from './signup.js';
 // Root tracker links whose wrangler.jsonc route is <slug>* (so ?utm_source= links reach us); other paths under them pass to the main site.
 const WIDE_SLUG_ROUTES = ['ai-agents-hacking', 'astra-seedance', 'astra-ugc-ads', 'astra62-test', 'fable52-motion', 'jonmacbiz', 'macframes', 'mythos52', 'watchigai'];
 import { routeB2B, sendDueReminders, retryFailedCancels, macframesSite, MF_HOSTS } from './b2b.js';
+import { sendDueSms } from './sms_flow.js';
 
 export { CallRelay } from './call.js';
 export { GpuMonitor } from './monitor.js';
@@ -311,6 +312,7 @@ export default {
       ctx.waitUntil(handleCron(env, ctx));
       ctx.waitUntil(sendDueReminders(env).catch((err) => console.error('b2b reminders', err.message))); // no-op unless SEND_ENABLED and keys
     ctx.waitUntil(retryFailedCancels(env).catch((err) => console.error('setter cancels', err.message))); // no-op unless a Telnyx cancel failed
+    ctx.waitUntil(sendDueSms(env).catch((err) => console.error('sms due', err.message))); // queued SMS bubbles (next 9:00 bursts); no rows = no request
     }
   },
 };

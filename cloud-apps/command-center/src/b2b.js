@@ -11,6 +11,8 @@ import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './t
 import { readVid } from './trackv2.js';
 import { applyPage, bookedPage, specPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL } from './b2b_pages.js';
 import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterStatus, validTz, retryFailedCancels } from './telnyx_setter.js';
+import { smsOnBooked, smsOnCancelled, burstDone, modeFor, readSmsCfg, smsForCrm, smsSimulate } from './sms_flow.js';
+import { botOf } from './bots.js';
 export { retryFailedCancels };
 
 export const STAGES = ['New Lead', 'Demo Sent', 'Demo Viewed', 'Applied', 'Call Booked', 'Showed', 'Closed Won'];
@@ -46,10 +48,13 @@ export const CONFIG_KEYS = [
   { key: 'RESEND_FROM', label: 'Reminder email sender', help: 'e.g. Jon Mac <jon@yourdomain.com> (domain verified in Resend).', kind: 'text' },
   { key: 'TWILIO_FROM', label: 'Reminder SMS sender number', help: 'Twilio number in +1... form.', kind: 'text' },
   { key: 'SEND_ENABLED', label: 'Send reminders', help: 'Off by default. On sends real reminder emails and SMS when the keys exist.', kind: 'bool' },
+  { key: 'CONVERSATIONAL_SMS', label: 'Conversational SMS (AI setter)', help: 'Off by default: the two-way SMS flow runs as a dry run (bubbles recorded in the lead thread, nothing sent). On, with the Telnyx AI Setter master toggle on, consenting leads get the short-bubble texts after booking and the automatic replies.', kind: 'bool' },
+  { key: 'SMS_SENDER_NAME', label: 'SMS sender name', help: 'Name in the first text: "Hey Dana, this is Jon from MacFrames".', kind: 'choice', options: ['Jon', 'Emily'] },
 ];
 export const CONFIG_DEFAULTS = {
   VSL_URL: '', PRECALL_VIDEO_URL: '', BOOKING_URL: '', STRIPE_PAYMENT_LINKS: '', SKOOL_URL: 'https://www.skool.com/jonmac',
   EXAMPLE_URLS: '', RESEND_FROM: '', TWILIO_FROM: '', SEND_ENABLED: '0', THANKS_VSL_URL: '', BOOKED_VIDEO_URLS: '',
+  CONVERSATIONAL_SMS: '0', SMS_SENDER_NAME: 'Jon',
 };
 
 const NOINDEX = 'noindex, nofollow';
@@ -94,6 +99,7 @@ export function checkConfig(key, value) {
   if (!spec) return [false];
   const v = String(value ?? '').trim();
   if (spec.kind === 'bool') return [v === '1' || v === '0' || v === '', v === '1' ? '1' : '0'];
+  if (spec.kind === 'choice') return [(spec.options || []).includes(v), v];
   if (v.length > 4000) return [false];
   if (spec.kind === 'url') return v === '' ? [true, ''] : (httpsUrl(v) ? [true, v] : [false]);
   if (key === 'STRIPE_PAYMENT_LINKS') {
@@ -637,7 +643,7 @@ async function findLead(db, id, email) {
   if (email) return db.prepare('SELECT * FROM b2b_leads WHERE email = ? ORDER BY created_at DESC LIMIT 1').bind(lower(email)).first();
   return null;
 }
-async function bookingBooked(db, provider, eventId, type, booking, origin, env = {}) {
+async function bookingBooked(db, provider, eventId, type, booking, origin, env = {}, ctx = null) {
   const nowMs = Date.now(); const nowIso = iso(nowMs);
   let lead = await findLead(db, booking.lead_id, booking.email);
   if (!lead && booking.email) {
@@ -655,14 +661,19 @@ async function bookingBooked(db, provider, eventId, type, booking, origin, env =
   const { seq } = await setterCancel({ ...env, DB: db }, lead.id, `superseded by ${type}`);
   // Telnyx AI setter: only with the master toggle ON and the lead's consent; it then sends the confirmation itself.
   const fresh = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(lead.id).first();
-  const setter = await setterOnBooked({ ...env, DB: db }, fresh, { ...booking, start: booking.start || fresh.call_at }, origin, Date.now(), seq);
-  if (setter.queued) return json({ ok: true, lead_id: lead.id, stage: 'Call Booked', reminders: 0, setter: setter.queued });
+  if (validTz(booking.tz) && !fresh.tz) await db.prepare('UPDATE b2b_leads SET tz = ? WHERE id = ?').bind(validTz(booking.tz), lead.id).run();
+  // Conversational SMS (src/sms_flow.js): when it is live for this lead its burst replaces the setter's confirmation text.
+  const convLive = modeFor(await readSetter(db), await readSmsCfg(db), env, fresh) === 'live' && !(await burstDone(db, lead.id)); // a reschedule keeps the confirmation text
+  const setter = await setterOnBooked({ ...env, DB: db }, fresh, { ...booking, start: booking.start || fresh.call_at }, origin, Date.now(), seq, { skipConfirmSms: convLive });
+  let sms = { queued: 0 };
+  try { sms = await smsOnBooked({ ...env, DB: db }, ctx, fresh, { ...booking, start: booking.start || fresh.call_at }); } catch (err) { console.error('sms burst', err.message); }
+  if (setter.queued) return json({ ok: true, lead_id: lead.id, stage: 'Call Booked', reminders: 0, setter: setter.queued, sms: sms.queued || 0 });
   // SMS reminders only with the /apply consent and no STOP (the old Twilio T-2h row included).
   const smsOk = !!fresh.sms_consent_at && !fresh.sms_opt_out_at;
   const stmts = reminderRows(lead, booking, nowMs, origin).filter((r) => r.channel !== 'sms' || smsOk).map((r) => db.prepare(`INSERT OR IGNORE INTO b2b_reminders (lead_id, booking_uid, kind, channel, due_at, call_at, to_addr, subject, body, status, created_at, is_test)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`).bind(lead.id, `${provider}:${booking.uid}`, r.kind, r.channel, r.due_at, booking.start || null, r.to, r.subject, r.body, nowIso, lead.is_test || 0));
   await db.batch(stmts);
-  return json({ ok: true, lead_id: lead.id, stage: 'Call Booked', reminders: stmts.length });
+  return json({ ok: true, lead_id: lead.id, stage: 'Call Booked', reminders: stmts.length, sms: sms.queued || 0 });
 }
 
 // Cancelled booking: cancel every queued reminder and Telnyx scheduled event for the lead (no stage change).
@@ -671,10 +682,11 @@ async function bookingCancelled(env, provider, eventId, type, leadId, email) {
   if (!(await logEvent(env.DB, provider, eventId, type, lead?.id || null, 'ok', 'booking cancelled'))) return json({ ok: true, duplicate: true });
   if (!lead) return json({ ok: true, lead_id: null, note: 'no lead matched' });
   const r = await setterCancel(env, lead.id, 'booking cancelled');
+  await smsOnCancelled(env, lead.id);
   return json({ ok: true, lead_id: lead.id, cancelled: r.cancelled });
 }
 
-async function webhookRoute(request, env, provider) {
+async function webhookRoute(request, env, provider, ctx = null) {
   if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405, { Allow: 'POST' });
   const secret = { calcom: env.CALCOM_WEBHOOK_SECRET, calendly: env.CALENDLY_SIGNING_KEY, stripe: env.STRIPE_WEBHOOK_SECRET }[provider];
   if (!secret || !env.DB) return json({ ok: false, error: 'not_configured' }, 503);
@@ -693,9 +705,9 @@ async function webhookRoute(request, env, provider) {
     const md = p.metadata || {}; const att = (p.attendees || [])[0] || {};
     if (type === 'BOOKING_CANCELLED') return bookingCancelled(env, provider, eventId, type, md.lead_id, att.email || p.responses?.email?.value);
     if (type !== 'BOOKING_CREATED' && type !== 'BOOKING_RESCHEDULED') { await logEvent(db, provider, eventId, type, null, 'ignored', null); return json({ ok: true, ignored: type }); }
-    return bookingBooked(db, provider, eventId, type, { uid: String(p.uid || p.bookingId || eventId), start: p.startTime || null, email: att.email || p.responses?.email?.value || null, name: att.name || null,
+    return bookingBooked(db, provider, eventId, type, { uid: String(p.uid || p.bookingId || eventId), start: p.startTime || null, email: att.email || p.responses?.email?.value || null, name: att.name || null, tz: att.timeZone || null,
       lead_id: md.lead_id, join_url: md.videoCallUrl || p.videoCallData?.url || (typeof p.location === 'string' && /^https:/.test(p.location) ? p.location : null),
-      ...Object.fromEntries(UTM.map((k) => [k, md[k]])), ref: md.ref, click_id: md.click_id }, origin, env);
+      ...Object.fromEntries(UTM.map((k) => [k, md[k]])), ref: md.ref, click_id: md.click_id }, origin, env, ctx);
   }
   if (provider === 'calendly') {
     const type = String(ev.event || '');
@@ -705,9 +717,9 @@ async function webhookRoute(request, env, provider) {
     // A Calendly reschedule is canceled(rescheduled=true) + created, in any order: the new booking replaces the old items itself.
     if (type === 'invitee.canceled' && !p.rescheduled) return bookingCancelled(env, provider, eventId, type, tr.salesforce_uuid, p.email);
     if (type !== 'invitee.created') { await logEvent(db, provider, eventId, type, null, 'ignored', null); return json({ ok: true, ignored: type }); }
-    return bookingBooked(db, provider, eventId, type, { uid: String(p.uri || eventId), start: se.start_time || null, email: p.email || null, name: p.name || null,
+    return bookingBooked(db, provider, eventId, type, { uid: String(p.uri || eventId), start: se.start_time || null, email: p.email || null, name: p.name || null, tz: p.timezone || null,
       lead_id: tr.salesforce_uuid, join_url: se.location?.join_url || null, ...Object.fromEntries(UTM.map((k) => [k, tr[k]])),
-      ref: (/ref:([^|]+)/.exec(tr.utm_content || '') || [])[1]?.replace(/^-$/, '') || null, click_id: (/cid:([^|]+)/.exec(tr.utm_content || '') || [])[1]?.replace(/^-$/, '') || null }, origin, env);
+      ref: (/ref:([^|]+)/.exec(tr.utm_content || '') || [])[1]?.replace(/^-$/, '') || null, click_id: (/cid:([^|]+)/.exec(tr.utm_content || '') || [])[1]?.replace(/^-$/, '') || null }, origin, env, ctx);
   }
   // stripe
   const type = String(ev.type || '');
@@ -785,7 +797,8 @@ async function crmData(db, withTest, env, origin = '') {
   const pre = await precallRows(db, withTest);
   const byLead = new Map();
   for (const r of pre) if (r.lead_id) byLead.set(r.lead_id, [...(byLead.get(r.lead_id) || []), r]);
-  const leads = (rows || []).map(({ edit_key, ip_hash, ...l }) => ({ ...l, demo_url: l.demo_slug ? `${origin}/demo/${l.demo_slug}` : null, precall: byLead.get(l.id) || [] }));
+  const sms = await smsForCrm(db, new Set((rows || []).map((l) => l.id)));
+  const leads = (rows || []).map(({ edit_key, ip_hash, ...l }) => ({ ...l, demo_url: l.demo_slug ? `${origin}/demo/${l.demo_slug}` : null, precall: byLead.get(l.id) || [], sms: sms.get(l.id) || null }));
   const shown = new Set(leads.map((l) => l.id));
   const precallStandalone = pre.filter((r) => !r.lead_id || !shown.has(r.lead_id));
   const counts = Object.fromEntries(ALL_STAGES.map((s) => [s, 0]));
@@ -825,6 +838,7 @@ async function crmApi(request, env, path) {
   if (!body) return json({ ok: false, error: 'invalid_json' }, 400);
   const nowIso = iso();
   if (path === '/crm/setter' || path === '/crm/setter/test-call') return setterCrm(env, path, body, new URL(request.url).origin);
+  if (path === '/crm/sms/simulate') return smsSimulate(env, body); // dry run only, is_test leads only
   if (path === '/crm/lead') {
     const lead = await db.prepare('SELECT id FROM b2b_leads WHERE id = ?').bind(String(body.id || '')).first();
     if (!lead) return json({ ok: false, error: 'not_found' }, 404);
@@ -931,6 +945,19 @@ export async function macframesSite(request, env, ctx, url) {
   return html(notFoundPage(MF_PATHS), 404);
 }
 
+// Headless QC of the SMS dry run: the developer or qc bot token (dashboard bot_tokens), is_test leads only, dry run only.
+async function smsQc(request, env) {
+  if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405, { Allow: 'POST' });
+  if (!env.DB) return json({ ok: false, error: 'not_configured' }, 503);
+  const bot = await botOf(request, env.DB);
+  if (bot !== 'developer' && bot !== 'qc') return json({ ok: false, error: 'unauthorized' }, 401);
+  const { text, tooBig } = await readBody(request, 16 * 1024);
+  if (tooBig) return json({ ok: false, error: 'too_large' }, 413);
+  const body = parseJson(text);
+  if (!body) return json({ ok: false, error: 'invalid_json' }, 400);
+  return smsSimulate(env, body);
+}
+
 // Entry from worker.js: a Response for every path this module owns, else null.
 export async function routeB2B(request, env, ctx, url) {
   const p = url.pathname;
@@ -948,9 +975,10 @@ export async function routeB2B(request, env, ctx, url) {
       if (rest === '/precall') return await precallApi(request, env);
       if (rest === '/demos' || rest.startsWith('/demos/')) return await demosApi(request, env, rest);
       const wh = /^\/webhooks\/(calcom|calendly|stripe)$/.exec(rest);
-      if (wh) return await webhookRoute(request, env, wh[1]);
+      if (wh) return await webhookRoute(request, env, wh[1], ctx);
       if (rest === '/crm' || rest.startsWith('/crm/')) return await crmApi(request, env, rest);
-      if (rest.startsWith('/telnyx/')) { const t = await routeTelnyx(request, env, rest); if (t) return t; }
+      if (rest.startsWith('/telnyx/')) { const t = await routeTelnyx(request, env, rest, ctx); if (t) return t; }
+      if (rest === '/sms/qc') return await smsQc(request, env);
     } catch (err) {
       console.error('b2b api', rest, err.message);
       return json({ ok: false, error: 'server_error' }, 500);

@@ -106,3 +106,21 @@ details.settings > summary { cursor: pointer; font-weight: 600; font-size: 17px;
 /* macframes.io/booked pre-call prep (Step 3 answers + links) */
 .precall ol,.precall ul{margin:4px 0 10px;padding-left:20px}.precall li{margin:0 0 4px;overflow-wrap:anywhere}.precall>div{margin:0 0 8px}
 #precall .card{margin:0 0 12px}
+
+/* two-way SMS thread (src/sms_flow.js) */
+.chip.warn{color:var(--warn);border-color:var(--warn)}
+.thread{display:flex;flex-direction:column;gap:6px;margin:8px 0 10px;max-width:520px}
+.bub{max-width:82%;padding:8px 12px;border-radius:16px;font-size:14px;line-height:1.35}
+.bub .bt{white-space:pre-wrap;overflow-wrap:anywhere}
+.bub .bm{font-size:11px;margin-top:3px;opacity:.75}
+.bub.out{align-self:flex-start;background:#E9E9EB;color:#111;border-bottom-left-radius:4px}
+.bub.in{align-self:flex-end;background:#2F7CF6;color:#fff;border-bottom-right-radius:4px}
+.bub.dry{outline:1px dashed var(--warn);outline-offset:1px}
+.bub.off{opacity:.55}
+.smsflag{border:1px solid var(--warn);border-radius:8px;padding:6px 10px;margin:0 0 8px;font-size:13px}
+.smsflag .q{margin-top:4px;color:var(--ink2)}
+.simbox{border-top:1px solid var(--line);padding-top:8px}
+.simbox .row{display:flex;gap:6px;flex-wrap:wrap}
+.simbox input{flex:1 1 180px;min-width:0}
+.smslist{margin:0;padding-left:18px}.smslist li{margin:0 0 4px}
+.linkbtn{background:none;border:0;padding:0;font:inherit;color:var(--ink);text-decoration:underline;cursor:pointer}
