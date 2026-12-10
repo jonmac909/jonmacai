@@ -147,6 +147,11 @@ export async function chatRedirect(request, env, ctx) {
   return fixedRedirect(request, env, ctx, 'web', 'chat', ['wa.me']);
 }
 
+// jonmac.ai/dfy: Jon's DFY offer Google Doc, same rules as /chat, web piece 'dfy' (migration 0066). docs.google.com only.
+export async function dfyRedirect(request, env, ctx) {
+  return fixedRedirect(request, env, ctx, 'web', 'dfy', ['docs.google.com']);
+}
+
 // jonmac.ai/threads: the Threads bio link for @jonmacofficial (platform 'th', external id 'bio', migration 0049).
 // Same as /hq: click logged, jm_vid cookie, stored target sent as is (no UTM). Only Skool targets redirect.
 export async function threadsRedirect(request, env, ctx) {
