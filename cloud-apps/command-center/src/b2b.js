@@ -1,6 +1,7 @@
 // MacFrames B2B funnel (card t_0c46d691255e42dd; spec: macframes-leadgen-funnel-build-plan.md components 1, 2, 5, 6).
 // Public: /apply (6-step qualifier), /apply/booked, /apply/spec (printable ROI & Install Spec), /demo/<slug> (noindex
-// prospect pages with view tracking), /robots.txt (the main site's file plus Disallow: /demo/).
+// prospect pages with view tracking; noindex by meta tag and X-Robots-Tag header, not robots.txt: jonmac.ai/robots.txt is
+// Cloudflare's managed file and a Disallow would stop search engines from reading the noindex).
 // API: POST /api/b2b/apply (the form), POST|GET /api/b2b/demos (Bearer B2B_PUBLISH_TOKEN), webhooks /api/b2b/webhooks/
 // calcom|calendly|stripe (signed; unset secret = 503, bad signature = 401), CRM data /api/b2b/crm* and the page /dash/b2b
 // (dashboard session). Tables: migrations/0065_b2b_funnel.sql. Non-secret settings live in b2b_config (CRM Settings panel).
@@ -677,25 +678,9 @@ async function crmApi(request, env, path) {
   return json({ ok: false, error: 'not_found' }, 404);
 }
 
-// ---- robots.txt: the main site's file plus Disallow: /demo/ ----
-export const DEMO_DISALLOW = '\n# Private prospect demo pages\nUser-agent: *\nDisallow: /demo/\n';
-async function robots(request, env) {
-  let text = '';
-  let headers = { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' };
-  try {
-    if (env.APEX) {
-      const r = await env.APEX.fetch(request);
-      if (r.ok) { text = await r.text(); const ct = r.headers.get('Content-Type'); if (ct) headers['Content-Type'] = ct; }
-    }
-  } catch (err) { console.error('robots apex', err.message); }
-  if (/^\s*Disallow:\s*\/demo\/?\s*$/im.test(text)) return new Response(text, { headers });
-  return new Response(`${text.replace(/\s*$/, '\n')}${DEMO_DISALLOW}`.replace(/^\n+/, ''), { headers });
-}
-
 // Entry from worker.js: a Response for every path this module owns, else null.
 export async function routeB2B(request, env, ctx, url) {
   const p = url.pathname;
-  if (p === '/robots.txt') return robots(request, env);
   if (p === '/apply' || p === '/apply/' || p === '/apply/booked' || p === '/apply/booked/' || p === '/apply/spec' || p === '/apply/spec/') {
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': NOINDEX } });
     const cfg = await readConfig(env.DB);

@@ -257,7 +257,7 @@ test('CRM API: signed out 401; signed in reads pipeline, moves stage, marks show
   assert.match(page, /youtube-nocookie\.com\/embed\/abcdefghijk/, '/apply picks up the VSL from config');
 });
 
-test('pages: /apply placeholder when no VSL, booked + spec render, robots adds Disallow /demo/', async () => {
+test('pages: /apply placeholder when no VSL, booked + spec render, other paths are not ours', async () => {
   const env = makeEnv({ APEX: { fetch: async () => new Response('User-agent: *\nAllow: /\n', { headers: { 'Content-Type': 'text/plain' } }) } });
   const a = await call(env, '/apply');
   assert.equal(a.status, 200);
@@ -267,8 +267,7 @@ test('pages: /apply placeholder when no VSL, booked + spec render, robots adds D
   assert.match(await (await call(env, '/apply/booked')).text(), /Calendar checklist/);
   assert.match(await (await call(env, '/apply/spec')).text(), /MacFrames ROI &amp; Install Spec/);
   assert.equal((await call(env, '/apply/nope')).status, 404);
-  const rb = await (await call(env, '/robots.txt')).text();
-  assert.match(rb, /^User-agent: \*\nAllow: \/\n/); assert.match(rb, /Disallow: \/demo\/\n$/);
+  assert.equal(await routeB2B(new Request(`${BASE}/robots.txt`), env, undefined, new URL(`${BASE}/robots.txt`)), null, 'robots.txt stays the main site file');
   assert.equal(await routeB2B(new Request(`${BASE}/dash/`), env, undefined, new URL(`${BASE}/dash/`)), null, 'other paths are not ours');
 });
 

@@ -192,7 +192,7 @@ export default {
       return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
     }
     if (url.pathname === '/track' || url.pathname.startsWith('/track/')) return handleTracker(request, env);
-    // MacFrames B2B funnel (src/b2b.js): /apply, /demo/<slug>, /api/b2b/*, /robots.txt; its CRM page is /dash/b2b below.
+    // MacFrames B2B funnel (src/b2b.js): /apply, /demo/<slug>, /api/b2b/*; its CRM page is /dash/b2b below.
     { const b2b = await routeB2B(request, env, ctx, url); if (b2b) return b2b; }
     // Dashboard 2 (docs/dashboard-2.md): its own pages under public/d2; data comes from /dashboard/api/d2.
     if (url.pathname === D2) {
