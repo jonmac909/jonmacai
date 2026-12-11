@@ -305,11 +305,13 @@ async function applyAnswerMatches(db, cands, pre = {}) {
   const byId = new Map(pieces.map((p) => [p.id, p]));
   const ytPiece = new Map(pieces.filter((p) => p.platform === 'yt' && p.external_id).map((p) => [p.external_id, p]));
   const owners = new Map(); // platform code -> linkOwners
+  const matched = new Map(); // answer -> matchAnswer slug
   for (const { x, answer } of want) {
     let p = null, slug = null;
     for (const m of answer.matchAll(YT_IDS)) if ((p = ytPiece.get(m[1]) || null)) break;
     if (!p) {
-      slug = matchAnswer(answer, links);
+      if (!matched.has(answer)) matched.set(answer, matchAnswer(answer, links)); // same answer, one match per read
+      slug = matched.get(answer);
       const code = slug ? links.find((l) => l.slug === slug)?.code : null;
       if (code) {
         if (!owners.has(code)) owners.set(code, await linkOwners(db, pieces.filter((q) => q.platform === code), links.filter((l) => l.code === code)));
@@ -334,7 +336,7 @@ async function looseOf(db, rows, pre = {}) {
     if (x.at && !x.renewal && x.kind !== 'cancel' && em) emailCandidates.push({ x, email: em });
   }
   if (emailCandidates.length) await applyLeadMatches(db, emailCandidates);
-  const answerCandidates = out.map((x, i) => ({ x, row: rows[i] })).filter(({ x }) => x.at && !x.renewal && x.kind !== 'cancel' && x.by !== 'email');
+  const answerCandidates = out.map((x, i) => ({ x, row: rows[i] })).filter(({ x, row }) => x.at && x.kind === 'join' && row.source === 'skool' && x.by !== 'email'); // the answer is about the join only
   if (answerCandidates.length) await applyAnswerMatches(db, answerCandidates, pre).catch((err) => console.error('skool answer match', err));
   const timed = out.filter((x) => x.at && !x.renewal && x.kind !== 'cancel' && x.by !== 'email' && x.by !== 'answer'); // renewals, cancels, email- and answer-matched sales get no 24 h last-click guess
   const loc = new Map(out.map((x, i) => [x, rows[i].location])); // Skool's location stays off the rows (no buyer detail in JSON)
@@ -507,7 +509,7 @@ export async function saveAttribution(db,{ all = false, limit = 5000 } = {}, now
   // Besides never-stored sales, the last REFRESH_DAYS of estimated or empty answers are stored again (t_920c92d437634b45:
   // a sale stored as "no piece" before its video's piece, or its buyer's join answer, reached Track stayed empty for MacFrames).
   const want = all ? null : new Set(((await db.prepare(`SELECT id FROM tr_sales WHERE attributed_at IS NULL
-    OR (at >= ? AND matched_piece IS NULL AND (attribution_rule IS NULL OR attribution_rule IN (?, ?))) ORDER BY attributed_at IS NOT NULL, at DESC LIMIT ?`)
+    OR (at >= ? AND matched_piece IS NULL AND (attribution_rule IS NULL OR attribution_rule IN (?, ?))) ORDER BY attributed_at IS NOT NULL, attributed_at LIMIT ?`)
     .bind(iso(nowMs - REFRESH_DAYS * 864e5), RULE_CONTENT, RULE_FALLBACK, limit).all()).results || []).map((r) => r.id));
   if (want && !want.size) return { checked: 0, written: 0, changed: 0 };
   // A sale matchSale credited before this rule (stored match, no rule yet): re-run it under the rule; it keeps the pure

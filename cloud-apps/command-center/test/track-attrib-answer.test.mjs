@@ -105,3 +105,11 @@ test('loosePiece / looseMethod: the named piece comes first, cancels never', () 
   assert.equal(loosePiece({ kind: 'join', slug: 'banana' }, own), 2);
   assert.equal(looseMethod({ by: 'answer' }), 'answer');
 });
+
+test('review: the join answer never claims a later upsell by the same buyer', async () => {
+  const { db, env, P } = await seed();
+  await db.prepare("INSERT INTO tr_sales (id, source, kind, amount, currency, email, at, created_at) VALUES ('skool:p684:upsell:2', 'skool', 'upsell', 100, 'USD', 'paco@example.com', ?, 'x')").bind(iso(PACO + MIN)).run();
+  const up = (await recent(env)).sales.find((s) => s.kind === 'upsell');
+  assert.notEqual(up.attribution_rule, 'skool_answer');
+  assert.notEqual(up.attributed_piece, P.antigravity);
+});
