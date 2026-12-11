@@ -9,6 +9,7 @@
 import { readSession, timingSafeEqualString } from './auth.js';
 import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './trackfilter.js';
 import { readVid } from './trackv2.js';
+import { serveR2 } from './prooffiles.js';
 import { applyPage, bookedPage, specPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL } from './b2b_pages.js';
 import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterWithScript, validTz, retryFailedCancels } from './telnyx_setter.js';
 import { smsOnBooked, smsOnCancelled, burstDone, modeFor, readSmsCfg, smsForCrm, smsSimulate } from './sms_flow.js';
@@ -919,6 +920,11 @@ async function bookedVideo(request, env) {
   return new Response(request.method === 'HEAD' || r.status === 304 ? null : r.body, { status: r.status, headers: out });
 }
 
+// macframes.io/media/<name>.mp4|jpg (2026-12-11): the hero VSL + poster from R2 UPLOADS media/ (uploaded by hand, S3
+// multipart), byte ranges for iPhone/seek. File names carry a date, so a new video gets a new name: cache for a year.
+const MF_MEDIA_PATH = /^\/media\/([a-z0-9-]{1,60})\.(mp4|jpg)$/;
+const MF_MEDIA_HEADERS = { 'Cache-Control': 'public, max-age=31536000, immutable' };
+
 export async function macframesSite(request, env, ctx, url) {
   const q = rawSearch(request.url);
   if (url.hostname !== MF_HOST) return moved(`https://${MF_HOST}${url.pathname}${q}`); // www.macframes.io/*
@@ -933,6 +939,7 @@ export async function macframesSite(request, env, ctx, url) {
     return html(applyPage(cfg, MF_PATHS));
   }
   { const a = await applyAsset(request, env, p); if (a) return a; }
+  { const mm = MF_MEDIA_PATH.exec(p); if (mm) return serveR2(request, env, `media/${mm[1]}.${mm[2]}`, mm[2] === 'mp4' ? 'video/mp4' : 'image/jpeg', MF_MEDIA_HEADERS); }
   if (p === BOOKED_VIDEO_PATH) {
     try { return await bookedVideo(request, env); } catch (err) { console.error('booked video', String(err?.message || err).slice(0, 120)); return new Response('Not available', { status: 502, headers: { 'X-Robots-Tag': NOINDEX, 'X-Content-Type-Options': 'nosniff', 'Content-Type': 'text/plain; charset=utf-8' } }); }
   }
