@@ -195,6 +195,7 @@ const APPLY_CSS = `
 .hero{padding-top:clamp(28px,5vw,48px);padding-bottom:clamp(20px,3vw,28px);text-align:center}
 .hero h1{font-weight:700;max-width:1200px;margin-inline:auto}
 .hero .sub{max-width:1000px}
+.sub-l{display:block}
 .vsl{position:relative;width:100%;aspect-ratio:16/9;border-radius:14px;overflow:hidden;border:1px solid #34343B;background:#0B0B0F;box-shadow:var(--vsl-shadow)}
 .vsl iframe,.vsl video{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
 .vsl-ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;cursor:pointer;background:radial-gradient(ellipse 60% 70% at 50% 42%,rgba(37,99,235,0.18),transparent 70%),linear-gradient(160deg,#16161B 0%,#0E0E12 55%,#09090B 100%);-webkit-tap-highlight-color:transparent}
@@ -411,12 +412,20 @@ export const FAQS = [
 // /apply hero player: VSL_URL from CRM Settings (read live per request). YouTube, Loom, Vimeo or https .mp4;
 // anything else (blank, http:, javascript:, data:, garbage) shows the dark placeholder that scrolls to the booking card.
 const VSL_TITLE = 'MacFrames overview video';
+// Our own hosted videos (macframes.io/media/<name>.mp4, R2 UPLOADS media/, src/b2b.js mfMedia) get <name>.jpg as poster.
+export const MF_MEDIA_RE = /^https:\/\/macframes\.io\/media\/([a-z0-9-]{1,60})\.mp4$/;
+// Hero subheadline (Jon 2026-12-11): two lines, line 2 always on its own line (.sub-l is a block).
+export const HERO_SUB = ['Your reels and long videos go live in 7 days', 'with a DM lead engine and 4 months of hands-on support.'];
 const VSL_ALLOW = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen';
 const GLYPH = (d) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;
 export function vslPlayer(url) {
   const e = videoEmbed(url);
   if (e?.kind === 'iframe') return `<div class="vsl" data-vsl="embed"><iframe src="${esc(e.src)}" title="${esc(VSL_TITLE)}" allow="${esc(VSL_ALLOW)}" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`;
-  if (e?.kind === 'video') return `<div class="vsl" data-vsl="video"><video src="${esc(e.src)}" controls playsinline preload="metadata" title="${esc(VSL_TITLE)}"></video></div>`;
+  if (e?.kind === 'video') {
+    const pm = MF_MEDIA_RE.exec(e.src);
+    const poster = pm ? ` poster="https://macframes.io/media/${pm[1]}.jpg"` : '';
+    return `<div class="vsl" data-vsl="video"><video src="${esc(e.src)}"${poster} controls playsinline preload="metadata" title="${esc(VSL_TITLE)}"></video></div>`;
+  }
   const bar = `<div class="vsl-bar" aria-hidden="true">${GLYPH('M8 5v14l11-7z')}<span>0:00</span><span class="vsl-track"><i></i></span>${GLYPH('M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z')}${GLYPH('M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z')}</div>`;
   return `<div class="vsl" data-vsl="placeholder"><div class="vsl-ph" role="button" tabindex="0" aria-label="Watch the overview (scrolls to the booking form)"><span class="vsl-play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span>${bar}</div></div>`;
 }
@@ -478,7 +487,7 @@ export function applyPage(cfg, paths = APPLY_PATHS) {
 <main>
 <section class="wrap hero" id="top">
 <h1>Install My AI Content Machine Inside Your Business</h1>
-<p class="sub">Your reels and long videos go live in 7 days &mdash; with a DM lead engine and 4 months of hands-on support.</p>
+<p class="sub"><span class="sub-l">${HERO_SUB[0]}</span> <span class="sub-l">${HERO_SUB[1]}</span></p>
 <div class="stage">${vslPlayer(cfg.VSL_URL)}</div>
 ${ctaBtn()}
 </section>
