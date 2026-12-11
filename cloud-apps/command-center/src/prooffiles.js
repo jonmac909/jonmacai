@@ -69,7 +69,7 @@ export async function serveR2(request, env, key, contentType, extraHeaders = {})
     obj = request.method === 'HEAD' || want?.suffix === 0 ? await env.UPLOADS.head(key) : await env.UPLOADS.get(key, ranged ? { range: want } : {});
   } catch (err) {
     if (ranged) return new Response('Range not satisfiable', { status: 416 }); // R2 throws on a range past the end
-    console.error('proof file read failed', err);
+    console.error('R2 read failed', key, err);
     return new Response('Storage failed; try again', { status: 502 });
   }
   if (!obj) return new Response('Not found', { status: 404 });
