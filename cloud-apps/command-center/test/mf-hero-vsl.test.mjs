@@ -46,8 +46,8 @@ const hero = (h) => (/<section class="wrap hero"[\s\S]*?<\/section>/.exec(h) || 
 test('hero subheadline: two block lines, no dash, old sentence gone', async () => {
   const h = await (await get('https://macframes.io/', await env())).text();
   const s = hero(h);
-  assert.ok(s.includes(`<p class="sub"><span class="sub-l">${L1}</span> <span class="sub-l">${L2}</span></p>`), 'two-line markup');
-  assert.match(h, /\.sub-l\{display:block\}/, 'line 2 always starts on its own line');
+  assert.ok(s.includes(`<p class="sub"><span class="sub-l">${L1.replace(' 7 days', ' 7&nbsp;days')}</span> <span class="sub-l">${L2.replace('hands-on support.', '<span class="nw">hands-on</span>&nbsp;support.')}</span></p>`), 'two-line markup');
+  assert.match(h, /\.sub-l\{display:block[;}]/, 'line 2 always starts on its own line');
   assert.doesNotMatch(h, /go live in 7 days (&mdash;|â€”|&ndash;|â€“)/, 'old dash sentence gone');
   assert.doesNotMatch(s, /&mdash;|&ndash;|&#821[12];|[â€”â€“~]/, 'no em/en dash or tilde in the hero');
 });
