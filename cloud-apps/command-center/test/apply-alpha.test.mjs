@@ -36,7 +36,7 @@ test('hero: exact H1 + blue subheadline, the 16:9 VSL, one Book a Call button; p
   const h = await page();
   const hero = h.match(/<section class="wrap hero"[\s\S]*?<\/section>/)[0];
   assert.match(hero, /<h1>Install My AI Content Machine Inside Your Business<\/h1>/);
-  assert.match(hero, /<p class="sub"><span class="sub-l">Your reels and long videos go live in 7 days<\/span> <span class="sub-l">with a DM lead engine and 4 months of hands-on support\.<\/span><\/p>/);
+  assert.match(hero, /<p class="sub"><span class="sub-l">Your reels and long videos go live in 7&nbsp;days<\/span> <span class="sub-l">with a DM lead engine and 4 months of <span class="nw">hands-on<\/span>&nbsp;support\.<\/span><\/p>/);
   assert.match(hero, /data-vsl="placeholder"/);
   assert.deepEqual([...hero.matchAll(/<a class="btn[^"]*" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => `${m[2]} ${m[1]}`), ['Book a Call #qualify']);
   assert.match(h, /t=document\.getElementById\('qualify'\)/);

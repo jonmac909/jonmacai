@@ -7,7 +7,7 @@ import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
 
 // 2026-12-11 (t_4664db5691f6454b): the same words on two lines, the dash gone (test/mf-hero-vsl.test.mjs).
-const NEW = '<span class="sub-l">Your reels and long videos go live in 7 days</span> <span class="sub-l">with a DM lead engine and 4 months of hands-on support.</span>';
+const NEW = '<span class="sub-l">Your reels and long videos go live in 7&nbsp;days</span> <span class="sub-l">with a DM lead engine and 4 months of <span class="nw">hands-on</span>&nbsp;support.</span>';
 const OLD = /Your first Shorts and Longs go live in 7 days (&mdash;|—)/;
 const ASSETS = { fetch: async () => new Response('missing', { status: 404 }) };
 const APEX = { fetch: async () => new Response('apex', { status: 404 }) };
