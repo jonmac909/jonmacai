@@ -25,13 +25,20 @@ timing.sleep = async (ms) => { virt += ms; };
 
 let calls = [];
 let resendStatus = 200;
+// Cal.com GET /v2/bookings/{uid}: uid -> list of answers, one per call (the last one repeats); none: 404
+let calBookings = {};
 function stubFetch() {
-  calls = []; resendStatus = 200;
+  calls = []; resendStatus = 200; calBookings = {};
   globalThis.fetch = async (url, init = {}) => {
     const u = String(url); const method = init.method || 'GET';
     const body = init.body ? JSON.parse(init.body) : null;
     calls.push({ url: u, method, body, headers: init.headers || {}, at: timing.now() });
     if (u === 'https://api.cal.com/v2/me') return Response.json({ status: 'success', data: { email: JON_INBOX } });
+    if (u.startsWith('https://api.cal.com/v2/bookings/') && method === 'GET') {
+      const q = calBookings[decodeURIComponent(u.slice('https://api.cal.com/v2/bookings/'.length))];
+      if (!q) return Response.json({ status: 'error' }, { status: 404 });
+      return Response.json({ status: 'success', data: q.length > 1 ? q.shift() : q[0] });
+    }
     if (u === 'https://api.resend.com/emails' && method === 'POST') return resendStatus === 200 ? Response.json({ id: `re_${calls.length}` }) : Response.json({ message: 'boom' }, { status: resendStatus });
     if (u.startsWith('https://api.resend.com/emails/')) return Response.json({ last_event: 'delivered' });
     if (u.startsWith('https://api.telnyx.com/v2/')) {
@@ -62,9 +69,10 @@ async function addLead(env, extra = {}) {
 function makeCtx() { const p = []; return { waitUntil: (x) => p.push(x), done: () => Promise.all(p) }; }
 async function call(env, path, init = {}) { const ctx = makeCtx(); const req = new Request(`${BASE}${path}`, init); const r = await routeB2B(req, env, ctx, new URL(req.url)); await ctx.done(); return r; }
 const post = (body, headers = {}) => ({ method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
-function cal(type, lead, { uid = 'bk1', start, minutes = 30, tz = 'America/Vancouver', rescheduleUid, eventTypeId = 8246369, email } = {}) {
+const MEET = 'https://meet.google.com/abc-defg-hij';
+function cal(type, lead, { uid = 'bk1', start, minutes = 30, tz = 'America/Vancouver', rescheduleUid, eventTypeId = 8246369, email, meet = MEET } = {}) {
   const p = { uid, eventTypeId, startTime: start, endTime: new Date(Date.parse(start) + minutes * 60e3).toISOString(), organizer: { name: 'Jon Mac', timeZone: 'America/Vancouver' },
-    attendees: [{ name: lead?.name || 'Sarah Lee', email: email || lead?.email, timeZone: tz }], metadata: { lead_id: lead?.id, videoCallUrl: 'https://meet.google.com/abc-defg-hij' } };
+    attendees: [{ name: lead?.name || 'Sarah Lee', email: email || lead?.email, timeZone: tz }], metadata: { lead_id: lead?.id, ...(meet ? { videoCallUrl: meet } : {}) } };
   if (rescheduleUid) p.rescheduleUid = rescheduleUid;
   const raw = JSON.stringify({ triggerEvent: type, payload: p });
   return post(raw, { 'X-Cal-Signature-256': createHmac('sha256', 'cal-secret').update(raw).digest('hex') });
@@ -126,8 +134,8 @@ test('wording: Email 1 subject/body, Email 2 plain text, the texts; attendee tz,
   assert.doesNotMatch(e1.subject, /^(Confirmed|New event|Accepted)\b/i, 'never reads as a copy of the Cal.com confirmation');
   assert.doesNotMatch(e1.subject, /\$|price|free|!|guarantee/i, 'factual: no price, no hype');
   assert.match(e1.text, /^Hi Sarah,\n\nYour MacFrames Strategy Call with Jon Mac at 09:30am \(Los Angeles Time\) on Monday, December 14, 2026 is scheduled\./);
-  for (const s of ['Your AI Content Machine Is One Call Away', 'This is NOT a coaching call.', "You've already passed our quick application.", 'Your 7-day launch plan.', 'with only 2 to 3 hours of your time in Month 1', 'This is a Google Meet video call.', 'MacFrames by Jon Mac', 'Unsubscribe from notifications about this event']) assert.ok(e1.text.includes(s), s);
-  for (const h of ['>Prepare for your call<', '>Join now<', '>Google<', '>Outlook<', '>Apple (.ics)<', '>Reschedule<', '>Cancel<', 'name="viewport"', 'max-width:600px']) assert.ok(e1.html.includes(h), h);
+  for (const s of ['Your AI Content Machine Is One Call Away', 'This is NOT a coaching call.', "You've already passed our quick application.", 'Your 7-day launch plan.', 'with only 2 to 3 hours of your time in Month 1', 'Location: Google Meet video call: https://meet.google.com/abc-defg-hij', 'MacFrames by Jon Mac', 'Unsubscribe from notifications about this event']) assert.ok(e1.text.includes(s), s);
+  for (const h of ['>Prepare for your call<', '>Join Google Meet<', '>Google<', '>Outlook<', '>Apple (.ics)<', '>Reschedule<', '>Cancel<', 'name="viewport"', 'max-width:600px']) assert.ok(e1.html.includes(h), h);
   assert.ok(e1.html.includes('https://macframes.io/booked?lead=l_0000000000000001&amp;uid=u1&amp;start=2026-12-14T17%3A30%3A00.000Z'), 'prep page for this booking');
   assert.ok(e1.html.includes('https://app.cal.com/reschedule/u1') && e1.html.includes('https://app.cal.com/booking/u1?cancel=true'));
   assert.ok(e1.html.includes(`https://jonmac.ai/api/b2b/followup/u/${'a'.repeat(32)}`));
@@ -136,7 +144,7 @@ test('wording: Email 1 subject/body, Email 2 plain text, the texts; attendee tz,
   const e2 = email2(bk);
   assert.equal(e2.subject, 'Today at 9:30 AM PT: our MacFrames call');
   assert.match(e2.text, /^Hi Sarah, it's Jon from MacFrames 👋\n\nJust a reminder that our call is today, Mon Dec 14 at 9:30 AM PT\. Please reply to this email to confirm you can make it\./);
-  assert.match(e2.text, /talk for about 30 minutes/); assert.match(e2.text, /Google Meet: https:\/\/meet\.google\.com\/abc-defg-hij/);
+  assert.match(e2.text, /talk for about 30 minutes/); assert.match(e2.text, /\nJoin Google Meet: https:\/\/meet\.google\.com\/abc-defg-hij\n/);
   assert.doesNotMatch(e2.html, /<img/, 'no banner');
   assert.match(email2({ ...bk, end_at: '2026-12-14T18:15:00.000Z', minutes: 45 }).text, /about 45 minutes/);
   const ny = { ...bk, tz: 'America/New_York' };
@@ -513,20 +521,35 @@ async function inbound(env, from, msgId, subject = 'Question') {
   return r;
 }
 
-test('mfMail: MacFrames key -> MacFrames account, jon@mail.macframes.io unless FOLLOWUP_FROM is on that domain; no key -> exactly the old sender', async () => {
-  const { mfMail, MF_FROM } = await import('../src/mfmail.js');
+const LEAD_FROM = 'Jon Mac <jon@thejonmac.com>';
+const LEAD_REPLY_TO = ['jon@thejonmac.com', 'jon@macframes.io'];
+test('mfMail: MacFrames key -> lead emails from jon@thejonmac.com (reply-to Gmail + jon@macframes.io), notes to Jon from jon@mail.macframes.io; no key -> exactly the old sender', async () => {
+  const { mfMail, MF_FROM, MF_LEAD, isMfSender } = await import('../src/mfmail.js');
   assert.equal(MF_FROM, 'Jon Mac <jon@mail.macframes.io>');
-  assert.deepEqual(mfMail({ RESEND_API_KEY: 'shared', RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'Jon Mac <jon@replies.jonmac.ai>' }), { key: 'mfk', from: MF_FROM, replyTo: 'jon@macframes.io', account: 'mf' });
+  assert.deepEqual(MF_LEAD, { from: LEAD_FROM, replyTo: LEAD_REPLY_TO });
+  const mfEnv = { RESEND_API_KEY: 'shared', RESEND_API_KEY_MACFRAMES: 'mfk' };
+  assert.deepEqual(mfMail(mfEnv, { FOLLOWUP_FROM: 'Jon Mac <jon@replies.jonmac.ai>' }), { key: 'mfk', from: LEAD_FROM, replyTo: LEAD_REPLY_TO, account: 'mf' });
+  assert.deepEqual(mfMail(mfEnv, {}, { from: 'R <r@x.test>', replyTo: null }), { key: 'mfk', from: LEAD_FROM, replyTo: LEAD_REPLY_TO, account: 'mf' }, 'reminder / setter call shape');
+  assert.deepEqual(mfMail(mfEnv, {}, {}, { internal: true }), { key: 'mfk', from: MF_FROM, replyTo: null, account: 'mf' }, 'a note to Jon is never from himself');
+  // FOLLOWUP_FROM overrides on either MacFrames-account domain; a note to Jon only takes a mail.macframes.io one
   assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'MacFrames <team@Mail.MacFrames.io>' }).from, 'MacFrames <team@Mail.MacFrames.io>');
-  assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'X <x@evilmail.macframes.io.test>' }).from, MF_FROM);
+  assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'MacFrames <team@Mail.MacFrames.io>' }, {}, { internal: true }).from, 'MacFrames <team@Mail.MacFrames.io>');
+  assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'Jon <hi@TheJonMac.com>' }).from, 'Jon <hi@TheJonMac.com>');
+  assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'Jon <hi@TheJonMac.com>' }, {}, { internal: true }).from, MF_FROM);
+  assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'Jon Mac <jon@mail.macframes.io>' }).from, MF_FROM, 'the old sender is still accepted as an override');
+  assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'X <x@evilmail.macframes.io.test>' }).from, LEAD_FROM);
+  assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'X <x@thejonmac.com.evil.test>' }).from, LEAD_FROM);
+  for (const a of ['jon@mail.macframes.io', 'Jon Mac <jon@thejonmac.com>', 'X <x@MAIL.MACFRAMES.IO>']) assert.equal(isMfSender(a), true, a);
+  for (const a of ['jon@macframes.io', 'x@sub.thejonmac.com', 'x@notthejonmac.com', 'jon@replies.jonmac.ai', '']) assert.equal(isMfSender(a), false, a);
   assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_REPLY_TO: 'hi@macframes.io' }).replyTo, 'hi@macframes.io');
   assert.deepEqual(mfMail({ RESEND_API_KEY: 'shared' }, {}), { key: 'shared', from: 'Jon Mac <jon@replies.jonmac.ai>', replyTo: 'jon@macframes.io', account: 'shared' });
+  assert.deepEqual(mfMail({ RESEND_API_KEY: 'shared' }, {}, {}, { internal: true }), { key: 'shared', from: 'Jon Mac <jon@replies.jonmac.ai>', replyTo: 'jon@macframes.io', account: 'shared' }, 'legacy path ignores internal');
   assert.deepEqual(mfMail({ RESEND_API_KEY: 'shared' }, { FOLLOWUP_FROM: 'A <a@b.test>', FOLLOWUP_REPLY_TO: 'r@b.test' }), { key: 'shared', from: 'A <a@b.test>', replyTo: 'r@b.test', account: 'shared' });
   assert.deepEqual(mfMail({ RESEND_API_KEY: 'shared' }, { RESEND_FROM: 'R <r@x.test>' }, { from: 'R <r@x.test>', replyTo: null }), { key: 'shared', from: 'R <r@x.test>', replyTo: null, account: 'shared' });
   assert.equal(mfMail({}, {}).key, null);
 });
 
-test('MacFrames key set: Email 1 goes on the MacFrames account from jon@mail.macframes.io (reply-to jon@macframes.io), stored mf:, never polled with GET', async () => {
+test('MacFrames key set: Email 1 goes on the MacFrames account from jon@thejonmac.com (reply-to Gmail + jon@macframes.io), stored mf:, never polled with GET', async () => {
   stubFetch(); virt = 0;
   const env = makeEnv({ RESEND_API_KEY_MACFRAMES: 'mf_k' });
   await setCfg(env, { ...LIVE, FOLLOWUP_FROM: 'Jon Mac <jon@replies.jonmac.ai>' });
@@ -538,7 +561,7 @@ test('MacFrames key set: Email 1 goes on the MacFrames account from jon@mail.mac
   assert.match(f.email1.provider_id, /^mf:re_\d+$/);
   const e = emails()[0];
   assert.equal(auth(e), 'Bearer mf_k');
-  assert.equal(e.body.from, 'Jon Mac <jon@mail.macframes.io>'); assert.equal(e.body.reply_to, 'jon@macframes.io');
+  assert.equal(e.body.from, LEAD_FROM); assert.deepEqual(e.body.reply_to, LEAD_REPLY_TO);
   // an older row sent on the shared account is still polled (with the shared key); the mf row is not
   await env.DB.prepare("INSERT INTO b2b_followup (chain_uid, booking_uid, lead_id, kind, channel, due_at, status, idem_key, to_addr, provider_id, created_at, sent_at) VALUES ('old', 'old', ?, 'email1', 'email', ?, 'sent', 'old:email1', 'o@x.test', 're_old', ?, ?)").bind(lead.id, new Date().toISOString(), new Date().toISOString(), new Date().toISOString()).run();
   await runFollowups(env);
@@ -621,6 +644,113 @@ test('own senders: mail from @mail.macframes.io (and macframes.io, replies.jonma
   assert.equal(emails().length, 0);
 });
 
+test('sender per email kind: Email 1, Email 2 and the moved email from jon@thejonmac.com, alerts and forwards to Jon from jon@mail.macframes.io; no key: all exactly as before', async () => {
+  for (const mf of [true, false]) {
+    stubFetch(); virt = 0;
+    const env = makeEnv(mf ? { RESEND_API_KEY_MACFRAMES: 'mf_k' } : {});
+    await setCfg(env, LIVE);
+    const tz = dayTz();
+    const lead = await addLead(env, { tz, sms_consent_at: null });
+    await hook(env, 'BOOKING_CREATED', lead, { uid: `sk1-${mf}`, start: days(4), tz });
+    const e2 = (await byKind(env, lead.id)).email2;
+    virt = Date.parse(e2.due_at) - Date.now() + 1000; await runFollowups(env);
+    assert.equal((await byKind(env, lead.id)).email2.status, 'sent');
+    virt = 0;
+    await hook(env, 'BOOKING_RESCHEDULED', lead, { uid: `sk2-${mf}`, rescheduleUid: `sk1-${mf}`, start: days(6), tz });
+    assert.equal((await byKind(env, lead.id)).email_moved.status, 'sent');
+    const toLead = emails().filter((x) => x.body.to[0] === lead.email);
+    assert.equal(toLead.length, 3, 'Email 1, Email 2, moved');
+    for (const x of toLead) {
+      assert.equal(auth(x), mf ? 'Bearer mf_k' : 'Bearer re_k');
+      assert.equal(x.body.from, mf ? LEAD_FROM : 'Jon Mac <jon@replies.jonmac.ai>', x.body.subject);
+      assert.deepEqual(x.body.reply_to, mf ? LEAD_REPLY_TO : 'jon@macframes.io', x.body.subject);
+    }
+    // a reply only to jon@macframes.io: forwarded to Jon, from the MacFrames domain, reply-to the sender
+    await inbound(env, 'someone@gmail.test', `sk-fwd-${mf}@x.test`, 'Hi');
+    await runFollowups(env);
+    const fwd = emails().find((x) => x.body.subject === 'Fwd: Hi');
+    assert.ok(fwd, 'forward sent');
+    assert.deepEqual(fwd.body.to, [JON_INBOX]);
+    assert.equal(fwd.body.from, mf ? 'Jon Mac <jon@mail.macframes.io>' : 'Jon Mac <jon@replies.jonmac.ai>'); assert.equal(fwd.body.reply_to, 'someone@gmail.test');
+    // an alert to Jon: from the MacFrames domain, no reply-to
+    await setCfg(env, { FOLLOWUP_SMS: '1' });
+    await env.DB.prepare("UPDATE b2b_leads SET sms_consent_at = '2026-12-10T00:00:00.000Z' WHERE id = ?").bind(lead.id).run();
+    const { followupSmsInbound } = await import('../src/b2b_followup.js');
+    await followupSmsInbound(env, makeCtx(), (await rows(env, 'SELECT * FROM b2b_leads WHERE id = ?', lead.id))[0], 'Can we reschedule?', `sk-evt-${mf}`);
+    await new Promise((res) => setTimeout(res, 20));
+    const alert = emails().find((x) => /^MacFrames text: /.test(x.body.subject));
+    assert.ok(alert, 'alert sent');
+    assert.deepEqual(alert.body.to, [JON_INBOX]);
+    assert.equal(alert.body.from, mf ? 'Jon Mac <jon@mail.macframes.io>' : 'Jon Mac <jon@replies.jonmac.ai>'); assert.equal(alert.body.reply_to, undefined);
+  }
+});
+
+test('addrList: To / Cc header values with display names, quoted commas, comments, groups and several addresses', async () => {
+  const { addrList } = await import('../src/b2b_followup.js');
+  assert.deepEqual(addrList('jon@macframes.io'), ['jon@macframes.io']);
+  assert.deepEqual(addrList('"Mac, Jon" <Jon@TheJonMac.com>, Jon Mac <jon@macframes.io>'), ['jon@thejonmac.com', 'jon@macframes.io']);
+  assert.deepEqual(addrList('=?UTF-8?Q?Jon_Mac?= <jon@thejonmac.com>,\tother@x.test (Other, Person)'), ['jon@thejonmac.com', 'other@x.test']);
+  assert.deepEqual(addrList('Team: a@x.test, "B" <b@y.test>;, c@z.test'), ['a@x.test', 'b@y.test', 'c@z.test']);
+  assert.deepEqual(addrList('"jon@thejonmac.com" <someone@else.test>'), ['someone@else.test'], 'an address-like display name is not an address');
+  assert.deepEqual(addrList('undisclosed-recipients:;'), []);
+  assert.deepEqual(addrList(undefined), []);
+});
+
+test('reply inbox dedupe: a reply that also went to jon@thejonmac.com is confirmed but not forwarded; one only to jon@macframes.io is forwarded; Jon replying all is never forwarded back', async () => {
+  stubFetch(); virt = 0;
+  const env = makeEnv({ RESEND_API_KEY_MACFRAMES: 'mf_k' });
+  await setCfg(env, LIVE);
+  const tz = dayTz();
+  const reply = (from, to, cc, msgId, body = 'Yes, see you then!') => {
+    const raw = [`From: Sarah Lee <${from}>`, `To: ${to}`, ...(cc ? [`Cc: ${cc}`] : []), 'Subject: Re: our MacFrames call', `Message-ID: <${msgId}>`, 'Content-Type: text/plain; charset=utf-8', '', body, ''].join('\r\n');
+    return handleInboundEmail({ from, to: 'jon@macframes.io', raw: new Blob([raw]).stream(), rawSize: raw.length }, env, makeCtx());
+  };
+  const status = async (id) => (await rows(env, 'SELECT status, intent, lead_id FROM b2b_inbound_email WHERE message_id = ?', `<${id}>`))[0];
+  const settle = () => new Promise((res) => setTimeout(res, 20));
+  // Reply (all) to a lead email: To both addresses, display names included -> confirmed, logged 'direct', no forward
+  const a = await addLead(env, { tz, sms_consent_at: null });
+  await hook(env, 'BOOKING_CREATED', a, { uid: 'dd1', start: days(3), tz });
+  let n0 = emails().length;
+  const r1 = await reply(a.email, '"Jon Mac" <Jon@TheJonMac.com>, Jon Mac <jon@macframes.io>', null, 'dd1@x.test');
+  await settle();
+  assert.equal(r1.intent, 'confirm'); assert.equal(r1.confirmed, true); assert.equal(r1.forwarded, false); assert.equal(r1.direct, true);
+  assert.deepEqual(await status('dd1@x.test'), { status: 'direct', intent: 'confirm', lead_id: a.id });
+  assert.equal((await rows(env, 'SELECT stage, confirmed_via FROM b2b_leads WHERE id = ?', a.id))[0].confirmed_via, 'email');
+  assert.equal(emails().length, n0, 'nothing sent');
+  // Jon's inbox in Cc (and the Cal.com inbox in To) counts too
+  const b = await addLead(env, { tz, sms_consent_at: null });
+  await hook(env, 'BOOKING_CREATED', b, { uid: 'dd2', start: days(3), tz });
+  n0 = emails().length;
+  const r2 = await reply(b.email, 'jon@macframes.io', 'Someone <x@y.test>, jon@thejonmac.com', 'dd2@x.test');
+  await settle();
+  assert.equal(r2.confirmed, true); assert.equal(r2.forwarded, false); assert.equal((await status('dd2@x.test')).status, 'direct');
+  const r2b = await reply('nobody@z.test', `Jon <${JON_INBOX}>`, null, 'dd2b@x.test', 'Question about pricing');
+  await settle();
+  assert.equal(r2b.forwarded, false); assert.equal((await status('dd2b@x.test')).status, 'direct');
+  assert.equal(emails().length, n0);
+  // only to jon@macframes.io: confirmed and forwarded as before
+  const c = await addLead(env, { tz, sms_consent_at: null });
+  await hook(env, 'BOOKING_CREATED', c, { uid: 'dd3', start: days(3), tz });
+  n0 = emails().length;
+  const r3 = await reply(c.email, 'Jon Mac <jon@macframes.io>', null, 'dd3@x.test');
+  await settle();
+  assert.equal(r3.confirmed, true); assert.equal(r3.forwarded, true); assert.equal(r3.direct, false);
+  assert.equal((await status('dd3@x.test')).status, 'forwarded');
+  const out = emails().slice(n0);
+  assert.equal(out.length, 1); assert.deepEqual(out[0].body.to, [JON_INBOX]); assert.match(out[0].body.text, /CRM: marked Confirmed/);
+  assert.equal(out[0].body.from, 'Jon Mac <jon@mail.macframes.io>');
+  // a look-alike address is not Jon's inbox
+  const r4 = await reply('nobody@z.test', 'jon@thejonmac.com.evil.test, jon@macframes.io', null, 'dd4@x.test', 'hello');
+  await settle();
+  assert.equal(r4.forwarded, true);
+  // Jon replying all from his Gmail (From jon@thejonmac.com, To the lead + jon@macframes.io): his own mail, not forwarded
+  n0 = emails().length;
+  const r5 = await reply('jon@thejonmac.com', `${c.email}, jon@macframes.io`, null, 'dd5@x.test', 'Yes, see you then');
+  await settle();
+  assert.equal(r5.forwarded, false); assert.equal(r5.confirmed, null); assert.equal((await status('dd5@x.test')).status, 'own');
+  assert.equal(emails().length, n0);
+});
+
 test('old reminder sender and the setter "booked" email use the MacFrames account when its key exists, RESEND_FROM otherwise', async () => {
   const { sendDueReminders } = await import('../src/b2b.js');
   const { setterOnBooked } = await import('../src/telnyx_setter.js');
@@ -633,14 +763,14 @@ test('old reminder sender and the setter "booked" email use the MacFrames accoun
     const seen = [];
     assert.equal((await sendDueReminders(env, Date.now(), async (url, init) => { seen.push({ url, headers: init.headers, body: JSON.parse(init.body) }); return new Response('{}'); })).sent, 1);
     assert.equal(seen[0].headers.Authorization, mf ? 'Bearer mf_k' : 'Bearer re_k');
-    assert.equal(seen[0].body.from, mf ? 'Jon Mac <jon@mail.macframes.io>' : 'Jon <jon@x.test>');
-    assert.equal(seen[0].body.reply_to, mf ? 'jon@macframes.io' : undefined);
+    assert.equal(seen[0].body.from, mf ? LEAD_FROM : 'Jon <jon@x.test>');
+    assert.deepEqual(seen[0].body.reply_to, mf ? LEAD_REPLY_TO : undefined);
     await setterOnBooked(env, lead, { uid: `sb-${mf}`, start: days(5) }, BASE, Date.now());
     const booked = emails().find((x) => x.body.subject === 'Your MacFrames strategy call is booked');
     assert.ok(booked, 'setter booked email sent');
     assert.equal(auth(booked), mf ? 'Bearer mf_k' : 'Bearer re_k');
-    assert.equal(booked.body.from, mf ? 'Jon Mac <jon@mail.macframes.io>' : 'Jon <jon@x.test>');
-    assert.equal(booked.body.reply_to, mf ? 'jon@macframes.io' : undefined);
+    assert.equal(booked.body.from, mf ? LEAD_FROM : 'Jon <jon@x.test>');
+    assert.deepEqual(booked.body.reply_to, mf ? LEAD_REPLY_TO : undefined);
   }
 });
 
@@ -652,4 +782,204 @@ test('Skool and Viral View mail stay on RESEND_API_KEY even when the MacFrames k
   assert.equal(seen[0].headers.Authorization, 'Bearer shared_k');
   assert.equal(JSON.parse(seen[0].body).from, 'Jon Mac <support@viralview.io>');
   assert.deepEqual(await resendSend({ RESEND_API_KEY_MACFRAMES: 'mf_k' }, {}, async () => { throw new Error('must not send'); }), { ok: false, error: 'no-key' });
+});
+
+// ---------------- the Google Meet link in every booking email (Jon 2026-12-12) ----------------
+const FALLBACK_SQL = "SELECT COUNT(*) AS n FROM b2b_webhook_log WHERE provider = 'followup' AND event_type = 'meet_fallback'";
+const calApi = () => calls.filter((c) => c.url.startsWith('https://api.cal.com/v2/bookings/'));
+const NO_INVITE = /calendar invite/i;
+
+test('Meet link: Email 1, Email 2 and the moved email show the exact link at the top (button + plain URL + text line); never the old "calendar invite" wording', async () => {
+  const { meetBlock } = await import('../src/b2b_followup.js');
+  const bk = { uid: 'u1', chain_uid: 'u1', lead_id: 'l_0000000000000001', start_at: '2026-12-14T17:30:00.000Z', end_at: '2026-12-14T18:00:00.000Z', minutes: 30, tz: 'America/Vancouver', attendee_name: 'Sarah Lee', attendee_email: 's@x.test', host_name: 'Jon Mac', meet_url: MEET, token: 'a'.repeat(32) };
+  const button = `<td align="center" bgcolor="#2563EB" style="border-radius:8px;background:#2563EB"><a href="${MEET}" target="_blank"`;
+  const urlLine = `<p style="margin:0 0 14px;font-size:14px;word-break:break-all"><a href="${MEET}" style="color:#2563EB">${MEET}</a></p>`;
+  const kinds = { email1: [email1(bk), 'is scheduled.', 'MacFrames Strategy Call</b>'], email2: [email2(bk), 'Please reply to this email to confirm you can make it.', 'Please be somewhere quiet'], email_moved: [emailMoved(bk), 'is now at', 'MacFrames Strategy Call</b>'] };
+  for (const [kind, [m, dateLine, after]] of Object.entries(kinds)) {
+    assert.equal(m.meetFallback, false, kind);
+    assert.ok(m.html.includes(button), `${kind}: table button`);
+    assert.match(m.html, /<table role="presentation"[^>]*><tr><td align="center" bgcolor="#2563EB"[^>]*><a [^>]*>Join Google Meet<\/a><\/td><\/tr><\/table>/, `${kind}: bulletproof button`);
+    assert.ok(m.html.includes(urlLine), `${kind}: plain URL on its own line`);
+    const iBtn = m.html.indexOf('>Join Google Meet<');
+    assert.ok(m.html.indexOf(dateLine) < iBtn && iBtn < m.html.indexOf(urlLine) && m.html.indexOf(urlLine) < m.html.indexOf(after), `${kind}: right after the date/time line`);
+    assert.ok(m.text.includes(`${dateLine}`) && new RegExp(`${dateLine.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[^\\n]*\\n\\nJoin Google Meet: ${MEET.replace(/[.]/g, '\\.')}\\n`).test(m.text), `${kind}: text line right after the date line`);
+    assert.doesNotMatch(m.text + m.html, NO_INVITE, kind);
+    assert.doesNotMatch(m.text + m.html, /cal\.com\/booking\/u1(?!\?cancel)/, `${kind}: no fallback when the link is known`);
+  }
+  // no link: the cal.com page of this booking, flagged for the fallback log
+  const none = { ...bk, meet_url: null };
+  for (const m of [email1(none), email2(none), emailMoved(none)]) {
+    assert.equal(m.meetFallback, true);
+    assert.ok(m.text.includes('Your Google Meet link: https://cal.com/booking/u1\n'));
+    assert.ok(m.html.includes('Your Google Meet link: <a href="https://cal.com/booking/u1" style="color:#2563EB">https://cal.com/booking/u1</a>'));
+    assert.doesNotMatch(m.html, /Join Google Meet/); assert.doesNotMatch(m.text + m.html, NO_INVITE);
+  }
+  assert.equal(meetBlock({ ...bk, uid: 'a b' }).url, MEET);
+  assert.equal(meetBlock({ ...none, uid: 'a b' }).fallback, 'https://cal.com/booking/a%20b');
+  // the old wording is gone from the email code (the SMS templates are untouched on purpose)
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/b2b_followup.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /Google Meet: the link is in your calendar invite|Your Google Meet link is in your calendar invite/);
+});
+
+test('Meet link from the webhook: only real meet.google.com links count (videoCallUrl, videoCallData.url, location)', async () => {
+  const { isMeetUrl } = await import('../src/b2b_followup.js');
+  const base = { uid: 'x', attendees: [{}] };
+  assert.equal(bookingFromCal({ ...base, metadata: { videoCallUrl: MEET } }).meet, MEET);
+  assert.equal(bookingFromCal({ ...base, videoCallData: { url: MEET } }).meet, MEET);
+  assert.equal(bookingFromCal({ ...base, location: MEET }).meet, MEET);
+  assert.equal(bookingFromCal({ ...base, location: 'integrations:google:meet' }).meet, null);
+  assert.equal(bookingFromCal({ ...base, metadata: { videoCallUrl: 'https://app.cal.com/video/abc' }, location: MEET }).meet, MEET);
+  for (const bad of ['https://meet.google.com.evil.test/abc', 'http://meet.google.com/abc', 'https://meet.google.com/"><x', 'https://app.cal.com/video/abc', null, 3]) assert.equal(isMeetUrl(bad), false, String(bad));
+});
+
+test('Meet link missing from the webhook: read from Cal.com at send time (retried while it is attached), stored on the booking; refreshed on reschedule', async () => {
+  stubFetch(); virt = 0;
+  const env = makeEnv({ RESEND_API_KEY_MACFRAMES: 'mf_k' });
+  await setCfg(env, { ...LIVE, FOLLOWUP_SMS: '0' });
+  const tz = dayTz();
+  const lead = await addLead(env, { tz, sms_consent_at: null });
+  // Cal.com attaches the link a few seconds late: no link on the first two reads, then meetingUrl
+  calBookings.mt1 = [{ uid: 'mt1', location: 'integrations:google:meet', meetingUrl: null }, { uid: 'mt1', references: [{ type: 'google_meet_video' }] }, { uid: 'mt1', meetingUrl: 'https://meet.google.com/aaa-bbbb-ccc', location: 'https://meet.google.com/aaa-bbbb-ccc' }];
+  const v0 = virt;
+  await hook(env, 'BOOKING_CREATED', lead, { uid: 'mt1', start: days(4), tz, meet: null });
+  assert.equal(calApi().length, 3, '3 tries');
+  assert.equal(calApi()[0].headers.Authorization, 'Bearer cal'); assert.equal(calApi()[0].headers['cal-api-version'], '2024-08-13');
+  assert.ok(virt - v0 >= 20000 && virt - v0 < 25000, 'about 20 s of waiting');
+  const e1 = emails().find((x) => x.body.to[0] === lead.email);
+  assert.ok(e1.body.text.includes('Join Google Meet: https://meet.google.com/aaa-bbbb-ccc\n')); assert.ok(e1.body.html.includes('>Join Google Meet<'));
+  assert.equal((await rows(env, "SELECT meet_url FROM b2b_bookings WHERE uid = 'mt1'"))[0].meet_url, 'https://meet.google.com/aaa-bbbb-ccc');
+  assert.equal((await rows(env, FALLBACK_SQL))[0].n, 0);
+  // reschedule: the new booking's own link (from Cal.com again: none in the webhook), not the old one
+  calBookings.mt2 = [{ uid: 'mt2', meetingUrl: 'https://meet.google.com/new-link-xyz' }];
+  await hook(env, 'BOOKING_RESCHEDULED', lead, { uid: 'mt2', rescheduleUid: 'mt1', start: days(6), tz, meet: null });
+  const moved = emails().filter((x) => x.body.to[0] === lead.email).at(-1);
+  assert.match(moved.body.subject, /^Updated: /);
+  assert.ok(moved.body.text.includes('Join Google Meet: https://meet.google.com/new-link-xyz\n')); assert.ok(!moved.body.text.includes('aaa-bbbb-ccc'));
+  assert.equal((await rows(env, "SELECT meet_url FROM b2b_bookings WHERE uid = 'mt2'"))[0].meet_url, 'https://meet.google.com/new-link-xyz');
+  // a reschedule whose webhook carries the link: stored straight away, no API read; Email 2 uses it
+  const n0 = calApi().length;
+  await hook(env, 'BOOKING_RESCHEDULED', lead, { uid: 'mt3', rescheduleUid: 'mt2', start: days(7), tz, meet: 'https://meet.google.com/third-link-q' });
+  assert.equal((await rows(env, "SELECT meet_url FROM b2b_bookings WHERE uid = 'mt3'"))[0].meet_url, 'https://meet.google.com/third-link-q');
+  const e2 = (await byKind(env, lead.id)).email2;
+  virt = Date.parse(e2.due_at) - Date.now() + 1000; await runFollowups(env);
+  const sent2 = emails().filter((x) => x.body.to[0] === lead.email).at(-1);
+  assert.match(sent2.body.subject, /^Today at /);
+  assert.ok(sent2.body.text.includes('Join Google Meet: https://meet.google.com/third-link-q\n'));
+  assert.equal(calApi().length, n0, 'no Cal.com read when the link is known');
+  for (const x of emails()) assert.doesNotMatch(`${x.body.text}${x.body.html}`, NO_INVITE);
+});
+
+test('Meet link never found: the cal.com booking page instead, and every such email is logged as meet_fallback', async () => {
+  stubFetch(); virt = 0;
+  const env = makeEnv();
+  await setCfg(env, { ...LIVE, FOLLOWUP_SMS: '0' });
+  const tz = dayTz();
+  const lead = await addLead(env, { tz, sms_consent_at: null });
+  await hook(env, 'BOOKING_CREATED', lead, { uid: 'fb1', start: days(4), tz, meet: null }); // Cal.com answers 404 every time
+  assert.equal(calApi().length, 3);
+  const e1 = emails().find((x) => x.body.to[0] === lead.email);
+  assert.ok(e1.body.text.includes('Your Google Meet link: https://cal.com/booking/fb1\n'));
+  assert.ok(e1.body.html.includes('Your Google Meet link: <a href="https://cal.com/booking/fb1"'));
+  assert.doesNotMatch(e1.body.text + e1.body.html, NO_INVITE);
+  assert.equal((await rows(env, FALLBACK_SQL))[0].n, 1);
+  const log = (await rows(env, "SELECT event_id, lead_id, summary FROM b2b_webhook_log WHERE event_type = 'meet_fallback'"))[0];
+  assert.equal(log.lead_id, lead.id); assert.match(log.summary, /^email1 booking fb1$/);
+  assert.equal((await rows(env, "SELECT meet_url FROM b2b_bookings WHERE uid = 'fb1'"))[0].meet_url, null);
+  // Email 2 days later: one more read (the booking is not fresh), still nothing: fallback again, logged again
+  const e2 = (await byKind(env, lead.id)).email2;
+  const n0 = calApi().length;
+  virt = Date.parse(e2.due_at) - Date.now() + 1000; await runFollowups(env);
+  assert.equal(calApi().length, n0 + 1);
+  assert.ok(emails().at(-1).body.text.includes('Your Google Meet link: https://cal.com/booking/fb1\n'));
+  assert.equal((await rows(env, FALLBACK_SQL))[0].n, 2);
+  // a retry of the same email is not counted twice
+  const { deliverRow } = await import('../src/b2b_followup.js');
+  assert.equal(await deliverRow(env, (await byKind(env, lead.id)).email2), 'taken');
+  assert.equal((await rows(env, FALLBACK_SQL))[0].n, 2);
+});
+
+// ---------------- a cancelled booking moves the lead out of Call Booked (Jon 2026-12-12) ----------------
+const pending = async (env, leadId, uid) => ({
+  followup: (await rows(env, "SELECT kind, status FROM b2b_followup WHERE booking_uid = ? AND status IN ('queued', 'retry', 'sending')", uid)).length,
+  setter: (await rows(env, "SELECT id FROM b2b_setter_jobs WHERE lead_id = ? AND status IN ('queued', 'scheduled')", leadId)).length,
+  reminders: (await rows(env, "SELECT id FROM b2b_reminders WHERE lead_id = ? AND status = 'queued'", leadId)).length,
+  sms: (await rows(env, "SELECT id FROM b2b_sms_thread WHERE lead_id = ? AND direction = 'out' AND status = 'queued'", leadId)).length,
+});
+const leadRow = async (env, id) => (await rows(env, 'SELECT stage, stage_at, cancelled_at, call_at, booked_at FROM b2b_leads WHERE id = ?', id))[0];
+
+test('cancel: the lead goes to Cancelled with the time; Email 2, texts, reminders and Emily\'s calls for that booking are all cancelled; a new booking moves it back', async () => {
+  stubFetch(); virt = 0;
+  const env = makeEnv();
+  await setCfg(env, { ...LIVE, SETTER_ENABLED: '1', TELNYX_ASSISTANT_ID: 'assistant-1' });
+  const tz = dayTz();
+  const lead = await addLead(env, { tz });
+  await hook(env, 'BOOKING_CREATED', lead, { uid: 'cx1', start: days(5), tz });
+  assert.equal((await leadRow(env, lead.id)).stage, 'Call Booked');
+  // something pending in every queue: follow-ups (one waiting on a retry), Emily's call, an old reminder, a queued text
+  await env.DB.prepare("UPDATE b2b_followup SET status = 'retry' WHERE booking_uid = 'cx1' AND kind = 'sms3'").run();
+  await env.DB.prepare("INSERT INTO b2b_reminders (lead_id, booking_uid, kind, channel, due_at, call_at, to_addr, subject, body, status, created_at, is_test) VALUES (?, 'calcom:cx1', 'T-24h', 'email', ?, ?, ?, 's', 'b', 'queued', 'x', 0)").bind(lead.id, days(4), days(5), lead.email).run();
+  await env.DB.prepare("INSERT INTO b2b_sms_thread (lead_id, direction, kind, body, status, created_at) VALUES (?, 'out', 'burst1', 'hi', 'queued', 'x')").bind(lead.id).run();
+  const before = await pending(env, lead.id, 'cx1');
+  assert.ok(before.followup >= 4 && before.setter >= 1 && before.reminders === 1 && before.sms === 1, JSON.stringify(before));
+  assert.ok((await byKind(env, lead.id)).email2.status === 'queued');
+  const t0 = Date.now();
+  const j = await hook(env, 'BOOKING_CANCELLED', lead, { uid: 'cx1', start: days(5), tz });
+  assert.equal(j.stage, 'Cancelled');
+  const l = await leadRow(env, lead.id);
+  assert.equal(l.stage, 'Cancelled');
+  assert.ok(Date.parse(l.cancelled_at) >= t0 - 1000 && Date.parse(l.cancelled_at) <= Date.now(), 'cancelled_at is the cancel time');
+  assert.equal(l.stage_at, l.cancelled_at);
+  assert.deepEqual(await pending(env, lead.id, 'cx1'), { followup: 0, setter: 0, reminders: 0, sms: 0 });
+  assert.equal((await byKind(env, lead.id)).email2.status, 'cancelled');
+  const n0 = emails().length + texts().length;
+  virt = 6 * 86400e3; await runFollowups(env); virt = 0;
+  assert.equal(emails().length + texts().length, n0, 'nothing goes out after the cancel');
+  // a retried delivery of the same cancel changes nothing
+  assert.equal((await hook(env, 'BOOKING_CANCELLED', lead, { uid: 'cx1', start: days(5), tz })).duplicate, true);
+  // the CRM lists it as Cancelled with the time
+  const { renderPipeline, renderLead } = await import('../public/d3/js/b2b.js');
+  const { ALL_STAGES } = await import('../src/b2b.js');
+  assert.ok(ALL_STAGES.includes('Cancelled'));
+  const cur = { ...(await rows(env, 'SELECT * FROM b2b_leads WHERE id = ?', lead.id))[0] };
+  assert.match(renderPipeline({ stages: ['Call Booked'], leads: [cur], off_stages: ['Started', 'Not a fit', 'Cancelled'] }), /<summary>Cancelled \(1\): booking cancelled in Cal\.com/);
+  assert.match(renderLead(cur, { all_stages: ALL_STAGES }), /<dt>Cancelled<\/dt>/);
+  // booking again: back to Call Booked
+  await hook(env, 'BOOKING_CREATED', lead, { uid: 'cx2', start: days(7), tz });
+  assert.equal((await leadRow(env, lead.id)).stage, 'Call Booked');
+});
+
+test('reschedule keeps Call Booked with the new time; the old uid\'s cancel then changes nothing; a Confirmed lead that cancels is Cancelled', async () => {
+  stubFetch(); virt = 0;
+  const env = makeEnv();
+  await setCfg(env, { ...LIVE, SETTER_ENABLED: '1', TELNYX_ASSISTANT_ID: 'assistant-1' });
+  const tz = dayTz();
+  const lead = await addLead(env, { tz });
+  await hook(env, 'BOOKING_CREATED', lead, { uid: 'rs1', start: days(5), tz });
+  const newStart = days(8);
+  const r = await hook(env, 'BOOKING_RESCHEDULED', lead, { uid: 'rs2', rescheduleUid: 'rs1', start: newStart, tz, meet: 'https://meet.google.com/new-meet-abc' });
+  assert.equal(r.booking, 'rescheduled');
+  let l = await leadRow(env, lead.id);
+  assert.equal(l.stage, 'Call Booked'); assert.equal(l.call_at, newStart); assert.equal(l.cancelled_at, null);
+  assert.equal((await rows(env, "SELECT meet_url FROM b2b_bookings WHERE uid = 'rs2'"))[0].meet_url, 'https://meet.google.com/new-meet-abc');
+  const live = await pending(env, lead.id, 'rs2');
+  // Cal.com's CANCELLED for the old uid (sent with a reschedule): superseded, the lead and the new booking's jobs stay
+  const c = await hook(env, 'BOOKING_CANCELLED', lead, { uid: 'rs1', start: days(5), tz });
+  assert.equal(c.superseded, true);
+  l = await leadRow(env, lead.id);
+  assert.equal(l.stage, 'Call Booked'); assert.equal(l.cancelled_at, null); assert.equal(l.call_at, newStart);
+  assert.deepEqual(await pending(env, lead.id, 'rs2'), live);
+  // a "yes" makes it Confirmed; cancelling the live booking then: Cancelled
+  const { confirmLead } = await import('../src/b2b_followup.js');
+  await confirmLead(env.DB, lead.id, 'rs2', 'email');
+  assert.equal((await leadRow(env, lead.id)).stage, 'Confirmed');
+  await hook(env, 'BOOKING_CANCELLED', lead, { uid: 'rs2', start: newStart, tz });
+  l = await leadRow(env, lead.id);
+  assert.equal(l.stage, 'Cancelled'); assert.ok(l.cancelled_at);
+  assert.deepEqual(await pending(env, lead.id, 'rs2'), { followup: 0, setter: 0, reminders: 0, sms: 0 });
+  // a lead past the call (Showed) is never moved back by a cancel
+  const s = await addLead(env, { tz, stage: 'Showed' });
+  await env.DB.prepare("INSERT INTO b2b_bookings (uid, chain_uid, lead_id, status, start_at, token, booked_at, updated_at) VALUES ('sh1', 'sh1', ?, 'booked', ?, ?, 'x', 'x')").bind(s.id, days(1), 'b'.repeat(32)).run();
+  await hook(env, 'BOOKING_CANCELLED', s, { uid: 'sh1', start: days(1), tz });
+  assert.equal((await leadRow(env, s.id)).stage, 'Showed');
 });

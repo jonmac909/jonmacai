@@ -340,6 +340,48 @@ test('CRM: Started is not counted as a lead; Started / Not a fit totals; the /go
   assert.match(html, /<th>Page<\/th><th>Variant<\/th>/); assert.match(html, /<tr><td>\/<\/td><td>D<\/td>/); assert.match(html, /<tr><td>\/go<\/td><td>B<\/td>/);
 });
 
+test('Not a fit: not_fit_role and not_fit_invest both count as Not a fit (CRM totals, popup table, Form replies); the reason stays visible', async () => {
+  const { isNotFit, notFitLabel } = await import('../src/b2b.js');
+  for (const v of ['not_fit', 'not_fit_role', 'not_fit_invest', 'not_fit_other']) assert.equal(isNotFit(v), true, v);
+  for (const v of ['qualified', 'saved', 'not_fitted', 'xnot_fit', '', null]) assert.equal(isNotFit(v), false, String(v));
+  assert.deepEqual(['not_fit_role', 'not_fit_invest', 'not_fit', 'qualified'].map(notFitLabel), ['Not a fit (role)', 'Not a fit (invest)', 'Not a fit', null]);
+  const env = envOf();
+  await app(env, { final: true, answers: { role: 'starting' }, ...WHO, email: 'nfr@example.com' }); // screen 1: not_fit_role
+  await app(env, upTo(10, { final: true, answers: { ...ANSWERS, invest: 'no' }, email: 'nfi@example.com' })); // screen 9: not_fit_invest
+  await app(env, upTo(10, { final: true, email: 'ok@example.com' })); // qualified
+  await app(env, upTo(1, { answers: { role: 'starting' }, final: true, first_name: undefined, last_name: undefined })); // not a fit before any contact: no lead
+  const outcomes = (await env.DB.prepare('SELECT outcome FROM mf_app_sessions ORDER BY created_at').all()).results.map((r) => r.outcome).sort();
+  assert.deepEqual(outcomes, ['not_fit_invest', 'not_fit_role', 'not_fit_role', 'qualified']);
+  // the popup's app_end beacon carries the specific reason: each counts once as "Ended: not a fit"
+  const ins = (sid, name, value) => env.DB.prepare('INSERT INTO mf_events (at, name, value, path, session_id) VALUES (?, ?, ?, ?, ?)').bind(new Date().toISOString(), name, value, '/go', sid).run();
+  await ins('s1', 'app_end', 'not_fit_role'); await ins('s2', 'app_end', 'not_fit_invest'); await ins('s3', 'app_end', 'not_fit'); await ins('s4', 'app_end', 'qualified');
+  await ins('s5', 'app_end', 'not_fit_role'); await ins('s5', 'app_end', 'not_fit_invest'); // one session, two reasons: counted once
+  const cookie = `${COOKIE}=${await signSession('sess', Math.floor(Date.now() / 1000) + 3600)}`;
+  const d = await (await routeB2B(new Request('https://jonmac.ai/api/b2b/crm', { headers: { Cookie: cookie } }), env, undefined, new URL('https://jonmac.ai/api/b2b/crm'))).json();
+  assert.equal(d.app_steps.find((x) => x.key === 'not_fit').n, 4);
+  assert.equal(d.app_steps.find((x) => x.key === 'qualified').n, 1);
+  assert.equal(d.totals.not_fit, 2, 'both reasons are Not a fit leads');
+  const reasons = Object.fromEntries(d.leads.filter((l) => l.stage === 'Not a fit').map((l) => [l.email, l.not_fit_reason]));
+  assert.deepEqual(reasons, { 'nfr@example.com': 'Not a fit (role)', 'nfi@example.com': 'Not a fit (invest)' });
+  const pipe = renderPipeline(d);
+  assert.match(pipe, /<summary>Not a fit \(2\)/); assert.match(pipe, /title="why the application ended">Not a fit \(role\)</); assert.match(pipe, />Not a fit \(invest\)</);
+  const { renderLead } = await import('../public/d3/js/b2b.js');
+  assert.match(renderLead(d.leads.find((l) => l.email === 'nfi@example.com'), d), /<dt>Why not a fit<\/dt><dd>Not a fit \(invest\)<\/dd>/);
+  // Form replies (#track/macframes): status, totals, drop-off, the reason in the row detail
+  const { formReplies } = await import('../src/mf_replies.js');
+  const { frSummary, frDropoff, frView } = await import('../public/d3/js/track.js');
+  const fr = await formReplies(env.DB, { fromUtc: '', toUtc: '9999' });
+  const nf = fr.rows.filter((r) => r.status === 'Not a fit');
+  assert.equal(nf.length, 3, 'two leads and the no-contact session');
+  assert.deepEqual(nf.map((r) => r.not_fit_reason).sort(), ['Not a fit (invest)', 'Not a fit (role)', 'Not a fit (role)']);
+  assert.equal(frSummary(fr.rows).not_fit, 3);
+  const q1 = frDropoff(fr.rows, fr.questions).find((q) => q.n === 1);
+  assert.equal(q1.stopped, 0, 'a Not a fit end is not stopping');
+  const open = Object.fromEntries(nf.map((r) => [r.id, true]));
+  const html = frView(fr, { mf: { open, frtest: true } });
+  assert.match(html, /Ended: Not a fit \(invest\) &middot; Last question answered/); assert.match(html, /Ended: Not a fit \(role\) &middot;/);
+});
+
 test('the root and /go are split by landing path: page views, events and leads carry / or /go with variant d', async () => {
   const env = envOf();
   const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36' };

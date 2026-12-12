@@ -630,7 +630,7 @@ const hintStat = (label, value, hint) => `<div class="tkstat"><span class="mut">
 // "Booked 2026-12-12 14:05" (Kelowna, the time the call was booked) / "Cancelled" / "No".
 const mfBookedTxt = (r) => (r.booked === 'booked' ? `<b>Booked${r.booked_time ? ` ${esc(r.booked_time)}` : ''}</b>` : r.booked === 'cancelled' ? '<span class="mut">Cancelled</span>' : '<span class="mut">No</span>');
 // ---- Form replies: the application popup's answers (src/mf_replies.js), newest first, times Kelowna ----
-export const FR_STATUS = ['Partial', 'Started', 'Applied', 'Call Booked', 'Confirmed', 'Showed', 'Closed Won', 'Closed Lost', 'Not a fit'];
+export const FR_STATUS = ['Partial', 'Started', 'Applied', 'Call Booked', 'Confirmed', 'Showed', 'Closed Won', 'Closed Lost', 'Cancelled', 'Not a fit'];
 // A missing answer reads as a plain hyphen: the Track page never shows an em dash (test/d3-track.test.mjs).
 const DASH = '-';
 // Same rule as the server's CSV (filterReplies): test rows only when "Show test" is on.
@@ -651,7 +651,7 @@ export function frDropoff(rows, questions) {
   const ss = arr(rows).filter((r) => r.kind === 'session' && r.max_q != null);
   return arr(questions).map((q) => {
     const answered = ss.filter((r) => r.max_q >= q.n).length;
-    const stopped = ss.filter((r) => r.max_q === q.n && !r.done).length;
+    const stopped = ss.filter((r) => r.max_q === q.n && !r.done && !r.not_fit).length; // a Not a fit end (any reason) is not stopping
     return { n: q.n, label: q.label, answered, stopped, of_starts: pctOf(answered, ss.length) };
   });
 }
@@ -664,7 +664,7 @@ function frRow(r, fields, open) {
 <td>${esc(r.variant ? r.variant.toUpperCase() : DASH)}</td><td>${esc(r.path || DASH)}</td><td>${src}</td><td>${booked}</td></tr>`;
   if (!open) return main;
   const dl = arr(fields).map(([k, label]) => `<dt>${esc(label)}</dt><dd>${r.answers && r.answers[k] != null && r.answers[k] !== '' ? esc(r.answers[k]) : DASH}</dd>`).join('');
-  return `${main}<tr class="frmore"><td></td><td colspan="8"><dl class="frdl">${dl}</dl><p class="mut">Last question answered: ${esc(r.last_step || DASH)}${r.lead_id ? ` &middot; lead ${esc(r.lead_id)}` : ''}</p></td></tr>`;
+  return `${main}<tr class="frmore"><td></td><td colspan="8"><dl class="frdl">${dl}</dl><p class="mut">${r.not_fit_reason ? `Ended: ${esc(r.not_fit_reason)} &middot; ` : ''}Last question answered: ${esc(r.last_step || DASH)}${r.lead_id ? ` &middot; lead ${esc(r.lead_id)}` : ''}</p></td></tr>`;
 }
 export function frView(d, tk = {}) {
   if (!d) return card('Form replies', '<p class="mut">Loading form replies</p>');
