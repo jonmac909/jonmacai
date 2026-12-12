@@ -25,13 +25,20 @@ timing.sleep = async (ms) => { virt += ms; };
 
 let calls = [];
 let resendStatus = 200;
+// Cal.com GET /v2/bookings/{uid}: uid -> list of answers, one per call (the last one repeats); none: 404
+let calBookings = {};
 function stubFetch() {
-  calls = []; resendStatus = 200;
+  calls = []; resendStatus = 200; calBookings = {};
   globalThis.fetch = async (url, init = {}) => {
     const u = String(url); const method = init.method || 'GET';
     const body = init.body ? JSON.parse(init.body) : null;
     calls.push({ url: u, method, body, headers: init.headers || {}, at: timing.now() });
     if (u === 'https://api.cal.com/v2/me') return Response.json({ status: 'success', data: { email: JON_INBOX } });
+    if (u.startsWith('https://api.cal.com/v2/bookings/') && method === 'GET') {
+      const q = calBookings[decodeURIComponent(u.slice('https://api.cal.com/v2/bookings/'.length))];
+      if (!q) return Response.json({ status: 'error' }, { status: 404 });
+      return Response.json({ status: 'success', data: q.length > 1 ? q.shift() : q[0] });
+    }
     if (u === 'https://api.resend.com/emails' && method === 'POST') return resendStatus === 200 ? Response.json({ id: `re_${calls.length}` }) : Response.json({ message: 'boom' }, { status: resendStatus });
     if (u.startsWith('https://api.resend.com/emails/')) return Response.json({ last_event: 'delivered' });
     if (u.startsWith('https://api.telnyx.com/v2/')) {
@@ -62,9 +69,10 @@ async function addLead(env, extra = {}) {
 function makeCtx() { const p = []; return { waitUntil: (x) => p.push(x), done: () => Promise.all(p) }; }
 async function call(env, path, init = {}) { const ctx = makeCtx(); const req = new Request(`${BASE}${path}`, init); const r = await routeB2B(req, env, ctx, new URL(req.url)); await ctx.done(); return r; }
 const post = (body, headers = {}) => ({ method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
-function cal(type, lead, { uid = 'bk1', start, minutes = 30, tz = 'America/Vancouver', rescheduleUid, eventTypeId = 8246369, email } = {}) {
+const MEET = 'https://meet.google.com/abc-defg-hij';
+function cal(type, lead, { uid = 'bk1', start, minutes = 30, tz = 'America/Vancouver', rescheduleUid, eventTypeId = 8246369, email, meet = MEET } = {}) {
   const p = { uid, eventTypeId, startTime: start, endTime: new Date(Date.parse(start) + minutes * 60e3).toISOString(), organizer: { name: 'Jon Mac', timeZone: 'America/Vancouver' },
-    attendees: [{ name: lead?.name || 'Sarah Lee', email: email || lead?.email, timeZone: tz }], metadata: { lead_id: lead?.id, videoCallUrl: 'https://meet.google.com/abc-defg-hij' } };
+    attendees: [{ name: lead?.name || 'Sarah Lee', email: email || lead?.email, timeZone: tz }], metadata: { lead_id: lead?.id, ...(meet ? { videoCallUrl: meet } : {}) } };
   if (rescheduleUid) p.rescheduleUid = rescheduleUid;
   const raw = JSON.stringify({ triggerEvent: type, payload: p });
   return post(raw, { 'X-Cal-Signature-256': createHmac('sha256', 'cal-secret').update(raw).digest('hex') });
@@ -126,8 +134,8 @@ test('wording: Email 1 subject/body, Email 2 plain text, the texts; attendee tz,
   assert.doesNotMatch(e1.subject, /^(Confirmed|New event|Accepted)\b/i, 'never reads as a copy of the Cal.com confirmation');
   assert.doesNotMatch(e1.subject, /\$|price|free|!|guarantee/i, 'factual: no price, no hype');
   assert.match(e1.text, /^Hi Sarah,\n\nYour MacFrames Strategy Call with Jon Mac at 09:30am \(Los Angeles Time\) on Monday, December 14, 2026 is scheduled\./);
-  for (const s of ['Your AI Content Machine Is One Call Away', 'This is NOT a coaching call.', "You've already passed our quick application.", 'Your 7-day launch plan.', 'with only 2 to 3 hours of your time in Month 1', 'This is a Google Meet video call.', 'MacFrames by Jon Mac', 'Unsubscribe from notifications about this event']) assert.ok(e1.text.includes(s), s);
-  for (const h of ['>Prepare for your call<', '>Join now<', '>Google<', '>Outlook<', '>Apple (.ics)<', '>Reschedule<', '>Cancel<', 'name="viewport"', 'max-width:600px']) assert.ok(e1.html.includes(h), h);
+  for (const s of ['Your AI Content Machine Is One Call Away', 'This is NOT a coaching call.', "You've already passed our quick application.", 'Your 7-day launch plan.', 'with only 2 to 3 hours of your time in Month 1', 'Location: Google Meet video call: https://meet.google.com/abc-defg-hij', 'MacFrames by Jon Mac', 'Unsubscribe from notifications about this event']) assert.ok(e1.text.includes(s), s);
+  for (const h of ['>Prepare for your call<', '>Join Google Meet<', '>Google<', '>Outlook<', '>Apple (.ics)<', '>Reschedule<', '>Cancel<', 'name="viewport"', 'max-width:600px']) assert.ok(e1.html.includes(h), h);
   assert.ok(e1.html.includes('https://macframes.io/booked?lead=l_0000000000000001&amp;uid=u1&amp;start=2026-12-14T17%3A30%3A00.000Z'), 'prep page for this booking');
   assert.ok(e1.html.includes('https://app.cal.com/reschedule/u1') && e1.html.includes('https://app.cal.com/booking/u1?cancel=true'));
   assert.ok(e1.html.includes(`https://jonmac.ai/api/b2b/followup/u/${'a'.repeat(32)}`));
@@ -136,7 +144,7 @@ test('wording: Email 1 subject/body, Email 2 plain text, the texts; attendee tz,
   const e2 = email2(bk);
   assert.equal(e2.subject, 'Today at 9:30 AM PT: our MacFrames call');
   assert.match(e2.text, /^Hi Sarah, it's Jon from MacFrames 👋\n\nJust a reminder that our call is today, Mon Dec 14 at 9:30 AM PT\. Please reply to this email to confirm you can make it\./);
-  assert.match(e2.text, /talk for about 30 minutes/); assert.match(e2.text, /Google Meet: https:\/\/meet\.google\.com\/abc-defg-hij/);
+  assert.match(e2.text, /talk for about 30 minutes/); assert.match(e2.text, /\nJoin Google Meet: https:\/\/meet\.google\.com\/abc-defg-hij\n/);
   assert.doesNotMatch(e2.html, /<img/, 'no banner');
   assert.match(email2({ ...bk, end_at: '2026-12-14T18:15:00.000Z', minutes: 45 }).text, /about 45 minutes/);
   const ny = { ...bk, tz: 'America/New_York' };
@@ -774,4 +782,119 @@ test('Skool and Viral View mail stay on RESEND_API_KEY even when the MacFrames k
   assert.equal(seen[0].headers.Authorization, 'Bearer shared_k');
   assert.equal(JSON.parse(seen[0].body).from, 'Jon Mac <support@viralview.io>');
   assert.deepEqual(await resendSend({ RESEND_API_KEY_MACFRAMES: 'mf_k' }, {}, async () => { throw new Error('must not send'); }), { ok: false, error: 'no-key' });
+});
+
+// ---------------- the Google Meet link in every booking email (Jon 2026-12-12) ----------------
+const FALLBACK_SQL = "SELECT COUNT(*) AS n FROM b2b_webhook_log WHERE provider = 'followup' AND event_type = 'meet_fallback'";
+const calApi = () => calls.filter((c) => c.url.startsWith('https://api.cal.com/v2/bookings/'));
+const NO_INVITE = /calendar invite/i;
+
+test('Meet link: Email 1, Email 2 and the moved email show the exact link at the top (button + plain URL + text line); never the old "calendar invite" wording', async () => {
+  const { meetBlock } = await import('../src/b2b_followup.js');
+  const bk = { uid: 'u1', chain_uid: 'u1', lead_id: 'l_0000000000000001', start_at: '2026-12-14T17:30:00.000Z', end_at: '2026-12-14T18:00:00.000Z', minutes: 30, tz: 'America/Vancouver', attendee_name: 'Sarah Lee', attendee_email: 's@x.test', host_name: 'Jon Mac', meet_url: MEET, token: 'a'.repeat(32) };
+  const button = `<td align="center" bgcolor="#2563EB" style="border-radius:8px;background:#2563EB"><a href="${MEET}" target="_blank"`;
+  const urlLine = `<p style="margin:0 0 14px;font-size:14px;word-break:break-all"><a href="${MEET}" style="color:#2563EB">${MEET}</a></p>`;
+  const kinds = { email1: [email1(bk), 'is scheduled.', 'MacFrames Strategy Call</b>'], email2: [email2(bk), 'Please reply to this email to confirm you can make it.', 'Please be somewhere quiet'], email_moved: [emailMoved(bk), 'is now at', 'MacFrames Strategy Call</b>'] };
+  for (const [kind, [m, dateLine, after]] of Object.entries(kinds)) {
+    assert.equal(m.meetFallback, false, kind);
+    assert.ok(m.html.includes(button), `${kind}: table button`);
+    assert.match(m.html, /<table role="presentation"[^>]*><tr><td align="center" bgcolor="#2563EB"[^>]*><a [^>]*>Join Google Meet<\/a><\/td><\/tr><\/table>/, `${kind}: bulletproof button`);
+    assert.ok(m.html.includes(urlLine), `${kind}: plain URL on its own line`);
+    const iBtn = m.html.indexOf('>Join Google Meet<');
+    assert.ok(m.html.indexOf(dateLine) < iBtn && iBtn < m.html.indexOf(urlLine) && m.html.indexOf(urlLine) < m.html.indexOf(after), `${kind}: right after the date/time line`);
+    assert.ok(m.text.includes(`${dateLine}`) && new RegExp(`${dateLine.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[^\\n]*\\n\\nJoin Google Meet: ${MEET.replace(/[.]/g, '\\.')}\\n`).test(m.text), `${kind}: text line right after the date line`);
+    assert.doesNotMatch(m.text + m.html, NO_INVITE, kind);
+    assert.doesNotMatch(m.text + m.html, /cal\.com\/booking\/u1(?!\?cancel)/, `${kind}: no fallback when the link is known`);
+  }
+  // no link: the cal.com page of this booking, flagged for the fallback log
+  const none = { ...bk, meet_url: null };
+  for (const m of [email1(none), email2(none), emailMoved(none)]) {
+    assert.equal(m.meetFallback, true);
+    assert.ok(m.text.includes('Your Google Meet link: https://cal.com/booking/u1\n'));
+    assert.ok(m.html.includes('Your Google Meet link: <a href="https://cal.com/booking/u1" style="color:#2563EB">https://cal.com/booking/u1</a>'));
+    assert.doesNotMatch(m.html, /Join Google Meet/); assert.doesNotMatch(m.text + m.html, NO_INVITE);
+  }
+  assert.equal(meetBlock({ ...bk, uid: 'a b' }).url, MEET);
+  assert.equal(meetBlock({ ...none, uid: 'a b' }).fallback, 'https://cal.com/booking/a%20b');
+  // the old wording is gone from the email code (the SMS templates are untouched on purpose)
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/b2b_followup.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /Google Meet: the link is in your calendar invite|Your Google Meet link is in your calendar invite/);
+});
+
+test('Meet link from the webhook: only real meet.google.com links count (videoCallUrl, videoCallData.url, location)', async () => {
+  const { isMeetUrl } = await import('../src/b2b_followup.js');
+  const base = { uid: 'x', attendees: [{}] };
+  assert.equal(bookingFromCal({ ...base, metadata: { videoCallUrl: MEET } }).meet, MEET);
+  assert.equal(bookingFromCal({ ...base, videoCallData: { url: MEET } }).meet, MEET);
+  assert.equal(bookingFromCal({ ...base, location: MEET }).meet, MEET);
+  assert.equal(bookingFromCal({ ...base, location: 'integrations:google:meet' }).meet, null);
+  assert.equal(bookingFromCal({ ...base, metadata: { videoCallUrl: 'https://app.cal.com/video/abc' }, location: MEET }).meet, MEET);
+  for (const bad of ['https://meet.google.com.evil.test/abc', 'http://meet.google.com/abc', 'https://meet.google.com/"><x', 'https://app.cal.com/video/abc', null, 3]) assert.equal(isMeetUrl(bad), false, String(bad));
+});
+
+test('Meet link missing from the webhook: read from Cal.com at send time (retried while it is attached), stored on the booking; refreshed on reschedule', async () => {
+  stubFetch(); virt = 0;
+  const env = makeEnv({ RESEND_API_KEY_MACFRAMES: 'mf_k' });
+  await setCfg(env, { ...LIVE, FOLLOWUP_SMS: '0' });
+  const tz = dayTz();
+  const lead = await addLead(env, { tz, sms_consent_at: null });
+  // Cal.com attaches the link a few seconds late: no link on the first two reads, then meetingUrl
+  calBookings.mt1 = [{ uid: 'mt1', location: 'integrations:google:meet', meetingUrl: null }, { uid: 'mt1', references: [{ type: 'google_meet_video' }] }, { uid: 'mt1', meetingUrl: 'https://meet.google.com/aaa-bbbb-ccc', location: 'https://meet.google.com/aaa-bbbb-ccc' }];
+  const v0 = virt;
+  await hook(env, 'BOOKING_CREATED', lead, { uid: 'mt1', start: days(4), tz, meet: null });
+  assert.equal(calApi().length, 3, '3 tries');
+  assert.equal(calApi()[0].headers.Authorization, 'Bearer cal'); assert.equal(calApi()[0].headers['cal-api-version'], '2024-08-13');
+  assert.ok(virt - v0 >= 20000 && virt - v0 < 25000, 'about 20 s of waiting');
+  const e1 = emails().find((x) => x.body.to[0] === lead.email);
+  assert.ok(e1.body.text.includes('Join Google Meet: https://meet.google.com/aaa-bbbb-ccc\n')); assert.ok(e1.body.html.includes('>Join Google Meet<'));
+  assert.equal((await rows(env, "SELECT meet_url FROM b2b_bookings WHERE uid = 'mt1'"))[0].meet_url, 'https://meet.google.com/aaa-bbbb-ccc');
+  assert.equal((await rows(env, FALLBACK_SQL))[0].n, 0);
+  // reschedule: the new booking's own link (from Cal.com again: none in the webhook), not the old one
+  calBookings.mt2 = [{ uid: 'mt2', meetingUrl: 'https://meet.google.com/new-link-xyz' }];
+  await hook(env, 'BOOKING_RESCHEDULED', lead, { uid: 'mt2', rescheduleUid: 'mt1', start: days(6), tz, meet: null });
+  const moved = emails().filter((x) => x.body.to[0] === lead.email).at(-1);
+  assert.match(moved.body.subject, /^Updated: /);
+  assert.ok(moved.body.text.includes('Join Google Meet: https://meet.google.com/new-link-xyz\n')); assert.ok(!moved.body.text.includes('aaa-bbbb-ccc'));
+  assert.equal((await rows(env, "SELECT meet_url FROM b2b_bookings WHERE uid = 'mt2'"))[0].meet_url, 'https://meet.google.com/new-link-xyz');
+  // a reschedule whose webhook carries the link: stored straight away, no API read; Email 2 uses it
+  const n0 = calApi().length;
+  await hook(env, 'BOOKING_RESCHEDULED', lead, { uid: 'mt3', rescheduleUid: 'mt2', start: days(7), tz, meet: 'https://meet.google.com/third-link-q' });
+  assert.equal((await rows(env, "SELECT meet_url FROM b2b_bookings WHERE uid = 'mt3'"))[0].meet_url, 'https://meet.google.com/third-link-q');
+  const e2 = (await byKind(env, lead.id)).email2;
+  virt = Date.parse(e2.due_at) - Date.now() + 1000; await runFollowups(env);
+  const sent2 = emails().filter((x) => x.body.to[0] === lead.email).at(-1);
+  assert.match(sent2.body.subject, /^Today at /);
+  assert.ok(sent2.body.text.includes('Join Google Meet: https://meet.google.com/third-link-q\n'));
+  assert.equal(calApi().length, n0, 'no Cal.com read when the link is known');
+  for (const x of emails()) assert.doesNotMatch(`${x.body.text}${x.body.html}`, NO_INVITE);
+});
+
+test('Meet link never found: the cal.com booking page instead, and every such email is logged as meet_fallback', async () => {
+  stubFetch(); virt = 0;
+  const env = makeEnv();
+  await setCfg(env, { ...LIVE, FOLLOWUP_SMS: '0' });
+  const tz = dayTz();
+  const lead = await addLead(env, { tz, sms_consent_at: null });
+  await hook(env, 'BOOKING_CREATED', lead, { uid: 'fb1', start: days(4), tz, meet: null }); // Cal.com answers 404 every time
+  assert.equal(calApi().length, 3);
+  const e1 = emails().find((x) => x.body.to[0] === lead.email);
+  assert.ok(e1.body.text.includes('Your Google Meet link: https://cal.com/booking/fb1\n'));
+  assert.ok(e1.body.html.includes('Your Google Meet link: <a href="https://cal.com/booking/fb1"'));
+  assert.doesNotMatch(e1.body.text + e1.body.html, NO_INVITE);
+  assert.equal((await rows(env, FALLBACK_SQL))[0].n, 1);
+  const log = (await rows(env, "SELECT event_id, lead_id, summary FROM b2b_webhook_log WHERE event_type = 'meet_fallback'"))[0];
+  assert.equal(log.lead_id, lead.id); assert.match(log.summary, /^email1 booking fb1$/);
+  assert.equal((await rows(env, "SELECT meet_url FROM b2b_bookings WHERE uid = 'fb1'"))[0].meet_url, null);
+  // Email 2 days later: one more read (the booking is not fresh), still nothing: fallback again, logged again
+  const e2 = (await byKind(env, lead.id)).email2;
+  const n0 = calApi().length;
+  virt = Date.parse(e2.due_at) - Date.now() + 1000; await runFollowups(env);
+  assert.equal(calApi().length, n0 + 1);
+  assert.ok(emails().at(-1).body.text.includes('Your Google Meet link: https://cal.com/booking/fb1\n'));
+  assert.equal((await rows(env, FALLBACK_SQL))[0].n, 2);
+  // a retry of the same email is not counted twice
+  const { deliverRow } = await import('../src/b2b_followup.js');
+  assert.equal(await deliverRow(env, (await byKind(env, lead.id)).email2), 'taken');
+  assert.equal((await rows(env, FALLBACK_SQL))[0].n, 2);
 });

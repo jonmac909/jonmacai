@@ -133,9 +133,14 @@ export function planNew(now, start, tz, { email, sms }) {
 }
 
 // ---------------- Cal.com payload ----------------
+// The Google Meet link of a booking. Cal.com puts it in the webhook as metadata.videoCallUrl / videoCallData.url /
+// location, but sometimes only a few seconds after BOOKING_CREATED: then meetFromCal reads it from the booking (API v2
+// meetingUrl / location) at send time. Only real meet.google.com links count.
+export const isMeetUrl = (u) => typeof u === 'string' && /^https:\/\/meet\.google\.com\/[a-z0-9-]+(\?[^\s"'<>]*)?$/i.test(u.trim());
+export const calBookingPage = (uid) => `https://cal.com/booking/${encodeURIComponent(uid)}`; // the fallback "link"
 export function bookingFromCal(p) {
   const att = (p.attendees || [])[0] || {};
-  const meet = [p.metadata?.videoCallUrl, p.videoCallData?.url, typeof p.location === 'string' ? p.location : null].find((u) => typeof u === 'string' && /^https:\/\/[^\s"'<>]+$/.test(u)) || null;
+  const meet = [p.metadata?.videoCallUrl, p.videoCallData?.url, p.location].find(isMeetUrl)?.trim() || null;
   return {
     uid: String(p.uid || ''), start: p.startTime || null, end: p.endTime || null, tz: validTz(att.timeZone) || validTz(p.organizer?.timeZone) || null,
     email: att.email || p.responses?.email?.value || null, name: att.name || (typeof p.responses?.name?.value === 'string' ? p.responses.name.value : null),
@@ -182,7 +187,10 @@ const getBooking = (db, uid) => db.prepare('SELECT * FROM b2b_bookings WHERE uid
 export async function recordBooking(db, lead, b, type, nowMs = Date.now()) {
   const nowIso = iso(nowMs);
   const have = await getBooking(db, b.uid);
-  if (have) return { state: have.status === 'booked' ? 'duplicate' : 'stale', chain: have.chain_uid, quiet: !!have.quiet };
+  if (have) {
+    if (b.meet && !have.meet_url) await db.prepare('UPDATE b2b_bookings SET meet_url = ?, updated_at = ? WHERE uid = ? AND meet_url IS NULL').bind(b.meet, nowIso, b.uid).run(); // a later delivery carries the Meet link
+    return { state: have.status === 'booked' ? 'duplicate' : 'stale', chain: have.chain_uid, quiet: !!have.quiet };
+  }
   let old = b.rescheduleUid ? await getBooking(db, String(b.rescheduleUid)) : null;
   if (!old && !b.rescheduleUid && type === 'BOOKING_RESCHEDULED' && lead) old = await db.prepare("SELECT * FROM b2b_bookings WHERE lead_id = ? AND status = 'booked' ORDER BY booked_at DESC LIMIT 1").bind(lead.id).first();
   const minutes = Number.isFinite(Date.parse(b.end)) && Number.isFinite(Date.parse(b.start)) ? Math.round((Date.parse(b.end) - Date.parse(b.start)) / 60000) : null;
@@ -329,17 +337,30 @@ function detailsBox(bk, L) {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:18px 0;border:1px solid #E5E7EB;border-radius:10px;background:#F9FAFB"><tr><td style="padding:14px 16px;font-size:15px;line-height:1.6;color:#111827">
 <b>MacFrames Strategy Call</b><br>${escH(clock(L.start, tz, { pad: true }))} - ${escH(clock(L.end, tz, { pad: true }))}, ${escH(longDayYear(L.start, tz))}<br>${escH(cityOf(tz))} Time · ${L.minutes} min<br>Google Meet video call</td></tr></table>`;
 }
-function calBlockHtml(L) {
-  return `<p style="margin:18px 0 6px"><b>Location:</b> This is a Google Meet video call.</p>${L.join ? `<p style="margin:0 0 6px">${btn(L.join, 'Join now')}</p>` : '<p style="margin:0 0 6px">Your Google Meet link is in your calendar invite.</p>'}
+// The Meet link, right under the date/time line of every booking email: a table-based button (renders in Outlook too)
+// and the plain URL below it. No Meet link found: the Cal.com page of this booking instead (meetFallback: logged).
+export function meetBlock(bk) {
+  const url = bk.meet_url || null;
+  if (!url) {
+    const page = calBookingPage(bk.uid);
+    return { url: null, fallback: page, text: `Your Google Meet link: ${page}`,
+      html: `<p style="margin:14px 0 14px">Your Google Meet link: <a href="${escH(page)}" style="color:${BLUE}">${escH(page)}</a></p>` };
+  }
+  return { url, fallback: null, text: `Join Google Meet: ${url}`,
+    html: `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:14px 0 6px;border-collapse:separate"><tr><td align="center" bgcolor="${BLUE}" style="border-radius:8px;background:${BLUE}"><a href="${escH(url)}" target="_blank" style="display:inline-block;padding:12px 26px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;line-height:20px;color:#ffffff;text-decoration:none;border-radius:8px;border:1px solid ${BLUE}">Join Google Meet</a></td></tr></table>
+<p style="margin:0 0 14px;font-size:14px;word-break:break-all"><a href="${escH(url)}" style="color:${BLUE}">${escH(url)}</a></p>` };
+}
+function calBlockHtml(L, M) {
+  return `<p style="margin:18px 0 6px"><b>Location:</b> Google Meet video call: <a href="${escH(M.url || M.fallback)}" style="color:${BLUE}">${escH(M.url || M.fallback)}</a></p>
 <p style="margin:18px 0 6px">This event should automatically show up on your calendar. If needed, you can still add it manually:</p>
 <p style="margin:0 0 6px">${btn(L.google, 'Google', false)}${btn(L.outlook, 'Outlook', false)}${btn(L.ics, 'Apple (.ics)', false)}</p>
 <p style="margin:18px 0 6px">Make changes to this event:</p><p style="margin:0">${btn(L.reschedule, 'Reschedule', false)}${btn(L.cancel, 'Cancel', false)}</p>`;
 }
-function calBlockText(L) {
-  return `Location: This is a Google Meet video call.\n${L.join ? `Join now: ${L.join}` : 'Your Google Meet link is in your calendar invite.'}\n\nThis event should automatically show up on your calendar. If needed, you can still add it manually:\nGoogle: ${L.google}\nOutlook: ${L.outlook}\nApple (.ics): ${L.ics}\n\nMake changes to this event:\nReschedule: ${L.reschedule}\nCancel: ${L.cancel}`;
+function calBlockText(L, M) {
+  return `Location: Google Meet video call: ${M.url || M.fallback}\n\nThis event should automatically show up on your calendar. If needed, you can still add it manually:\nGoogle: ${L.google}\nOutlook: ${L.outlook}\nApple (.ics): ${L.ics}\n\nMake changes to this event:\nReschedule: ${L.reschedule}\nCancel: ${L.cancel}`;
 }
 export function email1(bk) {
-  const L = links(bk); const tz = bk.tz || DEFAULT_TZ; const host = bk.host_name || 'Jon Mac'; const first = firstName(bk.attendee_name);
+  const L = links(bk); const M = meetBlock(bk); const tz = bk.tz || DEFAULT_TZ; const host = bk.host_name || 'Jon Mac'; const first = firstName(bk.attendee_name);
   const when = `${clock(L.start, tz, { pad: true })} (${cityOf(tz)} Time) on ${longDayYear(L.start, tz)}`;
   // Not "Confirmed: ..." so it never reads as a copy of Cal.com's own confirmation email.
   const subject = `Before your MacFrames call on ${longDay(L.start, tz)}: what to have ready`;
@@ -352,39 +373,43 @@ export function email1(bk) {
   const plan = 'This call is all about building a personalized game plan for your business: how your Shorts and Long videos can go live in 7 days, and how a Comment-to-DM lead engine turns viewers into booked calls.';
   const close = 'We\'re excited to be part of your path to growing with AI video. Please be on time and ready to dive in with our team. Let\'s make this the beginning of something amazing!';
   const html = shell(`Your MacFrames Strategy Call is scheduled for ${longDay(L.start, tz)} at ${clock(L.start, tz)}.`, `<p style="margin:0 0 14px">Hi ${escH(first)},</p>
-<p style="margin:0 0 6px">Your MacFrames Strategy Call with ${escH(host)} at <b>${escH(when)}</b> is scheduled.</p>${detailsBox(bk, L)}
+<p style="margin:0 0 6px">Your MacFrames Strategy Call with ${escH(host)} at <b>${escH(when)}</b> is scheduled.</p>
+${M.html}${detailsBox(bk, L)}
 <h2 style="margin:22px 0 10px;font-size:20px;line-height:1.3;color:#111827">Your AI Content Machine Is One Call Away</h2>
 <p style="margin:0 0 12px">${escH(intro)}</p><p style="margin:0 0 12px">${escH(plan)}</p><p style="margin:0 0 8px">Here's what you can expect:</p>
 <ul style="margin:0 0 12px;padding-left:20px">${bullets.map(([b, t]) => `<li style="margin:0 0 8px"><b>${escH(b)}</b> ${escH(t)}</li>`).join('')}</ul>
 <p style="margin:0 0 12px">${escH(close)}</p>
 <p style="margin:18px 0 6px"><b>Before the call:</b> watch the short prep video and answer a few quick questions here:</p><p style="margin:0 0 6px">${btn(L.prep, 'Prepare for your call')}</p>
-${calBlockHtml(L)}`, L.unsubscribe);
-  const text = `Hi ${first},\n\nYour MacFrames Strategy Call with ${host} at ${when} is scheduled.\n\nYour AI Content Machine Is One Call Away\n\n${intro}\n\n${plan}\n\nHere's what you can expect:\n${bullets.map(([b, t]) => `- ${b} ${t}`).join('\n')}\n\n${close}\n\nBefore the call: watch the short prep video and answer a few quick questions here:\nPrepare for your call: ${L.prep}\n\n${calBlockText(L)}\n\nMacFrames by Jon Mac\nUnsubscribe from notifications about this event: ${L.unsubscribe}\n`;
-  return { subject, html, text };
+${calBlockHtml(L, M)}`, L.unsubscribe);
+  const text = `Hi ${first},\n\nYour MacFrames Strategy Call with ${host} at ${when} is scheduled.\n\n${M.text}\n\nYour AI Content Machine Is One Call Away\n\n${intro}\n\n${plan}\n\nHere's what you can expect:\n${bullets.map(([b, t]) => `- ${b} ${t}`).join('\n')}\n\n${close}\n\nBefore the call: watch the short prep video and answer a few quick questions here:\nPrepare for your call: ${L.prep}\n\n${calBlockText(L, M)}\n\nMacFrames by Jon Mac\nUnsubscribe from notifications about this event: ${L.unsubscribe}\n`;
+  return { subject, html, text, meetFallback: !M.url };
 }
 export function emailMoved(bk) {
-  const L = links(bk); const tz = bk.tz || DEFAULT_TZ; const host = bk.host_name || 'Jon Mac'; const first = firstName(bk.attendee_name);
+  const L = links(bk); const M = meetBlock(bk); const tz = bk.tz || DEFAULT_TZ; const host = bk.host_name || 'Jon Mac'; const first = firstName(bk.attendee_name);
   const when = `${clock(L.start, tz, { pad: true })} (${cityOf(tz)} Time) on ${longDayYear(L.start, tz)}`;
   const subject = `Updated: Your MacFrames Strategy Call is now on ${longDay(L.start, tz)} at ${clock(L.start, tz)}`;
   const html = shell(`Your call was moved to ${longDay(L.start, tz)} at ${clock(L.start, tz)}.`, `<p style="margin:0 0 14px">Hi ${escH(first)},</p>
-<p style="margin:0 0 6px">Your call was moved. Your MacFrames Strategy Call with ${escH(host)} is now at <b>${escH(when)}</b>.</p>${detailsBox(bk, L)}
+<p style="margin:0 0 6px">Your call was moved. Your MacFrames Strategy Call with ${escH(host)} is now at <b>${escH(when)}</b>.</p>
+${M.html}${detailsBox(bk, L)}
 <p style="margin:18px 0 6px"><b>Before the call:</b> if you haven't yet, watch the short prep video and answer a few quick questions here:</p><p style="margin:0 0 6px">${btn(L.prep, 'Prepare for your call')}</p>
-${calBlockHtml(L)}`, L.unsubscribe);
-  const text = `Hi ${first},\n\nYour call was moved. Your MacFrames Strategy Call with ${host} is now at ${when}.\n\nBefore the call: if you haven't yet, watch the short prep video and answer a few quick questions here:\nPrepare for your call: ${L.prep}\n\n${calBlockText(L)}\n\nMacFrames by Jon Mac\nUnsubscribe from notifications about this event: ${L.unsubscribe}\n`;
-  return { subject, html, text };
+${calBlockHtml(L, M)}`, L.unsubscribe);
+  const text = `Hi ${first},\n\nYour call was moved. Your MacFrames Strategy Call with ${host} is now at ${when}.\n\n${M.text}\n\nBefore the call: if you haven't yet, watch the short prep video and answer a few quick questions here:\nPrepare for your call: ${L.prep}\n\n${calBlockText(L, M)}\n\nMacFrames by Jon Mac\nUnsubscribe from notifications about this event: ${L.unsubscribe}\n`;
+  return { subject, html, text, meetFallback: !M.url };
 }
 export function email2(bk) {
-  const L = links(bk); const tz = bk.tz || DEFAULT_TZ; const host = firstName(bk.host_name || 'Jon'); const first = firstName(bk.attendee_name);
+  const L = links(bk); const M = meetBlock(bk); const tz = bk.tz || DEFAULT_TZ; const host = firstName(bk.host_name || 'Jon'); const first = firstName(bk.attendee_name);
   const t = `${clock(L.start, tz, { upper: true })} ${zoneShort(L.start, tz)}`;
   const subject = `Today at ${t}: our MacFrames call`;
-  const lines = [`Hi ${first}, it's ${host} from MacFrames 👋`, `Just a reminder that our call is today, ${shortDate(L.start, tz)} at ${t}. Please reply to this email to confirm you can make it.`,
-    `Please be somewhere quiet where you can talk for about ${L.minutes} minutes, and be ready to have your camera on, because we will talk business. Have your questions ready.`, 'Talk soon!'];
-  const meet = L.join ? `Google Meet: ${L.join}` : 'Google Meet: the link is in your calendar invite.';
+  const top = [`Hi ${first}, it's ${host} from MacFrames 👋`, `Just a reminder that our call is today, ${shortDate(L.start, tz)} at ${t}. Please reply to this email to confirm you can make it.`];
+  const rest = [`Please be somewhere quiet where you can talk for about ${L.minutes} minutes, and be ready to have your camera on, because we will talk business. Have your questions ready.`, 'Talk soon!'];
+  const p = (l) => `<p style="margin:0 0 12px">${escH(l)}</p>`;
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escH(subject)}</title></head><body style="margin:0;padding:16px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#111827;background:#ffffff">
-${lines.map((l) => `<p style="margin:0 0 12px">${escH(l)}</p>`).join('')}<p style="margin:0 0 24px">${L.join ? `Google Meet: <a href="${escH(L.join)}">${escH(L.join)}</a>` : escH(meet)}</p>
-<p style="margin:0;font-size:12px;color:#9CA3AF"><a href="${escH(L.unsubscribe)}" style="color:#9CA3AF">Unsubscribe from notifications about this event</a></p></body></html>`;
-  const text = `${lines.join('\n\n')}\n\n${meet}\n\n--\nUnsubscribe from notifications about this event: ${L.unsubscribe}\n`;
-  return { subject, html, text };
+${top.map(p).join('')}
+${M.html}
+${rest.map(p).join('')}
+<p style="margin:24px 0 0;font-size:12px;color:#9CA3AF"><a href="${escH(L.unsubscribe)}" style="color:#9CA3AF">Unsubscribe from notifications about this event</a></p></body></html>`;
+  const text = `${top.join('\n\n')}\n\n${M.text}\n\n${rest.join('\n\n')}\n\n--\nUnsubscribe from notifications about this event: ${L.unsubscribe}\n`;
+  return { subject, html, text, meetFallback: !M.url };
 }
 export function smsBody(kind, bk, sendMs) {
   const tz = bk.tz || DEFAULT_TZ; const start = Date.parse(bk.start_at); const first = firstName(bk.attendee_name); const host = firstName(bk.host_name || 'Jon');
@@ -405,6 +430,39 @@ export function smsBody(kind, bk, sendMs) {
 // Account and sender from mfMail (src/mfmail.js). An email sent on the MacFrames account stores provider_id 'mf:<id>' (its
 // key cannot read emails back, so the delivery poll skips it) and its errors read 'resend mf <status>' (a shared-account
 // 429 reads 'resend 429': runFollowups re-queues those once the MacFrames key exists).
+// The Meet link from Cal.com's API (GET /v2/bookings/{uid}: meetingUrl and location hold it; references[].meetingUrl
+// and metadata.videoCallUrl are read too). null when there is none (yet) or the API fails.
+export async function meetFromCal(env, uid) {
+  if (!env.CALCOM_API_KEY || !uid) return null;
+  try {
+    const r = await fetch(`https://api.cal.com/v2/bookings/${encodeURIComponent(uid)}`, { headers: { Authorization: `Bearer ${env.CALCOM_API_KEY}`, 'cal-api-version': '2024-08-13' } });
+    if (!r.ok) return null;
+    let d = (await r.json())?.data || {}; if (Array.isArray(d)) d = d[0] || {};
+    return [d.meetingUrl, d.location, ...(Array.isArray(d.references) ? d.references.map((x) => x?.meetingUrl) : []), d.metadata?.videoCallUrl].find(isMeetUrl)?.trim() || null;
+  } catch { return null; }
+}
+// Before a booking email renders: a booking with no Meet link yet asks Cal.com, 3 tries over about 20 s while the booking
+// is fresh (Cal.com attaches the link a few seconds after BOOKING_CREATED), once otherwise. Found: stored on the booking.
+export const MEET_RETRY_MS = [8000, 12000];
+async function ensureMeet(env, bk, nowMs) {
+  if (bk.meet_url) return bk;
+  const fresh = nowMs - Date.parse(bk.booked_at || 0) < 15 * 60000;
+  for (let i = 0; i <= (fresh ? MEET_RETRY_MS.length : 0); i++) {
+    if (i) await timing.sleep(MEET_RETRY_MS[i - 1]);
+    const url = await meetFromCal(env, bk.uid);
+    if (url) {
+      await env.DB.prepare('UPDATE b2b_bookings SET meet_url = ?, updated_at = ? WHERE uid = ?').bind(url, iso(), bk.uid).run();
+      return { ...bk, meet_url: url };
+    }
+  }
+  return bk;
+}
+// Every booking email sent with the cal.com fallback instead of a Meet link. Count:
+//   SELECT COUNT(*) FROM b2b_webhook_log WHERE provider = 'followup' AND event_type = 'meet_fallback'
+async function logMeetFallback(db, row, bk) {
+  await db.prepare('INSERT OR IGNORE INTO b2b_webhook_log (provider, event_id, event_type, received_at, lead_id, status, summary) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind('followup', `meet_fallback:${row.id}`, 'meet_fallback', iso(), row.lead_id || null, 'ok', `${row.kind} booking ${bk.uid}`.slice(0, 300)).run().catch(() => {});
+}
 // Notes to Jon (jon_notify, forward) go from jon@mail.macframes.io; lead emails from MF_LEAD (Jon's Gmail address).
 async function resendSend(env, cfg, row, msg, extraHeaders = {}) {
   const m = mfMail(env, cfg, {}, { internal: INTERNAL_KINDS.includes(row.kind) });
@@ -450,9 +508,13 @@ export async function deliverRow(env, row, nowMs = timing.now()) {
       if (internal) { // a note or a forwarded reply to Jon: plain text; a forward can be answered straight to the sender
         let x = {}; try { x = row.html && row.html.startsWith('{') ? JSON.parse(row.html) : {}; } catch { x = {}; }
         msg = { subject: row.subject, text: row.body, html: `<pre style="font-family:Arial,Helvetica,sans-serif;white-space:pre-wrap">${escH(row.body)}</pre>`, replyTo: x.replyTo || null, attachments: x.attachments || undefined };
-      } else msg = row.kind === 'email1' ? email1(bk) : row.kind === 'email_moved' ? emailMoved(bk) : email2(bk);
+      } else {
+        const b = await ensureMeet(env, bk, nowMs); // the Meet link (or the cal.com fallback) goes at the top
+        msg = row.kind === 'email1' ? email1(b) : row.kind === 'email_moved' ? emailMoved(b) : email2(b);
+      }
       const headers = internal || !bk ? {} : { 'List-Unsubscribe': `<${links(bk).unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' };
       const r = await resendSend(env, cfg, row, msg, headers);
+      if (r.ok && msg.meetFallback) await logMeetFallback(db, row, bk);
       if (r.ok) return done('sent', null, { id: r.id, subject: msg.subject, body: msg.text, html: internal ? null : msg.html });
       const final = row.attempts + 1 >= MAX_EMAIL_ATTEMPTS || (r.status >= 400 && r.status < 500 && r.status !== 429);
       return done(final ? 'failed' : 'retry', r.error, { subject: msg.subject });
