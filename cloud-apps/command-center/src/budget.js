@@ -102,7 +102,29 @@ export function budgetView(summary, nowMs = Date.now(), month = null) {
     for (const g of Object.values(v.groups)) g.periods.month.label = monthName(month);
     return { ...v, months: budgetMonths(summary, nowMs) };
   }
-  return { ...currentView(summary, nowMs), months: budgetMonths(summary, nowMs) };
+  return { ...currentView(summary, nowMs), yesterday: yesterdayView(summary, nowMs), months: budgetMonths(summary, nowMs) };
+}
+
+// Yesterday card (card t_717b58cc8aed49db): the daily RBC import's "Yesterday" line, per group: the charges dated
+// yesterday in Kelowna, posted and pending, Travel left out, from the same rows as the cards. Numbers only once today's
+// import is in (summary.rbcImportDate, set by the refresh after it); before that imported is false ("No import yet").
+export function kelownaYesterday(nowMs = Date.now()) {
+  return addDays(vanYmd(nowMs), -1);
+}
+export function yesterdayView(summary, nowMs = Date.now()) {
+  const today = vanYmd(nowMs);
+  const date = addDays(today, -1);
+  const out = { label: 'Yesterday', date, imported: summary?.rbcImportDate === today, groups: null };
+  if (!out.imported) return out;
+  const simple = ['business', 'personal'].every((k) => summary?.budgetSimple?.groups?.some?.((g) => g?.key === k));
+  const groups = {};
+  for (const g of ['personal', 'business']) {
+    const rows = simple
+      ? pool(summary, g).txns.filter((t) => t.date === date && t.line !== TRAVEL_LINE)
+      : (Array.isArray(summary?.budgetTransactions) ? summary.budgetTransactions : []).map(clean).filter((r) => r && r.group === g && r.date === date && !isTravel(r.category));
+    groups[g] = { label: g === 'business' ? 'Business' : 'Personal', spent: cents(rows.reduce((s, t) => s + Number(t.amount || 0), 0)), count: rows.length };
+  }
+  return { ...out, groups };
 }
 
 // Today's view from MoneyClaw's summary, counted here so every window ends today in Kelowna (MoneyClaw's own windows end

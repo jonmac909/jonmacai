@@ -89,6 +89,15 @@ export function drawer(b, open, travel) { // also jonmac.ai/jacq (jacq.js)
 <div class="bgdl">${body}</div></section></div>`;
 }
 
+// Yesterday card (card t_717b58cc8aed49db): the daily RBC import's Yesterday line, Personal and Business total (count),
+// Kelowna date, Travel left out. Before today's import: "No import yet", never a 0. y: budget.yesterday from the API.
+export function yesterdayCard(y) {
+  const line = (g) => `<span>${esc(g.label)} <b>${money2(g.spent)}</b> (${Number(g.count) || 0})</span>`;
+  const ok = y?.imported && y.groups?.personal && y.groups?.business;
+  const body = ok ? `${line(y.groups.personal)}${line(y.groups.business)}` : '<span class="mut">No import yet</span>';
+  return `<section class="bgrow bgy"><h2>Yesterday</h2><div class="bgcards"><div class="bgc bgyc"><small>Yesterday</small><em>${esc(y?.date ? short(y.date) : '')}</em>${body}</div></div></section>`;
+}
+
 // data: the API body ({ ok, budget }), null while loading, or { error }. ui: { bgOpen, bgTravel }.
 export function renderBudget(d2resp, data, ui = {}) {
   const link = `<a class="btn sm sp" href="${MC_ORIGIN}/budget/" target="_blank" rel="noopener">Open in MoneyClaw</a>`;
@@ -103,7 +112,7 @@ export function renderBudget(d2resp, data, ui = {}) {
     : '<p class="mut">Travel not counted.</p>';
   const rows = ['business', 'personal'].map((g) => `<section class="bgrow"><h2>${esc(b.groups[g].label)}</h2><div class="bgcards">${PERIODS.map((k) => card(g, k, b.groups[g].periods[k], travel)).join('')}</div></section>`).join('');
   const note = b.transactionsLoaded ? '' : '<p class="mut bgnote">Transactions not loaded yet: totals are MoneyClaw\'s own and include Travel.</p>';
-  return `${head}<div class="bg">${sw}${rows}${note}</div>${ui.bgOpen ? drawer(b, ui.bgOpen, travel) : ''}`;
+  return `${head}<div class="bg">${sw}${yesterdayCard(b.yesterday)}${rows}${note}</div>${ui.bgOpen ? drawer(b, ui.bgOpen, travel) : ''}`;
 }
 
 // Clicks on the Budget page. Returns true when it changed ui (the caller redraws).

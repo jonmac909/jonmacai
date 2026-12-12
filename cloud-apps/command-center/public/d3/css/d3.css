@@ -546,6 +546,7 @@ html[data-theme="dark"] body{background:#0b0b0c}
 .d3 .bgc.bad{border-left-color:var(--bad)}.d3 .bgc.bad b{color:var(--bad-ink)}
 .d3 .bgc em{font-style:normal;font-size:11px;color:var(--muted)}
 .d3 .bgc .bgp{display:grid;gap:1px;font-weight:600}.d3 .bgc .bgp.ok{color:var(--ok-ink)}.d3 .bgc .bgp.bad{color:var(--bad-ink)}
+.d3 .bgyc{cursor:default}.d3 .bgyc span b{font-size:20px}
 .d3 .bgc .bgp i{font-style:normal;font-weight:400;font-size:11px;color:var(--muted)}
 /* Travel switch (as on MoneyClaw's /budget page) */
 .d3 .bgtools{display:flex;align-items:center;gap:10px}
