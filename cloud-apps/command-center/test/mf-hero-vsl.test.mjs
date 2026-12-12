@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
+import { applyPage } from '../src/b2b_pages.js';
 
 const L1 = 'Your reels and long videos go live in 7 days';
 const L2 = 'with a DM lead engine and 4 months of hands-on support.';
@@ -52,8 +53,10 @@ test('hero subheadline: two block lines, no dash, old sentence gone', async () =
   assert.doesNotMatch(s, /&mdash;|&ndash;|&#821[12];|[â€”â€“~]/, 'no em/en dash or tilde in the hero');
 });
 
-test('VSL: the page plays the new mp4 with poster, playsinline, native controls', async () => {
-  const h = await (await get('https://macframes.io/', await env(VSL))).text();
+test('VSL (2026-12-12): the YouTube hero replaces the mp4 even with VSL_URL set; the mp4 player still works when the constant is off', async () => {
+  const live = await (await get('https://macframes.io/', await env(VSL))).text();
+  assert.match(hero(live), /data-vsl="youtube"/); assert.doesNotMatch(live, /<video |vsl-1211\.mp4/);
+  const h = applyPage({ VSL_URL: VSL, VSL_YOUTUBE_ID: '' });
   const v = (/<video [^>]*>/.exec(hero(h)) || [''])[0];
   assert.ok(v.includes(`src="${VSL}"`), 'src');
   assert.ok(v.includes(`poster="${POSTER}"`), 'poster');

@@ -439,6 +439,141 @@ export function vslPlayer(url) {
   return `<div class="vsl" data-vsl="placeholder"><div class="vsl-ph" role="button" tabindex="0" aria-label="Watch the overview (scrolls to the booking form)"><span class="vsl-play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span>${bar}</div></div>`;
 }
 
+// Hero VSL as an unlisted YouTube video (Jon 2026-12-12): the 911 MB vsl-1211.mp4 failed to load in browsers. The player is
+// jonmac.ai/clone's vv-hero: muted autoplay loop with no YouTube chrome, the whole frame is the Watch button (unmute and
+// restart from 0:00, then pause/resume), plus a full screen button. Same embed parameters as the clone page, character for
+// character. One constant: set it to '' to go back to VSL_URL (CRM Settings). vsl-1211.mp4/.jpg stay in R2, unused.
+export const VSL_YOUTUBE_ID = 'gJbLp3wLqUY';
+export const vslYouTubeSrc = (id) => `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&mute=1&controls=0&loop=1&playlist=${id}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&cc_load_policy=3&cc_lang_pref=invalid&enablejsapi=1&vq=hd1080&start=0`;
+export function vslYouTube(id) {
+  if (!/^[\w-]{6,20}$/.test(String(id || ''))) return '';
+  return `<div class="vsl" data-vsl="youtube"><div class="video vv-hero" data-state="muted"><iframe src="${esc(vslYouTubeSrc(id))}" title="${esc(VSL_TITLE)}" allow="${esc(VSL_ALLOW)}" allowfullscreen playsinline referrerpolicy="strict-origin-when-cross-origin"></iframe><button type="button" class="vv-toggle" aria-label="Watch ${esc(VSL_TITLE)}"><span class="vv-label" aria-hidden="true">Watch</span></button><button type="button" class="vv-fs" aria-label="Full screen" aria-pressed="false" title="Full screen"><svg class="vv-fs-open" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4H4v4M16 4h4v4M20 16v4h-4M4 16v4h4"/></svg><svg class="vv-fs-close" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/></svg></button></div></div>`;
+}
+// The clone page's vv-hero styles (cloud-apps/clone/public/index.html), copied as they are; its --util font is our Poppins.
+// The player fills the existing .vsl frame, so the hero keeps its size, border and glow.
+export const VV_CSS = `
+.vsl .vv-hero{position:absolute;inset:0;aspect-ratio:auto;border-radius:0}
+.vv-hero{background:#061426}
+.vv-hero iframe{pointer-events:none}
+.vv-toggle{position:absolute;inset:0;z-index:10;padding:0;border:0;background:transparent;cursor:pointer}
+.vv-label{pointer-events:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  border:1px solid rgba(255,255,255,.2);background:#F8FDFF;border-radius:999px;padding:12px 20px;
+  font-family:var(--font);font-size:14px;font-weight:900;color:#02101F;white-space:nowrap;
+  box-shadow:0 20px 50px rgba(2,9,22,.32);opacity:0;transition:opacity .18s}
+.vv-hero:hover .vv-label,.vv-hero:not([data-state="playing"]) .vv-label{opacity:1}
+.vv-fs{position:absolute;bottom:14px;right:14px;z-index:20;display:grid;place-items:center;
+  width:42px;height:42px;border-radius:50%;border:1px solid rgba(255,255,255,.25);color:#fff;
+  background:rgba(2,9,22,.72);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
+  cursor:pointer;transition:transform .15s}
+.vv-fs:hover{transform:scale(1.06)}
+.vv-fs svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.vv-hero:fullscreen,.vv-hero:-webkit-full-screen{border-radius:0;background:#000}
+.vv-hero.vv-fs-fallback{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;max-width:none;
+  aspect-ratio:auto;border-radius:0;background:#000;box-shadow:none;z-index:2147483647}
+html.vv-fs-lock,body.vv-fs-lock{overflow:hidden;height:100%}
+.vv-hero.vv-fs-fallback .vv-fs,.vv-hero:fullscreen .vv-fs,.vv-hero:-webkit-full-screen .vv-fs{
+  bottom:calc(14px + env(safe-area-inset-bottom,0px));right:calc(14px + env(safe-area-inset-right,0px))}
+.vv-fs .vv-fs-close{display:none}
+.vv-fs[aria-pressed="true"] .vv-fs-open{display:none}
+.vv-fs[aria-pressed="true"] .vv-fs-close{display:block}
+`;
+// The clone page's YouTube player script, copied as it is.
+export const VV_JS = `
+(function(){
+  function cmd(f,func,args){
+    try{f.contentWindow.postMessage(JSON.stringify({event:'command',func:func,args:args||[]}),'*');}catch(e){}
+  }
+  document.querySelectorAll('.vv-hero').forEach(function(h){
+    var f=h.querySelector('iframe'),t=h.querySelector('.vv-toggle'),
+        l=h.querySelector('.vv-label'),fs=h.querySelector('.vv-fs');
+    function set(state,label){h.dataset.state=state;l.textContent=label;t.setAttribute('aria-label',label);}
+    function noCC(){cmd(f,'unloadModule',['captions']);cmd(f,'unloadModule',['cc']);}
+    f.addEventListener('load',function(){[300,1200,3000].forEach(function(d){setTimeout(noCC,d)});});
+    t.addEventListener('click',function(){
+      var s=h.dataset.state;
+      if(s==='muted'){cmd(f,'unMute');cmd(f,'seekTo',[0,true]);cmd(f,'playVideo');set('playing','Pause');}
+      else if(s==='playing'){cmd(f,'pauseVideo');set('paused','Resume');}
+      else{cmd(f,'playVideo');set('playing','Pause');}
+      noCC();setTimeout(noCC,600);
+    });
+    if(fs){
+      function fsEl(){
+        return document.fullscreenElement||document.webkitFullscreenElement||
+               document.mozFullScreenElement||document.msFullscreenElement||null;
+      }
+      function fsUi(){
+        var el=fsEl(),on=el===h||(!el&&h.classList.contains('vv-fs-fallback')),label=on?'Exit full screen':'Full screen';
+        fs.setAttribute('aria-pressed',on?'true':'false');
+        fs.setAttribute('aria-label',label);fs.setAttribute('title',label);
+      }
+      function exitNative(){
+        var d=document;
+        try{
+          if(d.exitFullscreen)return d.exitFullscreen();
+          if(d.webkitExitFullscreen)return d.webkitExitFullscreen();
+          if(d.mozCancelFullScreen)return d.mozCancelFullScreen();
+          if(d.msExitFullscreen)return d.msExitFullscreen();
+        }catch(e){}
+      }
+      function enterFallback(){
+        h.classList.add('vv-fs-fallback');
+        document.documentElement.classList.add('vv-fs-lock');
+        document.body.classList.add('vv-fs-lock');
+        fsUi();
+      }
+      function exitFallback(){
+        h.classList.remove('vv-fs-fallback');
+        document.documentElement.classList.remove('vv-fs-lock');
+        document.body.classList.remove('vv-fs-lock');
+        fsUi();
+      }
+      function enterNative(){
+        var req=h.requestFullscreen||h.webkitRequestFullscreen||h.mozRequestFullScreen||h.msRequestFullscreen;
+        if(!req)return false;
+        var p=null;
+        try{p=req.call(h);}catch(e){return false;}
+        if(p&&typeof p.then==='function'){
+          p.then(function(){fsEl()?fsUi():enterFallback();},function(){enterFallback();});
+        }else{
+          setTimeout(function(){fsEl()?fsUi():enterFallback();},300);
+        }
+        return true;
+      }
+      fs.addEventListener('click',function(e){
+        if(e){e.preventDefault();e.stopPropagation();}
+        if(fsEl()){exitNative();return;}
+        if(h.classList.contains('vv-fs-fallback')){exitFallback();return;}
+        var v=h.querySelector('video');
+        if(v&&v.webkitEnterFullscreen){
+          try{v.webkitEnterFullscreen();fsUi();return;}catch(err){}
+        }
+        if(!enterNative())enterFallback();
+      });
+      ['fullscreenchange','webkitfullscreenchange','mozfullscreenchange','MSFullscreenChange'].forEach(function(ev){
+        document.addEventListener(ev,fsUi);
+      });
+      document.addEventListener('keydown',function(e){
+        if((e.key==='Escape'||e.keyCode===27)&&h.classList.contains('vv-fs-fallback'))exitFallback();
+      });
+      fsUi();
+    }
+  });
+})();
+`;
+// macframes.io tracking for the YouTube hero (src/mftrack.js names, value 'hero'): the first Watch click is the play and the
+// unmute (the muted autoplay loop is not a play); after it, the player's own progress messages (enablejsapi) give 25/50/75/95%.
+export const VV_TRACK_JS = `
+(function(){
+var h=document.querySelector('.vsl .vv-hero');if(!h)return;var f=h.querySelector('iframe'),t=h.querySelector('.vv-toggle'),on=false,m=[25,50,75,95];
+function once(n){if(window.mfOnce)window.mfOnce(n,'hero')}
+t.addEventListener('click',function(){if(on)return;on=true;once('vsl_play');once('vsl_unmute');
+ try{f.contentWindow.postMessage(JSON.stringify({event:'listening',id:'mfvsl',channel:'widget'}),'*')}catch(e){}});
+window.addEventListener('message',function(e){if(!on||e.source!==f.contentWindow||!/^https:\\/\\/www\\.youtube(-nocookie)?\\.com$/.test(e.origin))return;
+ var d;try{d=typeof e.data==='string'?JSON.parse(e.data):e.data}catch(x){return}var i=d&&d.info;if(!i||!(i.duration>0)||typeof i.currentTime!=='number')return;
+ var p=i.currentTime/i.duration*100;m.forEach(function(x){if(p>=x)once('vsl_'+x)})});
+})();
+`;
+
 // macframes.io page events (card t_12cd15251a88451a, src/mftrack.js): a small beacon to POST /api/mf/e with the same
 // first-party visitor/session cookies the page view set. VSL play, 25/50/75/95% watched, unmute, form start (first focus),
 // form submit, CTA and Cal.com clicks, outbound Skool/WhatsApp/other links. At most 80 events a page; never throws.
@@ -523,7 +658,7 @@ export function applyPage(cfg, paths = APPLY_PATHS) {
 <section class="wrap hero" id="top">
 <h1>Install My AI Content Machine Inside Your Business</h1>
 <p class="sub"><span class="sub-l">${heroLine(HERO_SUB[0])}</span> <span class="sub-l">${heroLine(HERO_SUB[1])}</span></p>
-<div class="stage">${vslPlayer(cfg.VSL_URL)}</div>
+<div class="stage">${vslYouTube(cfg.VSL_YOUTUBE_ID ?? VSL_YOUTUBE_ID) || vslPlayer(cfg.VSL_URL)}</div>
 ${ctaBtn()}
 </section>
 <section class="wrap" id="qualify" aria-labelledby="qualify-h">
@@ -591,7 +726,7 @@ ${ctaBtn()}</div>
 </section>
 </main>
 ${footer('by Jon Mac', `<a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`, '', isMf(paths) ? PRIVACY_NOTE : '')}`;
-  return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS, script: BOOK_JS + APPLY_JS + MEDIA_JS + VSL_JS + (isMf(paths) ? TRACK_JS : ''), canonical: CANONICAL });
+  return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS + VV_CSS, script: BOOK_JS + APPLY_JS + MEDIA_JS + VSL_JS + VV_JS + (isMf(paths) ? TRACK_JS + VV_TRACK_JS : ''), canonical: CANONICAL });
 }
 
 // ---- macframes.io/booked: the 4-step thank-you page after booking (Jon 2026-12-10, cards t_a22587f7cc79496c + v2 redesign) ----
