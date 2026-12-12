@@ -108,9 +108,6 @@ export function budgetView(summary, nowMs = Date.now(), month = null) {
 // Yesterday card (card t_717b58cc8aed49db): the daily RBC import's "Yesterday" line, per group: the charges dated
 // yesterday in Kelowna, posted and pending, Travel left out, from the same rows as the cards. Numbers only once today's
 // import is in (summary.rbcImportDate, set by the refresh after it); before that imported is false ("No import yet").
-export function kelownaYesterday(nowMs = Date.now()) {
-  return addDays(vanYmd(nowMs), -1);
-}
 export function yesterdayView(summary, nowMs = Date.now()) {
   const today = vanYmd(nowMs);
   const date = addDays(today, -1);

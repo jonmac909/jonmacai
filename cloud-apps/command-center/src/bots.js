@@ -2318,8 +2318,8 @@ async function route(request, db, who, rest, env, ctx) {
     if (!who.jon) needBot(who);
     if (!env?.MONEYCLAW_DASHBOARD_TOKEN) return json({ ok: false, error: 'MONEYCLAW_DASHBOARD_TOKEN not set' }, 503);
     let r;
-    // A bot's refresh (rbc_watch.py, only after a successful daily import) marks today as imported: the Yesterday card.
-    try { r = await pullMoneyClaw(env, who.bot ? vanYmd(Date.now()) : null); } catch (err) { r = { ok: false, error: `MoneyClaw summary pull failed: ${err.message}` }; }
+    // The developer bot's refresh (rbc_watch.py, only after a successful daily import) marks today as imported: the Yesterday card.
+    try { r = await pullMoneyClaw(env, who.bot === 'developer' ? vanYmd(Date.now()) : null); } catch (err) { r = { ok: false, error: `MoneyClaw summary pull failed: ${err.message}` }; }
     if (!r.ok) return json({ ok: false, error: r.error }, 502);
     return json({ ok: true, collectedAt: r.collectedAt, latestPostedDate: r.latestPostedDate });
   }

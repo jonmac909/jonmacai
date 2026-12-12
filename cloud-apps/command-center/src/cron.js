@@ -30,7 +30,7 @@ async function pull(env, source, url, headers, extra = null) {
   if (!res.ok) return null;
   let data = await res.json();
   if (!data || data.success === false) return null;
-  if (extra) data = { ...data, ...extra };
+  if (extra) data = { ...data, ...(typeof extra === 'function' ? await extra() : extra) }; // a function: read just before the write
   const fetchedAt = new Date().toISOString();
   const collectedAt = sourceCollectedAt(source, data, fetchedAt);
   await upsertSnapshot(env.DB, source, JSON.stringify(data), collectedAt, fetchedAt);
@@ -52,8 +52,13 @@ async function lastImportDate(db) {
 // importDate: the Kelowna day of a just-finished bank import (refresh from a bot), else the stored one is kept.
 export async function pullMoneyClaw(env, importDate = null) {
   if (!env?.DB || !env.MONEYCLAW_DASHBOARD_TOKEN) return { ok: false, error: 'MONEYCLAW_DASHBOARD_TOKEN not set' };
-  const rbcImportDate = importDate || await lastImportDate(env.DB);
-  const got = await pull(env, 'moneyclaw', MONEY_URL, { authorization: `Bearer ${env.MONEYCLAW_DASHBOARD_TOKEN}` }, rbcImportDate ? { rbcImportDate } : null);
+  // The stored mark is read after the fetch, right before the write, so a bot refresh that lands meanwhile is kept.
+  const mark = async () => {
+    const stored = await lastImportDate(env.DB);
+    const d = [importDate, stored].filter(Boolean).sort().pop();
+    return d ? { rbcImportDate: d } : {};
+  };
+  const got = await pull(env, 'moneyclaw', MONEY_URL, { authorization: `Bearer ${env.MONEYCLAW_DASHBOARD_TOKEN}` }, mark);
   if (!got) return { ok: false, error: 'MoneyClaw summary pull failed' };
   return { ok: true, collectedAt: got.collectedAt, latestPostedDate: got.data?.budgetSimple?.latestPostedDate || null };
 }
