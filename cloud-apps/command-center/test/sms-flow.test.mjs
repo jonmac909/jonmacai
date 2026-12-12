@@ -365,6 +365,32 @@ test('opt-out: every keyword and phrase turns off SMS and AI calls, cancels ever
   assert.equal((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE kind = 'ai_call'")).length, 0, 'no AI call after STOP, even after START');
 });
 
+test('HELP / INFO keywords (10DLC): logged, no reply from us and no Emily handling (Telnyx auto-responds); "help me reschedule" is handled as usual', async () => {
+  for (const text of ['HELP', 'info.', 'Help!', ' help ']) {
+    const env = makeEnv(); stubFetch(); resetClock();
+    await setCfg(env, { ...READY, CONVERSATIONAL_SMS: '1' });
+    const lead = await bookedLead(env);
+    const before = sends().length; const callsBefore = calls.length;
+    const outBefore = (await thread(env, lead.id)).filter((x) => x.direction === 'out').length;
+    const r = await say(env, lead.phone, text);
+    assert.equal(r.help, true, text); assert.equal(r.reply, 'telnyx_default', text);
+    assert.equal(sends().length, before, `${text}: no SMS from us`);
+    assert.equal(calls.length, callsBefore, `${text}: no Telnyx, Cal.com or model request`);
+    const th = await thread(env, lead.id);
+    assert.deepEqual(th.filter((x) => x.direction === 'in').map((x) => x.body), [text], `${text}: the inbound is logged`);
+    assert.equal(th.filter((x) => x.direction === 'out').length, outBefore, `${text}: no reply queued`);
+    assert.equal((await rows(env, "SELECT * FROM b2b_setter_log WHERE kind = 'sms_in_help'")).length, 1);
+    const l = (await rows(env, 'SELECT * FROM b2b_leads WHERE id = ?', lead.id))[0];
+    assert.equal(l.sms_opt_out_at, null, `${text}: HELP is not an opt-out`);
+  }
+  const env = makeEnv(); stubFetch(); resetClock();
+  await setCfg(env, { ...READY, CONVERSATIONAL_SMS: '1' });
+  const lead = await bookedLead(env);
+  const r = await say(env, lead.phone, 'help me reschedule');
+  assert.notEqual(r.help, true, 'a sentence starting with help is a normal message');
+  assert.equal((await rows(env, "SELECT * FROM b2b_setter_log WHERE kind = 'sms_in_help'")).length, 0);
+});
+
 test('unknown number and our own number: logged only, no reply, no thread', async () => {
   const env = makeEnv(); stubFetch();
   await setCfg(env, { ...READY, CONVERSATIONAL_SMS: '1' });

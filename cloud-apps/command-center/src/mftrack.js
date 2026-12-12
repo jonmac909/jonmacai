@@ -22,8 +22,8 @@ const ID_RE = /^[0-9a-f]{32}$/;
 // the application popup (card 4164a222). vsl_100: the /go video watched to the end (card 6176a161).
 export const EVENTS = new Set(['vsl_play', 'vsl_25', 'vsl_50', 'vsl_75', 'vsl_95', 'vsl_100', 'vsl_unmute', 'form_start', 'form_submit', 'cta_click', 'cal_shown', 'book_click', 'cal_booked', 'out_skool', 'out_whatsapp', 'out_other', 'app_open', 'app_step', 'app_end']);
 const ONCE = new Set(['vsl_play', 'vsl_25', 'vsl_50', 'vsl_75', 'vsl_95', 'vsl_100', 'vsl_unmute', 'form_start', 'cal_shown', 'app_open', 'app_step']);
-// The /go headline variant (a|b|c) a page view or event belongs to.
-export const GO_VARIANT_RE = /^[abc]$/;
+// The /go headline variant (a|b|c, or d: the default on /go and on the root) a page view or event belongs to.
+export const GO_VARIANT_RE = /^[abcd]$/;
 export const EVENT_MAX = 60; // per visitor per EVENT_WINDOW_MS
 const EVENT_WINDOW_MS = 10 * 60 * 1000;
 const EVENT_MAX_BYTES = 2048; // name + value + path + variant + the UTMs and referrer the beacon carries

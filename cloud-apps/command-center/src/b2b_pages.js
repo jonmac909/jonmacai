@@ -73,6 +73,7 @@ input,select,textarea,button{font-size:16px;font-family:inherit}
 .foot .wrap{padding-block:28px 40px;display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:space-between;color:var(--muted);font-size:13.5px}
 .foot a{color:var(--muted)}.foot a:hover{color:var(--ink)}
 .foot .fnote{flex-basis:100%;font-size:12.5px}.foot .fres{display:block;margin:0 0 6px}
+.foot .fdisc{flex-basis:100%;max-width:720px;margin:6px auto 0;text-align:center;font-size:12px;line-height:1.6;color:var(--muted)}.foot .fdisc p{margin:0 0 12px}.foot .fdisc a{color:inherit;text-decoration:underline}.foot .fdisc .fcopy{margin:4px 0 0}
 table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:10px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-weight:600;color:var(--muted);font-size:13px}
 .tl{list-style:none;margin:0;padding:0;counter-reset:s}
 .tl li{position:relative;padding:0 0 18px 46px}.tl li:before{counter-increment:s;content:counter(s);position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;background:var(--blue-soft);border:1px solid rgba(59,130,246,0.5);color:var(--blue-text);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600}
@@ -97,7 +98,7 @@ ${canonical ? `<link rel="canonical" href="${canonical}"><meta property="og:url"
 export const LOGO_DARK = '/apply/brand/macframes-logo-dark.png';
 const logoImg = (h) => `<img src="${LOGO_DARK}" alt="MacFrames" width="${Math.round(493 * h / 128)}" height="${h}">`;
 const header = (right = '', cls = '') => `<header class="hdr${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="logo">${logoImg(30)}</span>${right}</div></header>`;
-const footer = (text, links = '', cls = '', note = '') => `<footer class="foot${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="flogo">${logoImg(20)}<span>${text}</span></span>${links ? `<span>${links}</span>` : ''}${note ? `<span class="fnote">${note}</span>` : ''}</div></footer>`;
+const footer = (text, links = '', cls = '', note = '', extra = '') => `<footer class="foot${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="flogo">${logoImg(20)}<span>${text}</span></span>${links ? `<span>${links}</span>` : ''}${note ? `<span class="fnote">${note}</span>` : ''}${extra}</div></footer>`;
 // macframes.io only (card t_12cd15251a88451a): the one privacy line under the footer links (src/mftrack.js).
 export const PRIVACY_NOTE = 'We count visits with a first-party cookie and never sell your data.';
 const isMf = (paths) => paths?.label === 'macframes.io';
@@ -112,6 +113,21 @@ const mfLinks = (paths, links = '') => [links, isMf(paths) ? legalLinks(paths) :
 export const RESULTS_LINE = 'Results vary. The results and testimonials shown are from specific people, are not typical, and are not a promise of views, leads or income.';
 const resultsNote = (paths = MF_PATHS) => `<span class="fres">${esc(RESULTS_LINE)} <a href="${paths.terms || '/terms'}#results">Results disclaimer</a></span>`;
 const mfNote = (paths) => (isMf(paths) ? `${resultsNote(paths)}${esc(COPYRIGHT)}. ${PRIVACY_NOTE}` : '');
+// The full legal disclaimer (Jon 2026-12-12, modelled on the g.closers.io/vsl footer): under the footer links on the root,
+// /go and /home, in place of the one-line results note. One constant so the pages can't drift. [text](/path) is a link.
+// The legal entity is Ecomm House Inc. (Jon 2026-12-12); no street address yet (TODO below).
+export const LEGAL_DISCLAIMER = [
+  'This website is operated and maintained by Ecomm House Inc., doing business as MacFrames. Use of this website is governed by our [Terms of Service](/terms) and [Privacy Policy](/privacy).',
+  'MacFrames is a creative and technology services company. We set up AI-assisted video production systems for businesses and creators and support them after setup. We do not sell a business opportunity, "get rich quick" program or money-making system. We do not guarantee views, subscribers, leads, sales or income, and we make no earnings claims. Our guarantee covers delivery of the setup and videos as described in our [Terms](/terms#guarantee), not business results. All material on this site is our intellectual property and protected by copyright. Any duplication, reproduction or distribution is strictly prohibited. Please see our [Results Disclaimer](/terms#results) for important details.',
+  'Statements and depictions are the opinions, findings or experiences of individuals. Some testimonials shown relate to Jon Mac\'s earlier programs and businesses, not to MacFrames services. Results vary, are not typical, and depend on individual effort, time and skill, as well as market conditions and other factors outside our control. We do not track or measure clients\' earnings or financial performance. Many clients do not publish consistently or do not apply what they learn, and some apply it and still do not get the results they hoped for.',
+  'We may link to or mention content, tools or services from third parties that are not affiliated with MacFrames, including AI tools shown in our videos. We are not responsible for that content and do not endorse or approve it. We may also refer you to other businesses. Some of these businesses, such as AI Video Lab, share common ownership with MacFrames.',
+  'We use a first-party cookie to count visits and improve our pages, and we never sell your data. By continuing to use this site, you agree to our [Privacy Policy](/privacy) and [Terms of Use](/terms).',
+  'This site is not a part of the Facebook, Instagram or YouTube websites, Meta Platforms, Inc. or Google LLC. This site is NOT endorsed by Meta, Google or YouTube in any way. Facebook and Instagram are trademarks of Meta Platforms, Inc. YouTube is a trademark of Google LLC.',
+];
+const discPath = (u, paths) => (u.startsWith('/terms') ? `${paths.terms || '/terms'}${u.slice(6)}` : u.startsWith('/privacy') ? `${paths.privacy || '/privacy'}${u.slice(8)}` : u);
+export const legalDisclaimer = (paths = MF_PATHS) => `<div class="fdisc">${LEGAL_DISCLAIMER.map((p) => `<p>${esc(p).replace(/\[([^\]]+)\]\((\/[\w#/-]*)\)/g, (_, t, u) => `<a href="${esc(discPath(u, paths))}">${t}</a>`)}</p>`).join('')}
+<!-- TODO: mailing address line, added after 10DLC identity is confirmed -->
+<p class="fcopy">${esc(COPYRIGHT)}</p></div>`;
 export const consentLinks = (paths = MF_PATHS) => `<span class="clinks"><a href="${paths.privacy || '/privacy'}" target="_blank" rel="noopener">Privacy Policy</a> &middot; <a href="${paths.terms || '/terms'}#sms" target="_blank" rel="noopener">Terms</a></span>`;
 
 // A video slot: YouTube, Loom or MP4 from config, else '' (the caller shows the studio showcase instead).
@@ -366,7 +382,11 @@ const COMPARE = [
 const YES = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3B82F6" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="vh">Yes</span>';
 const NO = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="color:var(--x-mark)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="vh">No</span>';
 
-export const GUARANTEE = 'If your studio, token-saver router, DM flows and videos are not installed and running to spec, we keep working free until they are, and add 30 extra days of support.';
+// The 30-Video Guarantee (Jon 2026-12-12; replaces the old "keep working free until to spec + 30 extra days" wording).
+// GUARANTEE_TERMS is the full /terms#guarantee text, verbatim; GUARANTEE is its first sentence for short mentions.
+export const GUARANTEE_NAME = '30-Video Guarantee';
+export const GUARANTEE_TERMS = 'If we don\'t deliver 30 finished videos for your business within the first 30 days, you don\'t pay: we refund your installation fee in full. "Finished videos" means videos produced by your MacFrames system and delivered to you ready to publish, Shorts, Reels and long-form videos combined. The 30 days start once we have everything we need from you to begin (account access, brand assets and the approvals listed in your onboarding checklist). Delays caused by missing access, assets or approvals pause the 30 days. This guarantee covers the delivery of videos. It does not cover views, subscribers, leads, sales or income.';
+export const GUARANTEE = 'If we don\'t deliver 30 finished videos for your business within the first 30 days, you don\'t pay: we refund your installation fee in full.';
 export const DISCLAIMER = 'We don’t promise views or income. Nobody honest can. (Timeline assumes you finish the intake form, connect your tool accounts and reply to approvals within 48 business hours.)';
 
 export const FAQS = [
@@ -376,7 +396,7 @@ export const FAQS = [
   ['Do I have to be on camera?', 'No. Use an AI clone of you, your own clips, or go fully faceless. Your voice is cloned and the audio is matched for loudness.'],
   ['Who pays for the AI tools?', 'You run everything on your own tool accounts (AI plans, HeyGen if on camera, Cartesia, Epidemic Sound) and pay them directly. Zero markup from us.'],
   ['What happens after Month 4?', 'You keep the studio, templates, SOPs and accounts. There is no monthly retainer to us. Your VA or team runs it after the Month 3 handoff training.'],
-  ['What does the 120-day guarantee cover?', `${GUARANTEE} We don’t promise views or income. Nobody honest can.`],
+  ['What does the 30-video guarantee cover?', `${GUARANTEE} It covers the delivery of videos. We don’t promise views or income. Nobody honest can.`],
   ['How do I get started?', 'Book a call. Answer a few quick questions at the top of this page and we will find a time to talk about your channel.'],
 ];
 
@@ -987,9 +1007,9 @@ const HOW = [
 const CRED_LINE = ['Online since 2013', 'Founder of CommerceHQ (sold 2025)', 'Helped 10,000+ generate $500M+', 'AI Video Lab 1,000+ members'];
 
 // Call/SMS consent on the /apply form (Telnyx/TCPA): unchecked by default, never required. Stored with its version.
-export const CONSENT_VERSION = 'sms-call-v2-2026-12-10';
+export const CONSENT_VERSION = 'sms-call-v3-2026-12-12'; // v3: the fine print adds "Msg frequency varies. Reply HELP for help." (old rows keep v2)
 export const CONSENT_TEXT = 'Yes, MacFrames can text and call me about my strategy call. Reply STOP to opt out.';
-export const CONSENT_FINE = 'Msg & data rates may apply. Calls may use an AI assistant. Consent is not a condition of purchase.';
+export const CONSENT_FINE = 'Msg & data rates may apply. Msg frequency varies. Reply HELP for help. Calls may use an AI assistant. Consent is not a condition of purchase.'; // v3 2026-12-12 (10DLC)
 
 // Page links per host: jonmac.ai serves the funnel under /apply, macframes.io at its root (src/b2b.js macframesSite).
 export const APPLY_PATHS = { home: '/apply', booked: '/apply/booked', spec: '/apply/spec', label: 'jonmac.ai/apply', privacy: 'https://macframes.io/privacy', terms: 'https://macframes.io/terms' };
@@ -1022,7 +1042,7 @@ ${proofVideos(cfg)}
 <section class="wrap steps4" id="how-it-works"><span class="anc" id="months"></span><span class="anc" id="guarantee"></span>
 <h2>Live in 7 days. Handed off by Month 3. Fully yours after Month 4.</h2>
 <div class="grid g4" style="margin-top:24px">${HOW.map(([m, t, s]) => `<div class="card"><span class="m">${esc(m)}</span><h3>${esc(t)}</h3><p class="mut sm" style="margin:0">${esc(s)}</p></div>`).join('')}</div>
-<p class="gbar"><b>120-Day Guarantee</b><span>${esc(GUARANTEE)}</span></p>
+<p class="gbar"><b>${GUARANTEE_NAME}</b><span>${esc(GUARANTEE)}</span></p>
 ${ctaBtn()}
 </section>
 <section class="wrap" id="compare">
@@ -1041,7 +1061,7 @@ ${ctaBtn()}
 ${ctaBtn()}</div>
 </section>
 </main>
-${footer('by Jon Mac', mfLinks(paths, `<a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`), '', mfNote(paths))}
+${footer('by Jon Mac', mfLinks(paths, `<a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`), '', '', isMf(paths) ? legalDisclaimer(paths) : '')}
 ${appModal(cfg, paths)}`;
   const script = ATTR_JS + (isMf(paths) ? TRACK_JS : '') + BOOK_JS + appScript({ page: paths.home }) + FAQ_JS + MEDIA_JS + VSL_JS + VV_JS + (isMf(paths) ? VV_TRACK_JS : '');
   return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS + VV_CSS + APP_CSS, script, canonical: CANONICAL });
@@ -1049,16 +1069,18 @@ ${appModal(cfg, paths)}`;
 
 // ---- macframes.io/go: the paid-traffic page (Jon 2026-12-12, card 6176a161, "as simple as g.closers.io/vsl") ----
 // Only headline, subheadline, the VSL, one button (opens the same application popup as the homepage) and the legal footer.
-// Three headline variants split by src/b2b.js (?v=a|b|c, else a sticky random third in the first-party mf_var cookie);
-// the variant rides on the page view, every event and the lead. [Bracketed] words are shown in the accent colour.
-// Variant A's asterisk points at the guarantee terms. No price, no scarcity, no revenue minimum.
+// Headline variants picked by src/b2b.js: d is the default for everyone (Jon 2026-12-12, the 30-video guarantee), and the
+// old a, b and c are reachable only with ?v=a|b|c. The variant rides on the page view, every event and the lead.
+// [Bracketed] words are shown in the accent colour, **double-starred** ones in bold. A trailing asterisk links the guarantee
+// terms. No price, no scarcity, no revenue minimum.
 export const GO_VARIANTS = {
+  d: { h1: 'Give Us [7 Days], And We\'ll Install A Proven [AI Content Machine] Into Your Business', sub: 'If You Don\'t Get **30 Videos** Made In The First Month - You Don\'t Pay!*', cta: 'Schedule Demo →' },
   a: { h1: 'Give Us 30 Days, And We’ll Put [15 Shorts And 2 Long Videos] Live On Your Channel With [Your Own AI Content Machine]', sub: 'If your studio and videos aren’t running to spec, we keep working for free until they are, plus 30 extra days of support.*' },
   b: { h1: 'This [AI Content Machine] Is the Future of [Marketing Your Business]', sub: 'No filming every day, no editors, and no agency retainer.' },
   c: { h1: 'Get [15 Shorts and 2 Long Videos] Live in 30 Days with [Your Own AI Content Machine]', sub: 'All without filming every day, hiring an editor, or paying a monthly agency retainer' },
 };
-export const GO_DEFAULT_VARIANT = 'a';
-export const GO_CTA = 'Yes, Book My Strategy Call →';
+export const GO_DEFAULT_VARIANT = 'd';
+export const GO_CTA = 'Yes, Book My Strategy Call →'; // the old a, b and c; d has its own (GO_VARIANTS.d.cta)
 export const goHighlight = (t) => esc(t).replace(/\[([^\]]+)\]/g, '<em class="hl">$1</em>');
 const GO_CSS = `
 body{background:radial-gradient(ellipse at top,rgba(37,99,235,0.18),transparent 62%) top center/100% 900px no-repeat,var(--bg)}
@@ -1072,21 +1094,22 @@ body{background:radial-gradient(ellipse at top,rgba(37,99,235,0.18),transparent 
 .gof{margin-top:clamp(20px,5vh,56px)}.gof .wrap{justify-content:center;text-align:center;flex-direction:column;align-items:center;gap:10px;max-width:900px}
 @media(max-width:759px){.go h1{font-size:clamp(30px,8.6vw,34px);line-height:1.2}.go .stage{width:auto;margin-inline:calc(-1 * clamp(20px,5vw,32px))}.go .vsl{border-radius:0;border-left:0;border-right:0}}
 `;
-export function goPage(cfg = {}, variant = GO_DEFAULT_VARIANT, paths = MF_PATHS) {
+// pagePath: '/go', or '/' when the root serves this page (the popup's lead then records page '/').
+export function goPage(cfg = {}, variant = GO_DEFAULT_VARIANT, paths = MF_PATHS, pagePath = '/go') {
   const v = GO_VARIANTS[variant] ? variant : GO_DEFAULT_VARIANT; const g = GO_VARIANTS[v];
-  let sub = esc(g.sub);
+  let sub = esc(g.sub).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
   if (sub.endsWith('*')) sub = `${sub.slice(0, -1)}<a class="ast" href="${paths.terms || '/terms'}#guarantee" aria-label="Guarantee terms">*</a>`;
   const body = `<main>
 <section class="wrap go" id="top" data-variant="${v}"><span class="anc" id="qualify"></span><span class="anc" id="apply"></span>
 <h1>${goHighlight(g.h1)}</h1>
 <p class="sub">${sub}</p>
 <div class="stage">${vslYouTube(cfg.VSL_YOUTUBE_ID ?? VSL_YOUTUBE_ID) || vslYouTube(VSL_YOUTUBE_FALLBACK_ID)}</div>
-<p class="cta"><a class="btn lg xl" href="#qualify" data-app-open>${esc(GO_CTA)}</a></p>
+<p class="cta"><a class="btn lg xl" href="#qualify" data-app-open>${esc(g.cta || GO_CTA)}</a></p>
 </section>
 </main>
-<footer class="foot gof"><div class="wrap"><span>${legalLinks(paths)}</span><span class="fnote">${mfNote(paths)}</span></div></footer>
+<footer class="foot gof"><div class="wrap"><span>${legalLinks(paths)}</span>${legalDisclaimer(paths)}</div></footer>
 ${appModal(cfg, paths)}`;
-  const script = `window.MF_VARIANT=${JSON.stringify(v)};` + ATTR_JS + TRACK_JS + BOOK_JS + appScript({ page: '/go', variant: v }) + VV_JS + VV_TRACK_JS;
+  const script = `window.MF_VARIANT=${JSON.stringify(v)};` + ATTR_JS + TRACK_JS + BOOK_JS + appScript({ page: pagePath === '/' ? '/' : '/go', variant: v }) + VV_JS + VV_TRACK_JS;
   return shell('MacFrames: Book Your Strategy Call', body, { extraCss: APPLY_CSS + VV_CSS + APP_CSS + GO_CSS, script, robots: 'noindex, nofollow' });
 }
 
@@ -1440,7 +1463,7 @@ export function specPage(paths = APPLY_PATHS) {
 <h2>Your 4 months</h2><ul>${MONTHS.map(([m, t, items]) => `<li><b>${esc(m)}: ${esc(t)}.</b> ${esc(items.join('; '))}.</li>`).join('')}</ul>
 <p class="sm">Your time in Month 1: about 2&ndash;3 hours total.</p>
 <h2>You own it</h2><p>You run everything on your own tool accounts, with zero markup from us. After Month 4 you keep the studio, templates, SOPs and accounts, with no monthly retainer to us.</p>
-<h2>The 120-day guarantee</h2><p>${esc(GUARANTEE)}</p><p class="mut sm">${esc(DISCLAIMER)}</p>
+<h2>The 30-video guarantee</h2><p>${esc(GUARANTEE)} It covers the delivery of videos, not views, subscribers, leads, sales or income.</p><p class="mut sm">${esc(DISCLAIMER)}</p>
 <h2>Next step</h2><p><a href="${paths.home}#apply">${CTA_TEXT}</a> at ${paths.label}.</p>
 </main></div>
 ${footer('by Jon Mac', mfLinks(paths), 'noprint', mfNote(paths))}
@@ -1549,10 +1572,11 @@ export function termsPage(paths = MF_PATHS) {
 <li>Carriers are not liable for delayed or undelivered messages.</li>
 <li>${esc(SMS_NO_SHARE)} See our <a href="${paths.privacy}">Privacy Policy</a>.</li>
 </ul></div>
-<h2 id="results">Results, testimonials and the 120-Day Guarantee</h2>
-<p id="guarantee" class="gq"><b>120-Day Guarantee.</b> ${esc(GUARANTEE)} The guarantee covers the install being in place and working to spec. It is not a promise of views, followers, leads, sales or income. The exact terms are in your written agreement.</p>
+<h2 id="results">Results, testimonials and the ${GUARANTEE_NAME}</h2>
+<p id="guarantee" class="gq"><b>${GUARANTEE_NAME}.</b> ${esc(GUARANTEE_TERMS)}</p>
 <p><b>No earnings claims.</b> We don&rsquo;t promise views or income. Nobody honest can. Results depend on your offer, your niche, how consistently you post and many things outside our control.</p>
-<p><b>Examples and testimonials.</b> Videos, view counts and testimonials on our pages show the experiences of specific people and channels. They are not typical, and individual results vary.</p>
+<p><b>Examples and testimonials.</b> Videos, view counts and testimonials on our pages show the experiences of specific people and channels. They are not typical, and individual results vary. Some testimonials shown relate to Jon Mac&rsquo;s earlier programs and businesses, not to MacFrames services.</p>
+<p><b>Related businesses.</b> We may refer you to other businesses. Some of them, such as AI Video Lab, share common ownership with MacFrames.</p>
 <p><b>Timelines.</b> Timelines such as &ldquo;live in 7 days&rdquo; assume you finish the intake form, connect your tool accounts and reply to approvals within 48 business hours.</p>
 <h2 id="other">Other terms</h2>
 <ul>

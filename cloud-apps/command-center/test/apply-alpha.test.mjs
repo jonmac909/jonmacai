@@ -17,7 +17,12 @@ const call = (env, path, init) => b2bCall(BASE, path, init, env);
 const page = async () => (await call({ DB: sqliteD1() }, '/apply')).text();
 const post = (env, body) => call(env, '/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const CONSENT = 'Yes, MacFrames can text and call me about my strategy call. Reply STOP to opt out.';
-const FINE = 'Msg &amp; data rates may apply. Calls may use an AI assistant. Consent is not a condition of purchase.';
+const FINE = 'Msg &amp; data rates may apply. Msg frequency varies. Reply HELP for help. Calls may use an AI assistant. Consent is not a condition of purchase.';
+test('consent v3 (10DLC, 2026-12-12): new fine print and version; the checkbox label is unchanged', () => {
+  assert.equal(pages.CONSENT_VERSION, 'sms-call-v3-2026-12-12');
+  assert.equal(pages.CONSENT_FINE, 'Msg & data rates may apply. Msg frequency varies. Reply HELP for help. Calls may use an AI assistant. Consent is not a condition of purchase.');
+  assert.equal(pages.CONSENT_TEXT, CONSENT);
+});
 
 test('sections in the askmyalpha order: header, hero (the form card is now the popup, card 4164a222), proof ... get-started', async () => {
   const h = await page();
@@ -114,7 +119,7 @@ test('content sections: proof videos + credibility strip, 4 what-you-get cards, 
   assert.match(sec('how-it-works'), /<h2>Live in 7 days\. Handed off by Month 3\. Fully yours after Month 4\.<\/h2>/);
   assert.deepEqual([...sec('how-it-works').matchAll(/<span class="m">([^<]+)<\/span><h3>([^<]+)<\/h3>/g)].map((m) => `${m[1]}: ${m[2]}`), ['Month 1: Install &amp; Launch', 'Month 2: Tune', 'Month 3: Hand Off', 'Month 4: Audit &amp; Full Ownership']);
   assert.match(sec('how-it-works'), /2–3 hrs of your time/);
-  assert.match(sec('how-it-works'), /<p class="gbar"><b>120-Day Guarantee<\/b>/);
+  assert.match(sec('how-it-works'), /<p class="gbar"><b>30-Video Guarantee<\/b>/);
   assert.match(sec('compare'), /<h2>MacFrames vs Agency Retainer<\/h2>/);
   assert.match(h, /stroke="#3B82F6"|stroke="#60A5FA"/);
   const qs = sec('questions');

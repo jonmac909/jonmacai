@@ -6,7 +6,7 @@ import { sqliteD1 } from './sqlited1.mjs';
 import worker from '../src/worker.js';
 import './dnsstub.mjs';
 import { routeB2B, goVariant, appAnswers, appOutcome, ALL_STAGES, OFF_STAGES, STAGES } from '../src/b2b.js';
-import { appScore, APP_SCORE, goPage, GO_VARIANTS, goHighlight, MF_PATHS, VSL_YOUTUBE_ID, RESULTS_LINE, appClient } from '../src/b2b_pages.js';
+import { appScore, APP_SCORE, goPage, GO_VARIANTS, goHighlight, MF_PATHS, VSL_YOUTUBE_ID, RESULTS_LINE, appClient, legalDisclaimer, LEGAL_DISCLAIMER, applyPage } from '../src/b2b_pages.js';
 import { signSession, COOKIE } from '../src/auth.js';
 import { renderGoFunnel, renderPipeline, renderKpis } from '../public/d3/js/b2b.js';
 import { priceProblems } from './apply-offer.test.mjs';
@@ -140,21 +140,31 @@ test('/go: 3 headline variants, highlighted words, A asterisk to the guarantee t
     assert.ok(h.includes(`youtube-nocookie.com/embed/${VSL_YOUTUBE_ID}?autoplay=1&amp;mute=1`) && h.includes(`playlist=${VSL_YOUTUBE_ID}`));
     assert.equal(VSL_YOUTUBE_ID, 'oDKNMi1-Lfs');
     const btns = [...h.replace(/<div class="app" id="mfApp"[\s\S]*$/, '').matchAll(/<a class="btn[^"]*" href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => `${m[2]} ${m[1]}`);
-    assert.deepEqual(btns, ['Yes, Book My Strategy Call → #qualify']);
+    assert.deepEqual(btns, [`${v === 'd' ? 'Schedule Demo →' : 'Yes, Book My Strategy Call →'} #qualify`], 'd: Schedule Demo; the old a/b/c keep theirs');
     const body = h.slice(h.indexOf('<body>'), h.indexOf('<footer'));
     assert.doesNotMatch(body, /class="hdr"|id="proof"|id="compare"|id="questions"|class="gbar"|testimonial|sticky|<nav/i, 'nothing but headline, sub, video, button, footer');
     assert.deepEqual([...body.replace(/<div class="app" id="mfApp"[\s\S]*$/, '').matchAll(/<(h1|p|div|footer) class="([^"]+)"/g)].map((m) => `${m[1]}.${m[2]}`).filter((x) => !/^div\.(video|wrap)/.test(x)),
       ['p.sub', 'div.stage', 'div.vsl', 'p.cta']);
     const foot = h.match(/<footer[\s\S]*?<\/footer>/)[0];
     assert.match(foot, /<a href="\/privacy">Privacy Policy<\/a> &middot; <a href="\/terms">Terms<\/a> &middot; <a href="\/terms#sms">SMS Terms<\/a>/);
-    assert.ok(foot.includes(RESULTS_LINE) && foot.includes('href="/terms#results"'), 'results disclaimer (the reel shows results)');
-    assert.ok(foot.includes('© 2026 MacFrames'));
+    assert.ok(!foot.includes(RESULTS_LINE) && foot.includes('href="/terms#results"'), 'the full disclaimer replaces the one-line results note');
+    assert.ok(foot.includes(legalDisclaimer(MF_PATHS)), 'the shared disclaimer block');
+    assert.ok(foot.indexOf('SMS Terms</a>') < foot.indexOf('class="fdisc"'), 'under the links row');
+    assert.match(foot, /<p class="fcopy">© 2026 MacFrames<\/p><\/div><\/div><\/footer>$/, '© 2026 MacFrames is the last line');
+    assert.ok(foot.includes('<!-- TODO: mailing address line, added after 10DLC identity is confirmed -->'));
     assert.match(h, /<div class="app" id="mfApp" hidden>/, 'the same popup');
     assert.ok(h.includes(`window.MF_VARIANT=${JSON.stringify(v)};`));
     assert.deepEqual(priceProblems(h), []);
     assert.doesNotMatch(h, /seats? left|spots? left|only \d+ (spots|seats)|minimum/i);
     assert.doesNotThrow(() => new Function(h.match(/<script>([\s\S]*?)<\/script>/)[1]));
   }
+  const d = goPage({}, 'd', MF_PATHS);
+  assert.equal(goPage({}, undefined, MF_PATHS), d, 'd is the default');
+  assert.ok(d.includes('<h1>Give Us <em class="hl">7 Days</em>, And We&#39;ll Install A Proven <em class="hl">AI Content Machine</em> Into Your Business</h1>'));
+  assert.ok(d.includes('<p class="sub">If You Don&#39;t Get <b>30 Videos</b> Made In The First Month - You Don&#39;t Pay!<a class="ast" href="/terms#guarantee" aria-label="Guarantee terms">*</a></p>'), 'plain spaced hyphen, bold 30 Videos, asterisk to the guarantee');
+  assert.doesNotMatch(d.match(/<p class="sub">[\s\S]*?<\/p>/)[0], /—|&mdash;/, 'no em dash');
+  assert.ok(d.includes('data-app-open>Schedule Demo →</a>'));
+  assert.ok(goPage({}, 'd', MF_PATHS, '/').includes('"page":"/"') && d.includes('"page":"/go"'), 'the root records page /');
   const a = goPage({}, 'a', MF_PATHS);
   assert.ok(a.includes('<h1>Give Us 30 Days, And We’ll Put <em class="hl">15 Shorts And 2 Long Videos</em> Live On Your Channel With <em class="hl">Your Own AI Content Machine</em></h1>'));
   assert.ok(a.includes('plus 30 extra days of support.<a class="ast" href="/terms#guarantee" aria-label="Guarantee terms">*</a></p>'));
@@ -162,12 +172,37 @@ test('/go: 3 headline variants, highlighted words, A asterisk to the guarantee t
   assert.ok(goPage({}, 'b', MF_PATHS).includes('<h1>This <em class="hl">AI Content Machine</em> Is the Future of <em class="hl">Marketing Your Business</em></h1>'));
 });
 
-test('/go variant: ?v= wins and is remembered, else the cookie, else a random third (sticky)', async () => {
-  const g = (q, cookie, r) => goVariant(new Request(`https://macframes.io/go${q}`, { headers: cookie ? { Cookie: cookie } : {} }), new URL(`https://macframes.io/go${q}`), () => r);
-  assert.deepEqual(g('?v=c', 'mf_var=a', 0), { variant: 'c', setCookie: 'mf_var=c; Max-Age=31536000; Path=/; Secure; SameSite=Lax' });
-  assert.deepEqual(g('', 'x=1; mf_var=b', 0.9), { variant: 'b', setCookie: null });
-  assert.equal(g('', '', 0.1).variant, 'a'); assert.equal(g('', '', 0.5).variant, 'b'); assert.equal(g('', '', 0.99).variant, 'c');
-  assert.equal(g('?v=zz', 'mf_var=nope', 0.5).variant, 'b');
+test('legal disclaimer footer: the same block on /, /go and /home, key sentences, links, escaped quotes, no $ price', async () => {
+  const pages = { '/': await (await mf(envOf(), '/')).text(), '/go': await (await mf(envOf(), '/go')).text(), '/home': await (await mf(envOf(), '/home')).text() };
+  const block = legalDisclaimer(MF_PATHS);
+  for (const [p, h] of Object.entries(pages)) {
+    const foot = h.match(/<footer[\s\S]*?<\/footer>/)[0];
+    assert.ok(foot.includes(block), `${p}: the shared block`);
+    assert.ok(foot.includes('<p>This website is operated and maintained by Ecomm House Inc., doing business as MacFrames. Use of this website is governed by our'), `${p}: the entity sentence first`);
+    assert.doesNotMatch(foot, /\d+ [A-Z][a-z]+ (Rd|Road|St|Street|Ave|Avenue)\b|\bV\d[A-Z] ?\d[A-Z]\d\b/, `${p}: no street address`);
+    for (const s of ['We do not sell a business opportunity, &quot;get rich quick&quot; program or money-making system.',
+      'Our guarantee covers delivery of the setup and videos as described in our <a href="/terms#guarantee">Terms</a>, not business results.',
+      'Some testimonials shown relate to Jon Mac&#39;s earlier programs and businesses, not to MacFrames services.', 'We do not track or measure clients&#39; earnings or financial performance.',
+      'Some of these businesses, such as AI Video Lab, share common ownership with MacFrames.', 'This site is NOT endorsed by Meta, Google or YouTube in any way.',
+      '<a href="/terms#results">Results Disclaimer</a>', '<a href="/privacy">Privacy Policy</a>', '<a href="/terms">Terms of Service</a>', '<a href="/terms">Terms of Use</a>']) assert.ok(foot.includes(s), `${p}: ${s}`);
+    assert.doesNotMatch(foot, /\$/, `${p}: no $ price in the footer`);
+    assert.doesNotMatch(foot, /\[|\]\(/, `${p}: no raw link markup`);
+    assert.doesNotMatch(foot, /MacFrames,? (Inc|LLC|Ltd|Corp)|\b(Ltd|Corp|Corporation)\b/, `${p}: no invented entity name (only Ecomm House Inc.)`);
+    assert.ok(!foot.includes(RESULTS_LINE), `${p}: the one-line results note is replaced`);
+  }
+  assert.equal(LEGAL_DISCLAIMER.length, 6);
+  assert.match(block, /<p class="fcopy">© 2026 MacFrames<\/p><\/div>$/);
+});
+
+test('/go variant: d for everyone (old a/b/c cookies too), ?v=a|b|c still reach the old headlines', async () => {
+  const g = (q, cookie) => goVariant(new Request(`https://macframes.io/go${q}`, { headers: cookie ? { Cookie: cookie } : {} }), new URL(`https://macframes.io/go${q}`));
+  assert.deepEqual(g('', ''), { variant: 'd', setCookie: 'mf_var=d; Max-Age=31536000; Path=/; Secure; SameSite=Lax' }, 'no param: d');
+  for (const c of ['a', 'b', 'c']) assert.deepEqual(g('', `x=1; mf_var=${c}`), { variant: 'd', setCookie: 'mf_var=d; Max-Age=31536000; Path=/; Secure; SameSite=Lax' }, `old cookie ${c}, no param: d (cookie overwritten)`);
+  assert.deepEqual(g('', 'mf_var=d'), { variant: 'd', setCookie: null });
+  assert.deepEqual(g('?v=b', 'mf_var=d'), { variant: 'b', setCookie: 'mf_var=b; Max-Age=31536000; Path=/; Secure; SameSite=Lax' }, '?v=b: b');
+  assert.equal(g('?v=b', '').variant, 'b'); assert.equal(g('?v=a', '').variant, 'a'); assert.equal(g('?v=C', '').variant, 'c');
+  assert.equal(g('?v=zz', 'mf_var=nope').variant, 'd');
+  for (let i = 0; i < 20; i++) assert.equal(g('', '').variant, 'd', 'never random');
   const env = envOf();
   const r = await mf(env, '/go?v=c&utm_source=meta', { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36' } });
   assert.equal(r.status, 200); assert.match(r.headers.get('X-Robots-Tag'), /noindex/);
@@ -211,8 +246,8 @@ test('CRM: Started is not counted as a lead; Started / Not a fit totals; the /go
   const d = await (await routeB2B(new Request('https://jonmac.ai/api/b2b/crm', { headers: { Cookie: cookie } }), env, undefined, new URL('https://jonmac.ai/api/b2b/crm'))).json();
   assert.equal(d.totals.leads, 2, 'Applied + Not a fit; the half-finished one is not a lead yet'); assert.equal(d.totals.started, 1); assert.equal(d.totals.not_fit, 1);
   const b = d.go_funnel.rows.find((x) => x.variant === 'b');
-  assert.deepEqual(b, { variant: 'b', views: 1, plays: 1, cta: 1, started: 3, applications: 2, qualified: 1, booked: 0 });
-  assert.deepEqual(d.go_funnel.rows.map((x) => x.variant), ['a', 'b', 'c']);
+  assert.deepEqual(b, { variant: 'b', path: '/go', views: 1, plays: 1, cta: 1, started: 3, applications: 2, qualified: 1, booked: 0 });
+  assert.deepEqual(d.go_funnel.rows.map((x) => `${x.path} ${x.variant}`), ['/ d', '/go d', '/go a', '/go b', '/go c'], 'd on the root and on /go as their own rows');
   assert.equal(d.app_steps.find((x) => x.key === 'q01_role').n, 1);
   const html = renderGoFunnel(d);
   assert.match(html, /<h2>\/go funnel by headline<\/h2>/); assert.match(html, /<th class="num">Page views<\/th>[\s\S]*<th class="num">Booked<\/th>/);
@@ -221,6 +256,34 @@ test('CRM: Started is not counted as a lead; Started / Not a fit totals; the /go
   assert.match(pipe, /<summary>Started \(1\)/); assert.match(pipe, /<summary>Not a fit \(1\)/);
   assert.match(renderKpis(d), /Started \(partial\)/);
   assert.match(pipe, /score 83/); assert.match(pipe, /\/go B/);
+  assert.match(html, /<th>Page<\/th><th>Variant<\/th>/); assert.match(html, /<tr><td>\/<\/td><td>D<\/td>/); assert.match(html, /<tr><td>\/go<\/td><td>B<\/td>/);
+});
+
+test('the root and /go are split by landing path: page views, events and leads carry / or /go with variant d', async () => {
+  const env = envOf();
+  const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36' };
+  const sess = async (path) => { const ck = (await mf(env, path, { headers: UA })).headers.get('Set-Cookie'); return `mf_vid=${/mf_vid=([^;]+)/.exec(ck)[1]}; mf_sid=${/mf_sid=([^;]+)/.exec(ck)[1]}`; };
+  const ev = (cookie, b) => mf(env, '/api/mf/e', { method: 'POST', headers: { ...UA, Origin: 'https://macframes.io', Cookie: cookie }, body: JSON.stringify(b) });
+  const cRoot = await sess('/?utm_source=meta&utm_campaign=root1'); const cGo = await sess('/go?utm_source=meta');
+  const a = { utm_source: 'meta', utm_campaign: 'root1' };
+  for (const n of ['vsl_play', 'cta_click']) { assert.equal((await ev(cRoot, { n, p: '/', x: 'd', a })).status, 204); assert.equal((await ev(cGo, { n, p: '/go', x: 'd' })).status, 204); }
+  const visits = (await env.DB.prepare("SELECT path, variant, utm_source, utm_campaign FROM mf_visits WHERE kind = 'page' ORDER BY id").all()).results;
+  assert.deepEqual(visits, [{ path: '/', variant: 'd', utm_source: 'meta', utm_campaign: 'root1' }, { path: '/go', variant: 'd', utm_source: 'meta', utm_campaign: null }]);
+  const evs = (await env.DB.prepare('SELECT name, path, variant, utm_campaign FROM mf_events ORDER BY id').all()).results;
+  assert.deepEqual(evs.map((x) => `${x.name} ${x.path} ${x.variant}`), ['vsl_play / d', 'vsl_play /go d', 'cta_click / d', 'cta_click /go d'], 'events carry the path');
+  assert.equal(evs[0].utm_campaign, 'root1', 'the root sends the UTMs');
+  const r1 = await (await app(env, { final: true, answers: ANSWERS, ...WHO, page: '/', variant: 'd', email: 'root@example.com', phone: '+16045550123' })).json();
+  const r2 = await (await app(env, { final: true, answers: ANSWERS, ...WHO, page: '/go', variant: 'd', email: 'go@example.com', phone: '+16045550123' }, '203.0.113.9')).json();
+  const r3 = await (await app(env, { final: true, answers: ANSWERS, ...WHO, page: '/', variant: 'b', email: 'oldhome@example.com', phone: '+16045550123' }, '203.0.113.10')).json();
+  const lead = (id) => env.DB.prepare('SELECT app_page, app_variant FROM b2b_leads WHERE id = ?').bind(id).first();
+  assert.deepEqual(await lead(r1.lead_id), { app_page: '/', app_variant: 'd' });
+  assert.deepEqual(await lead(r2.lead_id), { app_page: '/go', app_variant: 'd' });
+  assert.deepEqual(await lead(r3.lead_id), { app_page: '/', app_variant: null }, 'a/b/c only ride on /go');
+  const cookie = `${COOKIE}=${await signSession('sess', Math.floor(Date.now() / 1000) + 3600)}`;
+  const d = await (await routeB2B(new Request('https://jonmac.ai/api/b2b/crm', { headers: { Cookie: cookie } }), env, undefined, new URL('https://jonmac.ai/api/b2b/crm'))).json();
+  const row = (p) => d.go_funnel.rows.find((x) => x.path === p && x.variant === 'd');
+  assert.deepEqual(row('/'), { variant: 'd', path: '/', views: 1, plays: 1, cta: 1, started: 1, applications: 1, qualified: 1, booked: 0 });
+  assert.deepEqual(row('/go'), { variant: 'd', path: '/go', views: 1, plays: 1, cta: 1, started: 1, applications: 1, qualified: 1, booked: 0 });
 });
 
 test('popup client: auto-advance, number keys, Enter, Esc, resume, partial save from the email question', () => {

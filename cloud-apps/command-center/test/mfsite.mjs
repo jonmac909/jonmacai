@@ -8,7 +8,8 @@ const MOVED = /^\/apply(\/booked|\/spec)?\/?(?=[?#]|$)/;
 export function b2bCall(base, path, init, env, ctx) {
   const m = MOVED.exec(path);
   if (m) {
-    const href = `https://macframes.io${m[1] || '/'}${path.slice(m[0].length)}`;
+    // the old homepage (the /apply page) is served at /home since the root became the /go page (Jon 2026-12-12)
+    const href = `https://macframes.io${m[1] || '/home'}${path.slice(m[0].length)}`;
     return macframesSite(new Request(href, init), env, ctx, new URL(href));
   }
   const href = `${base}${path}`;

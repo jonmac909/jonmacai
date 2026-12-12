@@ -231,6 +231,9 @@ export function optOutKind(text) {
   return null;
 }
 export const isStart = (text) => /^(start|unstop|resume)[\s.!]*$/i.test(norm(text));
+// The exact carrier HELP keywords, same style as OPT_WORD: Telnyx's auto-response answers them, we stay silent.
+const HELP_WORD = /^(help|info)[\s.!]*$/i;
+export const isHelp = (text) => HELP_WORD.test(norm(text));
 const UNCLEAR = /\?|\$|\b(price|pricing|cost|costs|how much|pay|paid|payment|refund|money|reschedul\w*|resched|move|change|cancel\w*|different time|another time|other time|can'?t make|cannot make|won'?t make|not available|busy|who is this|who'?s this|who are you|what is this|scam|spam|wtf|fuck\w*|shit|damn|angry|annoy\w*|lawyer|sue|robot|real person|human|call me)\b/i;
 // Links are removed first: share links carry "?si=", "watch?v=" and words like "pay" in their paths.
 const keepQ = (m) => (m.endsWith('?') ? ' ?' : ' '); // "did you see mysite.com?" is still a question
@@ -435,6 +438,14 @@ export async function smsInbound(env, ctx, { from, to, text, eventId, nowMs = Da
     const l = leadId ? { id: leadId } : await leadByPhone(db, fromN);
     if (l) await recordIn(db, l.id, body, eventId, nowMs, l.is_test);
     return { ok: true, opted_in: true }; // SMS only: AI calls stay off (voice_opt_out_at kept); Telnyx lifts its block itself
+  }
+  // An exact HELP / INFO keyword (10DLC, Jon 2026-12-12): Telnyx's own auto-response on the messaging profile answers it, so
+  // we only log it: no reply from us and no Emily handling, never a double reply. "help me reschedule" is a normal message.
+  if (isHelp(body)) {
+    const l = leadId ? await db.prepare('SELECT id, is_test FROM b2b_leads WHERE id = ?').bind(leadId).first() : await leadByPhone(db, fromN);
+    if (l) await recordIn(db, l.id, body, eventId, nowMs, l.is_test);
+    await log(db, 'sms_in_help', l?.id || null, `HELP keyword from ${mask(fromN)}: Telnyx auto-response`);
+    return { ok: true, help: true, reply: 'telnyx_default' };
   }
   // 2. who is it
   const lead = leadId ? await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(leadId).first() : await leadByPhone(db, fromN);

@@ -147,10 +147,11 @@ test('wording: Email 1 subject/body, Email 2 plain text, the texts; attendee tz,
   assert.equal(smsBody('sms2a', bk, sendAt), "Hey Sarah, I'm Emily from Jon's team at MacFrames! Just saw you booked your call with Jon tomorrow at 9:30am PT, wanted you to have this number before then in case anything comes up.");
   assert.equal(smsBody('sms2b', bk, sendAt), "By the way Sarah, what's the 1 thing you'd want your AI content machine to handle first? Just so Jon knows where to start when you talk.");
   assert.equal(smsBody('sms3', bk, sendAt), 'Hey did my last text come through okay?');
-  assert.equal(smsBody('sms4', bk, T('2026-12-14T17:00:00Z')), 'Hi Sarah, this is Jon with MacFrames. We have a call today at 9:30am PT, just wanted to confirm you have the link 🔗?');
+  assert.equal(smsBody('sms4', bk, T('2026-12-14T17:00:00Z')), 'Hi Sarah, this is Jon with MacFrames. We have a call today at 9:30am PT, just wanted to confirm you have the link?');
+  { const s4 = smsBody('sms4', bk, T('2026-12-14T17:00:00Z')); assert.match(s4, /^[A-Za-z0-9 @$\n\r!"#%&'()*+,\-./:;<=>?]*$/, 'SMS 4 is GSM-7 (no emoji)'); assert.ok(s4.length <= 160, 'SMS 4 is 1 segment'); }
   assert.equal(smsBody('daybefore', bk, T('2026-12-13T19:00:00Z')), 'Hey Sarah, Emily again from Jon\'s team. Still good for your call with Jon tomorrow at 9:30am PT?');
   assert.equal(smsBody('sms2a', bk, T('2026-12-10T20:00:00Z')).includes('on Monday at 9:30am PT'), true, 'relative day');
-  for (const k of ['sms1', 'sms2a', 'sms2b', 'sms3', 'daybefore', 'sms_moved']) assert.match(smsBody(k, bk, sendAt), /^[A-Za-z0-9 @$\n\r!"#%&'()*+,\-./:;<=>?]*$/, `${k} is GSM-7`);
+  for (const k of ['sms1', 'sms2a', 'sms2b', 'sms3', 'sms4', 'daybefore', 'sms_moved']) assert.match(smsBody(k, bk, sendAt), /^[A-Za-z0-9 @$\n\r!"#%&'()*+,\-./:;<=>?]*$/, `${k} is GSM-7`);
   assert.equal(relDay(T('2026-12-21T17:30:00Z'), sendAt, VAN), 'on Mon Dec 21');
   assert.equal(zoneShort(T('2026-07-01T17:00:00Z'), VAN), 'PT'); assert.equal(zoneShort(T('2026-12-01T17:00:00Z'), 'America/Chicago'), 'CT');
   assert.equal(cityOf('America/Los_Angeles'), 'Los Angeles'); assert.equal(clock(T('2026-12-14T17:30:00Z'), VAN, { pad: true }), '09:30am'); assert.equal(longDay(T('2026-12-14T17:30:00Z'), VAN), 'Monday, December 14');

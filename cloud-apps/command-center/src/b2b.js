@@ -10,12 +10,12 @@ import { readSession, timingSafeEqualString } from './auth.js';
 import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './trackfilter.js';
 import { readVid } from './trackv2.js';
 import { serveR2 } from './prooffiles.js';
-import { applyPage, bookedPage, specPage, privacyPage, termsPage, goPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL, APP_QUESTIONS, APP_LABELS, appScore, GO_VARIANTS } from './b2b_pages.js';
+import { applyPage, bookedPage, specPage, privacyPage, termsPage, goPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL, APP_QUESTIONS, APP_LABELS, appScore, GO_VARIANTS, GO_DEFAULT_VARIANT } from './b2b_pages.js';
 import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterWithScript, validTz, retryFailedCancels } from './telnyx_setter.js';
 import { smsOnCancelled, smsForCrm, smsSimulate } from './sms_flow.js';
 import { bookingFromCal, recordBooking, queueFollowups, followupCancelled, otherLiveBooking, isQuiet, runNow, followupRoute, followupForCrm, retryFollowup } from './b2b_followup.js';
 import { botOf } from './bots.js';
-import { trackPage, trackRedirect, mfEventApi, mfLeadTouch, MF_EVENT_PATH } from './mftrack.js';
+import { trackPage, trackRedirect, mfEventApi, mfLeadTouch, MF_EVENT_PATH, GO_VARIANT_RE } from './mftrack.js';
 export { retryFailedCancels };
 
 // Confirmed: the lead replied yes to the call (email or text, src/b2b_followup.js).
@@ -197,7 +197,7 @@ export function bookingUrl(base, lead) {
     set('metadata[lead_id]', lead.id);
     for (const k of UTM) { set(k, lead[k]); set(`metadata[${k}]`, lead[k]); }
     set('metadata[ref]', lead.ref); set('metadata[click_id]', lead.click_id); set('metadata[v]', lead.v);
-    if (/^[abc]$/.test(String(lead.app_variant || ''))) set('metadata[variant]', lead.app_variant);
+    if (GO_VARIANT_RE.test(String(lead.app_variant || ''))) set('metadata[variant]', lead.app_variant);
     return u.toString();
   }
   set('lead_id', lead.id);
@@ -418,7 +418,8 @@ async function applyApp(request, env, ctx, body, cfg, now) {
   const tier = outcome === 'qualified' ? 'qualified' : outcome === 'started' ? null : 'downsell';
   const stage = outcome === 'qualified' ? 'Applied' : outcome === 'started' ? 'Started' : 'Not a fit';
   const page = body.page === '/go' ? '/go' : '/';
-  const variant = page === '/go' && /^[abc]$/.test(String(body.variant || '')) ? String(body.variant) : null;
+  // The variant rides on leads from /go and from the root, which serves the /go page as variant d (Jon 2026-12-12).
+  const variant = GO_VARIANT_RE.test(String(body.variant || '')) && (page === '/go' || body.variant === 'd') ? String(body.variant) : null;
   const step = APP_STEPS.has(String(body.last_step || '')) ? String(body.last_step) : null;
   const L = (id) => (a[id] ? APP_LABELS[id][a[id]] : null);
   const cols = {
@@ -983,21 +984,25 @@ async function crmView(db, withTest, env, origin = '') {
   const isBooked = (l) => !!l.booked_at || RANK[l.stage] >= RANK['Call Booked'];
   const live = d.leads.filter((l) => l.stage !== 'Started');
   d.totals = { ...d.totals, leads: live.length, started: d.leads.length - live.length, not_fit: d.leads.filter((l) => l.stage === 'Not a fit').length };
-  const go = Object.fromEntries(Object.keys(GO_VARIANTS).map((v) => [v, { variant: v, views: 0, plays: 0, cta: 0, started: 0, applications: 0, qualified: 0, booked: 0 }]));
+  // One row per landing path and variant: the root (always d) and /go (d, then the old a, b, c via ?v=).
+  const GO_ROWS = [['/', GO_DEFAULT_VARIANT], ...Object.keys(GO_VARIANTS).map((v) => ['/go', v])];
+  const go = Object.fromEntries(GO_ROWS.map(([path, v]) => [`${path}|${v}`, { variant: v, path, views: 0, plays: 0, cta: 0, started: 0, applications: 0, qualified: 0, booked: 0 }]));
+  const pathOf = (p) => (p === '/go' || p === '/go/' ? '/go' : p === '/' ? '/' : null);
+  const row = (p, v) => go[`${pathOf(p)}|${v}`];
   for (const l of d.leads) {
-    const g = l.app_page === '/go' && go[l.app_variant]; if (!g) continue;
+    const g = row(l.app_page, l.app_variant); if (!g) continue;
     g.started++; if (l.app_done_at) g.applications++; if (l.app_done_at && l.tier === 'qualified') g.qualified++; if (isBooked(l)) g.booked++;
   }
   let steps = [];
   try {
     const t = withTest ? '' : ' AND COALESCE(is_test, 0) = 0';
     const [v, e, st] = await Promise.all([
-      db.prepare(`SELECT variant, COUNT(DISTINCT session_id) AS n FROM mf_visits WHERE kind = 'page' AND path IN ('/go', '/go/') AND variant IS NOT NULL AND is_bot = 0 AND team = 0${t} GROUP BY variant`).all(),
-      db.prepare(`SELECT variant, name, COUNT(DISTINCT session_id) AS n FROM mf_events WHERE path IN ('/go', '/go/') AND variant IS NOT NULL AND name IN ('vsl_play', 'cta_click') AND is_bot = 0 AND team = 0${t} GROUP BY variant, name`).all(),
+      db.prepare(`SELECT CASE WHEN path = '/' THEN '/' ELSE '/go' END AS p, variant, COUNT(DISTINCT session_id) AS n FROM mf_visits WHERE kind = 'page' AND path IN ('/', '/go', '/go/') AND variant IS NOT NULL AND is_bot = 0 AND team = 0${t} GROUP BY p, variant`).all(),
+      db.prepare(`SELECT CASE WHEN path = '/' THEN '/' ELSE '/go' END AS p, variant, name, COUNT(DISTINCT session_id) AS n FROM mf_events WHERE path IN ('/', '/go', '/go/') AND variant IS NOT NULL AND name IN ('vsl_play', 'cta_click') AND is_bot = 0 AND team = 0${t} GROUP BY p, variant, name`).all(),
       db.prepare(`SELECT name, COALESCE(value, '') AS value, COUNT(DISTINCT session_id) AS n FROM mf_events WHERE name IN ('app_open', 'app_step', 'app_end') AND is_bot = 0 AND team = 0${t} GROUP BY name, value`).all(),
     ]);
-    for (const r of v.results || []) if (go[r.variant]) go[r.variant].views = r.n;
-    for (const r of e.results || []) if (go[r.variant]) go[r.variant][r.name === 'vsl_play' ? 'plays' : 'cta'] = r.n;
+    for (const r of v.results || []) { const g = row(r.p, r.variant); if (g) g.views = r.n; }
+    for (const r of e.results || []) { const g = row(r.p, r.variant); if (g) g[r.name === 'vsl_play' ? 'plays' : 'cta'] = r.n; }
     const n = (name, value) => (st.results || []).find((r) => r.name === name && r.value === value)?.n || 0;
     steps = [{ key: 'app_open', label: 'Opened the popup', n: (st.results || []).filter((r) => r.name === 'app_open').reduce((a, r) => a + r.n, 0) },
       ...APP_QUESTIONS.map((q, i) => ({ key: q.step, label: `${i + 1}. ${q.q}`, n: n('app_step', q.step) })),
@@ -1064,7 +1069,9 @@ async function applyAsset(request, env, p) {
 export const MF_HOST = 'macframes.io';
 export const MF_SITE = `https://${MF_HOST}`;
 export const MF_HOSTS = new Set([MF_HOST, `www.${MF_HOST}`]);
-const MF_PAGES = new Map([['/', 'apply'], ['/go', 'go'], ['/go/', 'go'], ['/booked', 'booked'], ['/booked/', 'booked'], ['/spec', 'spec'], ['/spec/', 'spec'], ['/privacy', 'privacy'], ['/privacy/', 'privacy'], ['/terms', 'terms'], ['/terms/', 'terms']]);
+// The root serves the /go page as variant d (Jon 2026-12-12, no redirect); the old homepage stays at /home (noindex, nothing
+// links to it) so it can be switched back fast.
+const MF_PAGES = new Map([['/', 'root'], ['/home', 'apply'], ['/home/', 'apply'], ['/go', 'go'], ['/go/', 'go'], ['/booked', 'booked'], ['/booked/', 'booked'], ['/spec', 'spec'], ['/spec/', 'spec'], ['/privacy', 'privacy'], ['/privacy/', 'privacy'], ['/terms', 'terms'], ['/terms/', 'terms']]);
 const MF_OLD = new Map([['/apply', '/'], ['/apply/', '/'], ['/apply/booked', '/booked'], ['/apply/booked/', '/booked'], ['/apply/spec', '/spec'], ['/apply/spec/', '/spec']]);
 // The raw query string as the visitor sent it (URL.search re-encodes some characters), without any #fragment.
 export function rawSearch(href) {
@@ -1105,14 +1112,13 @@ async function bookedVideo(request, env) {
 const MF_MEDIA_PATH = /^\/media\/([a-z0-9-]{1,60})\.(mp4|jpg)$/;
 const MF_MEDIA_HEADERS = { 'Cache-Control': 'public, max-age=31536000, immutable' };
 
-// The /go variant: ?v=a|b|c wins (and is remembered), else the first-party mf_var cookie, else a random third (remembered
-// for a year, so a returning visitor sees the same headline).
+// The /go variant (Jon 2026-12-12): d is the default for everyone, including returning visitors whose mf_var cookie is an old
+// a, b or c (overwritten to d). No random split any more: a, b and c are reachable only with ?v=a|b|c.
 export const GO_VARIANT_COOKIE = 'mf_var';
-export function goVariant(request, url, rand = Math.random) {
-  const keys = Object.keys(GO_VARIANTS);
+export function goVariant(request, url) {
   const q = String(url.searchParams.get('v') || '').toLowerCase();
   const m = /(?:^|;\s*)mf_var=([^;]*)/.exec(request.headers.get('Cookie') || ''); const c = m ? m[1].trim().toLowerCase() : '';
-  const variant = keys.includes(q) ? q : keys.includes(c) ? c : keys[Math.min(keys.length - 1, Math.floor(rand() * keys.length))];
+  const variant = GO_VARIANTS[q] ? q : GO_DEFAULT_VARIANT;
   return { variant, setCookie: variant === c ? null : `${GO_VARIANT_COOKIE}=${variant}; Max-Age=31536000; Path=/; Secure; SameSite=Lax` };
 }
 export async function macframesSite(request, env, ctx, url) {
@@ -1125,10 +1131,14 @@ export async function macframesSite(request, env, ctx, url) {
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': NOINDEX } });
     const cfg = await readConfig(env.DB);
     // Visit tracking (src/mftrack.js): cookies on the page, the row written after it is sent; any error leaves the page as is.
-    if (page === 'go') { // /go headline test (card 6176a161): ?v=a|b|c, else the sticky cookie, else a random third
+    if (page === 'go') { // /go headline (card 6176a161): ?v=a|b|c, else d
       const { variant, setCookie } = goVariant(request, url);
       const res = html(goPage(cfg, variant, MF_PATHS), 200, setCookie ? { 'Set-Cookie': setCookie } : {});
       return trackPage(request, env, ctx, url, res, page, { variant });
+    }
+    if (page === 'root') { // the /go page at macframes.io/, always variant d; the path ('/') splits it from /go
+      const variant = GO_DEFAULT_VARIANT;
+      return trackPage(request, env, ctx, url, html(goPage(cfg, variant, MF_PATHS, '/')), page, { variant });
     }
     const res = page === 'booked' ? html(bookedPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS)) : page === 'spec' ? html(specPage(MF_PATHS))
       : page === 'privacy' ? html(privacyPage(MF_PATHS)) : page === 'terms' ? html(termsPage(MF_PATHS)) : html(applyPage(cfg, MF_PATHS));

@@ -18,7 +18,7 @@ async function page(vslUrl = 'https://macframes.io/media/vsl-1211.mp4') {
   const DB = sqliteD1();
   await DB.prepare('INSERT INTO b2b_config (key, value, updated_at) VALUES (?, ?, ?)').bind('VSL_URL', vslUrl, '2026-12-12T00:00:00.000Z').run();
   const waits = [];
-  const r = await worker.fetch(new Request('https://macframes.io/'), { DB, ASSETS, APEX }, { waitUntil: (p) => waits.push(p) });
+  const r = await worker.fetch(new Request('https://macframes.io/home'), { DB, ASSETS, APEX }, { waitUntil: (p) => waits.push(p) });
   await Promise.all(waits);
   assert.equal(r.status, 200);
   return r.text();
