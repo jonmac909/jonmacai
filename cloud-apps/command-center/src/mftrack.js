@@ -259,7 +259,7 @@ export async function mfEventApi(request, env) {
 // - refused (400, nothing stored): junk, a total smaller than the stored one, a total longer than the visit so far (its
 //   first page view + a little clock slack), another visitor's page view;
 // - a jump bigger than the time since the last stored beat (+ slack) is cut to that (a late beat costs a few seconds,
-//   then the next beats catch up); a page view's first total is at most FIRST_MAX (the first beat is due at 15 s);
+//   then the next beats catch up); a page view's first total is at most FIRST_MAX (the first beat is due at about 3 s visible, then every 15 s);
 // - a page view takes at most one write a second and BEATS_MAX writes; a visitor starts at most EVENT_MAX page views a window.
 export const TIME_CAP_MS = 60 * 60 * 1000;
 const TIME_SLACK_MS = 2000;
@@ -393,8 +393,8 @@ export function bookingByLead(rows = []) {
 
 // data: { visits, events, leads, bookings, times, time_since } (rows as stored; leads: mf_lead_touch { lead_id, visitor_id,
 // created_at, is_test }; bookings: see bookingByLead; times: mf_time { session_id, active_ms }; time_since: when time counting started (the first mf_time row)).
-// A visit's time on site = the sum of its page views' visible time; null ("no data") for a visit with no time row that
-// started before time_since (or when nothing was ever counted). opts: { from, to (Kelowna YYYY-MM-DD, for the daily axis), source, bots, team }. A visit = a session (its first page).
+// A visit's time on site = the sum of its page views' visible time; null ("no data") for a visit with no time row, at any
+// date. opts: { from, to (Kelowna YYYY-MM-DD, for the daily axis), source, bots, team }. A visit = a session (its first page).
 export function mfAggregate(data = {}, opts = {}) {
   const keep = (r) => !Number(r.is_test) && (opts.bots || !Number(r.is_bot)) && (opts.team || !Number(r.team));
   const allPages = (data.visits || []).filter((r) => (r.kind || 'page') === 'page' && !Number(r.is_test)).sort(byAt);
@@ -418,13 +418,9 @@ export function mfAggregate(data = {}, opts = {}) {
   const timeBy = new Map();
   for (const t of data.times || []) if (sids.has(t.session_id)) timeBy.set(t.session_id, (timeBy.get(t.session_id) || 0) + Math.max(0, Math.min(Number(t.active_ms) || 0, TIME_CAP_MS)));
   const since = data.time_since || null;
-  // No beat at all: 0 s if the visit came after counting started (left at once, or no JavaScript), except a visit still
-  // under 20 s old (its first beat is not due yet): "no data" for now.
-  const fresh = iso((opts.now ?? Date.now()) - 20000);
-  for (const s of list) {
-    const last = s.pages[s.pages.length - 1].at;
-    s.ms = timeBy.has(s.id) ? timeBy.get(s.id) : since && s.entry.at >= since && last < fresh ? 0 : null;
-  }
+  // No time row = no time ("no data") at any date, and left out of every time stat (QC 12-12: such visits read 0s and
+  // pulled the average to 0). A stored 0 ms beat is data.
+  for (const s of list) s.ms = timeBy.has(s.id) ? timeBy.get(s.id) : null;
   const timed = (ss) => ss.map((s) => s.ms).filter((x) => x != null);
   const leads = (data.leads || []).filter((l) => !Number(l.is_test) && visitors.has(l.visitor_id)).map((l) => ({ ...l }));
   const leadVisitors = new Set(leads.map((l) => l.visitor_id));
@@ -496,10 +492,14 @@ export function mfAggregate(data = {}, opts = {}) {
   });
   const pageviews = list.reduce((a, s) => a + s.pages.length, 0);
   const all = timed(list);
+  const leadList = list.filter((s) => leadVisitors.has(s.entry.visitor_id)); const nonList = list.filter((s) => !leadVisitors.has(s.entry.visitor_id));
+  const leadT = timed(leadList); const nonT = timed(nonList);
+  // known / visits: how many visits each number is based on ("based on 12 of 30 visits").
   const time = {
-    since, known: all.length, avg_ms: avgOf(all), median_ms: medianOf(all), under10_pct: pctOf(all.filter((x) => x < 10000).length, all.length),
+    since, known: all.length, visits: list.length, avg_ms: avgOf(all), median_ms: medianOf(all), under10_pct: pctOf(all.filter((x) => x < 10000).length, all.length),
     buckets: TIME_BUCKETS.map(([label, hi], i) => ({ label, n: all.filter((x) => x < hi && (i === 0 || x >= TIME_BUCKETS[i - 1][1])).length })),
-    leads_median_ms: medianOf(timed(list.filter((s) => leadVisitors.has(s.entry.visitor_id)))), nonleads_median_ms: medianOf(timed(list.filter((s) => !leadVisitors.has(s.entry.visitor_id)))),
+    leads_median_ms: medianOf(leadT), leads_known: leadT.length, leads_visits: leadList.length,
+    nonleads_median_ms: medianOf(nonT), nonleads_known: nonT.length, nonleads_visits: nonList.length,
   };
   return {
     tz: TZ, sources, excluded, filters: { source: opts.source || '', bots: !!opts.bots, team: !!opts.team },

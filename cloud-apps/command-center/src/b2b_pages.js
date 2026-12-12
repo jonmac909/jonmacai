@@ -568,28 +568,30 @@ window.addEventListener('message',function(e){if(!on||e.source!==f.contentWindow
 `;
 
 // macframes.io time on site (card t_bc7c6db6f5f24f36, src/mftrack.js mfTimeBeat): counts only while the tab is visible
-// (Page Visibility API) and sends the running total for this page view {n:'time', pv, ms} about every 15 s while visible,
-// plus once when the tab is hidden and on pagehide. A back/forward cache restore keeps counting the same page view.
+// (Page Visibility API) and sends the running total for this page view {n:'time', pv, ms} once early (3 s after the page
+// becomes visible, so a quick visit whose pagehide send is lost still has a time: QC 12-12), then about every 15 s while
+// visible, plus once when the tab is hidden and on pagehide. A back/forward cache restore keeps counting the same page view.
 // One page view stops at 60 minutes. A heartbeat over 45 s late means the device slept (no visibilitychange on a closed
 // lid): that gap is not counted. Never throws.
 export const TIME_JS = `
 (function(){try{
-var CAP=36e5,d=document,w=window,pv='',acc=0,t0=null,last=0,done=0,H='0123456789abcdef',r=null;
+var CAP=36e5,d=document,w=window,pv='',acc=0,t0=null,last=0,sentAt=0,done=0,H='0123456789abcdef',r=null;
 try{r=new Uint8Array(32);w.crypto.getRandomValues(r)}catch(e){r=null}
 for(var i=0;i<32;i++)pv+=H.charAt(r?r[i]%16:Math.floor(Math.random()*16));
 function cur(){return Math.min(CAP,acc+(t0===null?0:Date.now()-t0))}
-function send(){var ms=Math.floor(cur());if(done||ms<=last)return;last=ms;if(ms>=CAP){done=1;t0=null}
+function send(){var ms=Math.floor(cur());if(done||ms<=last)return;last=ms;sentAt=Date.now();if(ms>=CAP){done=1;t0=null}
  var b=JSON.stringify({n:'time',pv:pv,ms:ms,p:location.pathname});
  try{if(navigator.sendBeacon&&navigator.sendBeacon('/api/mf/e',new Blob([b],{type:'text/plain'})))return;
  if(w.fetch)w.fetch('/api/mf/e',{method:'POST',body:b,keepalive:true,credentials:'same-origin',headers:{'Content-Type':'text/plain'}}).catch(function(){})}catch(e){}}
 function pause(){if(t0!==null){acc+=Date.now()-t0;t0=null}}
 function hidden(){return d.visibilityState==='hidden'}
+function early(){if(!last&&!done)setTimeout(function(){try{if(!last&&t0!==null)send()}catch(e){}},3000)}
 w.addEventListener('pagehide',function(){pause();send()});
-w.addEventListener('pageshow',function(e){if(e&&e.persisted&&!hidden()&&t0===null&&!done)t0=Date.now()});
-d.addEventListener('visibilitychange',function(){if(hidden()){pause();send()}else if(t0===null&&!done)t0=Date.now()});
-if(!hidden())t0=Date.now();
+w.addEventListener('pageshow',function(e){if(e&&e.persisted&&!hidden()&&t0===null&&!done){t0=Date.now();early()}});
+d.addEventListener('visibilitychange',function(){if(hidden()){pause();send()}else if(t0===null&&!done){t0=Date.now();early()}});
+if(!hidden()){t0=Date.now();early()}
 var lt=Date.now();
-setInterval(function(){var n=Date.now();if(t0!==null&&t0<lt&&n-lt>45000){acc+=Math.max(0,lt-t0);t0=n}lt=n;if(t0!==null)send()},15000);
+setInterval(function(){try{var n=Date.now();if(t0!==null&&t0<lt&&n-lt>45000){acc+=Math.max(0,lt-t0);t0=n}lt=n;if(t0!==null&&n-sentAt>=1000)send()}catch(e){}},15000);
 }catch(e){}})();
 `;
 
