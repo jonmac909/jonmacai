@@ -189,9 +189,10 @@ test('Track page shows separate Leads and Booked tiles with rates, the funnel to
   const html = T.renderTrack({ main: { ok: true, ...d } }, { view: 'macframes' }, { tk: { mf: { range: '30d' } } });
   assert.match(html, /Leads<\/span><b>3<\/b>/);
   assert.match(html, /Booked calls<\/span><b>1<\/b>/);
-  assert.match(html, /Lead rate[^<]*<\/span><b>60%<\/b>/);
-  assert.match(html, /Booked rate[^<]*<\/span><b>33\.3%<\/b>/);
-  assert.match(html, /Cancelled[^<]*<\/span><b>1<\/b>/);
+  // mf-tiles-1212: rates are the two "CR" cards; cancelled is no longer a card, it is in the note under the row
+  assert.match(html, /CR<\/span><b>60\.0%<\/b><small class="mut tkhint">leads \/ clicks<\/small>/);
+  assert.match(html, /CR<\/span><b>33\.3%<\/b><small class="mut tkhint">booked \/ leads<\/small>/);
+  assert.match(html, /cancelled in this range: 1\)/);
   assert.match(html, /Booked a call<\/td><td class="r">1<\/td>/);
   assert.match(html, /<th[^>]*>Booked<\/th>/);
   assert.match(html, /Booked 2026-12-10 10:10/);
