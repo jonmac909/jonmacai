@@ -15,6 +15,7 @@ import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, sette
 import { smsOnCancelled, smsForCrm, smsSimulate } from './sms_flow.js';
 import { bookingFromCal, recordBooking, queueFollowups, followupCancelled, otherLiveBooking, isQuiet, runNow, followupRoute, followupForCrm, retryFollowup } from './b2b_followup.js';
 import { botOf } from './bots.js';
+import { mfMail } from './mfmail.js';
 import { trackPage, trackRedirect, mfEventApi, mfLeadTouch, MF_EVENT_PATH, GO_VARIANT_RE } from './mftrack.js';
 export { retryFailedCancels };
 
@@ -906,7 +907,7 @@ async function webhookRoute(request, env, provider, ctx = null) {
 export function sendReady(env, cfg) {
   return {
     enabled: cfg.SEND_ENABLED === '1',
-    email_ready: !!(env.RESEND_API_KEY && cfg.RESEND_FROM),
+    email_ready: !!(mfMail(env, cfg).key && cfg.RESEND_FROM), // RESEND_FROM stays the on-switch; the sender comes from mfMail
     sms_ready: !!(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && cfg.TWILIO_FROM),
   };
 }
@@ -925,7 +926,8 @@ export async function sendDueReminders(env, nowMs = Date.now(), doFetch = fetch)
       else if (!r.to_addr) { status = 'skipped'; error = 'no address'; }
       else if (r.channel === 'sms' && (!r.sms_consent_at || r.sms_opt_out_at)) { status = 'skipped'; error = r.sms_opt_out_at ? 'opted out' : 'no sms consent'; }
       else if (r.channel === 'email' && ready.email_ready) {
-        const res = await doFetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: cfg.RESEND_FROM, to: [r.to_addr], subject: r.subject || 'MacFrames call', text: r.body }) });
+        const m = mfMail(env, cfg, { from: cfg.RESEND_FROM, replyTo: null }); // MacFrames Resend account when its key exists
+        const res = await doFetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${m.key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: m.from, to: [r.to_addr], subject: r.subject || 'MacFrames call', text: r.body, ...(m.replyTo ? { reply_to: m.replyTo } : {}) }) });
         if (!res.ok) { status = 'failed'; error = `resend ${res.status}`; }
       } else if (r.channel === 'sms') { status = 'cancelled'; error = 'Twilio reminder retired: booking texts come from Telnyx (b2b_followup)'; }
       else continue; // that channel is not set up yet: stays queued
