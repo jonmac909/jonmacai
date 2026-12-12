@@ -19,12 +19,12 @@ const post = (env, body) => call(env, '/api/b2b/apply', { method: 'POST', header
 const CONSENT = 'Yes, MacFrames can text and call me about my strategy call. Reply STOP to opt out.';
 const FINE = 'Msg &amp; data rates may apply. Calls may use an AI assistant. Consent is not a condition of purchase.';
 
-test('9 sections in the askmyalpha order: header, hero, #qualify right under it, proof ... get-started', async () => {
+test('sections in the askmyalpha order: header, hero (the form card is now the popup, card 4164a222), proof ... get-started', async () => {
   const h = await page();
   const ids = [...h.matchAll(/<section[^>]*\bid="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(ids, ['top', 'qualify', 'proof', 'what-you-get', 'how-it-works', 'compare', 'questions', 'get-started']);
+  assert.deepEqual(ids, ['top', 'proof', 'what-you-get', 'how-it-works', 'compare', 'questions', 'get-started']);
   assert.ok(h.indexOf('class="hdr"') < h.indexOf('id="top"'), 'header first');
-  assert.match(h, /<section class="wrap hero" id="top">\s*<h1>/, 'hero has no eyebrow pill');
+  assert.match(h, /<section class="wrap hero" id="top"><span class="anc" id="qualify"><\/span><span class="anc" id="apply"><\/span>\s*<h1>/, 'hero has no eyebrow pill; old #qualify/#apply links land on the hero');
   assert.doesNotMatch(h, /class="kicker"|class="cred"|<section[^>]*id="(months|guarantee|fit|get|faq|about)"|<details>/, 'old sections gone');
   const nav = h.match(/<nav class="nav"[\s\S]*?<\/nav>/)[0];
   assert.deepEqual([...nav.matchAll(/href="([^"]+)"[^>]*>([^<]+)</g)].map((m) => `${m[2]} ${m[1]}`), ['How it works #how-it-works', 'Compare #compare', 'Questions #questions', 'Book a Call #qualify']);
@@ -32,34 +32,52 @@ test('9 sections in the askmyalpha order: header, hero, #qualify right under it,
   assert.match(h, /\.hdr \.wrap\{height:72px/, '72px + 1px border = 73px header');
 });
 
-test('hero: exact H1 + blue subheadline, the 16:9 VSL, one Book a Call button; placeholder scrolls to #qualify', async () => {
+test('hero: exact H1 + blue subheadline, the 16:9 VSL, one big Book a Call button + "Takes about 1 minute"; placeholder opens the popup', async () => {
   const h = await page();
   const hero = h.match(/<section class="wrap hero"[\s\S]*?<\/section>/)[0];
   assert.match(hero, /<h1>Install My AI Content Machine Inside Your Business<\/h1>/);
   assert.match(hero, /<p class="sub"><span class="sub-l">Your reels and long videos go live in 7&nbsp;days<\/span> <span class="sub-l">with a DM lead engine and 4 months of <span class="nw">hands-on<\/span>&nbsp;support\.<\/span><\/p>/);
   assert.match(hero, /data-vsl="youtube"/);
-  assert.deepEqual([...hero.matchAll(/<a class="btn[^"]*" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => `${m[2]} ${m[1]}`), ['Book a Call #qualify']);
-  assert.match(h, /t=document\.getElementById\('qualify'\)/);
+  assert.deepEqual([...hero.matchAll(/<a class="btn[^"]*" href="([^"]+)" data-app-open>([^<]+)<\/a>/g)].map((m) => `${m[2]} ${m[1]}`), ['Book a Call #qualify']);
+  assert.match(hero, /<a class="btn lg xl" href="#qualify" data-app-open>Book a Call<\/a><\/p>\n<p class="takes">Takes about 1 minute<\/p>\n<\/section>/);
+  assert.doesNotMatch(hero, /<form|id="qf"/, 'no inline form');
+  assert.match(h, /function go\(\)\{if\(window\.mfApp\)window\.mfApp\.open\(\)\}/);
 });
 
-test('#qualify: one card form with the exact fields and labels; id="apply" kept for old links; no wizard steps', async () => {
+test('popup: 12 questions in order with the exact wording, one per screen, no inline form; not-a-fit + calendar endings', async () => {
   const h = await page();
-  const q = h.match(/<section class="wrap" id="qualify"[\s\S]*?<\/section>/)[0];
-  assert.match(q, /<div class="qual" id="apply">/, 'old /apply#apply links land on the form');
-  assert.equal((h.match(/id="apply"/g) || []).length, 1);
-  const form = q.match(/<form id="qf"[\s\S]*?<\/form>/)[0];
-  const labels = [...form.matchAll(/<label for="f-([a-z_]+)">([^<]+)<\/label><input type="([a-z]+)" id="f-\1" name="\1" required/g)].map((m) => `${m[1]}|${m[2]}|${m[3]}`);
-  assert.deepEqual(labels, ['first_name|First name|text', 'last_name|Last name|text', 'email|Business email|email', 'phone|Cell phone|tel', 'social_url|YouTube, Instagram, or Website link|text']);
-  assert.match(form, /<div class="two">.*f-first_name.*f-last_name[^\n]*<\/p><\/div><\/div>\n/, 'first + last name share a 2-column row');
-  assert.match(h, /@media\(min-width:760px\)\{\.two\{grid-template-columns:repeat\(2/, '2 columns on desktop only');
-  assert.match(form, /<legend>Do you run an established business, brand, or channel\?<\/legend>/);
-  assert.deepEqual([...form.matchAll(/name="established" value="(\w+)"/g)].map((m) => m[1]), ['yes', 'no']);
-  assert.match(form, /name="established" value="yes" required/);
-  for (const n of ['first_name', 'last_name', 'email', 'phone', 'social_url', 'established']) assert.ok(form.includes(`id="e-${n}"`), `inline error for ${n}`);
-  assert.match(h, /input\[type=text\],input\[type=email\],input\[type=tel\]\{[^}]*font-size:16px/);
-  assert.equal((form.match(/<button/g) || []).length, 1);
-  assert.match(form, /<button type="submit" class="btn lg">Book a Call<\/button>/);
-  assert.doesNotMatch(h, /data-step=|Step \d of|data-go=|class="steps"/, 'no wizard');
+  assert.doesNotMatch(h, /<form id="qf"|class="qual"/, 'the inline form card is gone');
+  const m = h.match(/<div class="app" id="mfApp" hidden>[\s\S]*$/)[0];
+  assert.match(m, /<div class="apanel" role="dialog" aria-modal="true"/);
+  assert.match(m, /<div class="abar" aria-hidden="true"><i><\/i><\/div>/, 'thin progress bar');
+  assert.match(m, /<button type="button" class="ax" data-app-close aria-label="Close">&times;<\/button>/);
+  const qs = [...m.matchAll(/<div class="aq" data-i="(\d+)" data-id="(\w+)" data-type="(\w+)" data-step="(\w+)"( hidden)?>[\s\S]*?<h2 class="aqh" id="aq-\2" tabindex="-1">([^<]+)<\/h2>/g)];
+  assert.deepEqual(qs.map((x) => x[6].replace(/&#39;/g, "'")), [
+    'What best describes you?', 'What’s your business’s monthly revenue?', 'Where do you post videos today?', 'Drop your main channel or website link',
+    'How do you want to show up in your videos?', 'What’s the biggest thing holding your content back right now?', 'What’s your name?',
+    'What’s the best email for your call details?', 'What’s your cell number?', 'If MacFrames is a fit, are you ready to invest in installing it in your business?',
+    'How soon do you want your first videos live?', 'Please only book a time you can make.']);
+  assert.deepEqual(qs.map((x) => x[5] ? 'h' : 's'), ['s', ...Array(11).fill('h')], 'one question visible at a time');
+  const opts = (id) => [...m.match(new RegExp(`data-id="${id}"[\\s\\S]*?</div></div>`))[0].matchAll(/<kbd aria-hidden="true">(\d)<\/kbd><span>([^<]+)<\/span>/g)].map((x) => x[2]);
+  assert.deepEqual(opts('role'), ['I run a business or brand', 'I’m a creator with an audience', 'I run an agency or serve clients', 'I’m just getting started']);
+  assert.deepEqual(opts('revenue'), ['Under $10K/mo', '$10K to $50K/mo', '$50K to $250K/mo', '$250K+/mo']);
+  assert.deepEqual(opts('platforms'), ['YouTube', 'Instagram', 'TikTok', 'LinkedIn', 'Facebook', 'Not posting yet']);
+  assert.deepEqual(opts('presence'), ['An AI clone of me', 'My own filmed clips', 'Fully faceless', 'Not sure yet']);
+  assert.deepEqual(opts('blocker'), ['No time to film or edit', 'Not sure what to post', 'My videos don’t get views', 'I get views, but no leads or sales', 'My team or editor can’t keep up', 'AI tools keep confusing me or hitting usage caps']);
+  assert.deepEqual(opts('invest'), ['Yes, I have the budget ready', 'Yes, but I’d need to free up budget or use financing', 'No, not right now']);
+  assert.deepEqual(opts('timeline'), ['This week', 'Within 30 days', '1 to 3 months', 'Just exploring']);
+  assert.match(m, /<p class="aqhelp">YouTube, Instagram, TikTok, or website\. Jon’s team reviews it before your call\.<\/p><input [^>]*placeholder="youtube\.com\/@yourchannel">/);
+  assert.match(m, /<p class="aqhelp">So Jon’s team knows who they’re talking to\.<\/p>/);
+  assert.match(m, /<p class="aqhelp">MacFrames is an install with 4 months of hands-on support, then you own it, with no ongoing monthly retainer\.<\/p>/);
+  assert.match(m, /<input type="checkbox" name="showup" value="1" required><span>I’ll show up on time, or reschedule at least 24 hours ahead\.<\/span>/);
+  assert.match(m, /name="first_name" autocomplete="given-name"[\s\S]*name="last_name" autocomplete="family-name"/, 'first + last on one screen');
+  assert.match(m, /<select class="ain acc" id="a-cc" name="cc" autocomplete="tel-country-code"><option value="US:1">United States \+1<\/option>/);
+  assert.match(m, /<div class="aend" data-end="not_fit" hidden><h2 tabindex="-1">Thanks!<\/h2><p class="anf">MacFrames is built for businesses ready to install it now\. The best place to start is AI Video Lab, Jon’s community\.<\/p><p><a class="btn lg" id="skoolLink" href="https:\/\/www\.skool\.com\/jonmac" rel="noopener">/);
+  assert.doesNotMatch(m.match(/data-end="not_fit"[\s\S]*?<\/div>/)[0], /calInline|cal\.com/, 'no calendar on not a fit');
+  assert.match(m, /<div class="aend" data-end="qualified" hidden>[\s\S]*<div id="calInline" class="calbox"[\s\S]*id="calFallback" hidden>/);
+  assert.equal((h.match(/id="calInline"/g) || []).length, 1);
+  assert.match(m, /<div class="hp" aria-hidden="true"><label>Website<input type="text" name="website_hp" tabindex="-1" autocomplete="off"><\/label><\/div>/);
+  assert.deepEqual(priceProblems(m), [], 'no price (the Q2 revenue answer labels are the only $ figures)');
 });
 
 test('consent: exact text + fine print, unchecked by default, never required', async () => {
@@ -74,12 +92,12 @@ test('consent: exact text + fine print, unchecked by default, never required', a
   assert.doesNotMatch(h, /RULES=[^;]*sms_consent/, 'client validation never asks for consent');
 });
 
-test('every CTA reads Book a Call and goes to #qualify; no other button wording; zero prices', async () => {
+test('every CTA reads Book a Call and opens the popup (#qualify); no other button wording; zero prices', async () => {
   const h = await page();
-  const ctas = [...h.matchAll(/<a class="(?:btn[^"]*|hb|pill)" href="([^"]+)">([^<]*)<\/a>/g)];
+  const ctas = [...h.matchAll(/<a class="(?:btn[^"]*|hb|pill)" href="([^"]+)"(?: data-app-open)?>([^<]*)<\/a>/g)];
   assert.ok(ctas.length >= 4, `header + hero + how-it-works + final (${ctas.length})`);
   for (const m of ctas) { assert.equal(m[2], 'Book a Call'); assert.equal(m[1], '#qualify'); }
-  for (const m of h.matchAll(/<button[^>]*class="btn[^"]*"[^>]*>([^<]*)</g)) assert.equal(m[1], 'Book a Call');
+  for (const m of h.replace(/<div class="app" id="mfApp"[\s\S]*$/, '').matchAll(/<button[^>]*class="btn[^"]*"[^>]*>([^<]*)</g)) assert.equal(m[1], 'Book a Call');
   assert.doesNotMatch(h.replace(/<p>See if you qualify and book your call in under 60 seconds\.<\/p>/, ''), />\s*(See if you qualify|Get Started)\s*</i);
   assert.deepEqual(priceProblems(h), []);
   assert.ok(h.includes('Helped 10,000+ generate $500M+'), 'track record strip');
@@ -107,10 +125,10 @@ test('content sections: proof videos + credibility strip, 4 what-you-get cards, 
   assert.match(qs, /Who is this for\?[\s\S]*<a href="https:\/\/www\.skool\.com\/jonmac" rel="noopener">AI Video Lab on Skool<\/a>/);
   assert.match(h, /b\.setAttribute\('aria-expanded',String\(on\)\)/);
   assert.match(h, /b\.setAttribute\('aria-expanded','false'\);document\.getElementById\(b\.getAttribute\('aria-controls'\)\)\.hidden=true;/, 'answers readable without JS, collapsed by the script');
-  for (const id of ['get', 'about', 'months', 'guarantee', 'faq', 'fit', 'apply']) assert.equal((h.match(new RegExp(`id="${id}"`, 'g')) || []).length, 1, `old link #${id} still lands`);
+  for (const id of ['get', 'about', 'months', 'guarantee', 'faq', 'fit', 'apply', 'qualify']) assert.equal((h.match(new RegExp(`id="${id}"`, 'g')) || []).length, 1, `old link #${id} still lands`);
   const js = h.match(/<script>([\s\S]*?)<\/script>/)[1];
   assert.doesNotThrow(() => new Function(js), 'page script parses');
-  assert.match(js, /\(lead\?finish\(\):post\(body\)/, 'a retry after a failed finish never re-posts start');
+  assert.match(js, /function sync\(final\)/, 'the popup saves its answers in order (one row, then updates)');
   assert.match(sec('get-started'), /<h2>Own your AI content machine in 7 days<\/h2>\s*<p>See if you qualify and book your call in under 60 seconds\.<\/p>/);
 });
 

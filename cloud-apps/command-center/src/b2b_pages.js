@@ -72,7 +72,7 @@ input,select,textarea,button{font-size:16px;font-family:inherit}
 .foot{border-top:1px solid var(--line);margin-top:28px}
 .foot .wrap{padding-block:28px 40px;display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:space-between;color:var(--muted);font-size:13.5px}
 .foot a{color:var(--muted)}.foot a:hover{color:var(--ink)}
-.foot .fnote{flex-basis:100%;font-size:12.5px}
+.foot .fnote{flex-basis:100%;font-size:12.5px}.foot .fres{display:block;margin:0 0 6px}
 table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:10px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-weight:600;color:var(--muted);font-size:13px}
 .tl{list-style:none;margin:0;padding:0;counter-reset:s}
 .tl li{position:relative;padding:0 0 18px 46px}.tl li:before{counter-increment:s;content:counter(s);position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;background:var(--blue-soft);border:1px solid rgba(59,130,246,0.5);color:var(--blue-text);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600}
@@ -107,7 +107,11 @@ export const COPYRIGHT = '\u00A9 2026 MacFrames';
 export const PRIVACY_EMAIL = 'privacy@macframes.io';
 const legalLinks = (paths = MF_PATHS) => `<a href="${paths.privacy || '/privacy'}">Privacy Policy</a> &middot; <a href="${paths.terms || '/terms'}">Terms</a> &middot; <a href="${paths.terms || '/terms'}#sms">SMS Terms</a>`;
 const mfLinks = (paths, links = '') => [links, isMf(paths) ? legalLinks(paths) : ''].filter(Boolean).join(' &middot; ');
-const mfNote = (paths) => (isMf(paths) ? `${esc(COPYRIGHT)}. ${PRIVACY_NOTE}` : '');
+// The results disclaimer (Jon 2026-12-12): the VSL reel shows client results, so every macframes.io footer says they are not
+// typical and links the full wording on /terms#results.
+export const RESULTS_LINE = 'Results vary. The results and testimonials shown are from specific people, are not typical, and are not a promise of views, leads or income.';
+const resultsNote = (paths = MF_PATHS) => `<span class="fres">${esc(RESULTS_LINE)} <a href="${paths.terms || '/terms'}#results">Results disclaimer</a></span>`;
+const mfNote = (paths) => (isMf(paths) ? `${resultsNote(paths)}${esc(COPYRIGHT)}. ${PRIVACY_NOTE}` : '');
 export const consentLinks = (paths = MF_PATHS) => `<span class="clinks"><a href="${paths.privacy || '/privacy'}" target="_blank" rel="noopener">Privacy Policy</a> &middot; <a href="${paths.terms || '/terms'}#sms" target="_blank" rel="noopener">Terms</a></span>`;
 
 // A video slot: YouTube, Loom or MP4 from config, else '' (the caller shows the studio showcase instead).
@@ -328,54 +332,6 @@ window.mfBook=function(url,lead,opt){
 };
 `;
 
-const APPLY_JS = `
-(function(){
-var KEYS=['utm_source','utm_medium','utm_campaign','utm_content','utm_term','ref','v','click_id'];
-var attr={};try{attr=JSON.parse(sessionStorage.getItem('b2b_attr')||'{}')}catch(e){}
-var q=new URLSearchParams(location.search);
-KEYS.forEach(function(k){var x=q.get(k)||(k==='click_id'?q.get('cid'):null);if(x&&!attr[k])attr[k]=x.slice(0,120)});
-if(!attr.landing)attr.landing=(location.pathname+location.search).slice(0,300);
-if(!attr.referrer&&document.referrer)attr.referrer=document.referrer.slice(0,300);
-try{sessionStorage.setItem('b2b_attr',JSON.stringify(attr))}catch(e){}
-var lead=null,form=document.getElementById('qf'),box=document.getElementById('apply'),msg=form.querySelector('.err'),sub=form.querySelector('[type=submit]');
-function rm(){return window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches}
-function val(n){var el=form.querySelector('[name="'+n+'"]:checked')||form.querySelector('[name="'+n+'"]');return el?(el.type==='radio'&&!el.checked?'':String(el.value).trim()):''}
-function tz(){try{return Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){return ''}}
-function screen(name){form.hidden=true;[].forEach.call(box.querySelectorAll('.screen'),function(s){s.hidden=s.dataset.screen!==name});var s=box.querySelector('[data-screen="'+name+'"]'),h=s&&s.querySelector('h2');if(h){h.setAttribute('tabindex','-1');h.focus({preventScroll:true})}box.scrollIntoView({behavior:rm()?'auto':'smooth',block:'start'})}
-function post(body){return fetch('/api/b2b/apply',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){j._status=r.status;return j})})}
-var RULES=[['first_name',function(v){return v?'':'Please add your first name.'}],['last_name',function(v){return v?'':'Please add your last name.'}],
- ['email',function(v){return /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(v)?'':'Please add a valid business email.'}],
- ['phone',function(v){return /^\\+?\\d{7,15}$/.test(v.replace(/[^\\d+]/g,''))?'':'Please add a cell phone number with area code.'}],
- ['established',function(v){return v?'':'Please pick Yes or No.'}],
- ['social_url',function(v){return /\\S\\.\\S/.test(v)?'':'Please add your YouTube, Instagram, or website link.'}]];
-var SRV={name:'first_name',first_name:'first_name',last_name:'last_name',email:'email',phone:'phone',social_url:'social_url',revenue:'established'};
-function setErr(n,m){var e=document.getElementById('e-'+n);if(e)e.textContent=m;[].forEach.call(form.querySelectorAll('[name="'+n+'"]'),function(i){if(m)i.setAttribute('aria-invalid','true');else i.removeAttribute('aria-invalid')})}
-function check(){var first=null;RULES.forEach(function(r){var m=r[1](val(r[0]));setErr(r[0],m);if(m&&!first)first=r[0]});return first}
-form.addEventListener('input',function(e){var n=e.target.name;RULES.forEach(function(r){if(r[0]===n&&document.getElementById('e-'+n).textContent)setErr(n,r[1](val(n)))})});
-form.addEventListener('change',function(e){if(e.target.name==='established')setErr('established','')});
-form.addEventListener('submit',function(e){e.preventDefault();msg.textContent='';var bad=check();if(bad){var el=form.querySelector('[name="'+bad+'"]');if(el)el.focus();return}
- sub.disabled=true;var ph=val('phone').replace(/[^\\d+]/g,''),consent=!!form.querySelector('[name=sms_consent]').checked,fn=val('first_name'),ln=val('last_name');
- var body={step:'start',name:(fn+' '+ln).trim(),first_name:fn,last_name:ln,email:val('email'),phone:ph,social_url:val('social_url'),revenue:val('established')==='yes'?'est_yes':'est_no',sms_consent:consent,tz:tz(),website_hp:val('website_hp')};
- KEYS.forEach(function(k){if(attr[k])body[k]=attr[k]});body.landing=attr.landing;body.referrer=attr.referrer;
- function fail(t){sub.disabled=false;msg.textContent=t}
- function finish(){return post({step:'finish',lead_id:lead.id,edit_key:lead.key,phone:ph,sms_consent:consent,tz:tz()}).then(function(k){
-   if(!k.ok){fail('Something went wrong. Please try again.');return}
-   box.classList.add('wide');screen('book');window.mfBook(k.booking_url||BOOK_DEFAULT,lead.id)})
- }
- // A retry after a failed finish only repeats finish (the lead row from start is reused) unless the answers changed since.
- var sig=JSON.stringify([body.name,body.email,body.phone,body.social_url,body.revenue]);if(lead&&lead.sig!==sig)lead=null;
- (lead?finish():post(body).then(function(j){if(!j.ok){var bf=(j.fields||[]).map(function(f){return SRV[f]}).filter(Boolean);
-   bf.forEach(function(n){var r=RULES.filter(function(x){return x[0]===n})[0];setErr(n,(r&&r[1]('')))});
-   if(bf.length){var el=form.querySelector('[name="'+bf[0]+'"]');if(el)el.focus()}
-   fail(j.error==='rate_limited'?'Too many tries from this connection. Please wait a few minutes.':'Something went wrong. Please check your answers and try again.');return}
-  if(j.tier==='downsell'){var a=document.getElementById('skoolLink');if(j.next&&j.next.skool_url)a.href=j.next.skool_url;screen('downsell');return}
-  if(j.tier==='waitlist'){screen('waitlist');return}
-  if(!j.lead_id){screen('saved');return}
-  lead={id:j.lead_id,key:j.edit_key,sig:sig};return finish()})).catch(function(){fail('Network problem. Please try again.')})});
-[].forEach.call(document.querySelectorAll('.faq h3 button'),function(b){b.setAttribute('aria-expanded','false');document.getElementById(b.getAttribute('aria-controls')).hidden=true;b.addEventListener('click',function(){var on=b.getAttribute('aria-expanded')!=='true';b.setAttribute('aria-expanded',String(on));document.getElementById(b.getAttribute('aria-controls')).hidden=!on})});
-})();
-`;
-
 // Copy from Jon's offer doc (Transfers/fac93a67.../jon-offer-doc.txt) and Neon's spec (msg fac93a67, 12-10).
 // Jon's rules: never mention the price; every CTA is "Book a Call". The only money figure allowed is his $500M+ track record.
 const CTA_TEXT = 'Book a Call';
@@ -445,14 +401,18 @@ export function vslPlayer(url) {
     return `<div class="vsl" data-vsl="video"><video src="${esc(e.src)}"${poster} controls playsinline preload="metadata" title="${esc(VSL_TITLE)}"></video></div>`;
   }
   const bar = `<div class="vsl-bar" aria-hidden="true">${GLYPH('M8 5v14l11-7z')}<span>0:00</span><span class="vsl-track"><i></i></span>${GLYPH('M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z')}${GLYPH('M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z')}</div>`;
-  return `<div class="vsl" data-vsl="placeholder"><div class="vsl-ph" role="button" tabindex="0" aria-label="Watch the overview (scrolls to the booking form)"><span class="vsl-play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span>${bar}</div></div>`;
+  return `<div class="vsl" data-vsl="placeholder"><div class="vsl-ph" role="button" tabindex="0" aria-label="Watch the overview (opens the booking questions)"><span class="vsl-play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span>${bar}</div></div>`;
 }
 
 // Hero VSL as an unlisted YouTube video (Jon 2026-12-12): the 911 MB vsl-1211.mp4 failed to load in browsers. The player is
 // jonmac.ai/clone's vv-hero: muted autoplay loop with no YouTube chrome, the whole frame is the Watch button (unmute and
 // restart from 0:00, then pause/resume), plus a full screen button. Same embed parameters as the clone page, character for
 // character. One constant: set it to '' to go back to VSL_URL (CRM Settings). vsl-1211.mp4/.jpg stay in R2, unused.
-export const VSL_YOUTUBE_ID = 'gJbLp3wLqUY';
+// 2026-12-12 (Jon): vsl-v2 = the VSL + testimonial reel (oDKNMi1-Lfs, unlisted, 682 s) on macframes.io and /go. The reel
+// shows results, so every page with it carries the results disclaimer in the footer (RESULTS_LINE). The first upload
+// stays as the fallback: set VSL_YOUTUBE_ID to VSL_YOUTUBE_FALLBACK_ID (or CRM config VSL_YOUTUBE_ID) to switch back.
+export const VSL_YOUTUBE_ID = 'oDKNMi1-Lfs';
+export const VSL_YOUTUBE_FALLBACK_ID = 'gJbLp3wLqUY';
 export const vslYouTubeSrc = (id) => `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&mute=1&controls=0&loop=1&playlist=${id}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&cc_load_policy=3&cc_lang_pref=invalid&enablejsapi=1&vq=hd1080&start=0`;
 export function vslYouTube(id) {
   if (!/^[\w-]{6,20}$/.test(String(id || ''))) return '';
@@ -573,13 +533,13 @@ export const VV_JS = `
 // unmute (the muted autoplay loop is not a play); after it, the player's own progress messages (enablejsapi) give 25/50/75/95%.
 export const VV_TRACK_JS = `
 (function(){
-var h=document.querySelector('.vsl .vv-hero');if(!h)return;var f=h.querySelector('iframe'),t=h.querySelector('.vv-toggle'),on=false,m=[25,50,75,95];
+var h=document.querySelector('.vsl .vv-hero');if(!h)return;var f=h.querySelector('iframe'),t=h.querySelector('.vv-toggle'),on=false,m=[25,50,75,95,100];
 function once(n){if(window.mfOnce)window.mfOnce(n,'hero')}
 t.addEventListener('click',function(){if(on)return;on=true;once('vsl_play');once('vsl_unmute');
  try{f.contentWindow.postMessage(JSON.stringify({event:'listening',id:'mfvsl',channel:'widget'}),'*')}catch(e){}});
 window.addEventListener('message',function(e){if(!on||e.source!==f.contentWindow||!/^https:\\/\\/www\\.youtube(-nocookie)?\\.com$/.test(e.origin))return;
  var d;try{d=typeof e.data==='string'?JSON.parse(e.data):e.data}catch(x){return}var i=d&&d.info;if(!i||!(i.duration>0)||typeof i.currentTime!=='number')return;
- var p=i.currentTime/i.duration*100;m.forEach(function(x){if(p>=x)once('vsl_'+x)})});
+ var p=i.currentTime/i.duration*100;m.forEach(function(x){if(p>=(x===100?99.5:x))once('vsl_'+x)})});
 })();
 `;
 
@@ -589,7 +549,8 @@ window.addEventListener('message',function(e){if(!on||e.source!==f.contentWindow
 export const TRACK_JS = `
 (function(){
 var sent={},n=0,P=location.pathname;
-function ev(name,v){if(n>=80)return;n++;try{var b=JSON.stringify({n:name,v:v?String(v).slice(0,120):'',p:P});
+function at(){var a={},s={};try{s=JSON.parse(sessionStorage.getItem('b2b_attr')||'{}')||{}}catch(e){}['utm_source','utm_medium','utm_campaign','utm_content','utm_term'].forEach(function(k){if(s[k])a[k]=String(s[k]).slice(0,120)});if(s.referrer)a.referrer=String(s.referrer).slice(0,300);return a}
+function ev(name,v){if(n>=80)return;n++;try{var b=JSON.stringify({n:name,v:v?String(v).slice(0,120):'',p:P,x:window.MF_VARIANT||'',a:at()});
  if(navigator.sendBeacon&&navigator.sendBeacon('/api/mf/e',new Blob([b],{type:'text/plain'})))return;
  if(window.fetch)fetch('/api/mf/e',{method:'POST',body:b,keepalive:true,credentials:'same-origin',headers:{'Content-Type':'text/plain'}}).catch(function(){})}catch(e){}}
 function once(name,v){var k=name+'|'+(v||'');if(sent[k])return;sent[k]=1;ev(name,v)}
@@ -609,17 +570,368 @@ document.addEventListener('click',function(e){var a=e.target&&e.target.closest&&
 })();
 `;
 
-// Placeholder player: click, tap, Enter or Space scrolls to the booking card.
+// Placeholder player: click, tap, Enter or Space opens the application popup.
 const VSL_JS = `
 (function(){
-var ph=document.querySelector('.vsl-ph'),t=document.getElementById('qualify');if(!ph||!t)return;
-function go(){var rm=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;t.scrollIntoView({behavior:rm?'auto':'smooth',block:'start'})}
+var ph=document.querySelector('.vsl-ph');if(!ph)return;
+function go(){if(window.mfApp)window.mfApp.open()}
 ph.addEventListener('click',go);
 ph.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '||e.key==='Spacebar'){e.preventDefault();go()}});
 })();
 `;
-// Every CTA scrolls to the booking form under the hero (BOOKING_URL is the calendar shown after the form).
+// Every CTA opens the application popup (card 4164a222); the #qualify / #apply anchors stay for old links and open it too.
 const ctaBtn = (cls = 'btn lg') => `<p class="cta"><a class="${cls}" href="#qualify">${CTA_TEXT}</a></p>`;
+
+// ---- The one-question-at-a-time application popup (Jon 2026-12-12, card 4164a222) ----
+// Our own modal, no form tool. The reference's feel only (thin progress bar, one question a screen, auto-advance, number
+// keys, Enter = OK); none of its text or branding. Answers are stored as the labels below (migrations/0076). Not a fit:
+// Q1 "just getting started" or Q10 "No, not right now". Q2 revenue is scored, never disqualifying. No price anywhere.
+export const APP_QUESTIONS = [
+  { id: 'role', step: 'q01_role', type: 'single', q: 'What best describes you?', opts: [['business', 'I run a business or brand'], ['creator', 'I’m a creator with an audience'], ['agency', 'I run an agency or serve clients'], ['starting', 'I’m just getting started']] },
+  { id: 'revenue', step: 'q02_revenue', type: 'single', q: 'What’s your business’s monthly revenue?', opts: [['under_10k', 'Under $10K/mo'], ['10k_50k', '$10K to $50K/mo'], ['50k_250k', '$50K to $250K/mo'], ['250k_plus', '$250K+/mo']] },
+  { id: 'platforms', step: 'q03_platforms', type: 'multi', q: 'Where do you post videos today?', help: 'Choose as many as you like.', opts: [['youtube', 'YouTube'], ['instagram', 'Instagram'], ['tiktok', 'TikTok'], ['linkedin', 'LinkedIn'], ['facebook', 'Facebook'], ['none', 'Not posting yet']] },
+  { id: 'link', step: 'q04_link', type: 'text', q: 'Drop your main channel or website link', help: 'YouTube, Instagram, TikTok, or website. Jon’s team reviews it before your call.', ph: 'youtube.com/@yourchannel' },
+  { id: 'presence', step: 'q05_presence', type: 'single', q: 'How do you want to show up in your videos?', opts: [['clone', 'An AI clone of me'], ['own_clips', 'My own filmed clips'], ['faceless', 'Fully faceless'], ['not_sure', 'Not sure yet']] },
+  { id: 'blocker', step: 'q06_blocker', type: 'single', q: 'What’s the biggest thing holding your content back right now?', opts: [['no_time', 'No time to film or edit'], ['what_to_post', 'Not sure what to post'], ['no_views', 'My videos don’t get views'], ['no_leads', 'I get views, but no leads or sales'], ['team', 'My team or editor can’t keep up'], ['ai_tools', 'AI tools keep confusing me or hitting usage caps']] },
+  { id: 'name', step: 'q07_name', type: 'name', q: 'What’s your name?', help: 'So Jon’s team knows who they’re talking to.' },
+  { id: 'email', step: 'q08_email', type: 'email', q: 'What’s the best email for your call details?' },
+  { id: 'phone', step: 'q09_phone', type: 'phone', q: 'What’s your cell number?' },
+  { id: 'invest', step: 'q10_invest', type: 'single', q: 'If MacFrames is a fit, are you ready to invest in installing it in your business?', help: 'MacFrames is an install with 4 months of hands-on support, then you own it, with no ongoing monthly retainer.', opts: [['ready', 'Yes, I have the budget ready'], ['free_up', 'Yes, but I’d need to free up budget or use financing'], ['no', 'No, not right now']] },
+  { id: 'timeline', step: 'q11_timeline', type: 'single', q: 'How soon do you want your first videos live?', opts: [['this_week', 'This week'], ['30_days', 'Within 30 days'], ['1_3_months', '1 to 3 months'], ['exploring', 'Just exploring']] },
+  { id: 'showup', step: 'q12_showup', type: 'check', q: 'Please only book a time you can make.', check: 'I’ll show up on time, or reschedule at least 24 hours ahead.' },
+];
+export const APP_LABELS = Object.fromEntries(APP_QUESTIONS.filter((q) => q.opts).map((q) => [q.id, Object.fromEntries(q.opts)]));
+// Lead score, 0-100 (documented in README "Application score"): Q2 revenue up to 40 + Q10 investment up to 35 + Q11
+// timeline up to 25. Unanswered parts add 0. Shown in the CRM; never decides fit (only Q1 and Q10 do).
+export const APP_SCORE = {
+  revenue: { under_10k: 5, '10k_50k': 15, '50k_250k': 30, '250k_plus': 40 },
+  invest: { ready: 35, free_up: 20, no: 0 },
+  timeline: { this_week: 25, '30_days': 18, '1_3_months': 8, exploring: 0 },
+};
+export function appScore(a = {}) {
+  let s = 0; let any = false;
+  for (const k of Object.keys(APP_SCORE)) { const v = APP_SCORE[k][a[k]]; if (v != null) { s += v; any = true; } }
+  return any ? s : null;
+}
+// Phone country picker: dial codes only (the number becomes E.164 in the browser and is checked again on the server).
+export const APP_COUNTRIES = [['US', 'United States', '1'], ['CA', 'Canada', '1'], ['GB', 'United Kingdom', '44'], ['AU', 'Australia', '61'], ['NZ', 'New Zealand', '64'], ['IE', 'Ireland', '353'],
+  ['DE', 'Germany', '49'], ['FR', 'France', '33'], ['ES', 'Spain', '34'], ['IT', 'Italy', '39'], ['NL', 'Netherlands', '31'], ['BE', 'Belgium', '32'], ['CH', 'Switzerland', '41'], ['AT', 'Austria', '43'],
+  ['SE', 'Sweden', '46'], ['NO', 'Norway', '47'], ['DK', 'Denmark', '45'], ['FI', 'Finland', '358'], ['PT', 'Portugal', '351'], ['PL', 'Poland', '48'], ['AE', 'United Arab Emirates', '971'],
+  ['IL', 'Israel', '972'], ['IN', 'India', '91'], ['SG', 'Singapore', '65'], ['PH', 'Philippines', '63'], ['HK', 'Hong Kong', '852'], ['JP', 'Japan', '81'], ['ZA', 'South Africa', '27'],
+  ['MX', 'Mexico', '52'], ['BR', 'Brazil', '55']];
+export const APP_NOT_FIT = 'MacFrames is built for businesses ready to install it now. The best place to start is AI Video Lab, Jon’s community.';
+export const APP_TAKES = 'Takes about 1 minute';
+
+const ARR_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>';
+const ARR_DN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+function appQuestion(q, i, paths) {
+  const h = `<p class="aqn">${i + 1}<span aria-hidden="true">&rarr;</span></p><h2 class="aqh" id="aq-${q.id}" tabindex="-1">${esc(q.q)}</h2>${q.help ? `<p class="aqhelp">${esc(q.help)}</p>` : ''}`;
+  let body = '';
+  if (q.type === 'single' || q.type === 'multi') {
+    const multi = q.type === 'multi';
+    body = `<div class="aopts" role="${multi ? 'group' : 'radiogroup'}" aria-labelledby="aq-${q.id}">${q.opts.map(([v, l], k) => `<button type="button" class="aopt" ${multi ? 'aria-pressed' : 'role="radio" aria-checked'}="false" data-v="${esc(v)}"><kbd aria-hidden="true">${k + 1}</kbd><span>${esc(l)}</span><i class="aok-tick" aria-hidden="true"></i></button>`).join('')}</div>`;
+  } else if (q.type === 'text') {
+    body = `<input class="ain" type="text" name="social_url" id="a-link" aria-labelledby="aq-link" inputmode="url" autocomplete="url" maxlength="300" placeholder="${esc(q.ph)}">`;
+  } else if (q.type === 'name') {
+    body = `<div class="atwo"><label class="alab"><span>First name</span><input class="ain" type="text" name="first_name" autocomplete="given-name" maxlength="60"></label><label class="alab"><span>Last name</span><input class="ain" type="text" name="last_name" autocomplete="family-name" maxlength="60"></label></div>`;
+  } else if (q.type === 'email') {
+    body = `<input class="ain" type="email" name="email" id="a-email" aria-labelledby="aq-email" autocomplete="email" inputmode="email" maxlength="254" placeholder="name@example.com">`;
+  } else if (q.type === 'phone') {
+    body = `<div class="aphone"><label class="vh" for="a-cc">Country</label><select class="ain acc" id="a-cc" name="cc" autocomplete="tel-country-code">${APP_COUNTRIES.map(([c, n, d]) => `<option value="${c}:${d}">${esc(n)} +${d}</option>`).join('')}</select>` +
+      `<label class="vh" for="a-phone">Cell number</label><input class="ain" type="tel" id="a-phone" name="phone" autocomplete="tel-national" inputmode="tel" maxlength="20" placeholder="(555) 123-4567"></div>` +
+      `<label class="consent"><input type="checkbox" name="sms_consent" value="1" aria-describedby="consent-fine"><span>${esc(CONSENT_TEXT)}</span></label>\n<p class="fine" id="consent-fine">${esc(CONSENT_FINE)} ${consentLinks(paths)}</p>`;
+  } else if (q.type === 'check') {
+    body = `<label class="consent ashow"><input type="checkbox" name="showup" value="1" required><span>${esc(q.check)}</span></label>`;
+  }
+  return `<div class="aq" data-i="${i}" data-id="${q.id}" data-type="${q.type}" data-step="${q.step}"${i ? ' hidden' : ''}>${h}${body}</div>`;
+}
+// The modal (role=dialog) with every question pre-rendered; appClient shows one at a time. Endings: the Cal.com calendar
+// for event 8246369 (BOOK_JS mfBook, prefilled + metadata[lead_id], then macframes.io/booked) or the not-a-fit screen.
+export function appModal(cfg = {}, paths = MF_PATHS) {
+  const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
+  return `<div class="app" id="mfApp" hidden><div class="aback-drop" data-app-close></div>
+<div class="apanel" role="dialog" aria-modal="true" aria-label="Book a call with Jon&rsquo;s team">
+<div class="abar" aria-hidden="true"><i></i></div>
+<div class="atop"><img src="${LOGO_DARK}" alt="MacFrames" width="${Math.round(493 * 22 / 128)}" height="22"><button type="button" class="ax" data-app-close aria-label="Close">&times;</button></div>
+<form class="abody" novalidate onsubmit="return false">
+${APP_QUESTIONS.map((q, i) => appQuestion(q, i, paths)).join('\n')}
+<div class="hp" aria-hidden="true"><label>Website<input type="text" name="website_hp" tabindex="-1" autocomplete="off"></label></div>
+<div class="aend" data-end="qualified" hidden><h2 tabindex="-1">Pick a time for your call</h2><p class="lead">Your details are filled in. Choose a day and time below.</p>
+<div id="calInline" class="calbox" aria-label="Booking calendar"><p class="calwait">Loading the calendar&hellip;</p></div>
+<div class="calfb" id="calFallback" hidden><p>The calendar did not load here. Open it in a new tab to pick your time.</p>
+<a class="btn" id="calFallbackLink" href="${esc(DEFAULT_BOOKING_URL)}" target="_blank" rel="noopener">${CTA_TEXT}</a></div></div>
+<div class="aend" data-end="not_fit" hidden><h2 tabindex="-1">Thanks!</h2><p class="anf">${esc(APP_NOT_FIT)}</p><p><a class="btn lg" id="skoolLink" href="${skool}" rel="noopener">Join AI Video Lab</a></p></div>
+<div class="aend" data-end="saved" hidden><h2 tabindex="-1">Thanks, your details are saved</h2></div>
+<p class="amsg" role="alert"></p>
+<div class="anav"><button type="button" class="btn aok">OK</button><span class="ahint">press <b>Enter</b> &crarr;</span>
+<span class="aarrows"><button type="button" class="aarr aprev" aria-label="Previous question">${ARR_UP}</button><button type="button" class="aarr anext" aria-label="Next question">${ARR_DN}</button></span></div>
+</form></div></div>`;
+}
+
+export const APP_CSS = `
+html.alock,html.alock body{overflow:hidden}
+.app{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px}
+.app[hidden]{display:none}
+.aback-drop{position:absolute;inset:0;background:rgba(0,0,0,.72);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.apanel{position:relative;width:100%;max-width:720px;max-height:calc(100dvh - 48px);display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.6),var(--frame-shadow);overflow:hidden}
+.app.wide .apanel{max-width:1040px}
+.abar{height:4px;background:rgba(255,255,255,.08);flex:none}.abar i{display:block;height:100%;width:0;background:var(--blue-hover);transition:width .3s ease}
+.atop{display:flex;align-items:center;justify-content:space-between;padding:14px 18px 0 24px;flex:none}.atop img{height:22px;width:auto}
+.ax{width:44px;height:44px;border:0;border-radius:50%;background:transparent;color:var(--muted);font:400 30px/1 var(--font);cursor:pointer}.ax:hover{background:var(--bubble);color:var(--ink)}
+.abody{padding:clamp(18px,4vw,34px) clamp(20px,5vw,48px) clamp(18px,3vw,26px);overflow:auto;flex:1 1 auto;min-height:0}
+.aq{animation:aqIn .28s ease}@keyframes aqIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.aq{animation:none}.abar i{transition:none}}
+.aqn{display:flex;align-items:center;gap:6px;margin:0 0 8px;color:var(--blue-text);font-weight:600;font-size:14px}
+.aqh{font-size:clamp(21px,3.4vw,27px);line-height:1.3;text-align:left;margin:0 0 8px;outline:0}
+.aqhelp{color:var(--muted);font-size:15px;margin:0 0 16px}
+.aopts{display:grid;gap:10px;margin:18px 0 6px}
+.aopt{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);font:500 16px/1.35 var(--font);text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
+.aopt:hover{border-color:var(--opt-hover)}
+.aopt kbd{flex:none;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--muted);font:600 12.5px/1 var(--font)}
+.aopt span{flex:1}
+.aopt[aria-checked=true],.aopt[aria-pressed=true]{border-color:var(--blue);background:var(--blue-soft);box-shadow:0 0 0 1px var(--blue)}
+.aopt[aria-checked=true] kbd,.aopt[aria-pressed=true] kbd{background:var(--blue);border-color:var(--blue);color:#fff}
+.aok-tick{flex:none;width:16px;height:9px;border-left:2.5px solid var(--blue-text);border-bottom:2.5px solid var(--blue-text);transform:rotate(-45deg) translate(2px,-2px);opacity:0}
+.aopt[aria-checked=true] .aok-tick,.aopt[aria-pressed=true] .aok-tick{opacity:1}
+.aopt.flash{animation:aflash .26s ease}@keyframes aflash{50%{background:rgba(37,99,235,.32)}}
+.ain{width:100%;min-height:54px;padding:12px 16px;border:1px solid var(--line);border-radius:12px;font:400 17px var(--font);background:var(--card);color:var(--ink);margin:14px 0 4px}
+.ain::placeholder{color:var(--ph)}.ain:focus{border-color:var(--blue-hover);outline:2px solid var(--blue-text);outline-offset:1px}
+.ain[aria-invalid=true]{border-color:var(--err)}
+.atwo{display:grid;gap:0 12px;grid-template-columns:minmax(0,1fr)}@media(min-width:620px){.atwo{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.alab span{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:14px 0 -8px}
+.aphone{display:grid;gap:0 10px;grid-template-columns:minmax(0,1fr)}@media(min-width:620px){.aphone{grid-template-columns:200px minmax(0,1fr)}}
+.acc{padding-right:8px}
+.aq .consent{margin-top:16px}.aq .fine{margin:6px 0 4px 32px}
+.ashow{font-size:16px;margin-top:18px!important;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.amsg{color:var(--err);font-size:14.5px;margin:12px 0 0}.amsg:empty{display:none}
+.anav{display:flex;align-items:center;gap:14px;margin-top:20px}
+.anav .btn{width:auto;min-width:112px}
+.ahint{color:var(--muted);font-size:13px}.ahint b{color:var(--ink);font-weight:600}
+.aarrows{margin-left:auto;display:flex;gap:6px}
+.aarr{width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);cursor:pointer}
+.aarr:hover:not(:disabled){border-color:var(--blue-hover)}.aarr:disabled{opacity:.35;cursor:default}
+.aarr svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.anav[hidden]{display:none}
+.aend h2{text-align:left;outline:0}.aend .lead{text-align:left;margin:0 0 16px}
+.anf{font-size:17px;line-height:1.6;color:#D4D4D8;margin:0 0 20px}
+.app .calbox{min-height:480px}
+@media(max-width:759px){.app{padding:0}.apanel{max-width:none;height:100%;max-height:none;border-radius:0;border:0}.ahint{display:none}.anav .btn{flex:1}}
+@media(hover:none){.ahint{display:none}.aopt kbd{display:none}}
+.takes{text-align:center;color:var(--muted);font-size:14.5px;margin:10px 0 0}
+.btn.xl{min-height:60px;padding:16px 44px;font-size:18px;border-radius:12px;box-shadow:0 10px 30px rgba(37,99,235,.35)}
+`;
+
+// The popup's browser code: written as a normal function and shipped with toString() (like bookedCal), so nothing in it
+// needs escaping. C: { page: '/' | '/go', variant, booking }. Session-resumable (sessionStorage mf_app_v1). Partial save
+// (stage Started) from Q8 on; Q1 "just getting started" before an email exists saves nothing (an app_end event only).
+export function appClient(C) {
+  var D = document, W = window, KEY = 'mf_app_v1';
+  var root = D.getElementById('mfApp'); if (!root) return;
+  var panel = root.querySelector('.apanel'), bar = root.querySelector('.abar i'), qs = [].slice.call(root.querySelectorAll('.aq'));
+  var ends = [].slice.call(root.querySelectorAll('.aend')), nav = root.querySelector('.anav'), msg = root.querySelector('.amsg');
+  var okBtn = root.querySelector('.aok'), prev = root.querySelector('.aprev'), next = root.querySelector('.anext'), hp = root.querySelector('[name=website_hp]');
+  var EMAIL_I = qs.map(function (q) { return q.dataset.id; }).indexOf('email');
+  var st = load(), opener = null, busy = false, mounted = false, chain = Promise.resolve(), timer = null;
+  function load() { try { var s = JSON.parse(sessionStorage.getItem(KEY) || 'null'); if (s && typeof s === 'object' && s.a && typeof s.a === 'object') return s; } catch (e) {} return { i: 0, a: {}, lead: null, end: null }; }
+  function save() { try { sessionStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
+  function ev(n, v) { if (W.mfEv) W.mfEv(n, v); }
+  function once(n, v) { if (W.mfOnce) W.mfOnce(n, v); }
+  function attr() { try { return JSON.parse(sessionStorage.getItem('b2b_attr') || '{}') || {}; } catch (e) { return {}; } }
+  function tz() { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } }
+  function inp(q, n) { return q.querySelector('[name="' + n + '"]'); }
+  function e164(p) {
+    if (!p) return '';
+    var raw = String(p.num || '').replace(/[^\d+]/g, ''), cc = String(p.cc || 'US:1').split(':')[1] || '1';
+    if (raw.charAt(0) === '+') return /^\+[1-9]\d{6,14}$/.test(raw) ? raw : '';
+    var d = raw.replace(/\D/g, '');
+    if (cc === '1') { if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1); return /^[2-9]\d{9}$/.test(d) ? '+1' + d : ''; }
+    d = d.replace(/^0+/, ''); var n = '+' + cc + d;
+    return d.length >= 6 && /^\+[1-9]\d{6,14}$/.test(n) ? n : '';
+  }
+  function fill(q) {
+    var id = q.dataset.id, t = q.dataset.type, v = st.a[id];
+    if (t === 'single') [].forEach.call(q.querySelectorAll('.aopt'), function (b) { b.setAttribute('aria-checked', String(b.dataset.v === v)); b.tabIndex = (v ? b.dataset.v === v : b === q.querySelector('.aopt')) ? 0 : -1; });
+    else if (t === 'multi') [].forEach.call(q.querySelectorAll('.aopt'), function (b) { b.setAttribute('aria-pressed', String(!!(v && v.indexOf(b.dataset.v) >= 0))); });
+    else if (t === 'name') { inp(q, 'first_name').value = (v && v.first) || ''; inp(q, 'last_name').value = (v && v.last) || ''; }
+    else if (t === 'phone') { if (v) { inp(q, 'cc').value = v.cc; inp(q, 'phone').value = v.num || ''; inp(q, 'sms_consent').checked = !!v.consent; } else if (!inp(q, 'phone').value) inp(q, 'cc').value = guessCc(); }
+    else if (t === 'check') inp(q, 'showup').checked = v === true;
+    else { var x = q.querySelector('input'); if (v != null) x.value = v; }
+  }
+  function guessCc() {
+    var z = tz(), l = (navigator.language || '').split('-')[1] || '';
+    if (/^America\/(Toronto|Vancouver|Edmonton|Winnipeg|Halifax|St_Johns|Regina|Montreal)/.test(z)) return 'CA:1';
+    for (var i = 0; i < C.cc.length; i++) if (C.cc[i].split(':')[0] === l.toUpperCase()) return C.cc[i];
+    return 'US:1';
+  }
+  function val(q) {
+    var t = q.dataset.type;
+    if (t === 'single') { var b = q.querySelector('.aopt[aria-checked=true]'); return b ? b.dataset.v : ''; }
+    if (t === 'multi') return [].slice.call(q.querySelectorAll('.aopt[aria-pressed=true]')).map(function (x) { return x.dataset.v; });
+    if (t === 'name') return { first: inp(q, 'first_name').value.trim(), last: inp(q, 'last_name').value.trim() };
+    if (t === 'phone') return { cc: inp(q, 'cc').value, num: inp(q, 'phone').value.trim(), consent: inp(q, 'sms_consent').checked };
+    if (t === 'check') return inp(q, 'showup').checked;
+    return q.querySelector('input').value.trim();
+  }
+  function problem(q, v) {
+    var t = q.dataset.type;
+    if (t === 'single') return v ? '' : 'Please choose an answer.';
+    if (t === 'multi') return v.length ? '' : 'Please choose at least one.';
+    if (t === 'text') return /\S\.\S/.test(v) ? '' : 'Please add your channel or website link.';
+    if (t === 'name') return !v.first ? 'Please add your first name.' : !v.last ? 'Please add your last name.' : '';
+    if (t === 'email') return /^[^\s@<>"']{1,64}@[^\s@<>"']{1,190}\.[a-z]{2,24}$/i.test(v) ? '' : 'Please add a valid email address.';
+    if (t === 'phone') return e164(v) ? '' : 'Please add a valid cell number.';
+    if (t === 'check') return v ? '' : 'Please tick the box to continue.';
+    return '';
+  }
+  function bad(q, on) { [].forEach.call(q.querySelectorAll('.ain'), function (x) { if (on) x.setAttribute('aria-invalid', 'true'); else x.removeAttribute('aria-invalid'); }); }
+  function show(i) {
+    i = Math.max(0, Math.min(i, qs.length - 1)); st.i = i; save();
+    clearTimeout(timer); msg.textContent = ''; root.classList.remove('wide');
+    qs.forEach(function (q, k) { q.hidden = k !== i; }); ends.forEach(function (e) { e.hidden = true; });
+    nav.hidden = false; var q = qs[i]; fill(q); bad(q, false);
+    bar.style.width = Math.round(i / qs.length * 100) + '%';
+    prev.disabled = i === 0;
+    okBtn.textContent = i === qs.length - 1 ? 'Submit' : 'OK';
+    setTimeout(function () { var t = q.querySelector('input.ain'); if (t && t.type !== 'tel') t.focus(); else if (q.dataset.type === 'phone') q.querySelector('#a-phone').focus(); else { var b = q.querySelector('.aopt[tabindex="0"]') || q.querySelector('.aopt'); if (b) b.focus(); else q.querySelector('.aqh').focus(); } }, 40);
+  }
+  function body(final, step) {
+    var a = st.a, at = attr(), n = a.name || {}, b = {
+      step: 'app', final: !!final, page: C.page, variant: C.variant || '', last_step: step || '',
+      answers: { role: a.role || '', revenue: a.revenue || '', platforms: a.platforms || [], presence: a.presence || '', blocker: a.blocker || '', invest: a.invest || '', timeline: a.timeline || '', showup: a.showup === true },
+      first_name: n.first || '', last_name: n.last || '', email: a.email || '', social_url: a.link || '', website_hp: hp ? hp.value : '',
+    };
+    if (a.phone) { b.phone = e164(a.phone); b.sms_consent = !!a.phone.consent; b.tz = tz(); }
+    ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'ref', 'click_id', 'v'].forEach(function (k) { if (at[k] && !(k === 'v' && C.page === '/go')) b[k] = at[k]; });
+    b.landing = at.landing; b.referrer = at.referrer;
+    if (st.lead) { b.lead_id = st.lead.id; b.edit_key = st.lead.key; }
+    return b;
+  }
+  function post(b) {
+    return fetch('/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(b) })
+      .then(function (r) { return r.json().then(function (j) { j._status = r.status; return j; }); });
+  }
+  // Saves run one after another (each needs the lead id the first one returned).
+  function sync(final) {
+    var b = body(final, (qs[st.i] && qs[st.i].dataset.step) || ''); // the answers as they are now, from the question just answered
+    chain = chain.then(function () {
+      if (!st.a.email) return { ok: true, lead_id: null, tier: 'downsell' };
+      if (st.lead) { b.lead_id = st.lead.id; b.edit_key = st.lead.key; }
+      return post(b).then(function (j) { if (j && j.ok && j.lead_id && j.edit_key) { st.lead = { id: j.lead_id, key: j.edit_key }; save(); } return j; });
+    }).catch(function () { return { ok: false, error: 'network' }; });
+    return chain;
+  }
+  function ok() {
+    if (busy || root.hidden || st.end) return;
+    var q = qs[st.i], v = val(q), err = problem(q, v);
+    if (err) { msg.textContent = err; bad(q, true); var f = q.querySelector('.ain'); if (f) f.focus(); return; }
+    bad(q, false); msg.textContent = '';
+    var id = q.dataset.id; st.a[id] = v; save(); once('app_step', q.dataset.step);
+    if (id === 'role' && v === 'starting') return finish('not_fit_role');
+    if (id === 'invest' && v === 'no') return finish('not_fit_invest');
+    if (st.i === qs.length - 1) return finish('qualified');
+    if (st.i >= EMAIL_I) sync(false);
+    show(st.i + 1);
+  }
+  function finish(kind) {
+    busy = true; okBtn.disabled = true; msg.textContent = '';
+    if (kind === 'qualified') once('form_submit');
+    sync(true).then(function (j) {
+      busy = false; okBtn.disabled = false;
+      if (!j || !j.ok) { msg.textContent = j && j.error === 'rate_limited' ? 'Too many tries from this connection. Please wait a few minutes.' : 'Something went wrong. Please check your answers and try again.'; return; }
+      st.end = j.tier === 'qualified' ? 'qualified' : j.tier === 'downsell' ? 'not_fit' : 'saved';
+      st.url = j.booking_url || null; if (j.next && j.next.skool_url) st.skool = j.next.skool_url; save();
+      ev('app_end', st.end === 'qualified' ? 'qualified' : st.end === 'not_fit' ? kind : 'saved');
+      endScreen();
+    });
+  }
+  function endScreen() {
+    clearTimeout(timer); qs.forEach(function (q) { q.hidden = true; }); nav.hidden = true; msg.textContent = ''; bar.style.width = '100%';
+    var e = root.querySelector('.aend[data-end="' + st.end + '"]'); ends.forEach(function (x) { x.hidden = x !== e; });
+    if (st.end === 'qualified') { root.classList.add('wide'); if (!mounted && W.mfBook) { mounted = true; W.mfBook(st.url || C.booking, st.lead && st.lead.id); } }
+    if (st.end === 'not_fit' && st.skool) { var a = D.getElementById('skoolLink'); if (a) a.href = st.skool; }
+    var h = e && e.querySelector('h2'); if (h) setTimeout(function () { h.focus(); }, 40);
+  }
+  function open() {
+    if (!root.hidden) return;
+    opener = D.activeElement; root.hidden = false; D.documentElement.classList.add('alock');
+    once('app_open', C.page); once('form_start');
+    if (st.end) endScreen(); else show(st.i || 0);
+  }
+  function close() {
+    if (root.hidden) return;
+    clearTimeout(timer); root.hidden = true; D.documentElement.classList.remove('alock');
+    if (/^#(apply|qualify)$/.test(location.hash)) try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    if (opener && opener.focus) try { opener.focus({ preventScroll: true }); } catch (e) {}
+  }
+  function pick(q, b) {
+    if (q.dataset.type === 'multi') {
+      var on = b.getAttribute('aria-pressed') !== 'true';
+      if (on && b.dataset.v === 'none') [].forEach.call(q.querySelectorAll('.aopt'), function (x) { x.setAttribute('aria-pressed', 'false'); });
+      if (on && b.dataset.v !== 'none') { var no = q.querySelector('.aopt[data-v="none"]'); if (no) no.setAttribute('aria-pressed', 'false'); }
+      b.setAttribute('aria-pressed', String(on)); msg.textContent = ''; return;
+    }
+    [].forEach.call(q.querySelectorAll('.aopt'), function (x) { x.setAttribute('aria-checked', String(x === b)); x.tabIndex = x === b ? 0 : -1; });
+    b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash'); msg.textContent = '';
+    clearTimeout(timer); timer = setTimeout(ok, 260); // single choice: auto-advance
+  }
+  root.addEventListener('click', function (e) {
+    var t = e.target;
+    if (t.closest('[data-app-close]')) { close(); return; }
+    var b = t.closest('.aopt'); if (b) { pick(b.closest('.aq'), b); return; }
+    if (t.closest('.aok') || t.closest('.anext')) { ok(); return; }
+    if (t.closest('.aprev')) { if (st.i > 0) show(st.i - 1); }
+  });
+  root.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+    if (e.key === 'Tab') { // keep focus inside the dialog
+      var f = [].filter.call(panel.querySelectorAll('button,input,select,a[href],[tabindex="0"]'), function (x) { return !x.disabled && x.offsetParent !== null && x.tabIndex >= 0; });
+      if (!f.length) return; var first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && D.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && D.activeElement === last) { e.preventDefault(); first.focus(); }
+      return;
+    }
+    if (st.end || e.altKey || e.ctrlKey || e.metaKey) return;
+    var q = qs[st.i], tag = (e.target.tagName || '').toLowerCase(), typing = (tag === 'input' && /^(text|email|tel)$/.test(e.target.type)) || tag === 'select';
+    if (/^[1-9]$/.test(e.key) && !typing) { var o = q.querySelectorAll('.aopt')[Number(e.key) - 1]; if (o) { e.preventDefault(); pick(q, o); } return; }
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.target.classList && e.target.classList.contains('aopt')) {
+      var all = [].slice.call(q.querySelectorAll('.aopt')), k = all.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
+      if (all[k]) { e.preventDefault(); all[k].focus(); } return;
+    }
+    if (e.key === 'Enter') { // Enter = OK (Space still toggles a focused option)
+      var t = e.target;
+      if (tag === 'button' && !(t.classList && t.classList.contains('aopt'))) return; // OK / arrows / close: their own click
+      e.preventDefault();
+      if (tag === 'button' && q.dataset.type === 'single' && t.getAttribute('aria-checked') !== 'true') { pick(q, t); return; } // picks it, then auto-advances
+      ok();
+    }
+  });
+  D.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href="#qualify"],a[href="#apply"],[data-app-open]');
+    if (!a || root.contains(a)) return;
+    e.preventDefault(); open();
+  });
+  if (/^#(apply|qualify)$/.test(location.hash)) open();
+  W.mfApp = { open: open, close: close, state: function () { return st; } };
+}
+// The attribution every application and event carries: UTMs, ref, click id, landing page, referrer (first touch in the
+// tab, sessionStorage b2b_attr). On /go the ?v= is the headline variant, not the old video word, so it is not kept as v.
+export const ATTR_JS = `
+(function(){
+var KEYS=['utm_source','utm_medium','utm_campaign','utm_content','utm_term','ref','v','click_id'],go=/^\\/go\\/?$/.test(location.pathname);
+var attr={};try{attr=JSON.parse(sessionStorage.getItem('b2b_attr')||'{}')||{}}catch(e){}
+var q=new URLSearchParams(location.search);
+KEYS.forEach(function(k){if(k==='v'&&go)return;var x=q.get(k)||(k==='click_id'?q.get('cid'):null);if(x&&!attr[k])attr[k]=x.slice(0,120)});
+if(!attr.landing)attr.landing=(location.pathname+location.search).slice(0,300);
+if(!attr.referrer&&document.referrer)attr.referrer=document.referrer.slice(0,300);
+try{sessionStorage.setItem('b2b_attr',JSON.stringify(attr))}catch(e){}
+})();
+`;
+const FAQ_JS = `
+(function(){
+[].forEach.call(document.querySelectorAll('.faq h3 button'),function(b){b.setAttribute('aria-expanded','false');document.getElementById(b.getAttribute('aria-controls')).hidden=true;b.addEventListener('click',function(){var on=b.getAttribute('aria-expanded')!=='true';b.setAttribute('aria-expanded',String(on));document.getElementById(b.getAttribute('aria-controls')).hidden=!on})});
+})();
+`;
+const jsonForScript = (o) => JSON.stringify(o).replace(/</g, '\\u003c');
+export const appScript = (opts) => `(${appClient.toString()})(${jsonForScript({ page: '/', variant: '', booking: DEFAULT_BOOKING_URL, cc: APP_COUNTRIES.map(([c, , d]) => `${c}:${d}`), ...opts })});`;
 
 // The 4 "What you get" cards (Neon 12-10), all facts from the offer copy above.
 // Jon's credentials: no longer separate boxes on /apply (the credibility strip replaces them), still read by the
@@ -651,8 +963,6 @@ export const CONSENT_VERSION = 'sms-call-v2-2026-12-10';
 export const CONSENT_TEXT = 'Yes, MacFrames can text and call me about my strategy call. Reply STOP to opt out.';
 export const CONSENT_FINE = 'Msg & data rates may apply. Calls may use an AI assistant. Consent is not a condition of purchase.';
 
-const field = (name, label, type, extra = '') => `<div class="fld"><label for="f-${name}">${label}</label><input type="${type}" id="f-${name}" name="${name}" required aria-describedby="e-${name}" ${extra}><p class="ferr" id="e-${name}" aria-live="polite"></p></div>`;
-
 // Page links per host: jonmac.ai serves the funnel under /apply, macframes.io at its root (src/b2b.js macframesSite).
 export const APPLY_PATHS = { home: '/apply', booked: '/apply/booked', spec: '/apply/spec', label: 'jonmac.ai/apply', privacy: 'https://macframes.io/privacy', terms: 'https://macframes.io/terms' };
 export const MF_PATHS = { home: '/', booked: '/booked', spec: '/spec', label: 'macframes.io', privacy: '/privacy', terms: '/terms' };
@@ -664,43 +974,12 @@ export function applyPage(cfg, paths = APPLY_PATHS) {
   const faqs = [...FAQS, ['Who is this for?', `Founders, creators and teams serious about building a brand, channel or business with video, who want steady video and inbound leads without spending 20 hours a week editing, and a system they own (not another course or forever agency retainer). You will want a VA or team member who can run it by Month 3. Love building this yourself? <a href="${skool}" rel="noopener">AI Video Lab on Skool</a> is a better fit. Need custom software outside video and social lead capture? This is not it.`, true]];
   const body = `${header(navHtml)}
 <main>
-<section class="wrap hero" id="top">
+<section class="wrap hero" id="top"><span class="anc" id="qualify"></span><span class="anc" id="apply"></span>
 <h1>Install My AI Content Machine Inside Your Business</h1>
 <p class="sub"><span class="sub-l">${heroLine(HERO_SUB[0])}</span> <span class="sub-l">${heroLine(HERO_SUB[1])}</span></p>
 <div class="stage">${vslYouTube(cfg.VSL_YOUTUBE_ID ?? VSL_YOUTUBE_ID) || vslPlayer(cfg.VSL_URL)}</div>
-${ctaBtn()}
-</section>
-<section class="wrap" id="qualify" aria-labelledby="qualify-h">
-<div class="qual" id="apply">
-<h2 id="qualify-h">Book a Call with Jon&rsquo;s team</h2>
-<p class="lead">Under 60 seconds. Then pick a time to talk about your channel.</p>
-<form id="qf" novalidate>
-<div class="two">${field('first_name', 'First name', 'text', 'autocomplete="given-name" maxlength="60"')}${field('last_name', 'Last name', 'text', 'autocomplete="family-name" maxlength="60"')}</div>
-${field('email', 'Business email', 'email', 'autocomplete="email" maxlength="254"')}
-${field('phone', 'Cell phone', 'tel', 'autocomplete="tel" inputmode="tel" maxlength="20" placeholder="+1 555 123 4567"')}
-<label class="consent"><input type="checkbox" name="sms_consent" value="1" aria-describedby="consent-fine"><span>${esc(CONSENT_TEXT)}</span></label>
-<p class="fine" id="consent-fine">${esc(CONSENT_FINE)} ${consentLinks(paths)}</p>
-<fieldset class="fld" aria-describedby="e-established"><legend>Do you run an established business, brand, or channel?</legend>
-<div class="yn"><label class="opt"><input type="radio" name="established" value="yes" required aria-describedby="e-established"><span>Yes</span></label><label class="opt"><input type="radio" name="established" value="no" aria-describedby="e-established"><span>No</span></label></div>
-<p class="ferr" id="e-established" aria-live="polite"></p></fieldset>
-${field('social_url', 'YouTube, Instagram, or Website link', 'text', 'inputmode="url" autocomplete="url" maxlength="300" placeholder="youtube.com/@yourchannel"')}
-<div class="hp" aria-hidden="true"><label>Website<input type="text" name="website_hp" tabindex="-1" autocomplete="off"></label></div>
-<p class="err" role="alert"></p>
-<button type="submit" class="btn lg">${CTA_TEXT}</button>
-</form>
-<div class="screen" data-screen="downsell" hidden><h2>Thanks for your answers</h2>
-<p>From what you told us, a private install is not the best fit right now. AI Video Lab on Skool has Jon&rsquo;s workflows, templates and prompts so you can build it yourself.</p>
-<p><a id="skoolLink" href="${skool}" rel="noopener">Join AI Video Lab on Skool &rarr;</a></p></div>
-<div class="screen" data-screen="waitlist" hidden><h2>Thanks, you are on the list</h2>
-<p>We saved your details and you will hear from us first when a spot opens.</p>
-<p class="mut sm">Nothing else to do for now.</p></div>
-<div class="screen" data-screen="book" hidden><h2>Pick a time for your 30-minute call</h2>
-<p class="lead">Your details are filled in. Choose a day and time below.</p>
-<div id="calInline" class="calbox" aria-label="Booking calendar"><p class="calwait">Loading the calendar&hellip;</p></div>
-<div class="calfb" id="calFallback" hidden><p>The calendar did not load here. Open it in a new tab to pick your time.</p>
-<a class="btn" id="calFallbackLink" href="${esc(DEFAULT_BOOKING_URL)}" target="_blank" rel="noopener">${CTA_TEXT}</a></div></div>
-<div class="screen done" data-screen="saved" hidden><h2>Thanks, your details are saved</h2></div>
-</div>
+<p class="cta"><a class="btn lg xl" href="#qualify" data-app-open>${CTA_TEXT}</a></p>
+<p class="takes">${APP_TAKES}</p>
 </section>
 <section class="wrap" id="proof"><span class="anc" id="about"></span>
 <h2>Real videos made in MacFrames</h2>
@@ -734,8 +1013,53 @@ ${ctaBtn()}
 ${ctaBtn()}</div>
 </section>
 </main>
-${footer('by Jon Mac', mfLinks(paths, `<a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`), '', mfNote(paths))}`;
-  return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS + VV_CSS, script: BOOK_JS + APPLY_JS + MEDIA_JS + VSL_JS + VV_JS + (isMf(paths) ? TRACK_JS + VV_TRACK_JS : ''), canonical: CANONICAL });
+${footer('by Jon Mac', mfLinks(paths, `<a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`), '', mfNote(paths))}
+${appModal(cfg, paths)}`;
+  const script = ATTR_JS + (isMf(paths) ? TRACK_JS : '') + BOOK_JS + appScript({ page: paths.home }) + FAQ_JS + MEDIA_JS + VSL_JS + VV_JS + (isMf(paths) ? VV_TRACK_JS : '');
+  return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS + VV_CSS + APP_CSS, script, canonical: CANONICAL });
+}
+
+// ---- macframes.io/go: the paid-traffic page (Jon 2026-12-12, card 6176a161, "as simple as g.closers.io/vsl") ----
+// Only headline, subheadline, the VSL, one button (opens the same application popup as the homepage) and the legal footer.
+// Three headline variants split by src/b2b.js (?v=a|b|c, else a sticky random third in the first-party mf_var cookie);
+// the variant rides on the page view, every event and the lead. [Bracketed] words are shown in the accent colour.
+// Variant A's asterisk points at the guarantee terms. No price, no scarcity, no revenue minimum.
+export const GO_VARIANTS = {
+  a: { h1: 'Give Us 30 Days, And We’ll Put [15 Shorts And 2 Long Videos] Live On Your Channel With [Your Own AI Content Machine]', sub: 'If your studio and videos aren’t running to spec, we keep working for free until they are, plus 30 extra days of support.*' },
+  b: { h1: 'This [AI Content Machine] Is the Future of [Marketing Your Business]', sub: 'No filming every day, no editors, and no agency retainer.' },
+  c: { h1: 'Get [15 Shorts and 2 Long Videos] Live in 30 Days with [Your Own AI Content Machine]', sub: 'All without filming every day, hiring an editor, or paying a monthly agency retainer' },
+};
+export const GO_DEFAULT_VARIANT = 'a';
+export const GO_CTA = 'Yes, Book My Strategy Call →';
+export const goHighlight = (t) => esc(t).replace(/\[([^\]]+)\]/g, '<em class="hl">$1</em>');
+const GO_CSS = `
+body{background:radial-gradient(ellipse at top,rgba(37,99,235,0.18),transparent 62%) top center/100% 900px no-repeat,var(--bg)}
+.go{padding-top:clamp(22px,4.2vh,48px);padding-bottom:clamp(20px,3vh,32px);text-align:center}
+.go h1{font-size:clamp(30px,2.9vw,46px);font-weight:700;line-height:1.16;max-width:1160px;margin:0 auto 12px;text-wrap:balance}
+.go .hl{font-style:normal;color:var(--blue-text)}
+.go .sub{color:#D4D4D8;font-weight:500;font-size:clamp(16px,1.45vw,20px);max-width:880px;margin:0 auto clamp(16px,2.6vh,24px);text-wrap:balance}
+.go .sub .ast{color:var(--blue-text);text-decoration:none;font-weight:700;padding:0 2px}
+.go .stage{width:min(100%,1000px,max(560px,calc((100svh - 400px) * 16 / 9)));margin:0 auto}
+.go .cta{margin:clamp(18px,2.8vh,26px) 0 0}
+.gof{margin-top:clamp(20px,5vh,56px)}.gof .wrap{justify-content:center;text-align:center;flex-direction:column;align-items:center;gap:10px;max-width:900px}
+@media(max-width:759px){.go h1{font-size:clamp(30px,8.6vw,34px);line-height:1.2}.go .stage{width:auto;margin-inline:calc(-1 * clamp(20px,5vw,32px))}.go .vsl{border-radius:0;border-left:0;border-right:0}}
+`;
+export function goPage(cfg = {}, variant = GO_DEFAULT_VARIANT, paths = MF_PATHS) {
+  const v = GO_VARIANTS[variant] ? variant : GO_DEFAULT_VARIANT; const g = GO_VARIANTS[v];
+  let sub = esc(g.sub);
+  if (sub.endsWith('*')) sub = `${sub.slice(0, -1)}<a class="ast" href="${paths.terms || '/terms'}#guarantee" aria-label="Guarantee terms">*</a>`;
+  const body = `<main>
+<section class="wrap go" id="top" data-variant="${v}"><span class="anc" id="qualify"></span><span class="anc" id="apply"></span>
+<h1>${goHighlight(g.h1)}</h1>
+<p class="sub">${sub}</p>
+<div class="stage">${vslYouTube(cfg.VSL_YOUTUBE_ID ?? VSL_YOUTUBE_ID) || vslYouTube(VSL_YOUTUBE_FALLBACK_ID)}</div>
+<p class="cta"><a class="btn lg xl" href="#qualify" data-app-open>${esc(GO_CTA)}</a></p>
+</section>
+</main>
+<footer class="foot gof"><div class="wrap"><span>${legalLinks(paths)}</span><span class="fnote">${mfNote(paths)}</span></div></footer>
+${appModal(cfg, paths)}`;
+  const script = `window.MF_VARIANT=${JSON.stringify(v)};` + ATTR_JS + TRACK_JS + BOOK_JS + appScript({ page: '/go', variant: v }) + VV_JS + VV_TRACK_JS;
+  return shell('MacFrames: Book Your Strategy Call', body, { extraCss: APPLY_CSS + VV_CSS + APP_CSS + GO_CSS, script, robots: 'noindex, nofollow' });
 }
 
 // ---- macframes.io/booked: the 4-step thank-you page after booking (Jon 2026-12-10, cards t_a22587f7cc79496c + v2 redesign) ----

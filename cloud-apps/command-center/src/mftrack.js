@@ -18,11 +18,15 @@ const YEAR_S = 365 * 24 * 3600;
 export const SESSION_S = 30 * 60;
 const ID_RE = /^[0-9a-f]{32}$/;
 // The beacon: these names only; once-per-session ones are stored once per (session, name, value).
-export const EVENTS = new Set(['vsl_play', 'vsl_25', 'vsl_50', 'vsl_75', 'vsl_95', 'vsl_unmute', 'form_start', 'form_submit', 'cta_click', 'cal_shown', 'book_click', 'cal_booked', 'out_skool', 'out_whatsapp', 'out_other']);
-const ONCE = new Set(['vsl_play', 'vsl_25', 'vsl_50', 'vsl_75', 'vsl_95', 'vsl_unmute', 'form_start', 'cal_shown']);
+// app_open / app_step (value = the question's step id) / app_end (value = qualified, not_fit_role, not_fit_invest, saved):
+// the application popup (card 4164a222). vsl_100: the /go video watched to the end (card 6176a161).
+export const EVENTS = new Set(['vsl_play', 'vsl_25', 'vsl_50', 'vsl_75', 'vsl_95', 'vsl_100', 'vsl_unmute', 'form_start', 'form_submit', 'cta_click', 'cal_shown', 'book_click', 'cal_booked', 'out_skool', 'out_whatsapp', 'out_other', 'app_open', 'app_step', 'app_end']);
+const ONCE = new Set(['vsl_play', 'vsl_25', 'vsl_50', 'vsl_75', 'vsl_95', 'vsl_100', 'vsl_unmute', 'form_start', 'cal_shown', 'app_open', 'app_step']);
+// The /go headline variant (a|b|c) a page view or event belongs to.
+export const GO_VARIANT_RE = /^[abc]$/;
 export const EVENT_MAX = 60; // per visitor per EVENT_WINDOW_MS
 const EVENT_WINDOW_MS = 10 * 60 * 1000;
-const EVENT_MAX_BYTES = 1024;
+const EVENT_MAX_BYTES = 2048; // name + value + path + variant + the UTMs and referrer the beacon carries
 const VISITOR_TTL_MS = 24 * 3600 * 1000; // an event needs a page view of that visitor within this time
 
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
@@ -127,7 +131,7 @@ export function visitRow(request, url, ids, kind = 'page', nowMs = Date.now()) {
   return row;
 }
 const VISIT_COLS = ['at', 'kind', 'host', 'path', 'query', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid', 'ttclid', 'lead', 'ref',
-  'referrer', 'referrer_host', 'source', 'country', 'region', 'city', 'timezone', 'device', 'browser', 'os', 'ua', 'visitor_id', 'session_id', 'new_visitor', 'new_session', 'is_bot', 'bot_reason', 'team'];
+  'referrer', 'referrer_host', 'source', 'country', 'region', 'city', 'timezone', 'device', 'browser', 'os', 'ua', 'visitor_id', 'session_id', 'new_visitor', 'new_session', 'is_bot', 'bot_reason', 'team', 'variant'];
 const insertVisit = (db, row) => db.prepare(`INSERT INTO mf_visits (${VISIT_COLS.join(', ')}) VALUES (${VISIT_COLS.map(() => '?').join(', ')})`).bind(...VISIT_COLS.map((k) => row[k] ?? null)).run();
 const insertEvent = (db, e) => db.prepare('INSERT INTO mf_events (at, name, value, path, visitor_id, session_id, is_bot, team) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
   .bind(e.at, e.name, e.value ?? null, e.path ?? null, e.visitor_id ?? null, e.session_id ?? null, e.is_bot ? 1 : 0, e.team ? 1 : 0).run();
@@ -150,7 +154,7 @@ function later(ctx, env, fn) {
 
 // A macframes.io HTML page response: the visitor/session cookies on it and the visit logged after it is sent. GET only.
 // Any error here returns the page unchanged.
-export function trackPage(request, env, ctx, url, res, page) {
+export function trackPage(request, env, ctx, url, res, page, extra = {}) {
   if (request.method !== 'GET') return res;
   try {
     const oldVid = idCookie(request, 'mf_vid'); const oldSid = idCookie(request, 'mf_sid');
@@ -165,6 +169,7 @@ export function trackPage(request, env, ctx, url, res, page) {
     later(ctx, env, async () => {
       if (!env?.DB) return;
       const row = visitRow(request, url, ids);
+      if (GO_VARIANT_RE.test(extra.variant || '')) row.variant = extra.variant;
       await insertVisit(env.DB, row);
       if (page === 'booked') await insertEvent(env.DB, { at: row.at, name: 'booked_view', value: row.lead, path: row.path, visitor_id: ids.vid, session_id: ids.sid, is_bot: row.is_bot, team: row.team });
     });
@@ -184,7 +189,8 @@ export function trackRedirect(request, env, ctx, url) {
   });
 }
 
-// ---- POST macframes.io/api/mf/e: { n: name, v?: value, p?: path }, text/plain (sendBeacon) or JSON ----
+// ---- POST macframes.io/api/mf/e: { n: name, v?: value, p?: path, x?: /go variant, a?: { utm_*, referrer } }, text/plain (sendBeacon) or JSON ----
+const EVENT_ATTR = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
 const ejson = (status, body, extra = {}) => new Response(body ? JSON.stringify(body) : null, { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', ...extra } });
 export async function mfEventApi(request, env) {
   if (request.method !== 'POST') return ejson(405, { ok: false, error: 'method' }, { Allow: 'POST' });
@@ -203,6 +209,9 @@ export async function mfEventApi(request, env) {
   if (!vid) return ejson(400, { ok: false, error: 'no_visitor' });
   const value = clip(b.v, 120);
   const path = typeof b.p === 'string' && /^\/[\w\-/.]{0,99}$/.test(b.p) ? b.p : null;
+  const variant = GO_VARIANT_RE.test(String(b.x || '')) ? String(b.x) : null;
+  const a = b.a && typeof b.a === 'object' && !Array.isArray(b.a) ? b.a : {};
+  const extra = [variant, ...EVENT_ATTR.map((k) => clip(typeof a[k] === 'string' ? a[k] : null, 120)), clip(typeof a.referrer === 'string' ? a.referrer : null, 300)];
   if (!env?.DB) return ejson(204, null);
   let h = {};
   try {
@@ -215,8 +224,8 @@ export async function mfEventApi(request, env) {
     if (sid) h = { 'Set-Cookie': setCookie('mf_sid', sid, SESSION_S) };
     const bot = botReason(request) ? 1 : 0; const team = isTeam(request, null) ? 1 : 0;
     const once = ONCE.has(name) ? ' AND NOT EXISTS (SELECT 1 FROM mf_events WHERE session_id IS ? AND name = ? AND COALESCE(value, \'\') = ?)' : '';
-    const args = [iso(now), name, value, path, vid, sid, bot, team, vid, iso(now - EVENT_WINDOW_MS), EVENT_MAX, ...(once ? [sid, name, value || ''] : [])];
-    const r = await env.DB.prepare(`INSERT INTO mf_events (at, name, value, path, visitor_id, session_id, is_bot, team) SELECT ?, ?, ?, ?, ?, ?, ?, ?
+    const args = [iso(now), name, value, path, vid, sid, bot, team, ...extra, vid, iso(now - EVENT_WINDOW_MS), EVENT_MAX, ...(once ? [sid, name, value || ''] : [])];
+    const r = await env.DB.prepare(`INSERT INTO mf_events (at, name, value, path, visitor_id, session_id, is_bot, team, variant, ${EVENT_ATTR.join(', ')}, referrer) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       WHERE (SELECT COUNT(*) FROM mf_events WHERE visitor_id = ? AND at >= ?) < ?${once}`).bind(...args).run();
     if (!r?.meta?.changes && !once) return ejson(429, { ok: false, error: 'rate_limited' }, h);
   } catch (err) { await countError(env, err); }
@@ -349,12 +358,13 @@ export async function mfTrackView(db, sp, range) {
   const lo = range.fromUtc || ''; const hi = range.toUtc;
   // Newest first, so a range over the row cap drops the oldest rows (and says so: capped), never the latest.
   try {
+    // Leads: not the half-finished applications (stage Started, popup card 4164a222).
     const [v, e, l, err] = await Promise.all([
       db.prepare(`SELECT id, at, kind, path, source, utm_campaign, country, city, device, browser, os, visitor_id, session_id, new_visitor, new_session, is_bot, team, is_test
         FROM mf_visits WHERE at >= ? AND at < ? ORDER BY at DESC LIMIT ${ROW_CAP}`).bind(lo, hi).all(),
       db.prepare(`SELECT id, at, name, value, visitor_id, session_id, is_bot, team, is_test FROM mf_events WHERE at >= ? AND at < ? ORDER BY at DESC LIMIT ${ROW_CAP * 2}`).bind(lo, hi).all(),
       db.prepare(`SELECT t.lead_id, t.visitor_id, t.created_at, l.booked_at, COALESCE(l.is_test, 0) AS is_test FROM mf_lead_touch t LEFT JOIN b2b_leads l ON l.id = t.lead_id
-        WHERE t.created_at >= ? AND t.created_at < ?`).bind(lo, hi).all(),
+        WHERE t.created_at >= ? AND t.created_at < ? AND COALESCE(l.stage, '') <> 'Started'`).bind(lo, hi).all(),
       db.prepare('SELECT COALESCE(SUM(n), 0) AS n FROM mf_log_errors WHERE day >= ? AND day <= ?').bind(lo.slice(0, 10), hi.slice(0, 10)).first().catch(() => null),
     ]);
     const out = mfAggregate({ visits: v.results || [], events: e.results || [], leads: l.results || [] }, opts);
