@@ -26,6 +26,8 @@ export const API_BASE = 'https://jonmac.ai/api/b2b/followup';
 export const NEVER_FORWARD_TO = 'jonstagger@gmail.com'; // Jon 2026-12-12: never used for anything
 export const QUIET_STAGES = ['started', 'not a fit'];
 const CHAIN_KINDS = ['email1', 'sms1', 'sms2a', 'sms2b']; // once per booking chain
+const INTERNAL_KINDS = ['jon_notify', 'forward']; // emails to Jon, not to a lead
+const JON_GMAIL = 'jon@thejonmac.com'; // Jon's inbox when the Cal.com lookup has none (inbound dedupe)
 const MAX_EMAIL_ATTEMPTS = 3;
 const MAX_REPLIES_PER_DAY = 8;
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
@@ -403,8 +405,9 @@ export function smsBody(kind, bk, sendMs) {
 // Account and sender from mfMail (src/mfmail.js). An email sent on the MacFrames account stores provider_id 'mf:<id>' (its
 // key cannot read emails back, so the delivery poll skips it) and its errors read 'resend mf <status>' (a shared-account
 // 429 reads 'resend 429': runFollowups re-queues those once the MacFrames key exists).
+// Notes to Jon (jon_notify, forward) go from jon@mail.macframes.io; lead emails from MF_LEAD (Jon's Gmail address).
 async function resendSend(env, cfg, row, msg, extraHeaders = {}) {
-  const m = mfMail(env, cfg);
+  const m = mfMail(env, cfg, {}, { internal: INTERNAL_KINDS.includes(row.kind) });
   const body = { from: m.from, to: [row.to_addr], subject: msg.subject, html: msg.html, text: msg.text, headers: extraHeaders };
   const replyTo = msg.replyTo === undefined ? m.replyTo : msg.replyTo; // null: no reply-to (notes to Jon)
   if (replyTo) body.reply_to = replyTo;
@@ -424,7 +427,7 @@ export async function deliverRow(env, row, nowMs = timing.now()) {
     .bind(status, error, extra.id || null, extra.subject || null, extra.body || null, extra.html || null, extra.to || null, ['sent', 'unknown'].includes(status) ? nowIso : null, nowIso, row.id).run().then(() => status);
   const lead = row.lead_id ? await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(row.lead_id).first() : null;
   const bk = await getBooking(db, row.booking_uid);
-  const internal = ['jon_notify', 'forward'].includes(row.kind);
+  const internal = INTERNAL_KINDS.includes(row.kind);
   if (!internal) {
     if (!bk || bk.status !== 'booked') return done('cancelled', 'booking not active');
     if (bk.quiet || isQuiet(lead)) return done('skipped', 'quiet lead');
@@ -667,6 +670,16 @@ export const addrOf = (s) => (/<([^>]+)>/.exec(String(s || '')) || [null, String
 // Our own senders (never forwarded, so a forward can never loop): replies.jonmac.ai, macframes.io and its subdomains
 // (mail.macframes.io is the MacFrames Resend account's sending domain).
 export const isOwnSender = (from) => /@(replies\.jonmac\.ai|([a-z0-9-]+\.)*macframes\.io)$/i.test(String(from || ''));
+// Every address in a To/Cc header value, lowercased: display names (quoted, with commas, encoded), comments, groups.
+export function addrList(v) {
+  const s = String(v || '').replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/\((?:[^()\\]|\\.)*\)/g, ' ');
+  const out = [];
+  for (const part of s.split(',')) {
+    const a = (/<([^<>]*)>/.exec(part) || [])[1] ?? (/[^\s<>":;,]+@[^\s<>":;,]+/.exec(part) || [])[0];
+    if (a && a.includes('@')) out.push(a.trim().toLowerCase());
+  }
+  return out;
+}
 export async function handleInboundEmail(message, env, ctx) {
   const db = env.DB; const nowIso = iso();
   const size = Number(message.rawSize || 0);
@@ -678,7 +691,12 @@ export async function handleInboundEmail(message, env, ctx) {
   const ins = await db.prepare('INSERT OR IGNORE INTO b2b_inbound_email (message_id, received_at, from_addr, subject, status) VALUES (?, ?, ?, ?, ?)').bind(msgId, nowIso, from, subject, 'received').run();
   if (!ins?.meta?.changes) return { duplicate: true };
   const auto = /^(auto-replied|auto-generated)/i.test(h['auto-submitted'] || '') || /^(mailer-daemon|postmaster)@/i.test(from);
-  const own = isOwnSender(from);
+  // Jon's inbox (the Cal.com account email, else jon@thejonmac.com; lead emails reply-to jon@thejonmac.com and
+  // jon@macframes.io): a reply also addressed to it is already in his Gmail, so it is not forwarded again ('direct');
+  // one from it (Jon replying all) is his own mail, never forwarded back to him.
+  const jonAddrs = [...new Set([(await jonInbox(env)) || JON_GMAIL, JON_GMAIL])];
+  const own = isOwnSender(from) || jonAddrs.includes(from);
+  const direct = [...addrList(h.to), ...addrList(h.cc)].some((a) => jonAddrs.includes(a));
   const full = mimeText(raw); const reply = replyPart(full);
   // which booking: the sender's live booking, else a booking token quoted in the reply (our links carry it)
   let bk = from ? await db.prepare("SELECT * FROM b2b_bookings WHERE attendee_email = ? AND status = 'booked' ORDER BY start_at DESC LIMIT 1").bind(from).first() : null;
@@ -686,17 +704,17 @@ export async function handleInboundEmail(message, env, ctx) {
   const lead = bk?.lead_id ? await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(bk.lead_id).first() : null;
   let intent = 'other'; let confirmed = null;
   if (!auto && !own && bk && lead && isConfirm(reply.split('\n').find((l) => l.trim()) || '')) { intent = 'confirm'; confirmed = await confirmLead(db, lead.id, bk.uid, 'email'); }
-  // forward every reply to Jon (never an auto-reply back to the sender)
+  // forward every reply to Jon that he did not already get directly (never an auto-reply back to the sender)
   let fwd = 0;
-  if (!own) {
+  if (!own && !direct) {
     const to = await jonInbox(env);
     const crm = intent === 'confirm' ? (confirmed ? 'CRM: marked Confirmed.' : 'CRM: already Confirmed (no change).') : bk ? 'CRM: no change.' : 'CRM: no matching booking.';
     const text = `Reply to jon@macframes.io\nFrom: ${from}\nSubject: ${subject}\nReceived: ${nowIso}\n${crm}\n\n${full.slice(0, 20000)}`;
     const att = buf.length <= 900 * 1024 ? [{ filename: 'original.eml', content: btoa(raw) }] : undefined; // a D1 row holds at most 2 MB
     if (to) fwd = await notifyJon(env, ctx, lead, bk, `Fwd: ${subject || '(no subject)'}`, text, `fwd:${msgId}`, { kind: 'forward', html: JSON.stringify({ html: null, replyTo: from || undefined, attachments: att }) });
   }
-  await db.prepare('UPDATE b2b_inbound_email SET lead_id = ?, booking_uid = ?, intent = ?, status = ? WHERE message_id = ?').bind(lead?.id || null, bk?.uid || null, intent, fwd ? 'forwarded' : own ? 'own' : 'kept', msgId).run();
-  return { intent, confirmed, forwarded: !!fwd, lead_id: lead?.id || null };
+  await db.prepare('UPDATE b2b_inbound_email SET lead_id = ?, booking_uid = ?, intent = ?, status = ? WHERE message_id = ?').bind(lead?.id || null, bk?.uid || null, intent, fwd ? 'forwarded' : own ? 'own' : direct ? 'direct' : 'kept', msgId).run();
+  return { intent, confirmed, forwarded: !!fwd, direct, lead_id: lead?.id || null };
 }
 
 // ---------------- CRM ----------------

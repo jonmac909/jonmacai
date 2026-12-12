@@ -513,20 +513,35 @@ async function inbound(env, from, msgId, subject = 'Question') {
   return r;
 }
 
-test('mfMail: MacFrames key -> MacFrames account, jon@mail.macframes.io unless FOLLOWUP_FROM is on that domain; no key -> exactly the old sender', async () => {
-  const { mfMail, MF_FROM } = await import('../src/mfmail.js');
+const LEAD_FROM = 'Jon Mac <jon@thejonmac.com>';
+const LEAD_REPLY_TO = ['jon@thejonmac.com', 'jon@macframes.io'];
+test('mfMail: MacFrames key -> lead emails from jon@thejonmac.com (reply-to Gmail + jon@macframes.io), notes to Jon from jon@mail.macframes.io; no key -> exactly the old sender', async () => {
+  const { mfMail, MF_FROM, MF_LEAD, isMfSender } = await import('../src/mfmail.js');
   assert.equal(MF_FROM, 'Jon Mac <jon@mail.macframes.io>');
-  assert.deepEqual(mfMail({ RESEND_API_KEY: 'shared', RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'Jon Mac <jon@replies.jonmac.ai>' }), { key: 'mfk', from: MF_FROM, replyTo: 'jon@macframes.io', account: 'mf' });
+  assert.deepEqual(MF_LEAD, { from: LEAD_FROM, replyTo: LEAD_REPLY_TO });
+  const mfEnv = { RESEND_API_KEY: 'shared', RESEND_API_KEY_MACFRAMES: 'mfk' };
+  assert.deepEqual(mfMail(mfEnv, { FOLLOWUP_FROM: 'Jon Mac <jon@replies.jonmac.ai>' }), { key: 'mfk', from: LEAD_FROM, replyTo: LEAD_REPLY_TO, account: 'mf' });
+  assert.deepEqual(mfMail(mfEnv, {}, { from: 'R <r@x.test>', replyTo: null }), { key: 'mfk', from: LEAD_FROM, replyTo: LEAD_REPLY_TO, account: 'mf' }, 'reminder / setter call shape');
+  assert.deepEqual(mfMail(mfEnv, {}, {}, { internal: true }), { key: 'mfk', from: MF_FROM, replyTo: null, account: 'mf' }, 'a note to Jon is never from himself');
+  // FOLLOWUP_FROM overrides on either MacFrames-account domain; a note to Jon only takes a mail.macframes.io one
   assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'MacFrames <team@Mail.MacFrames.io>' }).from, 'MacFrames <team@Mail.MacFrames.io>');
-  assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'X <x@evilmail.macframes.io.test>' }).from, MF_FROM);
+  assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'MacFrames <team@Mail.MacFrames.io>' }, {}, { internal: true }).from, 'MacFrames <team@Mail.MacFrames.io>');
+  assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'Jon <hi@TheJonMac.com>' }).from, 'Jon <hi@TheJonMac.com>');
+  assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'Jon <hi@TheJonMac.com>' }, {}, { internal: true }).from, MF_FROM);
+  assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'Jon Mac <jon@mail.macframes.io>' }).from, MF_FROM, 'the old sender is still accepted as an override');
+  assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'X <x@evilmail.macframes.io.test>' }).from, LEAD_FROM);
+  assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_FROM: 'X <x@thejonmac.com.evil.test>' }).from, LEAD_FROM);
+  for (const a of ['jon@mail.macframes.io', 'Jon Mac <jon@thejonmac.com>', 'X <x@MAIL.MACFRAMES.IO>']) assert.equal(isMfSender(a), true, a);
+  for (const a of ['jon@macframes.io', 'x@sub.thejonmac.com', 'x@notthejonmac.com', 'jon@replies.jonmac.ai', '']) assert.equal(isMfSender(a), false, a);
   assert.equal(mfMail({ RESEND_API_KEY_MACFRAMES: 'mfk' }, { FOLLOWUP_REPLY_TO: 'hi@macframes.io' }).replyTo, 'hi@macframes.io');
   assert.deepEqual(mfMail({ RESEND_API_KEY: 'shared' }, {}), { key: 'shared', from: 'Jon Mac <jon@replies.jonmac.ai>', replyTo: 'jon@macframes.io', account: 'shared' });
+  assert.deepEqual(mfMail({ RESEND_API_KEY: 'shared' }, {}, {}, { internal: true }), { key: 'shared', from: 'Jon Mac <jon@replies.jonmac.ai>', replyTo: 'jon@macframes.io', account: 'shared' }, 'legacy path ignores internal');
   assert.deepEqual(mfMail({ RESEND_API_KEY: 'shared' }, { FOLLOWUP_FROM: 'A <a@b.test>', FOLLOWUP_REPLY_TO: 'r@b.test' }), { key: 'shared', from: 'A <a@b.test>', replyTo: 'r@b.test', account: 'shared' });
   assert.deepEqual(mfMail({ RESEND_API_KEY: 'shared' }, { RESEND_FROM: 'R <r@x.test>' }, { from: 'R <r@x.test>', replyTo: null }), { key: 'shared', from: 'R <r@x.test>', replyTo: null, account: 'shared' });
   assert.equal(mfMail({}, {}).key, null);
 });
 
-test('MacFrames key set: Email 1 goes on the MacFrames account from jon@mail.macframes.io (reply-to jon@macframes.io), stored mf:, never polled with GET', async () => {
+test('MacFrames key set: Email 1 goes on the MacFrames account from jon@thejonmac.com (reply-to Gmail + jon@macframes.io), stored mf:, never polled with GET', async () => {
   stubFetch(); virt = 0;
   const env = makeEnv({ RESEND_API_KEY_MACFRAMES: 'mf_k' });
   await setCfg(env, { ...LIVE, FOLLOWUP_FROM: 'Jon Mac <jon@replies.jonmac.ai>' });
@@ -538,7 +553,7 @@ test('MacFrames key set: Email 1 goes on the MacFrames account from jon@mail.mac
   assert.match(f.email1.provider_id, /^mf:re_\d+$/);
   const e = emails()[0];
   assert.equal(auth(e), 'Bearer mf_k');
-  assert.equal(e.body.from, 'Jon Mac <jon@mail.macframes.io>'); assert.equal(e.body.reply_to, 'jon@macframes.io');
+  assert.equal(e.body.from, LEAD_FROM); assert.deepEqual(e.body.reply_to, LEAD_REPLY_TO);
   // an older row sent on the shared account is still polled (with the shared key); the mf row is not
   await env.DB.prepare("INSERT INTO b2b_followup (chain_uid, booking_uid, lead_id, kind, channel, due_at, status, idem_key, to_addr, provider_id, created_at, sent_at) VALUES ('old', 'old', ?, 'email1', 'email', ?, 'sent', 'old:email1', 'o@x.test', 're_old', ?, ?)").bind(lead.id, new Date().toISOString(), new Date().toISOString(), new Date().toISOString()).run();
   await runFollowups(env);
@@ -621,6 +636,113 @@ test('own senders: mail from @mail.macframes.io (and macframes.io, replies.jonma
   assert.equal(emails().length, 0);
 });
 
+test('sender per email kind: Email 1, Email 2 and the moved email from jon@thejonmac.com, alerts and forwards to Jon from jon@mail.macframes.io; no key: all exactly as before', async () => {
+  for (const mf of [true, false]) {
+    stubFetch(); virt = 0;
+    const env = makeEnv(mf ? { RESEND_API_KEY_MACFRAMES: 'mf_k' } : {});
+    await setCfg(env, LIVE);
+    const tz = dayTz();
+    const lead = await addLead(env, { tz, sms_consent_at: null });
+    await hook(env, 'BOOKING_CREATED', lead, { uid: `sk1-${mf}`, start: days(4), tz });
+    const e2 = (await byKind(env, lead.id)).email2;
+    virt = Date.parse(e2.due_at) - Date.now() + 1000; await runFollowups(env);
+    assert.equal((await byKind(env, lead.id)).email2.status, 'sent');
+    virt = 0;
+    await hook(env, 'BOOKING_RESCHEDULED', lead, { uid: `sk2-${mf}`, rescheduleUid: `sk1-${mf}`, start: days(6), tz });
+    assert.equal((await byKind(env, lead.id)).email_moved.status, 'sent');
+    const toLead = emails().filter((x) => x.body.to[0] === lead.email);
+    assert.equal(toLead.length, 3, 'Email 1, Email 2, moved');
+    for (const x of toLead) {
+      assert.equal(auth(x), mf ? 'Bearer mf_k' : 'Bearer re_k');
+      assert.equal(x.body.from, mf ? LEAD_FROM : 'Jon Mac <jon@replies.jonmac.ai>', x.body.subject);
+      assert.deepEqual(x.body.reply_to, mf ? LEAD_REPLY_TO : 'jon@macframes.io', x.body.subject);
+    }
+    // a reply only to jon@macframes.io: forwarded to Jon, from the MacFrames domain, reply-to the sender
+    await inbound(env, 'someone@gmail.test', `sk-fwd-${mf}@x.test`, 'Hi');
+    await runFollowups(env);
+    const fwd = emails().find((x) => x.body.subject === 'Fwd: Hi');
+    assert.ok(fwd, 'forward sent');
+    assert.deepEqual(fwd.body.to, [JON_INBOX]);
+    assert.equal(fwd.body.from, mf ? 'Jon Mac <jon@mail.macframes.io>' : 'Jon Mac <jon@replies.jonmac.ai>'); assert.equal(fwd.body.reply_to, 'someone@gmail.test');
+    // an alert to Jon: from the MacFrames domain, no reply-to
+    await setCfg(env, { FOLLOWUP_SMS: '1' });
+    await env.DB.prepare("UPDATE b2b_leads SET sms_consent_at = '2026-12-10T00:00:00.000Z' WHERE id = ?").bind(lead.id).run();
+    const { followupSmsInbound } = await import('../src/b2b_followup.js');
+    await followupSmsInbound(env, makeCtx(), (await rows(env, 'SELECT * FROM b2b_leads WHERE id = ?', lead.id))[0], 'Can we reschedule?', `sk-evt-${mf}`);
+    await new Promise((res) => setTimeout(res, 20));
+    const alert = emails().find((x) => /^MacFrames text: /.test(x.body.subject));
+    assert.ok(alert, 'alert sent');
+    assert.deepEqual(alert.body.to, [JON_INBOX]);
+    assert.equal(alert.body.from, mf ? 'Jon Mac <jon@mail.macframes.io>' : 'Jon Mac <jon@replies.jonmac.ai>'); assert.equal(alert.body.reply_to, undefined);
+  }
+});
+
+test('addrList: To / Cc header values with display names, quoted commas, comments, groups and several addresses', async () => {
+  const { addrList } = await import('../src/b2b_followup.js');
+  assert.deepEqual(addrList('jon@macframes.io'), ['jon@macframes.io']);
+  assert.deepEqual(addrList('"Mac, Jon" <Jon@TheJonMac.com>, Jon Mac <jon@macframes.io>'), ['jon@thejonmac.com', 'jon@macframes.io']);
+  assert.deepEqual(addrList('=?UTF-8?Q?Jon_Mac?= <jon@thejonmac.com>,\tother@x.test (Other, Person)'), ['jon@thejonmac.com', 'other@x.test']);
+  assert.deepEqual(addrList('Team: a@x.test, "B" <b@y.test>;, c@z.test'), ['a@x.test', 'b@y.test', 'c@z.test']);
+  assert.deepEqual(addrList('"jon@thejonmac.com" <someone@else.test>'), ['someone@else.test'], 'an address-like display name is not an address');
+  assert.deepEqual(addrList('undisclosed-recipients:;'), []);
+  assert.deepEqual(addrList(undefined), []);
+});
+
+test('reply inbox dedupe: a reply that also went to jon@thejonmac.com is confirmed but not forwarded; one only to jon@macframes.io is forwarded; Jon replying all is never forwarded back', async () => {
+  stubFetch(); virt = 0;
+  const env = makeEnv({ RESEND_API_KEY_MACFRAMES: 'mf_k' });
+  await setCfg(env, LIVE);
+  const tz = dayTz();
+  const reply = (from, to, cc, msgId, body = 'Yes, see you then!') => {
+    const raw = [`From: Sarah Lee <${from}>`, `To: ${to}`, ...(cc ? [`Cc: ${cc}`] : []), 'Subject: Re: our MacFrames call', `Message-ID: <${msgId}>`, 'Content-Type: text/plain; charset=utf-8', '', body, ''].join('\r\n');
+    return handleInboundEmail({ from, to: 'jon@macframes.io', raw: new Blob([raw]).stream(), rawSize: raw.length }, env, makeCtx());
+  };
+  const status = async (id) => (await rows(env, 'SELECT status, intent, lead_id FROM b2b_inbound_email WHERE message_id = ?', `<${id}>`))[0];
+  const settle = () => new Promise((res) => setTimeout(res, 20));
+  // Reply (all) to a lead email: To both addresses, display names included -> confirmed, logged 'direct', no forward
+  const a = await addLead(env, { tz, sms_consent_at: null });
+  await hook(env, 'BOOKING_CREATED', a, { uid: 'dd1', start: days(3), tz });
+  let n0 = emails().length;
+  const r1 = await reply(a.email, '"Jon Mac" <Jon@TheJonMac.com>, Jon Mac <jon@macframes.io>', null, 'dd1@x.test');
+  await settle();
+  assert.equal(r1.intent, 'confirm'); assert.equal(r1.confirmed, true); assert.equal(r1.forwarded, false); assert.equal(r1.direct, true);
+  assert.deepEqual(await status('dd1@x.test'), { status: 'direct', intent: 'confirm', lead_id: a.id });
+  assert.equal((await rows(env, 'SELECT stage, confirmed_via FROM b2b_leads WHERE id = ?', a.id))[0].confirmed_via, 'email');
+  assert.equal(emails().length, n0, 'nothing sent');
+  // Jon's inbox in Cc (and the Cal.com inbox in To) counts too
+  const b = await addLead(env, { tz, sms_consent_at: null });
+  await hook(env, 'BOOKING_CREATED', b, { uid: 'dd2', start: days(3), tz });
+  n0 = emails().length;
+  const r2 = await reply(b.email, 'jon@macframes.io', 'Someone <x@y.test>, jon@thejonmac.com', 'dd2@x.test');
+  await settle();
+  assert.equal(r2.confirmed, true); assert.equal(r2.forwarded, false); assert.equal((await status('dd2@x.test')).status, 'direct');
+  const r2b = await reply('nobody@z.test', `Jon <${JON_INBOX}>`, null, 'dd2b@x.test', 'Question about pricing');
+  await settle();
+  assert.equal(r2b.forwarded, false); assert.equal((await status('dd2b@x.test')).status, 'direct');
+  assert.equal(emails().length, n0);
+  // only to jon@macframes.io: confirmed and forwarded as before
+  const c = await addLead(env, { tz, sms_consent_at: null });
+  await hook(env, 'BOOKING_CREATED', c, { uid: 'dd3', start: days(3), tz });
+  n0 = emails().length;
+  const r3 = await reply(c.email, 'Jon Mac <jon@macframes.io>', null, 'dd3@x.test');
+  await settle();
+  assert.equal(r3.confirmed, true); assert.equal(r3.forwarded, true); assert.equal(r3.direct, false);
+  assert.equal((await status('dd3@x.test')).status, 'forwarded');
+  const out = emails().slice(n0);
+  assert.equal(out.length, 1); assert.deepEqual(out[0].body.to, [JON_INBOX]); assert.match(out[0].body.text, /CRM: marked Confirmed/);
+  assert.equal(out[0].body.from, 'Jon Mac <jon@mail.macframes.io>');
+  // a look-alike address is not Jon's inbox
+  const r4 = await reply('nobody@z.test', 'jon@thejonmac.com.evil.test, jon@macframes.io', null, 'dd4@x.test', 'hello');
+  await settle();
+  assert.equal(r4.forwarded, true);
+  // Jon replying all from his Gmail (From jon@thejonmac.com, To the lead + jon@macframes.io): his own mail, not forwarded
+  n0 = emails().length;
+  const r5 = await reply('jon@thejonmac.com', `${c.email}, jon@macframes.io`, null, 'dd5@x.test', 'Yes, see you then');
+  await settle();
+  assert.equal(r5.forwarded, false); assert.equal(r5.confirmed, null); assert.equal((await status('dd5@x.test')).status, 'own');
+  assert.equal(emails().length, n0);
+});
+
 test('old reminder sender and the setter "booked" email use the MacFrames account when its key exists, RESEND_FROM otherwise', async () => {
   const { sendDueReminders } = await import('../src/b2b.js');
   const { setterOnBooked } = await import('../src/telnyx_setter.js');
@@ -633,14 +755,14 @@ test('old reminder sender and the setter "booked" email use the MacFrames accoun
     const seen = [];
     assert.equal((await sendDueReminders(env, Date.now(), async (url, init) => { seen.push({ url, headers: init.headers, body: JSON.parse(init.body) }); return new Response('{}'); })).sent, 1);
     assert.equal(seen[0].headers.Authorization, mf ? 'Bearer mf_k' : 'Bearer re_k');
-    assert.equal(seen[0].body.from, mf ? 'Jon Mac <jon@mail.macframes.io>' : 'Jon <jon@x.test>');
-    assert.equal(seen[0].body.reply_to, mf ? 'jon@macframes.io' : undefined);
+    assert.equal(seen[0].body.from, mf ? LEAD_FROM : 'Jon <jon@x.test>');
+    assert.deepEqual(seen[0].body.reply_to, mf ? LEAD_REPLY_TO : undefined);
     await setterOnBooked(env, lead, { uid: `sb-${mf}`, start: days(5) }, BASE, Date.now());
     const booked = emails().find((x) => x.body.subject === 'Your MacFrames strategy call is booked');
     assert.ok(booked, 'setter booked email sent');
     assert.equal(auth(booked), mf ? 'Bearer mf_k' : 'Bearer re_k');
-    assert.equal(booked.body.from, mf ? 'Jon Mac <jon@mail.macframes.io>' : 'Jon <jon@x.test>');
-    assert.equal(booked.body.reply_to, mf ? 'jon@macframes.io' : undefined);
+    assert.equal(booked.body.from, mf ? LEAD_FROM : 'Jon <jon@x.test>');
+    assert.deepEqual(booked.body.reply_to, mf ? LEAD_REPLY_TO : undefined);
   }
 });
 

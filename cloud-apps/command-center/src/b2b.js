@@ -65,8 +65,8 @@ export const CONFIG_KEYS = [
   { key: 'FOLLOWUP_EMAIL1', label: 'Our confirmation email', help: 'Off: Cal.com\'s own confirmation is the first email, so ours is skipped (turning off Cal.com\'s needs a paid Cal.com organization). On: ours also goes out right after a booking. Test contacts always get it.', kind: 'bool' },
   { key: 'FOLLOWUP_SMS', label: 'Booking texts', help: 'On: the post-booking texts from the Telnyx number (only to leads who ticked the SMS consent box; Canadian numbers only until the US switch below is on).', kind: 'bool' },
   { key: 'FOLLOWUP_SMS_US', label: 'Booking texts to US numbers', help: 'Turn on only after the Telnyx 10DLC brand and campaign are approved.', kind: 'bool' },
-  { key: 'FOLLOWUP_FROM', label: 'Booking email sender', help: 'e.g. Jon Mac <jon@replies.jonmac.ai> (domain verified in Resend). Empty: Jon Mac <jon@replies.jonmac.ai>.', kind: 'text' },
-  { key: 'FOLLOWUP_REPLY_TO', label: 'Booking email reply-to', help: 'Replies are read by the Worker (a yes confirms the lead) and forwarded to Jon. Empty: jon@macframes.io.', kind: 'text' },
+  { key: 'FOLLOWUP_FROM', label: 'Booking email sender', help: 'e.g. Jon Mac <jon@replies.jonmac.ai> (domain verified in Resend). Empty: Jon Mac <jon@thejonmac.com> on the MacFrames Resend account (only mail.macframes.io or thejonmac.com senders apply there), Jon Mac <jon@replies.jonmac.ai> otherwise.', kind: 'text' },
+  { key: 'FOLLOWUP_REPLY_TO', label: 'Booking email reply-to', help: 'Replies to jon@macframes.io are read by the Worker (a yes confirms the lead) and forwarded to Jon unless he already got them. Empty: jon@thejonmac.com and jon@macframes.io on the MacFrames Resend account, jon@macframes.io otherwise. Setting it replaces both.', kind: 'text' },
   { key: 'FOLLOWUP_TEST_CONTACTS', label: 'Test contacts', help: 'One email or +1 phone per line. Test leads only get real emails and texts at these.', kind: 'lines' },
 ];
 export const CONFIG_DEFAULTS = {
