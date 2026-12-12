@@ -1,0 +1,758 @@
+// Booking follow-up funnel (Jon 2026-12-12): Email 1 right after a Cal.com booking, Email 2 on the day of the call, the
+// post-booking texts (SMS 1, 2a, 2b, 3, 4, day-before, moved), Emily's text replies and the email reply inbox.
+// Replaces the old T+0 / "reply YES" 24h email, the 72h/24h/1h setter texts, the 4-bubble SMS burst and the Twilio T-2h
+// text. Emily's AI confirmation call (src/telnyx_setter.js) is unchanged.
+//
+// Triggers: only real Cal.com webhooks (b2b.js bookingBooked / bookingCancelled), keyed by booking uid. A reschedule
+// chain shares chain_uid (the first uid): Email 1 and SMS 1/2a/2b go once per chain. A cancelled or replaced uid is a
+// tombstone, so a late or retried event never re-queues anything.
+// Sends: every message is a b2b_followup row (unique idem_key) claimed queued -> sending before one send. Bodies are
+// rendered at send time from the booking as it is then, so a reschedule never sends an old time. The minute cron runs
+// due rows; failed emails retry with the same Resend idempotency key; an SMS that may have left is never re-sent.
+// Gates (b2b_config): FOLLOWUP_EMAIL = '1' sends emails, FOLLOWUP_SMS = '1' sends texts (Canadian numbers only until
+// FOLLOWUP_SMS_US = '1', after 10DLC approval). Texts need the /apply consent, no STOP and a phone. A test row (is_test)
+// is sent only to a contact listed in FOLLOWUP_TEST_CONTACTS. Leads at stage Started or Not a fit get nothing.
+// No LLM: Emily's text replies are fixed rules (same as src/sms_flow.js). Never any price.
+import { readSetter, e164, validTz, localMidnight, DEFAULT_TZ, sendSms } from './telnyx_setter.js';
+import { readConfig } from './b2b.js';
+import { readSession } from './auth.js';
+import { botOf } from './bots.js';
+
+export const FOLLOWUP_CRON = '* * * * *'; // must match wrangler.jsonc triggers.crons
+export const MF = 'https://macframes.io';
+export const API_BASE = 'https://jonmac.ai/api/b2b/followup';
+export const DEFAULT_FROM = 'Jon Mac <jon@replies.jonmac.ai>';
+export const DEFAULT_REPLY_TO = 'jon@macframes.io';
+export const NEVER_FORWARD_TO = 'jonstagger@gmail.com'; // Jon 2026-12-12: never used for anything
+export const QUIET_STAGES = ['started', 'not a fit'];
+const CHAIN_KINDS = ['email1', 'sms1', 'sms2a', 'sms2b']; // once per booking chain
+const MAX_EMAIL_ATTEMPTS = 3;
+const MAX_REPLIES_PER_DAY = 8;
+const iso = (ms = Date.now()) => new Date(ms).toISOString();
+const json = (b, status = 200, h = {}) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', ...h } });
+const hex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const timing = { sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now() };
+
+// ---------------- time ----------------
+function parts(ms, tz) {
+  const p = {};
+  for (const x of new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', weekday: 'long' }).formatToParts(new Date(ms))) p[x.type] = x.value;
+  return { y: +p.year, mo: +p.month, d: +p.day, h: +p.hour % 24, mi: +p.minute, wd: p.weekday };
+}
+export const localMin = (ms, tz) => { const p = parts(ms, tz); return p.h * 60 + p.mi; };
+const dayNo = (ms, tz) => { const p = parts(ms, tz); return Date.UTC(p.y, p.mo - 1, p.d) / 864e5; };
+// UTC ms of hh:mm local time on the local day that contains ms (right on daylight-saving days too).
+export function localAt(ms, tz, h, m = 0) {
+  let t = localMidnight(ms, tz) + (h * 60 + m) * 60000;
+  const diff = h * 60 + m - localMin(t, tz);
+  if (Math.abs(diff) <= 180) t += diff * 60000;
+  return t;
+}
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+export function clock(ms, tz, { pad = false, upper = false } = {}) {
+  const p = parts(ms, tz); const h12 = p.h % 12 || 12;
+  const ap = p.h < 12 ? 'am' : 'pm';
+  return `${pad ? String(h12).padStart(2, '0') : h12}:${String(p.mi).padStart(2, '0')}${upper ? ` ${ap.toUpperCase()}` : ap}`;
+}
+export const longDay = (ms, tz) => { const p = parts(ms, tz); return `${p.wd}, ${MONTHS[p.mo - 1]} ${p.d}`; };
+export const longDayYear = (ms, tz) => `${longDay(ms, tz)}, ${parts(ms, tz).y}`;
+export const shortDate = (ms, tz) => { const p = parts(ms, tz); return `${p.wd.slice(0, 3)} ${MONTHS[p.mo - 1].slice(0, 3)} ${p.d}`; };
+// "Vancouver" from America/Vancouver, "Los Angeles" from America/Los_Angeles.
+export const cityOf = (tz) => String(tz || DEFAULT_TZ).split('/').pop().replace(/_/g, ' ');
+// PT / MT / CT / ET / AT / NT / AKT / HT (North America), else the short name Intl gives (GMT+1 ...).
+export function zoneShort(ms, tz) {
+  const n = (new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date(ms)).find((x) => x.type === 'timeZoneName') || {}).value || '';
+  const m = /^(P|M|C|E|A|AK|H|HA)[SD]T$/.exec(n);
+  if (m) return m[1] === 'HA' ? 'HT' : `${m[1]}T`;
+  if (tz === 'America/St_Johns') return 'NT';
+  return n || 'UTC';
+}
+// "today", "tomorrow", "on Monday" (within a week), else "on Mon Dec 21", from the point of view of refMs.
+export function relDay(ms, refMs, tz) {
+  const n = dayNo(ms, tz) - dayNo(refMs, tz);
+  if (n === 0) return 'today';
+  if (n === 1) return 'tomorrow';
+  if (n > 1 && n < 7) return `on ${parts(ms, tz).wd}`;
+  return `on ${shortDate(ms, tz)}`;
+}
+const inWin = (ms, tz, a, b) => { const m = localMin(ms, tz); return m >= a && m < b; };
+// Next minute at or after ms inside [a, b) local minutes.
+export function nextIn(ms, tz, a = 9 * 60, b = 19 * 60) {
+  if (inWin(ms, tz, a, b)) return ms;
+  const m = localMin(ms, tz);
+  return m < a ? localAt(ms, tz, Math.floor(a / 60), a % 60) : localAt(ms + 24 * 3600e3 - (m - a) * 60000, tz, Math.floor(a / 60), a % 60);
+}
+
+// ---------------- the plan (pure; tested) ----------------
+// First contact (SMS 1, 2a, 2b): right away 8 AM-9 PM their time, else held to the next 9 AM.
+export const firstContactAt = (now, tz) => (inWin(now, tz, 8 * 60, 21 * 60) ? now : nextIn(now, tz, 9 * 60, 21 * 60));
+// Email 2: 9:00 local on the call day (7:00 when the call starts before 11:00). Booked the same local day: 1 hour after
+// booking, skipped when the call is under 90 minutes from that send time. null = skip.
+export function email2At(now, start, tz) {
+  if (dayNo(now, tz) === dayNo(start, tz)) { const t = now + 3600e3; return start - t >= 90 * 60000 ? t : null; }
+  const t = localAt(start, tz, localMin(start, tz) < 11 * 60 ? 7 : 9);
+  return t > now && t < start - 15 * 60000 ? t : null;
+}
+// SMS 3: 3 h after SMS 2b if no reply; outside 9 AM-7 PM it waits for the next 9 AM; skipped when the call comes first.
+export function sms3At(t2b, start, tz) {
+  const t = nextIn(t2b + 3 * 3600e3, tz);
+  return t < start - 30 * 60000 ? t : null;
+}
+// SMS 4: 2 h before the call; before 9 AM -> 9 AM; after 7 PM -> 6:59 PM; skipped when the call starts before 9:30 AM.
+export function sms4At(now, start, tz) {
+  if (localMin(start, tz) < 9 * 60 + 30) return null;
+  let t = start - 2 * 3600e3;
+  if (localMin(t, tz) < 9 * 60) t = localAt(start, tz, 9);
+  if (localMin(t, tz) >= 19 * 60) t = localAt(start, tz, 18, 59);
+  return t > now - 60000 && t < start - 10 * 60000 ? t : null;
+}
+// Day-before text: only when the call is 3+ days out; 11 AM their time the day before.
+export function dayBeforeAt(now, start, tz) {
+  if (start - now < 72 * 3600e3) return null;
+  const t = localAt(localMidnight(start, tz) - 12 * 3600e3, tz, 11);
+  return t > now ? t : null;
+}
+export function planNew(now, start, tz, { email, sms }) {
+  const out = [];
+  if (email) {
+    out.push(['email1', 'email', now]);
+    const e2 = email2At(now, start, tz); if (e2) out.push(['email2', 'email', e2]);
+  }
+  if (sms) {
+    const t0 = firstContactAt(now, tz);
+    if (t0 < start - 10 * 60000) {
+      out.push(['sms1', 'sms', t0], ['sms2a', 'sms', t0 + 60000], ['sms2b', 'sms', t0 + 65000]);
+      const s3 = sms3At(t0 + 65000, start, tz); if (s3) out.push(['sms3', 'sms', s3]);
+    }
+    const s4 = sms4At(now, start, tz); if (s4) out.push(['sms4', 'sms', s4]);
+    const db = dayBeforeAt(now, start, tz); if (db) out.push(['daybefore', 'sms', db]);
+  }
+  return out;
+}
+
+// ---------------- Cal.com payload ----------------
+export function bookingFromCal(p) {
+  const att = (p.attendees || [])[0] || {};
+  const meet = [p.metadata?.videoCallUrl, p.videoCallData?.url, typeof p.location === 'string' ? p.location : null].find((u) => typeof u === 'string' && /^https:\/\/[^\s"'<>]+$/.test(u)) || null;
+  return {
+    uid: String(p.uid || ''), start: p.startTime || null, end: p.endTime || null, tz: validTz(att.timeZone) || validTz(p.organizer?.timeZone) || null,
+    email: att.email || p.responses?.email?.value || null, name: att.name || (typeof p.responses?.name?.value === 'string' ? p.responses.name.value : null),
+    host: p.organizer?.name || 'Jon Mac', meet, rescheduleUid: p.rescheduleUid || p.fromReschedule || null, eventTypeId: p.eventTypeId ?? null,
+  };
+}
+
+// ---------------- config / gates ----------------
+export async function readFollowupCfg(db) {
+  const c = await readConfig(db);
+  const contacts = String(c.FOLLOWUP_TEST_CONTACTS || '').split(/\r?\n/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  return { email: c.FOLLOWUP_EMAIL === '1', sms: c.FOLLOWUP_SMS === '1', smsUs: c.FOLLOWUP_SMS_US === '1', from: c.FOLLOWUP_FROM || DEFAULT_FROM, replyTo: c.FOLLOWUP_REPLY_TO || DEFAULT_REPLY_TO, contacts };
+}
+// NANP area codes in Canada (Telnyx 10DLC registration is for US numbers only).
+const CA_AREA = new Set('204 226 236 249 250 257 263 289 306 343 354 365 367 368 382 403 416 418 428 431 437 438 450 460 468 474 506 514 519 548 579 581 584 587 600 604 613 622 639 647 672 683 705 709 742 753 778 780 782 807 819 825 867 873 879 902 905 942'.split(' '));
+export const isCanadian = (phone) => { const n = e164(phone); const m = n && /^\+1(\d{3})\d{7}$/.exec(n); return !!(m && CA_AREA.has(m[1])); };
+const isUS = (phone) => { const n = e164(phone); return !!(n && /^\+1\d{10}$/.test(n) && !isCanadian(n)); };
+export const smsAllowed = (lead) => !!(lead && lead.sms_consent_at && !lead.sms_opt_out_at && e164(lead.phone));
+export const isQuiet = (lead) => QUIET_STAGES.includes(String(lead?.stage || '').trim().toLowerCase());
+// Why a row may not go out live now (null = it may).
+export function liveBlock(cfg, env, s, row, lead, booking) {
+  if (row.channel === 'email') {
+    if (!cfg.email) return 'email funnel off';
+    if (!env.RESEND_API_KEY) return 'no Resend key';
+    if (!row.to_addr) return 'no address';
+    if (row.is_test && !cfg.contacts.includes(String(row.to_addr).toLowerCase())) return 'test row';
+    if (!['email1', 'jon_notify', 'forward'].includes(row.kind) && (booking?.email_opt_out_at || lead?.email_opt_out_at)) return 'unsubscribed';
+    return null;
+  }
+  if (!cfg.sms) return 'sms funnel off';
+  if (!smsAllowed(lead)) return lead?.sms_opt_out_at ? 'opted out' : 'no sms consent';
+  if (!env.TELNYX_API_KEY || !e164(s.TELNYX_FROM)) return 'telnyx not set up';
+  const to = e164(lead.phone);
+  if (!isCanadian(to) && !(cfg.smsUs && isUS(to))) return isUS(to) ? 'US number: waits for 10DLC' : 'country not enabled';
+  if (lead.is_test && !cfg.contacts.includes(to)) return 'test row';
+  return null;
+}
+
+// ---------------- booking records ----------------
+const getBooking = (db, uid) => db.prepare('SELECT * FROM b2b_bookings WHERE uid = ?').bind(uid).first();
+// Records a CREATED / RESCHEDULED booking. Returns { state: new | rescheduled | duplicate | stale, chain, oldUid, quiet }.
+export async function recordBooking(db, lead, b, type, nowMs = Date.now()) {
+  const nowIso = iso(nowMs);
+  const have = await getBooking(db, b.uid);
+  if (have) return { state: have.status === 'booked' ? 'duplicate' : 'stale', chain: have.chain_uid, quiet: !!have.quiet };
+  let old = b.rescheduleUid ? await getBooking(db, String(b.rescheduleUid)) : null;
+  if (!old && !b.rescheduleUid && type === 'BOOKING_RESCHEDULED' && lead) old = await db.prepare("SELECT * FROM b2b_bookings WHERE lead_id = ? AND status = 'booked' ORDER BY booked_at DESC LIMIT 1").bind(lead.id).first();
+  const minutes = Number.isFinite(Date.parse(b.end)) && Number.isFinite(Date.parse(b.start)) ? Math.round((Date.parse(b.end) - Date.parse(b.start)) / 60000) : null;
+  b.minutes = minutes;
+  // The old booking is already cancelled, or already replaced by a newer reschedule: this event is older news. It is
+  // kept as a tombstone (so a later retry is stale too) and nothing is queued.
+  if (old && old.status !== 'booked') {
+    await insertBooking(db, lead, b, old.chain_uid, old.status === 'cancelled' ? 'cancelled' : 'rescheduled', old.token, nowIso, !!old.quiet);
+    return { state: 'stale', chain: old.chain_uid };
+  }
+  const quiet = old ? !!old.quiet : isQuiet(lead);
+  if (old) {
+    const u = await db.prepare("UPDATE b2b_bookings SET status = 'rescheduled', updated_at = ? WHERE uid = ? AND status = 'booked'").bind(nowIso, old.uid).run();
+    if (!u?.meta?.changes) { await insertBooking(db, lead, b, old.chain_uid, 'rescheduled', old.token, nowIso, !!old.quiet); return { state: 'stale', chain: old.chain_uid }; } // lost a race with another event
+    await insertBooking(db, lead, b, old.chain_uid, 'booked', old.token, nowIso, quiet, old);
+    return { state: 'rescheduled', chain: old.chain_uid, oldUid: old.uid, quiet };
+  }
+  // A reschedule of a booking we never saw (booked before this funnel): the old uid becomes a tombstone so its late
+  // CREATED cannot start a second chain.
+  if (b.rescheduleUid) await db.prepare("INSERT OR IGNORE INTO b2b_bookings (uid, chain_uid, lead_id, status, token, booked_at, updated_at, is_test) VALUES (?, ?, ?, 'rescheduled', ?, ?, ?, ?)").bind(String(b.rescheduleUid), b.uid, lead?.id || null, hex(16), nowIso, nowIso, lead?.is_test ? 1 : 0).run();
+  await insertBooking(db, lead, b, b.uid, 'booked', hex(16), nowIso, quiet);
+  return { state: type === 'BOOKING_RESCHEDULED' ? 'rescheduled' : 'new', chain: b.uid, oldUid: b.rescheduleUid || null, quiet, unknownOld: type === 'BOOKING_RESCHEDULED' };
+}
+async function insertBooking(db, lead, b, chain, status, token, nowIso, quiet, old = null) {
+  await db.prepare(`INSERT OR IGNORE INTO b2b_bookings (uid, chain_uid, lead_id, status, start_at, end_at, minutes, tz, attendee_email, attendee_name, host_name, meet_url, token, booked_at, updated_at,
+    confirmed_at, confirmed_via, email_opt_out_at, sms_answer_at, quiet, is_test) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(b.uid, chain, lead?.id || null, status, b.start, b.end, b.minutes ?? null, validTz(b.tz) || validTz(lead?.tz) || DEFAULT_TZ, b.email ? String(b.email).toLowerCase() : null,
+      b.name ? String(b.name).slice(0, 120) : null, b.host ? String(b.host).slice(0, 80) : 'Jon Mac', b.meet, token, nowIso, nowIso,
+      null, null, old?.email_opt_out_at || null, old?.sms_answer_at || null, quiet ? 1 : 0, lead?.is_test ? 1 : 0).run();
+}
+
+async function addRow(db, bk, lead, kind, channel, dueMs, idem, nowIso, extra = {}) {
+  const to = channel === 'email' ? (extra.to || bk.attendee_email) : null;
+  const r = await db.prepare(`INSERT OR IGNORE INTO b2b_followup (chain_uid, booking_uid, lead_id, kind, channel, due_at, status, idem_key, to_addr, subject, body, created_at, updated_at, is_test)
+    VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`).bind(bk.chain_uid, bk.uid, lead?.id || null, kind, channel, iso(dueMs), idem, to, extra.subject || null, extra.body || null, nowIso, nowIso, lead?.is_test || bk.is_test ? 1 : 0).run();
+  return r?.meta?.changes ? 1 : 0;
+}
+
+// Queue the follow-ups for a booking just recorded (state new / rescheduled). Nothing for quiet leads.
+export async function queueFollowups(env, lead, rec, nowMs = Date.now()) {
+  const db = env.DB; const nowIso = iso(nowMs);
+  if (rec.quiet || (rec.state !== 'new' && rec.state !== 'rescheduled')) return { queued: 0 };
+  const bk = await db.prepare("SELECT * FROM b2b_bookings WHERE chain_uid = ? AND status = 'booked' ORDER BY booked_at DESC LIMIT 1").bind(rec.chain).first();
+  if (!bk) return { queued: 0 };
+  const start = Date.parse(bk.start_at || ''); const tz = validTz(bk.tz) || DEFAULT_TZ;
+  if (!Number.isFinite(start) || start < nowMs) return { queued: 0, reason: 'no future start' };
+  const email = !!bk.attendee_email; const sms = smsAllowed(lead);
+  let n = 0;
+  if (rec.state === 'new') {
+    for (const [kind, ch, t] of planNew(nowMs, start, tz, { email, sms })) n += await addRow(db, bk, lead, kind, ch, t, CHAIN_KINDS.includes(kind) ? `${bk.chain_uid}:${kind}` : `${bk.uid}:${kind}`, nowIso);
+    return { queued: n };
+  }
+  // reschedule: chain messages still waiting follow the new booking; per-booking ones of older uids are cancelled
+  await db.prepare("UPDATE b2b_followup SET booking_uid = ?, updated_at = ? WHERE chain_uid = ? AND status = 'queued' AND kind IN ('email1', 'sms1', 'sms2a', 'sms2b')").bind(bk.uid, nowIso, bk.chain_uid).run();
+  await db.prepare("UPDATE b2b_followup SET status = 'cancelled', error = 'rescheduled', updated_at = ? WHERE chain_uid = ? AND booking_uid != ? AND status IN ('queued', 'failed')").bind(nowIso, bk.chain_uid, bk.uid).run();
+  const sent = async (kind) => !!(await db.prepare("SELECT 1 AS x FROM b2b_followup WHERE chain_uid = ? AND kind = ? AND status IN ('sent', 'delivered', 'sending', 'unknown') LIMIT 1").bind(bk.chain_uid, kind).first());
+  const queuedK = async (kind) => !!(await db.prepare("SELECT 1 AS x FROM b2b_followup WHERE chain_uid = ? AND kind = ? AND status = 'queued' LIMIT 1").bind(bk.chain_uid, kind).first());
+  if (email) {
+    if (await sent('email1')) n += await addRow(db, bk, lead, 'email_moved', 'email', nowMs, `${bk.uid}:email_moved`, nowIso);
+    else if (!(await queuedK('email1')) && rec.unknownOld) n += await addRow(db, bk, lead, 'email_moved', 'email', nowMs, `${bk.uid}:email_moved`, nowIso); // booked before this funnel
+    const e2 = email2At(nowMs, start, tz); if (e2) n += await addRow(db, bk, lead, 'email2', 'email', e2, `${bk.uid}:email2`, nowIso);
+  }
+  if (sms) {
+    if (await sent('sms1') || rec.unknownOld) { const t = nextIn(nowMs, tz); if (t < start - 30 * 60000) n += await addRow(db, bk, lead, 'sms_moved', 'sms', t, `${bk.uid}:sms_moved`, nowIso); }
+    const s2b = await db.prepare("SELECT sent_at, due_at, status FROM b2b_followup WHERE chain_uid = ? AND kind = 'sms2b' AND status IN ('sent', 'delivered', 'queued') LIMIT 1").bind(bk.chain_uid).first();
+    if (s2b && !(await sent('sms3')) && !bk.sms_answer_at) { const s3 = sms3At(Date.parse(s2b.sent_at || s2b.due_at), start, tz); if (s3 && s3 > nowMs) n += await addRow(db, bk, lead, 'sms3', 'sms', s3, `${bk.uid}:sms3`, nowIso); }
+    const s4 = sms4At(nowMs, start, tz); if (s4) n += await addRow(db, bk, lead, 'sms4', 'sms', s4, `${bk.uid}:sms4`, nowIso);
+    const d = dayBeforeAt(nowMs, start, tz); if (d) n += await addRow(db, bk, lead, 'daybefore', 'sms', d, `${bk.uid}:daybefore`, nowIso);
+  }
+  return { queued: n };
+}
+
+// A cancelled booking: everything still waiting for it is cancelled. Returns { known, superseded }.
+export async function followupCancelled(db, uid, lead, nowMs = Date.now()) {
+  const nowIso = iso(nowMs);
+  const bk = await getBooking(db, uid);
+  if (!bk) { // booked before this funnel (or the CREATED is still on its way): a tombstone stops a late CREATED
+    await db.prepare(`INSERT OR IGNORE INTO b2b_bookings (uid, chain_uid, lead_id, status, token, booked_at, updated_at, is_test) VALUES (?, ?, ?, 'cancelled', ?, ?, ?, ?)`).bind(uid, uid, lead?.id || null, hex(16), nowIso, nowIso, lead?.is_test ? 1 : 0).run();
+    return { known: false, superseded: false };
+  }
+  if (bk.status === 'rescheduled') return { known: true, superseded: true }; // the old half of a reschedule: the new booking stays
+  await db.prepare("UPDATE b2b_bookings SET status = 'cancelled', updated_at = ? WHERE uid = ?").bind(nowIso, uid).run();
+  const r = await db.prepare("UPDATE b2b_followup SET status = 'cancelled', error = 'booking cancelled', updated_at = ? WHERE booking_uid = ? AND status IN ('queued', 'failed')").bind(nowIso, uid).run();
+  return { known: true, superseded: false, cancelled: r?.meta?.changes || 0 };
+}
+// Leads with another live booking keep their setter jobs when one booking is cancelled.
+export async function otherLiveBooking(db, leadId, uid) {
+  if (!leadId) return false;
+  return !!(await db.prepare("SELECT 1 AS x FROM b2b_bookings WHERE lead_id = ? AND uid != ? AND status = 'booked' AND start_at > ? LIMIT 1").bind(leadId, uid, iso()).first());
+}
+
+// ---------------- links ----------------
+const z = (ms) => new Date(ms).toISOString().replace(/\.\d{3}/, '').replace(/[-:]/g, '');
+export function links(bk) {
+  const start = Date.parse(bk.start_at); const end = Number.isFinite(Date.parse(bk.end_at)) ? Date.parse(bk.end_at) : start + (bk.minutes || 30) * 60000;
+  const title = `MacFrames Strategy Call with ${bk.host_name || 'Jon Mac'}`;
+  const details = `Your MacFrames Strategy Call with ${bk.host_name || 'Jon Mac'}.${bk.meet_url ? `\nJoin: ${bk.meet_url}` : ''}`;
+  const q = new URLSearchParams({ lead: bk.lead_id || '', uid: bk.uid, start: new Date(start).toISOString(), end: new Date(end).toISOString() });
+  if (bk.meet_url) q.set('meet', bk.meet_url);
+  if (!bk.lead_id) q.delete('lead');
+  const outlook = new URLSearchParams({ path: '/calendar/action/compose', rru: 'addevent', subject: title, startdt: new Date(start).toISOString(), enddt: new Date(end).toISOString(), body: details, ...(bk.meet_url ? { location: bk.meet_url } : {}) });
+  return {
+    prep: `${MF}/booked?${q.toString()}`,
+    join: bk.meet_url || null,
+    google: `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(title)}&dates=${z(start)}/${z(end)}&details=${encodeURIComponent(details)}${bk.meet_url ? `&location=${encodeURIComponent(bk.meet_url)}` : ''}`,
+    outlook: `https://outlook.live.com/calendar/0/deeplink/compose?${outlook.toString()}`,
+    ics: `${API_BASE}/ics/${bk.token}`,
+    reschedule: `https://app.cal.com/reschedule/${encodeURIComponent(bk.uid)}`,
+    cancel: `https://app.cal.com/booking/${encodeURIComponent(bk.uid)}?cancel=true`,
+    unsubscribe: `${API_BASE}/u/${bk.token}`,
+    start, end, minutes: Math.round((end - start) / 60000), title,
+  };
+}
+export function icsFor(bk, nowMs = Date.now()) {
+  const L = links(bk);
+  const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//MacFrames//Strategy call//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'BEGIN:VEVENT',
+    `UID:${bk.chain_uid}@macframes.io`, `DTSTAMP:${z(nowMs)}`, `DTSTART:${z(L.start)}`, `DTEND:${z(L.end)}`, `SUMMARY:${esc(L.title)}`,
+    `DESCRIPTION:${esc(`Your MacFrames Strategy Call with ${bk.host_name || 'Jon Mac'}.${bk.meet_url ? `\nJoin: ${bk.meet_url}` : ''}`)}`];
+  if (bk.meet_url) lines.push(`LOCATION:${esc(bk.meet_url)}`, `URL:${bk.meet_url}`);
+  lines.push('END:VEVENT', 'END:VCALENDAR');
+  return lines.map((l) => { let o = ''; while (l.length > 74) { o += `${l.slice(0, 74)}\r\n `; l = l.slice(74); } return o + l; }).join('\r\n') + '\r\n';
+}
+
+// ---------------- message bodies (pure; tested) ----------------
+const escH = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+export const firstName = (name) => (String(name || '').trim().split(/\s+/)[0] || 'there').replace(/[^\p{L}\p{M}'’-]/gu, '').slice(0, 30) || 'there';
+const BLUE = '#2563EB';
+const LOGO = `${MF}/apply/brand/macframes-logo-light.png`;
+const btn = (href, label, solid = true) => `<a href="${escH(href)}" style="display:inline-block;padding:11px 20px;margin:4px 6px 4px 0;border-radius:8px;font-weight:600;font-size:15px;text-decoration:none;${solid ? `background:${BLUE};color:#ffffff;border:1px solid ${BLUE}` : `background:#ffffff;color:${BLUE};border:1px solid #C7D2FE`}">${escH(label)}</a>`;
+function shell(preheader, inner, unsub) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="x-apple-disable-message-reformatting"><meta name="color-scheme" content="light"><title>MacFrames</title></head>
+<body style="margin:0;padding:0;background:#F3F4F6;-webkit-text-size-adjust:100%"><div style="display:none;max-height:0;overflow:hidden;opacity:0">${escH(preheader)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F3F4F6"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background:#ffffff;border:1px solid #E5E7EB;border-radius:12px">
+<tr><td align="center" style="padding:28px 24px 8px"><img src="${LOGO}" width="160" height="40" alt="MacFrames" style="display:block;border:0;width:160px;height:auto;max-width:60%"></td></tr>
+<tr><td style="padding:8px 28px 28px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.55;color:#111827">${inner}</td></tr>
+</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px"><tr><td align="center" style="padding:18px 12px;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#6B7280">MacFrames by Jon Mac<br><a href="${escH(unsub)}" style="color:#6B7280;text-decoration:underline">Unsubscribe from notifications about this event</a></td></tr></table>
+</td></tr></table></body></html>`;
+}
+function detailsBox(bk, L) {
+  const tz = bk.tz || DEFAULT_TZ;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:18px 0;border:1px solid #E5E7EB;border-radius:10px;background:#F9FAFB"><tr><td style="padding:14px 16px;font-size:15px;line-height:1.6;color:#111827">
+<b>MacFrames Strategy Call</b><br>${escH(clock(L.start, tz, { pad: true }))} - ${escH(clock(L.end, tz, { pad: true }))}, ${escH(longDayYear(L.start, tz))}<br>${escH(cityOf(tz))} Time · ${L.minutes} min<br>Google Meet video call</td></tr></table>`;
+}
+function calBlockHtml(L) {
+  return `<p style="margin:18px 0 6px"><b>Location:</b> This is a Google Meet video call.</p>${L.join ? `<p style="margin:0 0 6px">${btn(L.join, 'Join now')}</p>` : '<p style="margin:0 0 6px">Your Google Meet link is in your calendar invite.</p>'}
+<p style="margin:18px 0 6px">This event should automatically show up on your calendar. If needed, you can still add it manually:</p>
+<p style="margin:0 0 6px">${btn(L.google, 'Google', false)}${btn(L.outlook, 'Outlook', false)}${btn(L.ics, 'Apple (.ics)', false)}</p>
+<p style="margin:18px 0 6px">Make changes to this event:</p><p style="margin:0">${btn(L.reschedule, 'Reschedule', false)}${btn(L.cancel, 'Cancel', false)}</p>`;
+}
+function calBlockText(L) {
+  return `Location: This is a Google Meet video call.\n${L.join ? `Join now: ${L.join}` : 'Your Google Meet link is in your calendar invite.'}\n\nThis event should automatically show up on your calendar. If needed, you can still add it manually:\nGoogle: ${L.google}\nOutlook: ${L.outlook}\nApple (.ics): ${L.ics}\n\nMake changes to this event:\nReschedule: ${L.reschedule}\nCancel: ${L.cancel}`;
+}
+export function email1(bk) {
+  const L = links(bk); const tz = bk.tz || DEFAULT_TZ; const host = bk.host_name || 'Jon Mac'; const first = firstName(bk.attendee_name);
+  const when = `${clock(L.start, tz, { pad: true })} (${cityOf(tz)} Time) on ${longDayYear(L.start, tz)}`;
+  const subject = `Confirmed: Your MacFrames Strategy Call on ${longDay(L.start, tz)} at ${clock(L.start, tz)}`;
+  const bullets = [
+    ['This is NOT a coaching call.', 'It\'s a strategy session to map out your next steps with us and, if it\'s a fit, lock in your MacFrames install.'],
+    ['You\'ve already passed our quick application.', 'So we can skip the basics and get straight into your channel and your plan.'],
+    ['Your 7-day launch plan.', 'We\'ll walk through your channel, your goals, and exactly how your studio, DM flows and first videos get set up, with only 2 to 3 hours of your time in Month 1.'],
+  ];
+  const intro = 'Congratulations on taking the first big step toward installing your own AI content machine with Jon\'s team at MacFrames!';
+  const plan = 'This call is all about building a personalized game plan for your business: how your Shorts and Long videos can go live in 7 days, and how a Comment-to-DM lead engine turns viewers into booked calls.';
+  const close = 'We\'re excited to be part of your path to growing with AI video. Please be on time and ready to dive in with our team. Let\'s make this the beginning of something amazing!';
+  const html = shell(`Your MacFrames Strategy Call is scheduled for ${longDay(L.start, tz)} at ${clock(L.start, tz)}.`, `<p style="margin:0 0 14px">Hi ${escH(first)},</p>
+<p style="margin:0 0 6px">Your MacFrames Strategy Call with ${escH(host)} at <b>${escH(when)}</b> is scheduled.</p>${detailsBox(bk, L)}
+<h2 style="margin:22px 0 10px;font-size:20px;line-height:1.3;color:#111827">Your AI Content Machine Is One Call Away</h2>
+<p style="margin:0 0 12px">${escH(intro)}</p><p style="margin:0 0 12px">${escH(plan)}</p><p style="margin:0 0 8px">Here's what you can expect:</p>
+<ul style="margin:0 0 12px;padding-left:20px">${bullets.map(([b, t]) => `<li style="margin:0 0 8px"><b>${escH(b)}</b> ${escH(t)}</li>`).join('')}</ul>
+<p style="margin:0 0 12px">${escH(close)}</p>
+<p style="margin:18px 0 6px"><b>Before the call:</b> watch the short prep video and answer a few quick questions here:</p><p style="margin:0 0 6px">${btn(L.prep, 'Prepare for your call')}</p>
+${calBlockHtml(L)}`, L.unsubscribe);
+  const text = `Hi ${first},\n\nYour MacFrames Strategy Call with ${host} at ${when} is scheduled.\n\nYour AI Content Machine Is One Call Away\n\n${intro}\n\n${plan}\n\nHere's what you can expect:\n${bullets.map(([b, t]) => `- ${b} ${t}`).join('\n')}\n\n${close}\n\nBefore the call: watch the short prep video and answer a few quick questions here:\nPrepare for your call: ${L.prep}\n\n${calBlockText(L)}\n\nMacFrames by Jon Mac\nUnsubscribe from notifications about this event: ${L.unsubscribe}\n`;
+  return { subject, html, text };
+}
+export function emailMoved(bk) {
+  const L = links(bk); const tz = bk.tz || DEFAULT_TZ; const host = bk.host_name || 'Jon Mac'; const first = firstName(bk.attendee_name);
+  const when = `${clock(L.start, tz, { pad: true })} (${cityOf(tz)} Time) on ${longDayYear(L.start, tz)}`;
+  const subject = `Updated: Your MacFrames Strategy Call is now on ${longDay(L.start, tz)} at ${clock(L.start, tz)}`;
+  const html = shell(`Your call was moved to ${longDay(L.start, tz)} at ${clock(L.start, tz)}.`, `<p style="margin:0 0 14px">Hi ${escH(first)},</p>
+<p style="margin:0 0 6px">Your call was moved. Your MacFrames Strategy Call with ${escH(host)} is now at <b>${escH(when)}</b>.</p>${detailsBox(bk, L)}
+<p style="margin:18px 0 6px"><b>Before the call:</b> if you haven't yet, watch the short prep video and answer a few quick questions here:</p><p style="margin:0 0 6px">${btn(L.prep, 'Prepare for your call')}</p>
+${calBlockHtml(L)}`, L.unsubscribe);
+  const text = `Hi ${first},\n\nYour call was moved. Your MacFrames Strategy Call with ${host} is now at ${when}.\n\nBefore the call: if you haven't yet, watch the short prep video and answer a few quick questions here:\nPrepare for your call: ${L.prep}\n\n${calBlockText(L)}\n\nMacFrames by Jon Mac\nUnsubscribe from notifications about this event: ${L.unsubscribe}\n`;
+  return { subject, html, text };
+}
+export function email2(bk) {
+  const L = links(bk); const tz = bk.tz || DEFAULT_TZ; const host = firstName(bk.host_name || 'Jon'); const first = firstName(bk.attendee_name);
+  const t = `${clock(L.start, tz, { upper: true })} ${zoneShort(L.start, tz)}`;
+  const subject = `Today at ${t}: our MacFrames call`;
+  const lines = [`Hi ${first}, it's ${host} from MacFrames 👋`, `Just a reminder that our call is today, ${shortDate(L.start, tz)} at ${t}. Please reply to this email to confirm you can make it.`,
+    `Please be somewhere quiet where you can talk for about ${L.minutes} minutes, and be ready to have your camera on, because we will talk business. Have your questions ready.`, 'Talk soon!'];
+  const meet = L.join ? `Google Meet: ${L.join}` : 'Google Meet: the link is in your calendar invite.';
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escH(subject)}</title></head><body style="margin:0;padding:16px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#111827;background:#ffffff">
+${lines.map((l) => `<p style="margin:0 0 12px">${escH(l)}</p>`).join('')}<p style="margin:0 0 24px">${L.join ? `Google Meet: <a href="${escH(L.join)}">${escH(L.join)}</a>` : escH(meet)}</p>
+<p style="margin:0;font-size:12px;color:#9CA3AF"><a href="${escH(L.unsubscribe)}" style="color:#9CA3AF">Unsubscribe from notifications about this event</a></p></body></html>`;
+  const text = `${lines.join('\n\n')}\n\n${meet}\n\n--\nUnsubscribe from notifications about this event: ${L.unsubscribe}\n`;
+  return { subject, html, text };
+}
+export function smsBody(kind, bk, sendMs) {
+  const tz = bk.tz || DEFAULT_TZ; const start = Date.parse(bk.start_at); const first = firstName(bk.attendee_name); const host = firstName(bk.host_name || 'Jon');
+  const t = `${clock(start, tz)} ${zoneShort(start, tz)}`; const rel = relDay(start, sendMs, tz);
+  switch (kind) {
+    case 'sms1': return `MacFrames: your call with ${host} is booked for ${shortDate(start, tz)} at ${t}. Emily from ${host}'s team will text you here in a minute. Reply STOP to opt out.`;
+    case 'sms2a': return `Hey ${first}, I'm Emily from ${host}'s team at MacFrames! Just saw you booked your call with ${host} ${rel} at ${t}, wanted you to have this number before then in case anything comes up.`;
+    case 'sms2b': return `By the way ${first}, what's the 1 thing you'd want your AI content machine to handle first? Just so ${host} knows where to start when you talk.`;
+    case 'sms3': return 'Hey did my last text come through okay?';
+    case 'sms4': return `Hi ${first}, this is ${host} with MacFrames. We have a call ${rel} at ${t}, just wanted to confirm you have the link 🔗?`;
+    case 'daybefore': return `Hey ${first}, Emily again from ${host}'s team. Still good for your call with ${host} ${rel} at ${t}?`;
+    case 'sms_moved': return `MacFrames: your call with ${host} is moved to ${shortDate(start, tz)} at ${t}.`;
+    default: return null;
+  }
+}
+
+// ---------------- sending ----------------
+async function resendSend(env, cfg, row, msg, extraHeaders = {}) {
+  const body = { from: cfg.from, to: [row.to_addr], subject: msg.subject, html: msg.html, text: msg.text, headers: extraHeaders };
+  const replyTo = msg.replyTo === undefined ? cfg.replyTo : msg.replyTo; // null: no reply-to (notes to Jon)
+  if (replyTo) body.reply_to = replyTo;
+  if (msg.attachments) body.attachments = msg.attachments;
+  const res = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': `mf-fu-${row.id}` }, body: JSON.stringify(body) });
+  let j = null; try { j = await res.json(); } catch { /* empty */ }
+  return { ok: res.ok, status: res.status, id: j?.id || null, error: res.ok ? null : `resend ${res.status} ${String(j?.message || '').slice(0, 120)}` };
+}
+const TOO_LATE_MS = { email1: -Infinity, email_moved: -Infinity, email2: 10 * 60000, sms1: 10 * 60000, sms2a: 10 * 60000, sms2b: 10 * 60000, sms3: 30 * 60000, sms4: 10 * 60000, daybefore: 30 * 60000, sms_moved: 30 * 60000 };
+// One row: claim, check every gate again, render, send. Returns the final status.
+export async function deliverRow(env, row, nowMs = timing.now()) {
+  const db = env.DB; const nowIso = iso(nowMs);
+  const claim = await db.prepare("UPDATE b2b_followup SET status = 'sending', attempts = attempts + 1, updated_at = ? WHERE id = ? AND status = 'queued'").bind(nowIso, row.id).run();
+  if (!claim?.meta?.changes) return 'taken';
+  const done = (status, error = null, extra = {}) => db.prepare('UPDATE b2b_followup SET status = ?, error = ?, provider_id = COALESCE(?, provider_id), subject = COALESCE(?, subject), body = COALESCE(?, body), html = COALESCE(?, html), to_addr = COALESCE(?, to_addr), sent_at = ?, updated_at = ? WHERE id = ?')
+    .bind(status, error, extra.id || null, extra.subject || null, extra.body || null, extra.html || null, extra.to || null, ['sent', 'unknown'].includes(status) ? nowIso : null, nowIso, row.id).run().then(() => status);
+  const lead = row.lead_id ? await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(row.lead_id).first() : null;
+  const bk = await getBooking(db, row.booking_uid);
+  const internal = ['jon_notify', 'forward'].includes(row.kind);
+  if (!internal) {
+    if (!bk || bk.status !== 'booked') return done('cancelled', 'booking not active');
+    if (bk.quiet || isQuiet(lead)) return done('skipped', 'quiet lead');
+    const start = Date.parse(bk.start_at || '');
+    if (!Number.isFinite(start) || nowMs > start - (TOO_LATE_MS[row.kind] ?? 0) || (row.kind.startsWith('email') && nowMs > start + (bk.minutes || 30) * 60000)) return done('skipped', 'too late');
+    if (row.kind === 'sms3') {
+      const s2b = await db.prepare("SELECT sent_at FROM b2b_followup WHERE chain_uid = ? AND kind = 'sms2b' AND status IN ('sent', 'delivered') LIMIT 1").bind(row.chain_uid).first();
+      if (!s2b) return done('skipped', 'sms 2b not sent');
+      if (bk.sms_answer_at) return done('skipped', 'lead replied');
+      const replied = row.lead_id ? await db.prepare("SELECT 1 AS x FROM b2b_sms_thread WHERE lead_id = ? AND direction = 'in' AND created_at >= ? LIMIT 1").bind(row.lead_id, s2b.sent_at).first() : null;
+      if (replied) return done('skipped', 'lead replied');
+    }
+  }
+  const cfg = await readFollowupCfg(db); const s = await readSetter(db);
+  const why = liveBlock(cfg, env, s, row, lead, bk);
+  if (why) return done('skipped', why);
+  try {
+    if (row.channel === 'email') {
+      let msg;
+      if (internal) { // a note or a forwarded reply to Jon: plain text; a forward can be answered straight to the sender
+        let x = {}; try { x = row.html && row.html.startsWith('{') ? JSON.parse(row.html) : {}; } catch { x = {}; }
+        msg = { subject: row.subject, text: row.body, html: `<pre style="font-family:Arial,Helvetica,sans-serif;white-space:pre-wrap">${escH(row.body)}</pre>`, replyTo: x.replyTo || null, attachments: x.attachments || undefined };
+      } else msg = row.kind === 'email1' ? email1(bk) : row.kind === 'email_moved' ? emailMoved(bk) : email2(bk);
+      const headers = internal || !bk ? {} : { 'List-Unsubscribe': `<${links(bk).unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' };
+      const r = await resendSend(env, cfg, row, msg, headers);
+      if (r.ok) return done('sent', null, { id: r.id, subject: msg.subject, body: msg.text, html: internal ? null : msg.html });
+      const final = row.attempts + 1 >= MAX_EMAIL_ATTEMPTS || (r.status >= 400 && r.status < 500 && r.status !== 429);
+      return done(final ? 'failed' : 'retry', r.error, { subject: msg.subject });
+    }
+    const text = row.body && row.kind.startsWith('reply') ? row.body : smsBody(row.kind, bk, nowMs);
+    if (!text) return done('skipped', 'no text');
+    const to = e164(lead.phone);
+    let r;
+    try { r = await sendSms(env, s, to, text); } catch (err) { return done('unknown', `send error: ${String(err?.message || err).slice(0, 120)}`, { body: text, to: `***${to.slice(-4)}` }); }
+    if (r.ok) return done('sent', null, { id: r.data?.id || null, body: text, to: `***${to.slice(-4)}` });
+    const retry = r.status >= 500 && row.attempts + 1 < 3; // Telnyx refused it: nothing left, so a retry is safe
+    return done(retry ? 'retry' : 'failed', `telnyx ${r.status} ${JSON.stringify(r.data?.errors?.[0]?.detail || r.data?.errors?.[0]?.title || '').slice(0, 120)}`, { body: text, to: `***${to.slice(-4)}` });
+  } catch (err) {
+    return done(row.channel === 'email' ? 'retry' : 'unknown', String(err?.message || err).slice(0, 160));
+  }
+}
+// Cron (every minute): recover, retry, then send what is due (rows due within the next 50 s wait for their second).
+export async function runFollowups(env, nowMs = timing.now(), opts = {}) {
+  const db = env.DB; if (!db) return { sent: 0 };
+  const nowIso = iso(nowMs); let sent = 0; const out = [];
+  try {
+    // an email stuck in 'sending' (Worker cut off) goes again with the same idempotency key; an SMS is marked unknown
+    await db.prepare("UPDATE b2b_followup SET status = 'retry', error = 'send interrupted', updated_at = ? WHERE status = 'sending' AND channel = 'email' AND updated_at < ?").bind(nowIso, iso(nowMs - 10 * 60000)).run();
+    await db.prepare("UPDATE b2b_followup SET status = 'unknown', error = 'send interrupted: check Telnyx before resending', updated_at = ? WHERE status = 'sending' AND channel = 'sms' AND updated_at < ?").bind(nowIso, iso(nowMs - 10 * 60000)).run();
+    await db.prepare(`UPDATE b2b_followup SET status = 'queued', updated_at = ? WHERE status = 'retry' AND updated_at < ?`).bind(nowIso, iso(nowMs - 2 * 60000)).run();
+  } catch { return { sent: 0, skipped: 'no table' }; }
+  const horizon = opts.horizonMs ?? 50000;
+  const where = opts.chain ? 'AND chain_uid = ?' : '';
+  const { results } = await db.prepare(`SELECT * FROM b2b_followup WHERE status = 'queued' AND due_at <= ? ${where} ORDER BY due_at, id LIMIT 30`).bind(iso(nowMs + horizon), ...(opts.chain ? [opts.chain] : [])).all();
+  for (const row of results || []) {
+    const wait = Date.parse(row.due_at) - timing.now();
+    if (wait > 0) await timing.sleep(Math.min(wait, horizon));
+    const st = await deliverRow(env, row, timing.now());
+    out.push([row.kind, st]); if (st === 'sent') sent++;
+  }
+  if (!opts.chain) await refreshEmailDelivery(env).catch(() => {});
+  return { sent, rows: out };
+}
+// Real delivery for sent emails (Resend last_event), a few per run.
+async function refreshEmailDelivery(env) {
+  if (!env.RESEND_API_KEY) return;
+  const { results } = await env.DB.prepare("SELECT id, provider_id FROM b2b_followup WHERE channel = 'email' AND status = 'sent' AND provider_id IS NOT NULL AND (delivery IS NULL OR delivery IN ('sent', 'queued', 'scheduled', 'delivery_delayed')) AND sent_at > ? ORDER BY sent_at DESC LIMIT 5").bind(iso(Date.now() - 3 * 864e5)).all();
+  for (const r of results || []) {
+    const res = await fetch(`https://api.resend.com/emails/${encodeURIComponent(r.provider_id)}`, { headers: { Authorization: `Bearer ${env.RESEND_API_KEY}` } });
+    if (!res.ok) continue;
+    const j = await res.json().catch(() => null);
+    if (j?.last_event) await env.DB.prepare('UPDATE b2b_followup SET delivery = ?, updated_at = ? WHERE id = ?').bind(String(j.last_event).slice(0, 30), iso(), r.id).run();
+  }
+}
+// Telnyx message.sent / message.finalized: the real carrier status of a text we sent.
+export async function smsDeliveryEvent(db, p) {
+  const id = String(p?.id || ''); if (!id) return 0;
+  const st = String((Array.isArray(p.to) ? p.to[0]?.status : null) || p.status || '').slice(0, 30); if (!st) return 0;
+  const errs = Array.isArray(p.errors) && p.errors.length ? JSON.stringify(p.errors.map((e) => e.code || e.title)).slice(0, 120) : null;
+  const r = await db.prepare('UPDATE b2b_followup SET delivery = ?, error = COALESCE(?, error), updated_at = ? WHERE provider_id = ?').bind(st, errs, iso(), id).run();
+  return r?.meta?.changes || 0;
+}
+// After a webhook: send what is due right now (Email 1, SMS 1) without waiting for the cron.
+export function runNow(env, ctx, chain) {
+  const p = runFollowups(env, timing.now(), { chain, horizonMs: 0 }).catch((err) => console.error('followup inline', String(err?.message || err).slice(0, 120)));
+  if (ctx?.waitUntil) ctx.waitUntil(p);
+  return p;
+}
+
+// ---------------- Jon's inbox (the Cal.com account email) ----------------
+let jonInboxCache = null;
+export async function jonInbox(env) {
+  if (jonInboxCache && jonInboxCache.at > Date.now() - 3600e3) return jonInboxCache.email;
+  if (!env.CALCOM_API_KEY) return null;
+  try {
+    const r = await fetch('https://api.cal.com/v2/me', { headers: { Authorization: `Bearer ${env.CALCOM_API_KEY}`, 'cal-api-version': '2024-06-14' } });
+    const e = String((await r.json())?.data?.email || '').trim().toLowerCase();
+    if (!e || e === NEVER_FORWARD_TO || !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(e)) return null;
+    jonInboxCache = { email: e, at: Date.now() }; return e;
+  } catch { return null; }
+}
+async function notifyJon(env, ctx, lead, bk, subject, text, idem, extra = {}) {
+  const to = await jonInbox(env); if (!to) return 0;
+  const n = await addRow(env.DB, bk || { chain_uid: 'jon', uid: 'jon', is_test: 0 }, null, extra.kind || 'jon_notify', 'email', Date.now(), idem, iso(), { to, subject, body: text });
+  if (n && extra.html) await env.DB.prepare('UPDATE b2b_followup SET html = ? WHERE idem_key = ?').bind(extra.html, idem).run();
+  if (n) runNow(env, ctx, bk?.chain_uid || 'jon');
+  return n;
+}
+
+// ---------------- confirmations ----------------
+const NEG = /\b(no|not|can'?t|cannot|won'?t|unable|reschedul\w*|cancel\w*|move|another|different|later|sorry)\b/i;
+const YES = /^(yes|yep|yeah|yup|ya|yea|y|confirm(ed)?|i confirm|confirmed|got it|i (have|got) it|have it|ok(ay)?|k|sure|sounds good|perfect|great|will do|will be there|i'?ll be there|see you( then| there| soon)?|all good|all set|good to go|still good|works( for me)?|absolutely|definitely|for sure|👍|✅)\b/i;
+export function isConfirm(text) { const t = String(text || '').trim().replace(/\s+/g, ' '); return t.length <= 120 && YES.test(t) && !NEG.test(t); }
+export async function confirmLead(db, leadId, bkUid, via, nowMs = Date.now()) {
+  const nowIso = iso(nowMs);
+  const r = await db.prepare('UPDATE b2b_leads SET confirmed_at = ?, confirmed_via = ?, updated_at = ? WHERE id = ? AND confirmed_at IS NULL').bind(nowIso, via, nowIso, leadId).run();
+  await db.prepare("UPDATE b2b_leads SET stage = 'Confirmed', stage_at = ?, updated_at = ? WHERE id = ? AND stage IN ('New Lead', 'Demo Sent', 'Demo Viewed', 'Applied', 'Call Booked')").bind(nowIso, nowIso, leadId).run();
+  if (bkUid) await db.prepare('UPDATE b2b_bookings SET confirmed_at = COALESCE(confirmed_at, ?), confirmed_via = COALESCE(confirmed_via, ?) WHERE uid = ?').bind(nowIso, via, bkUid).run();
+  return !!r?.meta?.changes; // false: it was already confirmed (no double)
+}
+
+// ---------------- Emily's text replies (fixed rules, no LLM; pure classify is tested) ----------------
+export function classifySms(text, lastOutKind) {
+  const t = String(text || '').normalize('NFKC').replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
+  if (/\b(are|r) (you|u) (a |an )?(bot|robot|ai|a\.i\.|real|human|person|automated)\b|\bis this (a |an )?(bot|robot|ai|automated|real person|human)\b|\b(talking|texting|speaking|chatting) (to|with) (a |an )?(bot|robot|ai|human|real person)\b/i.test(t)) return 'ai_question';
+  if (/\bcancel\w*\b/i.test(t) && !/\bdon'?t cancel\b/i.test(t)) return 'cancel';
+  if (/\b(reschedul\w*|resched|move (it|the call|our call|the meeting)|different (time|day)|another (time|day)|change (the )?(time|day)|push (it|the call) back|can'?t make it|cannot make it|won'?t make it|not going to make it|not able to make it)\b/i.test(t)) return 'reschedule';
+  if (/\b(link|meet url|google meet|zoom|how do i join|where do i join|join link)\b/i.test(t) && /\?|send|need|don'?t|didn'?t|haven'?t|no\b|where|can you|could you|resend/i.test(t)) return 'send_link';
+  if (lastOutKind === 'sms4' && /^(no|nope|nah|not yet|i don'?t|don'?t have|dont have|i didn'?t|didn'?t get|haven'?t|i haven'?t)\b/i.test(t)) return 'send_link';
+  if (/\b(price|pricing|cost|costs|how much|fee|fees|budget|payment|invest\w*)\b|\$/i.test(t)) return 'question';
+  if ((lastOutKind === 'sms2b' || lastOutKind === 'sms3') && !isConfirm(t)) return 'answer';
+  if (lastOutKind === 'sms2b' && t.length > 12) return 'answer';
+  if (isConfirm(t)) return lastOutKind === 'sms3' || lastOutKind === 'sms2a' || lastOutKind === 'sms1' ? 'ack' : 'confirm';
+  if (t.includes('?')) return 'question';
+  return 'other';
+}
+export function replyText(intent, bk, nowMs) {
+  const tz = bk.tz || DEFAULT_TZ; const start = Date.parse(bk.start_at); const first = firstName(bk.attendee_name); const host = firstName(bk.host_name || 'Jon');
+  const t = `${clock(start, tz)} ${zoneShort(start, tz)}`; const rel = relDay(start, nowMs, tz); const L = links(bk);
+  switch (intent) {
+    case 'answer': return `Love that, thanks ${first}! I'll pass it on to ${host} so he's ready for your call.`;
+    case 'send_link': return L.join ? `No problem! Here's the Google Meet link for your call with ${host} ${rel} at ${t}: ${L.join}` : `No problem! The Google Meet link is in your calendar invite from ${host}. ${host} will see you ${rel} at ${t}.`;
+    case 'confirm': return `Perfect, thanks ${first}! You're all set for ${rel} at ${t}.`;
+    case 'reschedule': return `No problem! You can pick a new time here: ${L.reschedule}`;
+    case 'cancel': return `No problem. You can cancel here: ${L.cancel} If you'd rather pick a new time, use this link instead: ${L.reschedule}`;
+    case 'ai_question': return `Yes, I'm ${host}'s AI assistant at MacFrames. ${host} will be on the call with you himself.`;
+    case 'question': return `Good question! ${host} will cover that with you on the call.`;
+    default: return null;
+  }
+}
+// Called by src/sms_flow.js smsInbound for a known, consenting lead (after STOP/START). null = no live booking: old rules.
+export async function followupSmsInbound(env, ctx, lead, text, eventId, nowMs = Date.now()) {
+  const db = env.DB;
+  let bk = null;
+  try { bk = await db.prepare("SELECT * FROM b2b_bookings WHERE lead_id = ? AND status = 'booked' AND start_at > ? ORDER BY start_at LIMIT 1").bind(lead.id, iso(nowMs - 2 * 3600e3)).first(); } catch { return null; }
+  if (!bk) return null;
+  const nowIso = iso(nowMs);
+  const last = await db.prepare("SELECT kind FROM b2b_followup WHERE chain_uid = ? AND channel = 'sms' AND status IN ('sent', 'delivered') AND kind NOT LIKE 'reply%' ORDER BY sent_at DESC, id DESC LIMIT 1").bind(bk.chain_uid).first();
+  let intent = classifySms(text, last?.kind || null);
+  if (intent === 'answer' && bk.sms_answer_at) intent = /\?/.test(text) ? 'question' : 'other';
+  const out = { ok: true, lead_id: lead.id, intent, reply: 0 };
+  if (intent === 'answer') {
+    const note = `[SMS ${nowIso.slice(0, 10)}] First thing for the AI content machine: ${String(text).replace(/\s+/g, ' ').trim().slice(0, 500)}`;
+    await db.prepare("UPDATE b2b_leads SET notes = CASE WHEN notes IS NULL OR notes = '' THEN ? ELSE notes || char(10) || ? END, updated_at = ? WHERE id = ?").bind(note, note, nowIso, lead.id).run();
+    await db.prepare('UPDATE b2b_bookings SET sms_answer_at = COALESCE(sms_answer_at, ?) WHERE chain_uid = ?').bind(nowIso, bk.chain_uid).run();
+    await db.prepare("UPDATE b2b_followup SET status = 'cancelled', error = 'lead replied', updated_at = ? WHERE chain_uid = ? AND kind = 'sms3' AND status = 'queued'").bind(nowIso, bk.chain_uid).run();
+  }
+  if (intent === 'confirm') out.confirmed = await confirmLead(db, lead.id, bk.uid, 'sms', nowMs);
+  const flag = { reschedule: 'wants to reschedule', cancel: 'wants to cancel', question: 'asked something Emily can\'t answer', other: 'sent a text Emily did not understand' }[intent];
+  if (flag) {
+    await db.prepare("INSERT OR IGNORE INTO b2b_sms_conv (lead_id, state, turns, updated_at) VALUES (?, 'new', 0, ?)").bind(lead.id, nowIso).run();
+    await db.prepare('UPDATE b2b_sms_conv SET needs_jon_at = ?, needs_jon_why = ?, needs_jon_text = ?, updated_at = ? WHERE lead_id = ?').bind(nowIso, flag, String(text).slice(0, 500), nowIso, lead.id).run();
+    const who = String(lead.name || bk.attendee_name || 'A lead').trim();
+    const tz = bk.tz || DEFAULT_TZ;
+    out.jon = await notifyJon(env, ctx, lead, bk, `MacFrames text: ${who} ${flag}`, `${who} ${flag}.\n\nTheir text: "${String(text).slice(0, 500)}"\n\nCall: ${longDayYear(Date.parse(bk.start_at), tz)} at ${clock(Date.parse(bk.start_at), tz)} ${zoneShort(Date.parse(bk.start_at), tz)}\nCRM: https://jonmac.ai/dash/b2b\n\n${intent === 'reschedule' || intent === 'cancel' ? 'Emily texted them the Cal.com link.' : intent === 'question' ? 'Emily said you will cover it on the call.' : 'Emily did not reply.'}`, `jon:${eventId}`);
+  }
+  const body = replyText(intent, bk, nowMs);
+  if (!body) return out;
+  const day = await db.prepare("SELECT COUNT(*) AS n FROM b2b_followup WHERE chain_uid = ? AND kind LIKE 'reply%' AND created_at >= ?").bind(bk.chain_uid, iso(nowMs - 24 * 3600e3)).first();
+  if (Number(day?.n || 0) >= MAX_REPLIES_PER_DAY) { out.capped = true; return out; }
+  out.reply = await addRow(db, bk, lead, `reply_${intent}`, 'sms', nowMs, `reply:${eventId}`, nowIso, { body });
+  if (out.reply) await runFollowups(env, timing.now(), { chain: bk.chain_uid, horizonMs: 0 });
+  return out;
+}
+// STOP: every text still waiting for this lead goes.
+export async function followupOptOut(db, leadId, nowMs = Date.now()) {
+  try { await db.prepare("UPDATE b2b_followup SET status = 'cancelled', error = 'opted out', updated_at = ? WHERE lead_id = ? AND channel = 'sms' AND status IN ('queued', 'retry', 'failed')").bind(iso(nowMs), leadId).run(); } catch { /* before 0075 */ }
+}
+
+// ---------------- inbound email (Cloudflare Email Routing -> Worker email handler) ----------------
+const qp = (s) => s.replace(/=\r?\n/g, '').replace(/=([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+function bytesToText(bin, charset) { const b = Uint8Array.from(bin, (c) => c.charCodeAt(0) & 255); try { return new TextDecoder(charset || 'utf-8').decode(b); } catch { return new TextDecoder().decode(b); } }
+function decodeWords(s) {
+  return String(s || '').replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, (_, cs, enc, txt) => { try { return bytesToText(enc.toUpperCase() === 'B' ? atob(txt) : qp(txt.replace(/_/g, ' ')), cs); } catch { return txt; } });
+}
+function splitHead(raw) {
+  const i = raw.search(/\r?\n\r?\n/); const head = i < 0 ? raw : raw.slice(0, i); const body = i < 0 ? '' : raw.slice(i).replace(/^\r?\n\r?\n/, '');
+  const h = {}; for (const line of head.replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/)) { const m = /^([\w-]+):\s*(.*)$/.exec(line); if (m && !(m[1].toLowerCase() in h)) h[m[1].toLowerCase()] = m[2]; }
+  return { h, body };
+}
+// Text of a MIME message (text/plain first, else text/html stripped). raw: a binary string (one char per byte).
+export function mimeText(raw, depth = 0) {
+  const { h, body } = splitHead(raw);
+  const ct = h['content-type'] || 'text/plain'; const cte = (h['content-transfer-encoding'] || '').toLowerCase();
+  const b = /boundary="?([^";]+)"?/i.exec(ct);
+  if (/^multipart\//i.test(ct) && b && depth < 5) {
+    const parts = body.split(`--${b[1]}`).slice(1).filter((x) => !x.startsWith('--'));
+    const texts = parts.map((p) => ({ ct: (splitHead(p.replace(/^\r?\n/, '')).h['content-type'] || 'text/plain').toLowerCase(), text: mimeText(p.replace(/^\r?\n/, ''), depth + 1) }));
+    const plain = texts.find((x) => x.ct.startsWith('text/plain') && x.text.trim()) || texts.find((x) => x.text.trim());
+    return plain ? plain.text : '';
+  }
+  if (!/^text\//i.test(ct)) return '';
+  const cs = (/charset="?([\w-]+)"?/i.exec(ct) || [])[1];
+  let bin = body;
+  if (cte === 'base64') { try { bin = atob(body.replace(/[^A-Za-z0-9+/=]/g, '')); } catch { bin = ''; } } else if (cte === 'quoted-printable') bin = qp(body);
+  let text = bytesToText(bin, cs);
+  if (/^text\/html/i.test(ct)) text = text.replace(/<(style|script)[\s\S]*?<\/\1>/gi, '').replace(/<br\s*\/?>|<\/p>|<\/div>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+  return text;
+}
+// The new part of a reply: everything above the quoted original.
+export function replyPart(text) {
+  const t = String(text || '').replace(/\r\n/g, '\n');
+  const cut = t.search(/\n[^\n]*\bOn\b[^\n]*(\n[^\n]*)?\bwrote:\s*\n|\n-{2,}\s*Original Message|\n_{5,}\n|\nFrom:\s.*\n(Sent|Date):/i);
+  return (cut < 0 ? t : t.slice(0, cut)).split('\n').filter((l) => !/^\s*>/.test(l)).join('\n').trim();
+}
+export const addrOf = (s) => (/<([^>]+)>/.exec(String(s || '')) || [null, String(s || '')])[1].trim().toLowerCase();
+export async function handleInboundEmail(message, env, ctx) {
+  const db = env.DB; const nowIso = iso();
+  const size = Number(message.rawSize || 0);
+  const buf = new Uint8Array(await new Response(message.raw).arrayBuffer());
+  let raw = ''; for (let i = 0; i < buf.length; i += 8192) raw += String.fromCharCode(...buf.subarray(i, i + 8192));
+  const { h } = splitHead(raw);
+  const from = addrOf(message.from || h.from); const subject = decodeWords(h.subject || '').slice(0, 300);
+  const msgId = String(h['message-id'] || '').slice(0, 300) || `nomid:${from}:${subject}:${size}`;
+  const ins = await db.prepare('INSERT OR IGNORE INTO b2b_inbound_email (message_id, received_at, from_addr, subject, status) VALUES (?, ?, ?, ?, ?)').bind(msgId, nowIso, from, subject, 'received').run();
+  if (!ins?.meta?.changes) return { duplicate: true };
+  const auto = /^(auto-replied|auto-generated)/i.test(h['auto-submitted'] || '') || /^(mailer-daemon|postmaster)@/i.test(from);
+  const own = /@(replies\.jonmac\.ai|macframes\.io)$/i.test(from);
+  const full = mimeText(raw); const reply = replyPart(full);
+  // which booking: the sender's live booking, else a booking token quoted in the reply (our links carry it)
+  let bk = from ? await db.prepare("SELECT * FROM b2b_bookings WHERE attendee_email = ? AND status = 'booked' ORDER BY start_at DESC LIMIT 1").bind(from).first() : null;
+  if (!bk) { const m = /followup\/(?:u|ics)\/([0-9a-f]{32})/.exec(full); if (m) bk = await db.prepare("SELECT * FROM b2b_bookings WHERE token = ? AND status = 'booked' ORDER BY booked_at DESC LIMIT 1").bind(m[1]).first(); }
+  const lead = bk?.lead_id ? await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(bk.lead_id).first() : null;
+  let intent = 'other'; let confirmed = null;
+  if (!auto && !own && bk && lead && isConfirm(reply.split('\n').find((l) => l.trim()) || '')) { intent = 'confirm'; confirmed = await confirmLead(db, lead.id, bk.uid, 'email'); }
+  // forward every reply to Jon (never an auto-reply back to the sender)
+  let fwd = 0;
+  if (!own) {
+    const to = await jonInbox(env);
+    const crm = intent === 'confirm' ? (confirmed ? 'CRM: marked Confirmed.' : 'CRM: already Confirmed (no change).') : bk ? 'CRM: no change.' : 'CRM: no matching booking.';
+    const text = `Reply to jon@macframes.io\nFrom: ${from}\nSubject: ${subject}\nReceived: ${nowIso}\n${crm}\n\n${full.slice(0, 20000)}`;
+    const att = buf.length <= 900 * 1024 ? [{ filename: 'original.eml', content: btoa(raw) }] : undefined; // a D1 row holds at most 2 MB
+    if (to) fwd = await notifyJon(env, ctx, lead, bk, `Fwd: ${subject || '(no subject)'}`, text, `fwd:${msgId}`, { kind: 'forward', html: JSON.stringify({ html: null, replyTo: from || undefined, attachments: att }) });
+  }
+  await db.prepare('UPDATE b2b_inbound_email SET lead_id = ?, booking_uid = ?, intent = ?, status = ? WHERE message_id = ?').bind(lead?.id || null, bk?.uid || null, intent, fwd ? 'forwarded' : own ? 'own' : 'kept', msgId).run();
+  return { intent, confirmed, forwarded: !!fwd, lead_id: lead?.id || null };
+}
+
+// ---------------- CRM ----------------
+export async function followupForCrm(db) {
+  const out = new Map();
+  try {
+    const { results } = await db.prepare(`SELECT id, lead_id, kind, channel, due_at, status, delivery, error, sent_at, attempts FROM b2b_followup WHERE lead_id IS NOT NULL
+      AND (created_at > ? OR status IN ('queued', 'failed', 'unknown')) ORDER BY id LIMIT 3000`).bind(iso(Date.now() - 60 * 864e5)).all();
+    for (const r of results || []) out.set(r.lead_id, [...(out.get(r.lead_id) || []), r]);
+  } catch { /* before 0075 */ }
+  return out;
+}
+// Jon's Retry button: a failed email, or a text whose send is unknown (Jon checked it did not arrive), goes again.
+export async function retryFollowup(db, id) {
+  if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'invalid', fields: ['id'] };
+  const r = await db.prepare("UPDATE b2b_followup SET status = 'queued', due_at = ?, error = NULL, updated_at = ? WHERE id = ? AND status IN ('failed', 'unknown') AND kind NOT IN ('jon_notify', 'forward')").bind(iso(), iso(), id).run();
+  return r?.meta?.changes ? { ok: true } : { ok: false, error: 'not_retryable' };
+}
+
+// ---------------- public routes: unsubscribe, .ics, test tools ----------------
+const page = (title, body) => new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${escH(title)}</title></head><body style="margin:0;padding:32px 16px;font-family:Arial,Helvetica,sans-serif;background:#F3F4F6;color:#111827"><div style="max-width:480px;margin:0 auto;background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:28px;text-align:center"><img src="${LOGO}" width="150" alt="MacFrames" style="width:150px;height:auto"><h1 style="font-size:20px;margin:18px 0 10px">${escH(title)}</h1>${body}</div></body></html>`, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer' } });
+async function unsubscribe(db, token, nowMs = Date.now()) {
+  const nowIso = iso(nowMs);
+  const bk = await db.prepare('SELECT chain_uid FROM b2b_bookings WHERE token = ? LIMIT 1').bind(token).first();
+  if (!bk) return false;
+  await db.prepare('UPDATE b2b_bookings SET email_opt_out_at = COALESCE(email_opt_out_at, ?) WHERE chain_uid = ?').bind(nowIso, bk.chain_uid).run();
+  await db.prepare("UPDATE b2b_followup SET status = 'cancelled', error = 'unsubscribed', updated_at = ? WHERE chain_uid = ? AND channel = 'email' AND status IN ('queued', 'retry', 'failed') AND kind IN ('email1', 'email2', 'email_moved')").bind(nowIso, bk.chain_uid).run();
+  return true;
+}
+export async function followupRoute(request, env, ctx, rest) {
+  const db = env.DB; if (!db) return json({ ok: false, error: 'not_configured' }, 503);
+  const u = /^\/followup\/u\/([0-9a-f]{32})$/.exec(rest);
+  if (u) {
+    // GET shows a button (link scanners never unsubscribe anyone); POST (button or one-click List-Unsubscribe) does it.
+    if (request.method === 'POST') { const ok = await unsubscribe(db, u[1]); return ok ? page('You are unsubscribed', '<p>You will not get more emails about this call. Your booking is unchanged.</p>') : page('Link not found', '<p>This link is not valid.</p>'); }
+    if (request.method !== 'GET' && request.method !== 'HEAD') return json({ ok: false, error: 'method' }, 405);
+    const bk = await db.prepare('SELECT email_opt_out_at FROM b2b_bookings WHERE token = ? LIMIT 1').bind(u[1]).first();
+    if (!bk) return page('Link not found', '<p>This link is not valid.</p>');
+    if (bk.email_opt_out_at) return page('You are unsubscribed', '<p>You will not get more emails about this call. Your booking is unchanged.</p>');
+    return page('Unsubscribe from notifications about this event?', `<p>You will stop getting emails about this call. Your booking stays as it is.</p><form method="post"><button type="submit" style="margin-top:10px;padding:12px 22px;border:0;border-radius:8px;background:${BLUE};color:#fff;font-size:15px;font-weight:600;cursor:pointer">Unsubscribe</button></form>`);
+  }
+  const c = /^\/followup\/ics\/([0-9a-f]{32})$/.exec(rest);
+  if (c) {
+    const bk = await db.prepare("SELECT * FROM b2b_bookings WHERE chain_uid = (SELECT chain_uid FROM b2b_bookings WHERE token = ? LIMIT 1) AND status = 'booked' ORDER BY booked_at DESC LIMIT 1").bind(c[1]).first();
+    if (!bk) return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
+    return new Response(icsFor(bk), { headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'attachment; filename="macframes-strategy-call.ics"', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' } });
+  }
+  if (rest === '/followup/test') return testTool(request, env, ctx);
+  return null;
+}
+// Test tool (developer/qc bot token or Jon's dashboard session): is_test leads only.
+async function testTool(request, env, ctx) {
+  if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405);
+  const db = env.DB;
+  const bot = await botOf(request, db).catch(() => null);
+  if (!(bot === 'developer' || bot === 'qc' || (await readSession(request, env)))) return json({ ok: false, error: 'unauthorized' }, 401);
+  let body; try { body = JSON.parse(await request.text()); } catch { return json({ ok: false, error: 'invalid_json' }, 400); }
+  const lead = /^l_[0-9a-f]{16}$/.test(String(body.lead_id || '')) ? await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(body.lead_id).first() : null;
+  if (!lead) return json({ ok: false, error: 'not_found' }, 404);
+  if (!lead.is_test) return json({ ok: false, error: 'test_leads_only' }, 403);
+  const view = async () => ({
+    lead: { id: lead.id, stage: (await db.prepare('SELECT stage FROM b2b_leads WHERE id = ?').bind(lead.id).first())?.stage, ...(await db.prepare('SELECT confirmed_at, confirmed_via, sms_opt_out_at, voice_opt_out_at, email_opt_out_at, notes FROM b2b_leads WHERE id = ?').bind(lead.id).first()) },
+    bookings: (await db.prepare('SELECT uid, chain_uid, status, start_at, end_at, minutes, tz, confirmed_at, confirmed_via, email_opt_out_at, sms_answer_at, booked_at FROM b2b_bookings WHERE lead_id = ? ORDER BY booked_at').bind(lead.id).all()).results,
+    followup: (await db.prepare('SELECT id, booking_uid, kind, channel, due_at, status, provider_id, delivery, attempts, error, sent_at, subject, body FROM b2b_followup WHERE lead_id = ? ORDER BY id').bind(lead.id).all()).results,
+    setter: (await db.prepare('SELECT kind, attempt, due_at, status, error FROM b2b_setter_jobs WHERE lead_id = ? ORDER BY id').bind(lead.id).all()).results,
+  });
+  if (body.action === 'status') return json({ ok: true, ...(await view()) });
+  if (body.action === 'run') return json({ ok: true, run: await runFollowups(env, timing.now(), { horizonMs: 0 }), ...(await view()) });
+  if (body.action === 'force_email2') {
+    const bk = await db.prepare("SELECT * FROM b2b_bookings WHERE lead_id = ? AND status = 'booked' ORDER BY booked_at DESC LIMIT 1").bind(lead.id).first();
+    if (!bk) return json({ ok: false, error: 'no_booking' }, 404);
+    await addRow(db, bk, lead, 'email2_test', 'email', Date.now(), `${bk.uid}:email2_test:${hex(4)}`, iso());
+    return json({ ok: true, run: await runFollowups(env, timing.now(), { chain: bk.chain_uid, horizonMs: 0 }), ...(await view()) });
+  }
+  if (body.action === 'inbound_sms') {
+    const { smsInbound } = await import('./sms_flow.js');
+    const text = String(body.text || '').slice(0, 640);
+    if (!text) return json({ ok: false, error: 'invalid', fields: ['text'] }, 400);
+    const r = await smsInbound(env, ctx, { from: lead.phone, to: null, text, eventId: `test:${crypto.randomUUID()}`, leadId: lead.id });
+    return json({ ok: true, result: r, ...(await view()) });
+  }
+  return json({ ok: false, error: 'invalid', fields: ['action'] }, 400);
+}

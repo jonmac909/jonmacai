@@ -22,6 +22,7 @@ import { signupRoute, SIGNUP_PATHS } from './signup.js';
 const WIDE_SLUG_ROUTES = ['ai-agents-hacking', 'astra-seedance', 'astra-ugc-ads', 'astra62-test', 'fable52-motion', 'jonmacbiz', 'macframes', 'mythos52', 'watchigai'];
 import { routeB2B, sendDueReminders, retryFailedCancels, macframesSite, MF_HOSTS } from './b2b.js';
 import { sendDueSms } from './sms_flow.js';
+import { runFollowups, handleInboundEmail, FOLLOWUP_CRON } from './b2b_followup.js';
 
 export { CallRelay } from './call.js';
 export { GpuMonitor } from './monitor.js';
@@ -305,9 +306,15 @@ export default {
     if (html && assetPath !== '/login.html') return signedInPage(request, env, assetPath, '/login.html');
     return asset(request, env, assetPath);
   },
+  // Replies to jon@macframes.io (Cloudflare Email Routing): a "yes" confirms the lead, every reply is forwarded to Jon.
+  async email(message, env, ctx) {
+    try { await handleInboundEmail(message, env, ctx); } catch (err) { console.error('inbound email', String(err?.message || err).slice(0, 160)); }
+  },
   async scheduled(event, env, ctx) {
-    // The Skool email sequence has its own 15-minute trigger (src/skoolseq.js); everything else runs on the 10-minute one.
+    // The Skool email sequence has its own 15-minute trigger (src/skoolseq.js); the booking follow-ups the 1-minute one
+    // (src/b2b_followup.js); everything else runs on the 10-minute one.
     if (event?.cron === SEQ_CRON) ctx.waitUntil(runSequence(env));
+    else if (event?.cron === FOLLOWUP_CRON) ctx.waitUntil(runFollowups(env).catch((err) => console.error('followups', String(err?.message || err).slice(0, 160))));
     else {
       ctx.waitUntil(handleCron(env, ctx));
       ctx.waitUntil(sendDueReminders(env).catch((err) => console.error('b2b reminders', err.message))); // no-op unless SEND_ENABLED and keys

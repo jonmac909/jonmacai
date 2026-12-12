@@ -196,15 +196,17 @@ for (const provider of Object.keys(HOOKS)) {
       assert.equal((await rows(env, "SELECT * FROM b2b_onboarding WHERE day = 'Day-0'")).length, 1);
     } else {
       assert.equal(lead.stage, 'Call Booked');
-      const rem = await rows(env, 'SELECT kind, channel, status, body FROM b2b_reminders ORDER BY id');
-      assert.deepEqual(rem.map((x) => x.kind), ['T+0', 'T-24h', 'T-2h']);
-      assert.ok(rem.every((x) => x.status === 'queued'));
-      assert.match(rem[2].body, /Hey Cara, Jon here/);
+      // the old T+0 / T-24h "reply YES" emails and the Twilio T-2h text are retired (src/b2b_followup.js replaces them)
+      assert.equal((await rows(env, 'SELECT * FROM b2b_reminders')).length, 0);
+      if (provider === 'calcom') {
+        const fu = await rows(env, 'SELECT kind FROM b2b_followup ORDER BY id');
+        assert.ok(fu.some((x) => x.kind === 'email1'), 'Email 1 queued');
+      }
     }
     const again = await call(env, `/api/b2b/webhooks/${provider}`, { method: 'POST', headers: { [h.header]: h.sign(raw) }, body: raw });
     assert.equal(again.status, 200); assert.equal((await again.json()).duplicate, true);
     assert.equal((await rows(env, 'SELECT * FROM b2b_webhook_log')).length, 1);
-    assert.equal((await rows(env, 'SELECT * FROM b2b_reminders')).length, provider === 'stripe' ? 0 : 3);
+    assert.equal((await rows(env, 'SELECT * FROM b2b_reminders')).length, 0);
     assert.equal((await rows(env, 'SELECT * FROM b2b_deals')).length, provider === 'stripe' ? 1 : 0);
   });
 }
@@ -218,21 +220,27 @@ test('signature helpers reject stale, tampered and empty', async () => {
   assert.equal(await verifyTimestamped('s', '{"a":2}', tsSig('s', raw)), false);
 });
 
-test('reminders: nothing is sent while SEND_ENABLED is off; on + keys sends due rows only', async () => {
+test('old reminders: off while SEND_ENABLED is off; on, a due email goes and an old Twilio SMS row is retired, never sent', async () => {
   const env = makeEnv({ RESEND_API_KEY: 'k', TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't' });
   const leadId = await seedLead(env);
   await env.DB.prepare("UPDATE b2b_leads SET phone = '+16045551234', sms_consent_at = 'x' WHERE id = ?").bind(leadId).run(); // SMS consent from /apply
-  const raw = JSON.stringify(payload('calcom', leadId, new Date(Date.now() + 3 * 86400e3).toISOString()));
-  await call(env, '/api/b2b/webhooks/calcom', { method: 'POST', headers: { 'X-Cal-Signature-256': calSig(SECRETS.CALCOM_WEBHOOK_SECRET, raw) }, body: raw });
+  const call0 = new Date(Date.now() + 3 * 86400e3).toISOString();
+  // rows left from before the follow-up funnel (a booking no longer queues any)
+  for (const [kind, ch, due, to] of [['T+0', 'email', new Date().toISOString(), 'cara@corp.test'], ['T-24h', 'email', new Date(Date.now() + 2 * 86400e3).toISOString(), 'cara@corp.test'], ['T-2h', 'sms', new Date().toISOString(), '+16045551234']]) {
+    await env.DB.prepare("INSERT INTO b2b_reminders (lead_id, booking_uid, kind, channel, due_at, call_at, to_addr, subject, body, status, created_at, is_test) VALUES (?, 'calcom:bk1', ?, ?, ?, ?, ?, 's', 'b', 'queued', 'x', 0)").bind(leadId, kind, ch, due, call0, to).run();
+  }
   const calls = [];
   const fake = async (url) => { calls.push(url); return new Response('{}'); };
   assert.deepEqual(await sendDueReminders(env, Date.now(), fake), { sent: 0, skipped: 'off' });
   await env.DB.prepare("INSERT INTO b2b_config (key, value, updated_at) VALUES ('SEND_ENABLED', '1', 'x')").run();
-  assert.deepEqual(await sendDueReminders(env, Date.now(), fake), { sent: 0, skipped: 'off' }, 'no sender address yet');
+  await env.DB.prepare("INSERT INTO b2b_config (key, value, updated_at) VALUES ('TWILIO_FROM', '+15550001111', 'x')").run();
+  const r0 = await sendDueReminders(env, Date.now(), fake);
+  assert.equal(r0.sent, 0); assert.equal(calls.length, 0, 'Twilio is never called');
+  assert.equal((await rows(env, "SELECT status FROM b2b_reminders WHERE kind = 'T-2h'"))[0].status, 'cancelled');
   await env.DB.prepare("INSERT INTO b2b_config (key, value, updated_at) VALUES ('RESEND_FROM', 'Jon <jon@x.test>', 'x')").run();
   const r = await sendDueReminders(env, Date.now(), fake);
   assert.equal(r.sent, 1); assert.equal(calls.length, 1); assert.match(calls[0], /api\.resend\.com/);
-  assert.equal((await rows(env, "SELECT * FROM b2b_reminders WHERE status = 'queued'")).length, 2, 'T-24h and T-2h wait for their time');
+  assert.equal((await rows(env, "SELECT * FROM b2b_reminders WHERE status = 'queued'")).length, 1, 'T-24h waits for its time');
 });
 
 test('CRM API: signed out 401; signed in reads pipeline, moves stage, marks showed, validates config', async () => {

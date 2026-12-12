@@ -16,6 +16,7 @@
 // Tables: migrations/0072_sms_flow.sql (b2b_sms_thread, b2b_sms_conv, b2b_leads.voice_opt_out_at).
 import { readSetter, e164, validTz, nextInWindow, inWindow, DEFAULT_TZ, CALCOM_EVENT_TYPE_30, sendSms, phoneVariants, leadByPhone, setterCancel } from './telnyx_setter.js';
 import { readConfig, webUrl, PRECALL_LINKS_MAX } from './b2b.js';
+import { followupSmsInbound, followupOptOut } from './b2b_followup.js';
 
 export const OUR_NUMBER = '+15599791770';
 export const MAX_REPLY_TURNS = 3;
@@ -412,6 +413,7 @@ export async function smsInbound(env, ctx, { from, to, text, eventId, nowMs = Da
       await db.prepare('UPDATE b2b_leads SET voice_opt_out_at = COALESCE(voice_opt_out_at, ?) WHERE id = ?').bind(nowIso, id).run();
       await db.prepare("UPDATE b2b_sms_thread SET status = 'cancelled', error = 'opted out', updated_at = ? WHERE lead_id = ? AND status = 'queued'").bind(nowIso, id).run();
       await setterCancel(env, id, 'opted out (STOP)', nowMs);
+      await followupOptOut(db, id, nowMs);
     }
     const main = !ids.length ? null : leadId ? await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(leadId).first() : await leadByPhone(db, fromN);
     if (main) {
@@ -441,6 +443,9 @@ export async function smsInbound(env, ctx, { from, to, text, eventId, nowMs = Da
   const links = extractLinks(body);
   const saved = await saveLinks(db, lead, links, nowMs);
   if (lead.sms_opt_out_at || !lead.sms_consent_at) { await log(db, 'sms_in_no_reply', lead.id, lead.sms_opt_out_at ? 'opted out' : 'no consent'); return { ok: true, lead_id: lead.id, links: saved, reply: 0 }; }
+  // a lead with a live booking in the follow-up funnel (src/b2b_followup.js): Emily's booking rules answer
+  const fu = await followupSmsInbound(env, ctx, lead, body, eventId, nowMs);
+  if (fu) return { ...fu, links: saved };
   if (!isBooked(lead, nowMs)) { await flagJon(db, lead.id, 'text from a lead with no booking', nowMs, body); return { ok: true, lead_id: lead.id, links: saved, reply: 0, needs_jon: true }; }
   const tz0 = leadTz(lead);
   let conv = await ensureConv(db, lead.id, tz0, nowMs);

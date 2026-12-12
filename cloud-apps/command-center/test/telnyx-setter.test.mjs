@@ -147,7 +147,7 @@ test('toggle OFF (default): a booking queues nothing for the setter and makes no
   const r = await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(5)));
   assert.equal(r.status, 200);
   assert.equal((await rows(env, 'SELECT * FROM b2b_setter_jobs')).length, 0);
-  assert.equal((await rows(env, "SELECT * FROM b2b_reminders WHERE status = 'queued'")).length, 3, 'the old B2B reminder rows still queue (sent only with SEND_ENABLED)');
+  assert.equal((await rows(env, 'SELECT * FROM b2b_reminders')).length, 0, 'the old B2B reminder rows are retired (src/b2b_followup.js)');
   assert.equal(calls.length, 0);
 });
 
@@ -163,23 +163,22 @@ test('toggle ON but no consent / opted out / test row: nothing queued, nothing s
   assert.equal(calls.length, 0);
 });
 
-test('toggle ON + consent: confirmation SMS, AI call at +20 min, show-up SMS, all 9am-7pm lead time, event ids stored', async () => {
+test('toggle ON + consent: only Emily\'s AI call at +20 min (9am-7pm lead time, event id stored); emails and texts are the follow-up funnel\'s', async () => {
   const env = makeEnv();
   await setCfg(env, READY);
   const lead = await addLead(env);
   stubFetch();
   const start = daysAhead(5);
   const j = await (await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, start))).json();
-  assert.ok(j.setter >= 5);
+  assert.equal(j.setter, 1);
   const jobs = await rows(env, 'SELECT * FROM b2b_setter_jobs ORDER BY id');
-  const kinds = jobs.map((x) => x.kind);
-  for (const k of ['confirm_email', 'confirm_sms', 'ai_call', 'sms_72h', 'sms_24h', 'sms_1h']) assert.ok(kinds.includes(k), k);
-  for (const x of jobs.filter((y) => y.channel !== 'email')) {
+  assert.deepEqual(jobs.map((x) => x.kind), ['ai_call']);
+  for (const x of jobs) {
     assert.ok(inWindow(Date.parse(x.due_at), 'America/Toronto'), `${x.kind} ${x.due_at} inside 9am-7pm Toronto`);
-    assert.ok(['scheduled', 'sent'].includes(x.status), `${x.kind} ${x.status}`);
+    assert.equal(x.status, 'scheduled');
     assert.ok(x.telnyx_event_id, `${x.kind} has a Telnyx id`);
   }
-  assert.equal(jobs.find((x) => x.kind === 'confirm_email').status, 'skipped', 'no Resend key: email skipped');
+  assert.ok(!calls.some((c) => c.url.endsWith('/messages')), 'no setter text');
   const ai = jobs.find((x) => x.kind === 'ai_call');
   assert.ok(Date.parse(ai.due_at) >= Date.now() + 19 * 60e3);
   for (const c of calls) assert.ok(c.url.startsWith('https://api.telnyx.com/v2/'));
@@ -247,7 +246,7 @@ test('cancel and reschedule cancel every queued item (Telnyx events deleted, rem
   stubFetch();
   await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(5), 'bk1'));
   const scheduled = await rows(env, "SELECT * FROM b2b_setter_jobs WHERE status = 'scheduled'");
-  assert.ok(scheduled.length >= 4);
+  assert.ok(scheduled.length >= 1);
   // reschedule: old events deleted, a new set queued
   calls = [];
   await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_RESCHEDULED', lead.id, daysAhead(7), 'bk2'));
@@ -255,22 +254,22 @@ test('cancel and reschedule cancel every queued item (Telnyx events deleted, rem
   assert.equal(dels.length, scheduled.length);
   for (const s of scheduled) assert.ok(dels.some((d) => d.url.endsWith(`/ai/assistants/${READY.TELNYX_ASSISTANT_ID}/scheduled_events/${s.telnyx_event_id}`)));
   assert.equal((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE booking_uid = 'bk1' AND status IN ('queued','scheduled')")).length, 0);
-  assert.ok((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE booking_uid = 'bk2' AND status = 'scheduled'")).length >= 4);
+  assert.ok((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE booking_uid = 'bk2' AND status = 'scheduled'")).length >= 1);
   // cancel: everything left is cancelled
   calls = [];
   const r = await (await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CANCELLED', lead.id, daysAhead(7), 'bk2'))).json();
-  assert.ok(r.cancelled >= 4);
+  assert.ok(r.cancelled >= 1);
   assert.equal((await rows(env, "SELECT * FROM b2b_setter_jobs WHERE status IN ('queued','scheduled')")).length, 0);
   assert.ok(calls.every((c) => c.method === 'DELETE'));
-  // toggle OFF path: the old B2B reminder rows are cancelled too
+  // toggle OFF path: the queued booking follow-ups are cancelled too
   noNetwork();
   const env2 = makeEnv();
   const l2 = await addLead(env2);
   await call(env2, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', l2.id, daysAhead(5), 'bk9'));
-  assert.equal((await rows(env2, "SELECT * FROM b2b_reminders WHERE status = 'queued'")).length, 3);
+  assert.ok((await rows(env2, "SELECT * FROM b2b_followup WHERE status = 'queued'")).length >= 1);
   await call(env2, '/api/b2b/webhooks/calcom', calcom('BOOKING_CANCELLED', l2.id, daysAhead(5), 'bk9'));
-  assert.equal((await rows(env2, "SELECT * FROM b2b_reminders WHERE status = 'queued'")).length, 0);
-  assert.equal((await rows(env2, "SELECT * FROM b2b_reminders WHERE status = 'cancelled'")).length, 3);
+  assert.equal((await rows(env2, "SELECT * FROM b2b_followup WHERE status = 'queued'")).length, 0);
+  assert.ok((await rows(env2, "SELECT * FROM b2b_followup WHERE status = 'cancelled'")).length >= 1);
   assert.equal(calls.length, 0);
 });
 
@@ -379,7 +378,7 @@ test('review fixes: master toggle OFF cancels everything already scheduled (kill
   stubFetch();
   await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(5)));
   const n = (await rows(env, "SELECT * FROM b2b_setter_jobs WHERE status = 'scheduled'")).length;
-  assert.ok(n >= 4);
+  assert.ok(n >= 1);
   calls = [];
   const r = await (await call(env, '/api/b2b/crm/setter', post({ enabled: false }, { Cookie: await cookie() }))).json();
   assert.equal(r.cancelled, n);
@@ -403,23 +402,25 @@ test('review fixes: do_not_contact tool opts the caller out and cancels queued i
   assert.match(buildInstructions('Emily'), /use the do_not_contact tool/);
 });
 
-test('review fixes: old reminder SMS needs consent and no STOP, at queue time and at send time', async () => {
+test('review fixes: booking texts need consent and no STOP, at queue time and at send time', async () => {
   noNetwork();
   const env = makeEnv();
   const l1 = await addLead(env, { sms_consent_at: null });
   await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', l1.id, daysAhead(5), 'a1'));
-  assert.deepEqual((await rows(env, 'SELECT channel FROM b2b_reminders WHERE lead_id = ?', l1.id)).map((x) => x.channel).sort(), ['email', 'email'], 'no consent: no SMS row');
+  assert.deepEqual([...new Set((await rows(env, 'SELECT channel FROM b2b_followup WHERE lead_id = ?', l1.id)).map((x) => x.channel))], ['email'], 'no consent: no text queued');
+  assert.equal((await rows(env, 'SELECT * FROM b2b_reminders')).length, 0);
   const l2 = await addLead(env, { phone: '+16045550999' });
-  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', l2.id, daysAhead(0.05), 'a2'));
+  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', l2.id, daysAhead(5), 'a2'));
+  assert.ok((await rows(env, "SELECT * FROM b2b_followup WHERE lead_id = ? AND channel = 'sms'", l2.id)).length >= 3);
   await env.DB.prepare("UPDATE b2b_leads SET sms_opt_out_at = 'x' WHERE id = ?").bind(l2.id).run();
-  await env.DB.prepare("UPDATE b2b_reminders SET due_at = '2000-01-01T00:00:00.000Z' WHERE lead_id = ?").bind(l2.id).run();
-  await setCfg(env, { SEND_ENABLED: '1', TWILIO_FROM: '+15550001111' });
-  const { sendDueReminders } = await import('../src/b2b.js');
-  let twilio = 0;
-  const out = await sendDueReminders({ ...env, TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't' }, Date.now(), async () => { twilio++; return new Response('{}'); });
-  assert.equal(twilio, 0, 'opted-out lead gets no SMS');
-  assert.equal(out.sent, 0);
-  assert.equal((await rows(env, "SELECT error FROM b2b_reminders WHERE lead_id = ? AND channel = 'sms'", l2.id))[0].error, 'opted out');
+  await env.DB.prepare("UPDATE b2b_followup SET due_at = ? WHERE lead_id = ? AND status = 'queued'").bind(new Date(Date.now() - 1000).toISOString(), l2.id).run();
+  await setCfg(env, { ...READY, FOLLOWUP_SMS: '1' });
+  const { runFollowups } = await import('../src/b2b_followup.js');
+  await runFollowups(env, Date.now(), { horizonMs: 0 });
+  assert.equal(calls.length, 0, 'opted-out lead gets no text');
+  const sms = await rows(env, "SELECT status, error FROM b2b_followup WHERE lead_id = ? AND channel = 'sms'", l2.id);
+  assert.ok(sms.every((x) => x.status === 'skipped'), JSON.stringify(sms)); // SMS 1 went at booking time, while texts were off
+  assert.ok(sms.filter((x) => x.error === 'opted out').length >= 3, JSON.stringify(sms));
 });
 
 // 2026-12-10: inbound calls may book too (test/telnyx-inbound-book.test.mjs); any event type but the 30 min one is refused.
@@ -545,6 +546,6 @@ test('cancel uses the assistant each event was created under, even after the ass
   const raw = JSON.stringify({ data: { id: 'm-stop', event_type: 'message.received', payload: { from: { phone_number: LEAD_PHONE }, text: 'STOP' } } });
   await call(env, '/api/b2b/telnyx/events', post(raw, signed(raw)));
   const dels = calls.filter((c) => c.method === 'DELETE');
-  assert.ok(dels.length >= 4);
+  assert.ok(dels.length >= 1);
   assert.ok(dels.every((d) => d.url.includes(`/ai/assistants/${READY.TELNYX_ASSISTANT_ID}/`)), 'old assistant id');
 });
