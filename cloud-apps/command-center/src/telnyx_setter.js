@@ -16,6 +16,7 @@ import { timingSafeEqualString } from './auth.js';
 import { readConfig, bookingUrl, paymentLinks, httpsUrl, newLeadId } from './b2b.js';
 import { CONSENT_VERSION } from './b2b_pages.js';
 import { smsInbound } from './sms_flow.js';
+import { smsDeliveryEvent } from './b2b_followup.js';
 
 export const TELNYX_API = 'https://api.telnyx.com/v2';
 export const ASSISTANT_NAME = 'MacFrames AI Setter';
@@ -333,7 +334,8 @@ export async function setterOnBooked(env, lead, booking, origin = 'https://jonma
   const cfg = await readConfig(db);
   const tz = validTz(lead.tz) || DEFAULT_TZ;
   // a lead who texted STOP keeps AI calls off even after START (START re-enables SMS only)
-  const plan = planJobs(lead, booking, nowMs, tz).filter((j) => !(j.channel === 'phone' && lead.voice_opt_out_at) && !(opts.skipConfirmSms && j.kind === 'confirm_sms'));
+  // opts.onlyCalls: the booking follow-up funnel (src/b2b_followup.js) sends the emails and texts; the setter keeps Emily's call
+  const plan = planJobs(lead, booking, nowMs, tz).filter((j) => !(j.channel === 'phone' && lead.voice_opt_out_at) && !(opts.skipConfirmSms && j.kind === 'confirm_sms') && !(opts.onlyCalls && j.channel !== 'phone'));
   const seq = seqAfterCancel ?? Number((await db.prepare('SELECT setter_cancel_seq FROM b2b_leads WHERE id = ?').bind(lead.id).first())?.setter_cancel_seq || 0);
   let queued = 0;
   for (const j of plan) {
@@ -701,6 +703,10 @@ async function signedRoute(request, env, kind, ctx) {
       console.error('sms inbound', err.message);
       return json({ ok: false, error: 'server_error' }, 500);
     }
+  }
+  if (type === 'message.sent' || type === 'message.finalized') { // carrier status of a follow-up text (src/b2b_followup.js)
+    const n = await smsDeliveryEvent(db, p).catch(() => 0);
+    return json({ ok: true, delivery: n });
   }
   if (/^call\.conversation\.ended$|^conversation\.ended$|^call\.ai_gather\.ended$/.test(type)) {
     let lead = /^l_[0-9a-f]{16}$/.test(String(md.lead_id || '')) ? await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(md.lead_id).first() : null;

@@ -91,6 +91,7 @@ function leadCard(l, nowMs, selectedId) {
   if (l.is_test) chips.push('<span class="chip test">test</span>');
   const sm = l.sms || null;
   if (sm && sm.needs_jon_at) chips.push('<span class="chip warn" title="SMS needs Jon">SMS: needs Jon</span>');
+  if (Array.isArray(l.followup) && l.followup.some((r) => r.status === 'failed' || r.status === 'unknown')) chips.push('<span class="chip warn" title="A booking email or text failed">follow-up failed</span>');
   if (sm && sm.dup && Array.isArray(sm.dup.others) && sm.dup.others.length) chips.push('<span class="chip warn" title="Duplicate Cal.com booking">dup booking</span>');
   const sel = selectedId != null && String(selectedId) === String(l.id) ? ' sel' : '';
   return `<button type="button" class="lc${sel}" data-id="${esc(l.id)}">` +
@@ -183,6 +184,21 @@ function fmtBooking(b, tz) {
   if (!Number.isFinite(t)) return '';
   try { return new Date(t).toLocaleString('en-US', { timeZone: tz || undefined, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }); } catch { return new Date(t).toISOString(); }
 }
+// Booking follow-ups (src/b2b_followup.js): every email and text with its status and real delivery status.
+const FU_LABEL = { email1: 'Email 1 (booked)', email2: 'Email 2 (day of call)', email2_test: 'Email 2 (test copy)', email_moved: 'Email (call moved)', sms1: 'SMS 1', sms2a: 'SMS 2a', sms2b: 'SMS 2b', sms3: 'SMS 3', sms4: 'SMS 4', daybefore: 'SMS day before', sms_moved: 'SMS (call moved)', jon_notify: 'Note to Jon', forward: 'Reply forwarded to Jon' };
+export function renderFollowups(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) return '';
+  const item = (r) => {
+    const label = FU_LABEL[r.kind] || (String(r.kind).startsWith('reply') ? 'Emily reply' : r.kind);
+    const when = r.sent_at ? 'sent ' + fmtDate(r.sent_at) : 'due ' + fmtDate(r.due_at);
+    const bad = r.status === 'failed' || r.status === 'unknown';
+    return `<li class="${bad ? 'warn' : ''}"><b>${esc(label)}</b> · ${esc(r.status)}${r.delivery ? ' · ' + esc(r.delivery) : ''} · ${esc(when)}${r.error ? ` <span class="muted">(${esc(r.error)})</span>` : ''}` +
+      (bad ? ` <button type="button" class="btn ghost" data-act="fu-retry" data-id="${esc(r.id)}">Retry</button>` : '') + '</li>';
+  };
+  return `<div class="blk"><h3>Booking emails and texts</h3><ul class="fu">${list.map(item).join('')}</ul></div>`;
+}
+
 export function renderSmsThread(sms, lead) {
   const s = sms || {};
   const rows = Array.isArray(s.thread) ? s.thread : [];
@@ -279,7 +295,7 @@ export function renderLead(lead, data, opts = {}) {
     .filter((k) => present(l[k]))
     .map((k) => [k === 'click_id' ? 'Click ID' : k, esc(l[k])]);
 
-  const tl = [['Created', 'created_at'], ['Booked', 'booked_at'], ['Call', 'call_at'], ['Showed', 'showed_at'], ['Won', 'won_at']]
+  const tl = [['Created', 'created_at'], ['Booked', 'booked_at'], ['Confirmed', 'confirmed_at'], ['Call', 'call_at'], ['Showed', 'showed_at'], ['Won', 'won_at']]
     .filter(([, k]) => present(l[k]))
     .map(([lab, k]) => [lab, esc(fmtDate(l[k]))]);
 
@@ -302,6 +318,7 @@ export function renderLead(lead, data, opts = {}) {
     `<div class="blk"><h3>Timeline</h3>${dl(tl)}</div>` +
     (Array.isArray(l.precall) && l.precall.length ? `<div class="blk"><h3>Pre-call prep (macframes.io/booked)</h3>${l.precall.map(renderPrecall).join('')}</div>` : '') +
     renderSmsThread(l.sms, l) +
+    renderFollowups(l.followup) +
     `<div class="blk"><h3><label for="lp-notes">Notes</label></h3><textarea id="lp-notes">${esc(l.notes || '')}</textarea>` +
     `<div class="row"><button type="button" class="btn" data-act="notes">Save notes</button></div></div>` +
     `<div class="blk"><h3>Payment links</h3>${pay}</div>` +
@@ -533,6 +550,13 @@ async function onLeadClick(e) {
     if (r.status === 401) return signedOut();
     if (!r.json.ok) { leadMsg('Could not simulate: ' + (r.json.error || 'error ' + r.status), 'err'); return; }
     state.leadMsg = { msg: 'Dry run recorded. Nothing was sent.', msgKind: 'ok' };
+    await load();
+    state.leadMsg = null;
+  } else if (act === 'fu-retry') {
+    const r = await api('/api/b2b/crm/followup/retry', { id: Number(b.dataset.id) });
+    if (r.status === 401) return signedOut();
+    if (!r.json.ok) { leadMsg('Could not retry: ' + (r.json.error || 'error ' + r.status), 'err'); return; }
+    state.leadMsg = { msg: 'Queued again: it goes out within a minute if the booking is still on.', msgKind: 'ok' };
     await load();
     state.leadMsg = null;
   } else if (act === 'copy') {

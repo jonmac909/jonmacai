@@ -141,8 +141,11 @@ test('idempotency: a second booking event, a webhook retry and two runners at on
   const sig = createHmac('sha256', 'cal-secret').update(raw).digest('hex');
   await call(env2, '/api/b2b/webhooks/calcom', post(raw, { 'X-Cal-Signature-256': sig }));
   await call(env2, '/api/b2b/webhooks/calcom', post(raw, { 'X-Cal-Signature-256': sig }));
-  assert.equal(sends().length, 4);
-  assert.equal((await rows(env2, "SELECT * FROM b2b_setter_jobs WHERE kind = 'confirm_sms'")).length, 0, 'live burst replaces the setter confirmation text');
+  // 2026-12-12: a booking no longer starts this burst; the booking texts are src/b2b_followup.js (off here: nothing sent)
+  assert.equal(sends().length, 0);
+  assert.equal((await thread(env2, l2.id)).length, 0);
+  assert.equal((await rows(env2, "SELECT * FROM b2b_followup WHERE kind = 'sms1'")).length, 1, 'one SMS 1 row for two deliveries');
+  assert.equal((await rows(env2, "SELECT * FROM b2b_setter_jobs WHERE kind = 'confirm_sms'")).length, 0, 'the setter keeps only the AI call');
 });
 
 test('quiet hours: outside 9:00-19:00 lead time the burst waits for the next 9:00 and the cron sends it then', async () => {
