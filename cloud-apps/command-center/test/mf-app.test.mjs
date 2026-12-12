@@ -220,7 +220,7 @@ test('/go: 3 headline variants, highlighted words, A asterisk to the guarantee t
     assert.ok(h.includes(`youtube-nocookie.com/embed/${VSL_YOUTUBE_ID}?autoplay=1&amp;mute=1`) && h.includes(`playlist=${VSL_YOUTUBE_ID}`));
     assert.equal(VSL_YOUTUBE_ID, 'oDKNMi1-Lfs');
     const btns = [...h.replace(/<div class="app" id="mfApp"[\s\S]*$/, '').matchAll(/<a class="btn[^"]*" href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => `${m[2]} ${m[1]}`);
-    assert.deepEqual(btns, [`${v === 'd' ? 'Schedule Demo →' : 'Yes, Book My Strategy Call →'} #qualify`], 'd: Schedule Demo; the old a/b/c keep theirs');
+    assert.deepEqual(btns, [`${v === 'd' ? 'Schedule Demo' : 'Yes, Book My Strategy Call →'} #qualify`], 'd: Schedule Demo; the old a/b/c keep theirs');
     const body = h.slice(h.indexOf('<body>'), h.indexOf('<footer'));
     assert.doesNotMatch(body, /class="hdr"|id="proof"|id="compare"|id="questions"|class="gbar"|testimonial|sticky|<nav/i, 'nothing but headline, sub, video, button, footer');
     assert.deepEqual([...body.replace(/<div class="app" id="mfApp"[\s\S]*$/, '').matchAll(/<(h1|p|div|footer) class="([^"]+)"/g)].map((m) => `${m[1]}.${m[2]}`).filter((x) => !/^div\.(video|wrap)/.test(x)),
@@ -243,7 +243,7 @@ test('/go: 3 headline variants, highlighted words, A asterisk to the guarantee t
   assert.ok(d.includes('<h1>Give Us <em class="hl">7 Days</em>, And We&#39;ll Install A Proven <em class="hl">AI Content Machine</em> Into Your Business</h1>'));
   assert.ok(d.includes('<p class="sub">If You Don&#39;t Get <b>30 Videos</b> Made In The First Month - You Don&#39;t Pay!<a class="ast" href="/terms#guarantee" aria-label="Guarantee terms">*</a></p>'), 'plain spaced hyphen, bold 30 Videos, asterisk to the guarantee');
   assert.doesNotMatch(d.match(/<p class="sub">[\s\S]*?<\/p>/)[0], /—|&mdash;/, 'no em dash');
-  assert.ok(d.includes('data-app-open>Schedule Demo →</a>'));
+  assert.ok(d.includes('data-app-open>Schedule Demo</a>'));
   assert.ok(goPage({}, 'd', MF_PATHS, '/').includes('"page":"/"') && d.includes('"page":"/go"'), 'the root records page /');
   const a = goPage({}, 'a', MF_PATHS);
   assert.ok(a.includes('<h1>Give Us 30 Days, And We’ll Put <em class="hl">15 Shorts And 2 Long Videos</em> Live On Your Channel With <em class="hl">Your Own AI Content Machine</em></h1>'));

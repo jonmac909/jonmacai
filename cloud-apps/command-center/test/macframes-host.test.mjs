@@ -38,7 +38,7 @@ test('macframes.io/ serves the /go page (variant d, 200, no redirect, noindex); 
   assert.match(rt, /<section class="wrap go" id="top" data-variant="d">/);
   assert.match(rt, /<h1>Give Us <em class="hl">7 Days<\/em>, And We&#39;ll Install A Proven <em class="hl">AI Content Machine<\/em> Into Your Business<\/h1>/);
   assert.match(rt, /window\.MF_VARIANT="d";/); assert.match(rt, /"page":"\/"/, 'the popup records page / for leads from the root');
-  assert.match(rt, />Schedule Demo →<\/a>/);
+  assert.match(rt, />Schedule Demo<\/a>/);
   assert.doesNotMatch(rt, /id="proof"|id="compare"|class="hdr"/, 'not the old homepage');
   assert.match(rt, /<div class="app" id="mfApp" hidden>/, 'the popup');
   for (const cookie of ['', 'mf_var=a', 'mf_var=b', 'mf_var=c']) {
