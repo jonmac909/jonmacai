@@ -386,6 +386,15 @@ export function appOutcome(a, final) {
   if (final && a.invest === 'no') return 'not_fit_invest';
   return final ? 'qualified' : 'started';
 }
+// Popup rate limits per IP (10-minute window): at most APP_START_RATE_MAX new applications (Started rows), and at most
+// RATE_MAX (B2B_APPLY_RATE_MAX) finished ones (qualified or not a fit). Partial saves never count toward the strict one.
+const APP_START_RATE_MAX = 20;
+const appRateLimited = () => json({ ok: false, error: 'rate_limited' }, 429, { 'Retry-After': '600' });
+async function appFinishLimited(db, env, request, now, ipHash = null) {
+  const h = ipHash || (await sha256Hex(`b2b|${clientIp(request)}`));
+  const done = await db.prepare('SELECT COUNT(*) AS n FROM b2b_leads WHERE ip_hash = ? AND app_done_at >= ?').bind(h, iso(now - RATE_WINDOW_MS)).first();
+  return (done?.n || 0) >= (Number(env.B2B_APPLY_RATE_MAX) || RATE_MAX);
+}
 async function applyApp(request, env, ctx, body, cfg, now) {
   const db = env.DB; const nowIso = iso(now);
   const final = body.final === true;
@@ -442,6 +451,7 @@ async function applyApp(request, env, ctx, body, cfg, now) {
       if (t === 'qualified') out.booking_url = bookingUrl(cfg.BOOKING_URL, row) || bookingUrl(DEFAULT_BOOKING_URL, row);
       return json(out);
     }
+    if (outcome !== 'started' && (await appFinishLimited(db, env, request, now))) return appRateLimited();
     const keys = Object.keys(cols);
     await db.prepare(`UPDATE b2b_leads SET ${keys.map((k) => `${k} = ?`).join(', ')}, tier = ?, stage = ?, stage_at = CASE WHEN stage = ? THEN stage_at ELSE ? END, updated_at = ? WHERE id = ?`)
       .bind(...keys.map((k) => cols[k] ?? null), tier, stage, stage, nowIso, nowIso, row.id).run();
@@ -449,10 +459,12 @@ async function applyApp(request, env, ctx, body, cfg, now) {
     if (tier === 'qualified') await promoteDemoLead(db, lead.email, row.id, nowIso);
     return done(row.id, key0);
   }
-  // the first save: a new row (same rules as the old form: rate limit per IP, never edits an existing lead)
+  // the first save: a new row (never edits an existing lead). Rate limits per IP: new rows (mostly Q8 Started saves)
+  // have their own loose cap, so people sharing a mobile carrier's address are not held; finished applications keep the strict one.
   const ipHash = await sha256Hex(`b2b|${clientIp(request)}`);
-  const recent = await db.prepare('SELECT COUNT(*) AS n FROM b2b_leads WHERE ip_hash = ? AND updated_at >= ?').bind(ipHash, iso(now - RATE_WINDOW_MS)).first();
-  if ((recent?.n || 0) >= (Number(env.B2B_APPLY_RATE_MAX) || RATE_MAX)) return json({ ok: false, error: 'rate_limited' }, 429, { 'Retry-After': '600' });
+  const recent = await db.prepare('SELECT COUNT(*) AS n FROM b2b_leads WHERE ip_hash = ? AND created_at >= ?').bind(ipHash, iso(now - RATE_WINDOW_MS)).first();
+  if ((recent?.n || 0) >= (Number(env.B2B_APP_START_RATE_MAX) || APP_START_RATE_MAX)) return appRateLimited();
+  if (outcome !== 'started' && (await appFinishLimited(db, env, request, now, ipHash))) return appRateLimited();
   const at = attribution(body, request);
   const editKey = randHex(16);
   const existing = await db.prepare('SELECT id, stage FROM b2b_leads WHERE email = ? ORDER BY created_at DESC LIMIT 1').bind(lead.email).first();
