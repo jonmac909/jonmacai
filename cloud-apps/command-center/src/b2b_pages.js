@@ -931,7 +931,9 @@ const FAQ_JS = `
 })();
 `;
 const jsonForScript = (o) => JSON.stringify(o).replace(/</g, '\\u003c');
-export const appScript = (opts) => `(${appClient.toString()})(${jsonForScript({ page: '/', variant: '', booking: DEFAULT_BOOKING_URL, cc: APP_COUNTRIES.map(([c, , d]) => `${c}:${d}`), ...opts })});`;
+// wrangler bundles with esbuild keepNames, which adds __name(fn, "name") calls inside appClient's source; no __name
+// exists in a browser, so the shim (same as bookedCal's) keeps the popup alive.
+export const appScript = (opts) => `var __name=window.__name||function(f){return f};(${appClient.toString()})(${jsonForScript({ page: '/', variant: '', booking: DEFAULT_BOOKING_URL, cc: APP_COUNTRIES.map(([c, , d]) => `${c}:${d}`), ...opts })});`;
 
 // The 4 "What you get" cards (Neon 12-10), all facts from the offer copy above.
 // Jon's credentials: no longer separate boxes on /apply (the credibility strip replaces them), still read by the
