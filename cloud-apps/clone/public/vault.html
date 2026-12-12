@@ -96,7 +96,9 @@ a:focus-visible,summary:focus-visible{outline:3px solid var(--sig);outline-offse
   border:1px solid rgba(255,255,255,.2);background:#F8FDFF;border-radius:999px;padding:12px 20px;
   font-family:var(--util);font-size:14px;font-weight:900;color:#02101F;white-space:nowrap;
   box-shadow:0 20px 50px rgba(2,9,22,.32);opacity:0;transition:opacity .18s}
-.vv-hero:hover .vv-label,.vv-hero:not([data-state="playing"]) .vv-label{opacity:1}
+/* the pill shows while muted (Watch) or paused (Play); while playing only for 1.5 s after a tap/click or mouse move (.vv-show) */
+.vv-label{visibility:hidden;transition:opacity .35s,visibility 0s linear .35s}
+.vv-hero:not([data-state="playing"]) .vv-label,.vv-hero.vv-show .vv-label{opacity:1;visibility:visible;transition:opacity .18s}
 .vv-fs{position:absolute;bottom:14px;right:14px;z-index:20;display:grid;place-items:center;
   width:42px;height:42px;border-radius:50%;border:1px solid rgba(255,255,255,.25);color:#fff;
   background:rgba(2,9,22,.72);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
@@ -500,13 +502,21 @@ h1{font-size:clamp(40px,5.4vw,60px);line-height:1.08}
     /* captions off: the url params ask, these enforce it once the player is up */
     function noCC(){cmd(f,'unloadModule',['captions']);cmd(f,'unloadModule',['cc']);}
     f.addEventListener('load',function(){[300,1200,3000].forEach(function(d){setTimeout(noCC,d)});});
+    /* while playing, the pill flashes for 1.5 s after a tap/click or mouse move, then fades */
+    var hideT=0;
+    function flash(){
+      clearTimeout(hideT);
+      if(h.dataset.state!=='playing'){h.classList.remove('vv-show');return;}
+      h.classList.add('vv-show');hideT=setTimeout(function(){h.classList.remove('vv-show');},1500);
+    }
     t.addEventListener('click',function(){
       var s=h.dataset.state;
       if(s==='muted'){cmd(f,'unMute');cmd(f,'seekTo',[0,true]);cmd(f,'playVideo');set('playing','Pause');}
-      else if(s==='playing'){cmd(f,'pauseVideo');set('paused','Resume');}
+      else if(s==='playing'){cmd(f,'pauseVideo');set('paused','Play');}
       else{cmd(f,'playVideo');set('playing','Pause');}
-      noCC();setTimeout(noCC,600);
+      flash();noCC();setTimeout(noCC,600);
     });
+    h.addEventListener('mousemove',flash);
     if(fs)fs.addEventListener('click',function(){
       if(document.fullscreenElement)document.exitFullscreen();
       else if(h.requestFullscreen)h.requestFullscreen();

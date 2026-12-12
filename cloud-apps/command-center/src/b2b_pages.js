@@ -444,6 +444,10 @@ export function vslYouTube(id) {
 }
 // The clone page's vv-hero styles (cloud-apps/clone/public/index.html), copied as they are; its --util font is our Poppins.
 // The player fills the existing .vsl frame, so the hero keeps its size, border and glow.
+// 2026-12-12 (Jon, iPhone): the Pause pill stayed over the video the whole time (iOS keeps :hover after a tap). No :hover
+// rule now: while playing, the pill shows only with .vv-show (set by VV_JS for 1.5 s after a tap/click or mouse movement),
+// then fades and is visibility:hidden. Muted (Watch) and paused (Play) keep it on. The pill never takes taps
+// (pointer-events:none); the full-frame .vv-toggle is the tap layer, so a tap anywhere toggles pause/play.
 export const VV_CSS = `
 .vsl .vv-hero{position:absolute;inset:0;aspect-ratio:auto;border-radius:0}
 .vv-hero{background:#061426}
@@ -453,7 +457,8 @@ export const VV_CSS = `
   border:1px solid rgba(255,255,255,.2);background:#F8FDFF;border-radius:999px;padding:12px 20px;
   font-family:var(--font);font-size:14px;font-weight:900;color:#02101F;white-space:nowrap;
   box-shadow:0 20px 50px rgba(2,9,22,.32);opacity:0;transition:opacity .18s}
-.vv-hero:hover .vv-label,.vv-hero:not([data-state="playing"]) .vv-label{opacity:1}
+.vv-label{visibility:hidden;transition:opacity .35s,visibility 0s linear .35s}
+.vv-hero:not([data-state="playing"]) .vv-label,.vv-hero.vv-show .vv-label{opacity:1;visibility:visible;transition:opacity .18s}
 .vv-fs{position:absolute;bottom:14px;right:14px;z-index:20;display:grid;place-items:center;
   width:42px;height:42px;border-radius:50%;border:1px solid rgba(255,255,255,.25);color:#fff;
   background:rgba(2,9,22,.72);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
@@ -470,7 +475,7 @@ html.vv-fs-lock,body.vv-fs-lock{overflow:hidden;height:100%}
 .vv-fs[aria-pressed="true"] .vv-fs-open{display:none}
 .vv-fs[aria-pressed="true"] .vv-fs-close{display:block}
 `;
-// The clone page's YouTube player script, copied as it is.
+// The clone page's YouTube player script (same in cloud-apps/clone/public), plus the pill auto-hide (flash / vv-show).
 export const VV_JS = `
 (function(){
   function cmd(f,func,args){
@@ -482,13 +487,20 @@ export const VV_JS = `
     function set(state,label){h.dataset.state=state;l.textContent=label;t.setAttribute('aria-label',label);}
     function noCC(){cmd(f,'unloadModule',['captions']);cmd(f,'unloadModule',['cc']);}
     f.addEventListener('load',function(){[300,1200,3000].forEach(function(d){setTimeout(noCC,d)});});
+    var hideT=0;
+    function flash(){
+      clearTimeout(hideT);
+      if(h.dataset.state!=='playing'){h.classList.remove('vv-show');return;}
+      h.classList.add('vv-show');hideT=setTimeout(function(){h.classList.remove('vv-show');},1500);
+    }
     t.addEventListener('click',function(){
       var s=h.dataset.state;
       if(s==='muted'){cmd(f,'unMute');cmd(f,'seekTo',[0,true]);cmd(f,'playVideo');set('playing','Pause');}
-      else if(s==='playing'){cmd(f,'pauseVideo');set('paused','Resume');}
+      else if(s==='playing'){cmd(f,'pauseVideo');set('paused','Play');}
       else{cmd(f,'playVideo');set('playing','Pause');}
-      noCC();setTimeout(noCC,600);
+      flash();noCC();setTimeout(noCC,600);
     });
+    h.addEventListener('mousemove',flash);
     if(fs){
       function fsEl(){
         return document.fullscreenElement||document.webkitFullscreenElement||
