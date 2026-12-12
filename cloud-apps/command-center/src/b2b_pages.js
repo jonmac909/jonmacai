@@ -546,7 +546,8 @@ window.addEventListener('message',function(e){if(!on||e.source!==f.contentWindow
 // macframes.io time on site (card t_bc7c6db6f5f24f36, src/mftrack.js mfTimeBeat): counts only while the tab is visible
 // (Page Visibility API) and sends the running total for this page view {n:'time', pv, ms} about every 15 s while visible,
 // plus once when the tab is hidden and on pagehide. A back/forward cache restore keeps counting the same page view.
-// One page view stops at 60 minutes. Never throws.
+// One page view stops at 60 minutes. A heartbeat over 45 s late means the device slept (no visibilitychange on a closed
+// lid): that gap is not counted. Never throws.
 export const TIME_JS = `
 (function(){try{
 var CAP=36e5,d=document,w=window,pv='',acc=0,t0=null,last=0,done=0,H='0123456789abcdef',r=null;
@@ -563,7 +564,8 @@ w.addEventListener('pagehide',function(){pause();send()});
 w.addEventListener('pageshow',function(e){if(e&&e.persisted&&!hidden()&&t0===null&&!done)t0=Date.now()});
 d.addEventListener('visibilitychange',function(){if(hidden()){pause();send()}else if(t0===null&&!done)t0=Date.now()});
 if(!hidden())t0=Date.now();
-setInterval(function(){if(t0!==null)send()},15000);
+var lt=Date.now();
+setInterval(function(){var n=Date.now();if(t0!==null&&n-lt>45000){acc+=Math.max(0,lt-t0);t0=n}lt=n;if(t0!==null)send()},15000);
 }catch(e){}})();
 `;
 

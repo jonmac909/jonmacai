@@ -43,6 +43,7 @@ function browser() {
     pagehide() { fire(on.win, 'pagehide', { persisted: false }); },
     sent: () => beats.map((b) => JSON.parse(b.s)).filter((x) => x.n === 'time'),
     interval: () => tick?.ms,
+    sleep(ms) { t += ms; if (tick) tick.f(); }, // the device sleeps: no timer runs, then one late tick
   };
   return api;
 }
@@ -62,6 +63,12 @@ test('page: heartbeat about every 15 s while visible; hidden time is not counted
   assert.equal(b.sent().at(-1).ms, 46000, 'only visible time: 31 s + 15 s');
   const ids = new Set(b.sent().map((x) => x.pv));
   assert.equal(ids.size, 1); assert.match([...ids][0], /^[0-9a-f]{32}$/);
+});
+
+test('page: a device sleep (no visibilitychange, a very late heartbeat) is not counted', () => {
+  const b = browser();
+  b.wait(30000); b.sleep(10 * 60 * 1000); b.wait(15000);
+  assert.ok(b.sent().at(-1).ms <= 46000, `got ${b.sent().at(-1).ms}`);
 });
 
 test('page: final send on pagehide', () => {
@@ -99,8 +106,14 @@ test('server: engaged time is stored per page view and only goes up; backward an
   assert.equal(t.length, 1);
   const v = rows(db, 'SELECT visitor_id, session_id FROM mf_visits')[0];
   assert.deepEqual([t[0].pv_id, t[0].active_ms, t[0].visitor_id, t[0].session_id, t[0].path], [PV, 15000, v.visitor_id, v.session_id, '/']);
+  db.sqlite.exec(`UPDATE mf_time SET updated_at = '${new Date(Date.now() - 15000).toISOString()}'`); // the last beat was 15 s ago
   assert.equal((await post({ n: 'time', pv: PV, ms: 30000 })).status, 204);
   assert.equal(rows(db, 'SELECT active_ms FROM mf_time')[0].active_ms, 30000);
+  assert.equal((await post({ n: 'time', pv: PV, ms: 31000 })).status, 429, 'at most one write a second');
+  db.sqlite.exec(`UPDATE mf_time SET updated_at = '${new Date(Date.now() - 5000).toISOString()}'`);
+  assert.equal((await post({ n: 'time', pv: PV, ms: 40000 })).status, 204);
+  const kept = rows(db, 'SELECT active_ms FROM mf_time')[0].active_ms;
+  assert.ok(kept >= 35000 && kept <= 37500, `a 10 s jump 5 s after the last beat is cut to about 5 s + slack: ${kept}`);
   assert.equal((await post({ n: 'time', pv: PV, ms: 20000 })).status, 400, 'backwards');
   assert.equal((await post({ n: 'time', pv: PV, ms: 600000 })).status, 400, 'more than the time since the page opened');
   assert.equal((await post({ n: 'time', pv: PV2, ms: 600000 })).status, 400, 'a new page view cannot claim more than the elapsed time either');
@@ -108,7 +121,10 @@ test('server: engaged time is stored per page view and only goes up; backward an
     assert.equal((await post(junk)).status, 400, JSON.stringify(junk));
   }
   t = rows(db, 'SELECT * FROM mf_time');
-  assert.equal(t.length, 1); assert.equal(t[0].active_ms, 30000, 'unchanged by the rejected ones');
+  assert.equal(t.length, 1); assert.equal(t[0].active_ms, kept, 'unchanged by the rejected ones');
+  // a new page view starts at most at 20 s (its first beat is due at 15 s)
+  assert.equal((await post({ n: 'time', pv: PV2, ms: 35000 })).status, 204);
+  assert.equal(rows(db, 'SELECT active_ms FROM mf_time WHERE pv_id = ?', PV2)[0].active_ms, 20000);
   assert.equal(rows(db, "SELECT COUNT(*) AS n FROM mf_events WHERE name = 'time'")[0].n, 0, 'time beats are not page events');
   // an unknown visitor stores nothing
   assert.equal((await post({ n: 'time', pv: PV2, ms: 1000 }, { Cookie: `mf_vid=${'ef'.repeat(16)}` })).status, 400);
@@ -117,7 +133,8 @@ test('server: engaged time is stored per page view and only goes up; backward an
 test('server: a page view is capped at 60 minutes', async () => {
   const { db, post, ago } = await visit();
   ago(3 * 3600);
-  assert.equal((await post({ n: 'time', pv: PV, ms: 3600000 })).status, 204);
+  assert.equal((await post({ n: 'time', pv: PV, ms: 15000 })).status, 204);
+  db.sqlite.exec(`UPDATE mf_time SET active_ms = 3590000, updated_at = '${new Date(Date.now() - 60000).toISOString()}'`);
   assert.equal((await post({ n: 'time', pv: PV, ms: 3700000 })).status, 204, 'over the cap: kept at the cap');
   assert.equal(rows(db, 'SELECT active_ms FROM mf_time')[0].active_ms, 3600000);
 });
@@ -183,6 +200,29 @@ test('Track: visits from before time counting have "no data", never 0', () => {
   const html = T.renderTrack({ main: { ok: true, ...none } }, { view: 'macframes' }, {});
   assert.match(html, /no data/);
   assert.doesNotMatch(html.slice(html.indexOf('Recent visits')), />0s</);
+});
+
+test('beacon: video steps sent at once are stored in step order, even when 50% is stored before 25%', async () => {
+  const { db, post } = await visit();
+  const t = (s) => new Date(Date.now() - s * 1000).toISOString();
+  // prod 12-12: the 50% beacon stamped .470 was stored before the 25% one (request a moment later)
+  assert.equal((await post({ n: 'vsl_play', v: 'hero', p: '/' })).status, 204);
+  assert.equal((await post({ n: 'vsl_50', v: 'hero', p: '/' })).status, 204);
+  db.sqlite.exec(`UPDATE mf_events SET at = CASE name WHEN 'vsl_play' THEN '${t(20)}' ELSE '${t(1)}' END`);
+  const at50 = rows(db, "SELECT at FROM mf_events WHERE name = 'vsl_50'")[0].at;
+  for (const n of ['vsl_25', 'vsl_75', 'vsl_unmute']) assert.equal((await post({ n, v: 'hero', p: '/' })).status, 204);
+  assert.equal(rows(db, "SELECT at FROM mf_events WHERE name = 'vsl_25'")[0].at, new Date(Date.parse(at50) - 1).toISOString(), '1 ms before the 50%');
+  // and the other way round: a later step whose request was stamped before an earlier step already stored
+  db.sqlite.exec(`UPDATE mf_events SET at = '${t(-5)}' WHERE name = 'vsl_75'`); // 75% stored 5 s "ahead"
+  assert.equal((await post({ n: 'vsl_95', v: 'hero', p: '/' })).status, 204);
+  assert.ok(rows(db, "SELECT at FROM mf_events WHERE name = 'vsl_95'")[0].at > rows(db, "SELECT at FROM mf_events WHERE name = 'vsl_75'")[0].at, '95% after 75%');
+  assert.deepEqual(rows(db, 'SELECT name FROM mf_events ORDER BY at, id').map((r) => r.name), ['vsl_play', 'vsl_25', 'vsl_50', 'vsl_unmute', 'vsl_75', 'vsl_95']);
+  assert.ok(rows(db, 'SELECT at FROM mf_events').every((r) => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(r.at)), 'same time format');
+});
+
+test('Track: a visit under 20 s old with no beat yet is "no data", not 0', () => {
+  const d = M.mfAggregate(FIX, { ...OPTS, now: Date.parse('2026-12-12T18:00:10.000Z') });
+  assert.equal(d.recent.find((r) => r.session_id === 's3').time_ms, null);
 });
 
 test('Track: events listed in the order they happened, video milestones always 25%, 50%, 75%', () => {

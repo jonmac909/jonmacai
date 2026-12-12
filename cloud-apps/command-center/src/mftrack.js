@@ -190,6 +190,23 @@ export function trackRedirect(request, env, ctx, url) {
 }
 
 // ---- POST macframes.io/api/mf/e: { n: name, v?: value, p?: path, x?: /go variant, a?: { utm_*, referrer } }, text/plain (sendBeacon) or JSON ----
+// Video progress steps of one video can only happen in this order. The page sends each as its own beacon, so a jump past
+// 25% and 50% in one instant sends two at once; they reach the server in parallel and were stamped a few ms apart in
+// either order (prod 12-12: 50% at .470, 25% at .475). The stored time is kept in step order instead: a step is stamped
+// at least 1 ms after the latest earlier step of the same video and visit already stored, and at least 1 ms before the
+// earliest later one. One INSERT ... SELECT, so D1 runs it atomically against the other beacon's row.
+const PROGRESS = ['vsl_play', 'vsl_25', 'vsl_50', 'vsl_75', 'vsl_95', 'vsl_100'];
+const ISO_FMT = "'%Y-%m-%dT%H:%M:%fZ'";
+function stepAt(name, sid, value, nowIso) {
+  const r = PROGRESS.indexOf(name);
+  if (r < 0 || !sid) return { sql: '?', args: [nowIso] };
+  const lower = PROGRESS.slice(0, r); const higher = PROGRESS.slice(r + 1);
+  const q = (agg, names) => `(SELECT ${agg}(at) FROM mf_events WHERE session_id = ? AND COALESCE(value, '') = ? AND name IN (${names.map((n) => `'${n}'`).join(', ')}))`;
+  const parts = []; const args = [];
+  if (lower.length) { parts.push(`WHEN ${q('MAX', lower)} >= ? THEN strftime(${ISO_FMT}, julianday(${q('MAX', lower)}) + 1.0 / 86400000)`); args.push(sid, value || '', nowIso, sid, value || ''); }
+  if (higher.length) { parts.push(`WHEN ${q('MIN', higher)} <= ? THEN strftime(${ISO_FMT}, julianday(${q('MIN', higher)}) - 1.0 / 86400000)`); args.push(sid, value || '', nowIso, sid, value || ''); }
+  return { sql: `CASE ${parts.join(' ')} ELSE ? END`, args: [...args, nowIso] };
+}
 const EVENT_ATTR = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
 const ejson = (status, body, extra = {}) => new Response(body ? JSON.stringify(body) : null, { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', ...extra } });
 export async function mfEventApi(request, env) {
@@ -225,8 +242,9 @@ export async function mfEventApi(request, env) {
     if (sid) h = { 'Set-Cookie': setCookie('mf_sid', sid, SESSION_S) };
     const bot = botReason(request) ? 1 : 0; const team = isTeam(request, null) ? 1 : 0;
     const once = ONCE.has(name) ? ' AND NOT EXISTS (SELECT 1 FROM mf_events WHERE session_id IS ? AND name = ? AND COALESCE(value, \'\') = ?)' : '';
-    const args = [iso(now), name, value, path, vid, sid, bot, team, ...extra, vid, iso(now - EVENT_WINDOW_MS), EVENT_MAX, ...(once ? [sid, name, value || ''] : [])];
-    const r = await env.DB.prepare(`INSERT INTO mf_events (at, name, value, path, visitor_id, session_id, is_bot, team, variant, ${EVENT_ATTR.join(', ')}, referrer) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    const st = stepAt(name, sid, value, iso(now));
+    const args = [...st.args, name, value, path, vid, sid, bot, team, ...extra, vid, iso(now - EVENT_WINDOW_MS), EVENT_MAX, ...(once ? [sid, name, value || ''] : [])];
+    const r = await env.DB.prepare(`INSERT INTO mf_events (at, name, value, path, visitor_id, session_id, is_bot, team, variant, ${EVENT_ATTR.join(', ')}, referrer) SELECT ${st.sql}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       WHERE (SELECT COUNT(*) FROM mf_events WHERE visitor_id = ? AND at >= ?) < ?${once}`).bind(...args).run();
     if (!r?.meta?.changes && !once) return ejson(429, { ok: false, error: 'rate_limited' }, h);
   } catch (err) { await countError(env, err); }
@@ -237,10 +255,16 @@ export async function mfEventApi(request, env) {
 // The page (src/b2b_pages.js TIME_JS) counts only while the tab is visible and sends the running total about every 15 s
 // and once more when the tab is hidden or closed. Stored per page view in mf_time (migrations/0077_mf_time.sql), a
 // total that only goes up, capped at 60 minutes. Same checks as the events (origin, size, a visitor the server gave
-// out) plus: a total can never be more than the time since the visit's first page view (+ a few seconds of clock
-// slack), a total smaller than the stored one is refused, and a visitor can start at most EVENT_MAX page views a window.
+// out) plus:
+// - refused (400, nothing stored): junk, a total smaller than the stored one, a total longer than the visit so far (its
+//   first page view + a little clock slack), another visitor's page view;
+// - a jump bigger than the time since the last stored beat (+ slack) is cut to that (a late beat costs a few seconds,
+//   then the next beats catch up); a page view's first total is at most FIRST_MAX (the first beat is due at 15 s);
+// - a page view takes at most one write a second and BEATS_MAX writes; a visitor starts at most EVENT_MAX page views a window.
 export const TIME_CAP_MS = 60 * 60 * 1000;
-const TIME_SLACK_MS = 5000;
+const TIME_SLACK_MS = 2000;
+const FIRST_MAX_MS = 20000;
+const BEATS_MAX = 400; // 60 min of 15 s heartbeats is 240, plus hide/show sends
 async function mfTimeBeat(request, env, b) {
   const pv = typeof b.pv === 'string' && ID_RE.test(b.pv) ? b.pv : null;
   const raw = typeof b.ms === 'number' ? b.ms : NaN;
@@ -257,22 +281,27 @@ async function mfTimeBeat(request, env, b) {
     if (!seen) return ejson(400, { ok: false, error: 'unknown_visitor' });
     if (!sid) sid = seen.session_id || null;
     if (sid) h = { 'Set-Cookie': setCookie('mf_sid', sid, SESSION_S) };
-    const old = await db.prepare('SELECT visitor_id, session_id, active_ms FROM mf_time WHERE pv_id = ?').bind(pv).first();
+    const old = await db.prepare('SELECT visitor_id, session_id, active_ms, updated_at, beats FROM mf_time WHERE pv_id = ?').bind(pv).first();
     if (old && old.visitor_id !== vid) return ejson(400, { ok: false, error: 'not_yours' }, h);
-    if (old && ms === Number(old.active_ms)) return ejson(204, null, h);
-    if (old && ms < Number(old.active_ms)) return ejson(400, { ok: false, error: 'backwards' }, h);
+    const was = Number(old?.active_ms) || 0;
+    if (old && ms === was) return ejson(204, null, h);
+    if (old && ms < was) return ejson(400, { ok: false, error: 'backwards' }, h);
     // The visit (session) this page view belongs to started at its first page view: visible time cannot be longer.
     const vsid = old?.session_id || sid;
     const start = await db.prepare("SELECT MIN(at) AS t FROM mf_visits WHERE visitor_id = ? AND session_id IS ? AND kind = 'page'").bind(vid, vsid).first();
     const t0 = Date.parse(start?.t || '');
     if (!Number.isFinite(t0) || ms > now - t0 + TIME_SLACK_MS) return ejson(400, { ok: false, error: 'too_big' }, h);
     if (old) {
-      await db.prepare('UPDATE mf_time SET active_ms = ?, updated_at = ?, beats = beats + 1 WHERE pv_id = ? AND visitor_id = ? AND active_ms < ?').bind(ms, iso(now), pv, vid, ms).run();
+      const since = now - (Date.parse(old.updated_at) || now);
+      if (since < 1000 || Number(old.beats) >= BEATS_MAX) return ejson(429, { ok: false, error: 'rate_limited' }, h);
+      const keep = Math.min(ms, was + since + TIME_SLACK_MS);
+      await db.prepare('UPDATE mf_time SET active_ms = ?, updated_at = ?, beats = beats + 1 WHERE pv_id = ? AND visitor_id = ? AND active_ms < ?').bind(keep, iso(now), pv, vid, keep).run();
     } else {
       const r = await db.prepare(`INSERT INTO mf_time (pv_id, visitor_id, session_id, path, started_at, updated_at, active_ms) SELECT ?, ?, ?, ?, ?, ?, ?
         WHERE (SELECT COUNT(*) FROM mf_time WHERE visitor_id = ? AND started_at >= ?) < ? ON CONFLICT (pv_id) DO NOTHING`)
-        .bind(pv, vid, vsid, path, iso(now), iso(now), ms, vid, iso(now - EVENT_WINDOW_MS), EVENT_MAX).run();
-      if (!r?.meta?.changes) return ejson(429, { ok: false, error: 'rate_limited' }, h);
+        .bind(pv, vid, vsid, path, iso(now), iso(now), Math.min(ms, FIRST_MAX_MS), vid, iso(now - EVENT_WINDOW_MS), EVENT_MAX).run();
+      // no row written: the per-visitor limit, or the same page view's other first beat won a race (then all is fine)
+      if (!r?.meta?.changes && !(await db.prepare('SELECT 1 AS x FROM mf_time WHERE pv_id = ? AND visitor_id = ?').bind(pv, vid).first())) return ejson(429, { ok: false, error: 'rate_limited' }, h);
     }
   } catch (err) { await countError(env, err); }
   return ejson(204, null, h);
@@ -362,7 +391,13 @@ export function mfAggregate(data = {}, opts = {}) {
   const timeBy = new Map();
   for (const t of data.times || []) if (sids.has(t.session_id)) timeBy.set(t.session_id, (timeBy.get(t.session_id) || 0) + Math.max(0, Math.min(Number(t.active_ms) || 0, TIME_CAP_MS)));
   const since = data.time_since || null;
-  for (const s of list) s.ms = timeBy.has(s.id) ? timeBy.get(s.id) : since && s.entry.at >= since ? 0 : null;
+  // No beat at all: 0 s if the visit came after counting started (left at once, or no JavaScript), except a visit still
+  // under 20 s old (its first beat is not due yet): "no data" for now.
+  const fresh = iso((opts.now ?? Date.now()) - 20000);
+  for (const s of list) {
+    const last = s.pages[s.pages.length - 1].at;
+    s.ms = timeBy.has(s.id) ? timeBy.get(s.id) : since && s.entry.at >= since && last < fresh ? 0 : null;
+  }
   const timed = (ss) => ss.map((s) => s.ms).filter((x) => x != null);
   const leads = (data.leads || []).filter((l) => !Number(l.is_test) && visitors.has(l.visitor_id));
   const leadVisitors = new Set(leads.map((l) => l.visitor_id));
@@ -444,8 +479,8 @@ export async function mfTrackView(db, sp, range) {
       db.prepare(`SELECT t.lead_id, t.visitor_id, t.created_at, l.booked_at, COALESCE(l.is_test, 0) AS is_test FROM mf_lead_touch t LEFT JOIN b2b_leads l ON l.id = t.lead_id
         WHERE t.created_at >= ? AND t.created_at < ? AND COALESCE(l.stage, '') <> 'Started'`).bind(lo, hi).all(),
       db.prepare('SELECT COALESCE(SUM(n), 0) AS n FROM mf_log_errors WHERE day >= ? AND day <= ?').bind(lo.slice(0, 10), hi.slice(0, 10)).first().catch(() => null),
-      // Time rows of the visits in range (a visit's beats can come up to an hour after its first page view).
-      db.prepare(`SELECT session_id, active_ms FROM mf_time WHERE started_at >= ? AND started_at < ? LIMIT ${ROW_CAP * 2}`).bind(lo, Number.isFinite(Date.parse(hi)) ? iso(Date.parse(hi) + 2 * 3600 * 1000) : hi).all().catch(() => null),
+      // Time rows of the visits in range (a long visit's later page views can start hours after its first one).
+      db.prepare(`SELECT session_id, active_ms FROM mf_time WHERE started_at >= ? AND started_at < ? ORDER BY started_at DESC LIMIT ${ROW_CAP * 2}`).bind(lo, Number.isFinite(Date.parse(hi)) ? iso(Date.parse(hi) + VISITOR_TTL_MS) : hi).all().catch(() => null),
       db.prepare('SELECT MIN(started_at) AS t FROM mf_time').first().catch(() => null),
     ]);
     const out = mfAggregate({ visits: v.results || [], events: e.results || [], leads: l.results || [], times: tm?.results || [], time_since: ts?.t || null }, opts);
