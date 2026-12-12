@@ -167,7 +167,7 @@ test('budgetSimple from MoneyClaw: its charges and line budgets, windows counted
 test('page: 2 rows x 3 cards, Travel switch both ways, categories then transactions, no MoneyClaw frame or sign-in', () => {
   const data = { ok: true, budget: budgetView({ budgetSimple: SIMPLE }, NOW) };
   const off = renderBudget(null, data, { bgTravel: false });
-  assert.equal((off.match(/data-bgopen=/g) || []).length, 6);
+  assert.equal((off.match(/data-bgopen=/g) || []).length, 8); // 2 rows x 3 + the 2 Yesterday cards (t_717b58cc8aed49db)
   assert.match(off, /<h2>Business<\/h2>[\s\S]*<h2>Personal<\/h2>/);
   assert.match(off, /class="bgc ok" data-bgopen="business\/week">[\s\S]*?\$400</);
   assert.match(off, /class="bgc ok" data-bgopen="personal\/thisweek">\s*<small>This week/);
