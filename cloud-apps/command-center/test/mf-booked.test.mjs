@@ -198,3 +198,24 @@ test('Track page shows separate Leads and Booked tiles with rates, the funnel to
   assert.match(html, /Booked per day/);
   assert.doesNotMatch(html, /cal_booked|booked_view/);
 });
+
+test('a booking made after the last day shown still adds up: the chart says so and the tile counts it', () => {
+  const d = M.mfAggregate(FIX, { from: '2026-12-10', to: '2026-12-11' });
+  assert.equal(d.daily.reduce((a, x) => a + x.booked, 0) + d.booked_outside, d.totals.booked);
+  assert.equal(d.booked_outside, 0);
+  const late = { ...FIX, bookings: FIX.bookings.map((b) => (b.chain_uid === 'u1' ? { ...b, booked_at: '2026-12-12T17:00:00.000Z' } : b)) };
+  const e = M.mfAggregate(late, { from: '2026-12-10', to: '2026-12-11' });
+  assert.equal(e.totals.booked, 1); assert.equal(e.booked_outside, 1);
+  assert.equal(e.daily.reduce((a, x) => a + x.booked, 0), 0);
+  const html = T.renderTrack({ main: { ok: true, ...e } }, { view: 'macframes' }, { tk: { mf: { range: '30d' } } });
+  assert.match(html, /1 booked call was booked after the last day shown/);
+});
+
+test('a failing bookings read says so instead of quietly showing 0', async () => {
+  const db = sqliteD1();
+  await visitAndLead(db);
+  const bad = { prepare: (sql) => (/b2b_bookings/.test(sql) ? { bind: () => ({ all: async () => { throw new Error('boom'); } }) } : db.prepare(sql)) };
+  const d = await M.mfTrackView(bad, new URLSearchParams(''), range());
+  assert.equal(d.totals.leads, 1);
+  assert.match(d.note || '', /Bookings could not be read/);
+});

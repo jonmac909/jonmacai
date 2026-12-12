@@ -434,9 +434,9 @@ export function mfAggregate(data = {}, opts = {}) {
     return mine.filter((s) => s.entry.at <= l.created_at).pop() || mine[0];
   };
   const leadsBySession = new Map();
-  for (const l of leads) { const s = leadSession(l); if (s) leadsBySession.set(s.id, (leadsBySession.get(s.id) || 0) + 1); }
+  for (const l of leads) { l.session = leadSession(l); if (l.session) leadsBySession.set(l.session.id, (leadsBySession.get(l.session.id) || 0) + 1); }
   const bk = bookingByLead(data.bookings || []);
-  for (const l of leads) { const b = bk.get(l.lead_id); l.bk = b ? b.status : null; l.bk_at = b ? b.booked_at : null; l.session = leadSession(l); }
+  for (const l of leads) { const b = bk.get(l.lead_id); l.bk = b ? b.status : null; l.bk_at = b ? b.booked_at : null; }
   const bookedLeads = leads.filter((l) => l.bk === 'booked');
   const booked = new Set(bookedLeads.map((l) => l.visitor_id));
   const bookedBySession = new Map();
@@ -471,6 +471,9 @@ export function mfAggregate(data = {}, opts = {}) {
   const dates = [...dayMap.keys()].sort();
   const from = opts.from || dates[0]; const to = opts.to || dates[dates.length - 1];
   const daily = [];
+  // Booked calls are counted for the leads of the range; one booked on a day not shown (after the last day) is counted
+  // here so the chart and the Booked tile always add up.
+  const booked_outside = from && to ? bookedLeads.filter((l) => !l.bk_at || kelowna(l.bk_at).date < from || kelowna(l.bk_at).date > to).length : 0;
   if (from && to) for (let d = from, i = 0; d <= to && i < 4000; d = addDay(d, 1), i++) { const x = dayMap.get(d); daily.push({ date: d, visits: x?.visits || 0, visitors: x?.v.size || 0, leads: leadDay.get(d) || 0, booked: bookDay.get(d) || 0, timed: x?.t.length || 0, avg_ms: x ? avgOf(x.t) : null, median_ms: x ? medianOf(x.t) : null }); }
   const byHour = Array(24).fill(0);
   const byWd = WEEKDAYS.map((d) => ({ day: d, visits: 0 }));
@@ -501,7 +504,7 @@ export function mfAggregate(data = {}, opts = {}) {
   return {
     tz: TZ, sources, excluded, filters: { source: opts.source || '', bots: !!opts.bots, team: !!opts.team },
     totals: { visits: list.length, visitors: visitors.size, pageviews, new_visitors: list.filter((s) => Number(s.entry.new_visitor)).length, leads: leads.length, booked: bookedLeads.length, cancelled: leads.filter((l) => l.bk === 'cancelled').length },
-    rates: { lead_pct: pctOf(leads.length, list.length), booked_pct: pctOf(bookedLeads.length, leads.length) }, leads_list: leadsList,
+    rates: { lead_pct: pctOf(leads.length, list.length), booked_pct: pctOf(bookedLeads.length, leads.length) }, leads_list: leadsList, booked_outside,
     time, daily, by_source: group((e) => e.source || 'direct'), by_campaign: group((e) => e.utm_campaign || '(no campaign)'),
     by_country: group((e) => e.country || '??', 15), by_device: group((e) => e.device || 'unknown'), by_hour: byHour, by_weekday: byWd, funnel, recent,
   };
@@ -527,9 +530,10 @@ export async function mfTrackView(db, sp, range) {
       db.prepare('SELECT MIN(started_at) AS t FROM mf_time').first().catch(() => null),
       // Cal.com bookings (signed webhook) of the leads in range.
       db.prepare(`SELECT b.lead_id, b.uid, b.chain_uid, b.status, b.booked_at, COALESCE(b.is_test, 0) AS is_test FROM b2b_bookings b
-        WHERE b.lead_id IN (SELECT lead_id FROM mf_lead_touch WHERE created_at >= ? AND created_at < ?)`).bind(lo, hi).all().catch(() => null),
+        WHERE b.lead_id IN (SELECT lead_id FROM mf_lead_touch WHERE created_at >= ? AND created_at < ?)`).bind(lo, hi).all().catch((err) => { console.error('mf bookings', String(err?.message || err).slice(0, 160)); return { failed: true }; }),
     ]);
     const out = mfAggregate({ visits: v.results || [], events: e.results || [], leads: l.results || [], bookings: bk?.results || [], times: tm?.results || [], time_since: ts?.t || null }, opts);
+    if (bk?.failed) out.note = 'Bookings could not be read just now: Booked shows 0. Reload to try again.';
     return { ok: true, range: { range: range.range, from: range.from, to: range.to }, ...out, log_errors: err?.n || 0, capped: (v.results || []).length >= ROW_CAP };
   } catch (err) {
     console.error('mf track view', String(err?.message || err).slice(0, 160));
