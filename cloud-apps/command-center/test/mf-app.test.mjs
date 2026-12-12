@@ -89,7 +89,7 @@ test('API: not a fit (Q10 No, or Q1 just getting started) = stage Not a fit, AI 
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM b2b_reminders').first()).n, 0);
 });
 
-test('API: a qualified finish needs every answer, the link, a valid phone and the show-up box; honeypot saves nothing; rate limit', async () => {
+test('API: a qualified finish needs every answer, the link, a valid phone and the show-up box; honeypot saves nothing', async () => {
   const env = envOf();
   const bad = await (await app(env, { final: true, answers: { role: 'business', invest: 'ready' }, ...WHO })).json();
   assert.equal(bad.ok, false); assert.deepEqual(bad.fields.sort(), ['blocker', 'phone', 'platforms', 'presence', 'revenue', 'showup', 'timeline'].sort());
@@ -99,8 +99,35 @@ test('API: a qualified finish needs every answer, the link, a valid phone and th
   assert.deepEqual(noMail.fields, ['email']);
   const hp = await (await app(env, { final: false, answers: ANSWERS, ...WHO, website_hp: 'x' })).json();
   assert.equal(hp.lead_id, null);
-  for (let i = 0; i < 5; i++) assert.equal((await app(env, { final: false, answers: ANSWERS, ...WHO, email: `r${i}@example.com` }, '198.51.100.1')).status, 200);
-  assert.equal((await app(env, { final: false, answers: ANSWERS, ...WHO, email: 'r9@example.com' }, '198.51.100.1')).status, 429);
+});
+
+// Planted: before this change every Q8 "Started" save counted toward 5 per IP per 10 minutes, so people sharing one
+// mobile-carrier (CGNAT) address were told "please wait" after 5 strangers had only reached the email question.
+test('rate limit: Started saves never count toward the 5 finished applications per IP per 10 min; Started has its own cap of 20', async () => {
+  const env = envOf(); const IP = '198.51.100.1';
+  const fin = { final: true, last_step: 'q12_showup', answers: ANSWERS, ...WHO, phone: '+16045550123', sms_consent: false };
+  const starts = [];
+  for (let i = 0; i < 8; i++) {
+    const r = await app(env, { final: false, last_step: 'q08_email', answers: { role: 'business' }, ...WHO, email: `r${i}@example.com` }, IP);
+    assert.equal(r.status, 200, `Started save ${i + 1} from a shared IP`); starts.push(await r.json());
+  }
+  for (let i = 0; i < 5; i++) { // five of those people finish: all fine
+    const r = await app(env, { ...fin, email: `r${i}@example.com`, lead_id: starts[i].lead_id, edit_key: starts[i].edit_key }, IP);
+    assert.equal(r.status, 200, `finish ${i + 1}`); assert.equal((await r.json()).stage, 'Applied');
+  }
+  // the sixth finished application from the same IP in 10 minutes is held (strict limit on final submissions only)
+  const six = await app(env, { ...fin, email: 'r5@example.com', lead_id: starts[5].lead_id, edit_key: starts[5].edit_key }, IP);
+  assert.equal(six.status, 429);
+  assert.equal((await env.DB.prepare('SELECT stage FROM b2b_leads WHERE id = ?').bind(starts[5].lead_id).first()).stage, 'Started', 'held finish changes nothing');
+  // a finish that arrives as the first save (no partial) is a final submission too
+  assert.equal((await app(env, { ...fin, email: 'direct@example.com' }, IP)).status, 429);
+  // later partial saves of an existing application are never limited
+  assert.equal((await app(env, { final: false, last_step: 'q09_phone', answers: { role: 'business' }, ...WHO, email: 'r6@example.com', lead_id: starts[6].lead_id, edit_key: starts[6].edit_key }, IP)).status, 200);
+  // Started rows: their own cap, 20 new applications per IP per 10 minutes (bots), counting every new row from the IP
+  for (let i = 8; i < 20; i++) assert.equal((await app(env, { final: false, answers: { role: 'business' }, ...WHO, email: `r${i}@example.com` }, IP)).status, 200, `Started ${i + 1}`);
+  assert.equal((await app(env, { final: false, answers: { role: 'business' }, ...WHO, email: 'r20@example.com' }, IP)).status, 429, '21st new application from one IP');
+  // another IP is unaffected
+  assert.equal((await app(env, { ...fin, email: 'other@example.com' }, '198.51.100.2')).status, 200);
 });
 
 test('/go: 3 headline variants, highlighted words, A asterisk to the guarantee terms, one CTA, the vsl-v2 embed, legal footer + results line', async () => {
