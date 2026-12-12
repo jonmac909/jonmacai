@@ -254,7 +254,9 @@ test('CRM API: signed out 401; signed in reads pipeline, moves stage, marks show
   const good = await (await call(env, '/api/b2b/crm/config', { method: 'POST', headers: h, body: JSON.stringify({ values: { VSL_URL: 'https://youtu.be/abcdefghijk', STRIPE_PAYMENT_LINKS: 'Founding | https://buy.stripe.com/test_1' } }) })).json();
   assert.equal(good.config.VSL_URL, 'https://youtu.be/abcdefghijk');
   const page = await (await call(env, '/apply')).text();
-  assert.match(page, /youtube-nocookie\.com\/embed\/abcdefghijk/, '/apply picks up the VSL from config');
+  // The hero is the fixed YouTube constant (VSL_YOUTUBE_ID, 2026-12-12); VSL_URL in config is the fallback only.
+  assert.match(page, /youtube-nocookie\.com\/embed\/gJbLp3wLqUY\?/, '/apply shows the YouTube hero');
+  assert.doesNotMatch(page, /embed\/abcdefghijk/, 'config VSL_URL is ignored while the constant is set');
 });
 
 test('pages: /apply placeholder when no VSL, booked + spec render, other paths are not ours', async () => {
@@ -262,7 +264,7 @@ test('pages: /apply placeholder when no VSL, booked + spec render, other paths a
   const a = await call(env, '/apply');
   assert.equal(a.status, 200);
   const t = await a.text();
-  assert.match(t, /data-vsl="placeholder"/); assert.doesNotMatch(t, /data-showcase/); assert.doesNotMatch(t, /coming soon/i); assert.doesNotMatch(t, /<iframe src=/);
+  assert.match(t, /data-vsl="youtube"/); assert.doesNotMatch(t, /data-showcase/); assert.doesNotMatch(t, /coming soon/i); assert.equal((t.match(/<iframe src=/g) || []).length, 1, 'only the YouTube hero iframe');
   assert.match(t, /<h1>Install My AI Content Machine Inside Your Business<\/h1>/);
   assert.match(await (await call(env, '/apply/booked')).text(), /Your strategy call with Jon is booked/);
   assert.match(await (await call(env, '/apply/spec')).text(), /MacFrames 1-page spec/);

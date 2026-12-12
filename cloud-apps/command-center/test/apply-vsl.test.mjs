@@ -22,7 +22,7 @@ export function heroProblems(html) {
   if (/coming soon/i.test(html)) out.push('coming soon');
   const h1 = (html.match(/<h1>([\s\S]*?)<\/h1>/) || [])[1];
   if (h1 !== H1) out.push(`h1 is ${JSON.stringify(h1)}`);
-  if (!/class="vsl" data-vsl="(placeholder|embed|video)"/.test(html)) out.push('no vsl player');
+  if (!/class="vsl" data-vsl="(placeholder|embed|video|youtube)"/.test(html)) out.push('no vsl player');
   if (!/\.vsl\{[^}]*aspect-ratio:16\/9[^}]*border-radius:14px[^}]*border:1px solid #34343B/.test(html)) out.push('vsl frame style');
   return out;
 }
@@ -43,8 +43,8 @@ test('planted: the old hero fails every check, the new page passes', async () =>
   assert.deepEqual(heroProblems(live), []);
 });
 
-test('blank VSL_URL: the placeholder player renders, accessible, scrolls to #qualify, decorative bar hidden', async () => {
-  const h = await (await get({ DB: sqliteD1() }, '/apply')).text();
+test('blank VSL_URL (YouTube constant off): the placeholder player renders, accessible, scrolls to #qualify, decorative bar hidden', async () => {
+  const h = applyPage({ VSL_URL: '', VSL_YOUTUBE_ID: '' });
   assert.equal((h.match(/class="vsl"/g) || []).length, 1, 'exactly one player');
   assert.match(h, /<div class="vsl-ph" role="button" tabindex="0" aria-label="Watch the overview \(scrolls to the booking form\)">/);
   assert.match(h, /<div class="vsl-bar" aria-hidden="true">.*<span>0:00<\/span><span class="vsl-track">/);
@@ -70,7 +70,7 @@ const EMBEDS = [
 
 test('VSL_URL set: each supported link renders the right embed in the 16:9 frame, no placeholder', () => {
   for (const [url, want] of EMBEDS) {
-    const h = applyPage({ VSL_URL: url });
+    const h = applyPage({ VSL_URL: url, VSL_YOUTUBE_ID: '' });
     assert.ok(h.includes(want), `${url} -> ${want}`);
     assert.match(h, /<div class="vsl" data-vsl="(embed|video)">/);
     assert.doesNotMatch(h, /class="vsl-ph"|data-showcase/);
@@ -98,9 +98,12 @@ test('VSL_URL setting: hint text, saves any https link, read per request (no red
   assert.deepEqual(checkConfig('VSL_URL', ''), [true, '']);
   assert.equal(checkConfig('VSL_URL', 'javascript:alert(1)')[0], false);
   const db = sqliteD1(); const env = { DB: db };
-  assert.match(await (await get(env, '/apply')).text(), /data-vsl="placeholder"/);
+  // The YouTube hero (VSL_YOUTUBE_ID, 2026-12-12) wins over VSL_URL; with the constant off, VSL_URL is read per request.
+  assert.match(await (await get(env, '/apply')).text(), /data-vsl="youtube"/);
   await db.prepare('INSERT INTO b2b_config (key, value, updated_at) VALUES (?, ?, ?)').bind('VSL_URL', 'https://vimeo.com/123456789', '2026-12-10').run();
-  assert.match(await (await get(env, '/apply')).text(), /player\.vimeo\.com\/video\/123456789/);
+  const live = await (await get(env, '/apply')).text();
+  assert.match(live, /data-vsl="youtube"/); assert.doesNotMatch(live, /player\.vimeo\.com/);
+  assert.match(applyPage({ VSL_URL: 'https://vimeo.com/123456789', VSL_YOUTUBE_ID: '' }), /player\.vimeo\.com\/video\/123456789/);
 });
 
 test('/booked (4-step page, 2026-12-10) shows Jon\'s 4 playable showcase videos in Step 4', () => {
