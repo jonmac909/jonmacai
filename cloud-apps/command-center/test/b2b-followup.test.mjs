@@ -898,3 +898,88 @@ test('Meet link never found: the cal.com booking page instead, and every such em
   assert.equal(await deliverRow(env, (await byKind(env, lead.id)).email2), 'taken');
   assert.equal((await rows(env, FALLBACK_SQL))[0].n, 2);
 });
+
+// ---------------- a cancelled booking moves the lead out of Call Booked (Jon 2026-12-12) ----------------
+const pending = async (env, leadId, uid) => ({
+  followup: (await rows(env, "SELECT kind, status FROM b2b_followup WHERE booking_uid = ? AND status IN ('queued', 'retry', 'sending')", uid)).length,
+  setter: (await rows(env, "SELECT id FROM b2b_setter_jobs WHERE lead_id = ? AND status IN ('queued', 'scheduled')", leadId)).length,
+  reminders: (await rows(env, "SELECT id FROM b2b_reminders WHERE lead_id = ? AND status = 'queued'", leadId)).length,
+  sms: (await rows(env, "SELECT id FROM b2b_sms_thread WHERE lead_id = ? AND direction = 'out' AND status = 'queued'", leadId)).length,
+});
+const leadRow = async (env, id) => (await rows(env, 'SELECT stage, stage_at, cancelled_at, call_at, booked_at FROM b2b_leads WHERE id = ?', id))[0];
+
+test('cancel: the lead goes to Cancelled with the time; Email 2, texts, reminders and Emily\'s calls for that booking are all cancelled; a new booking moves it back', async () => {
+  stubFetch(); virt = 0;
+  const env = makeEnv();
+  await setCfg(env, { ...LIVE, SETTER_ENABLED: '1', TELNYX_ASSISTANT_ID: 'assistant-1' });
+  const tz = dayTz();
+  const lead = await addLead(env, { tz });
+  await hook(env, 'BOOKING_CREATED', lead, { uid: 'cx1', start: days(5), tz });
+  assert.equal((await leadRow(env, lead.id)).stage, 'Call Booked');
+  // something pending in every queue: follow-ups (one waiting on a retry), Emily's call, an old reminder, a queued text
+  await env.DB.prepare("UPDATE b2b_followup SET status = 'retry' WHERE booking_uid = 'cx1' AND kind = 'sms3'").run();
+  await env.DB.prepare("INSERT INTO b2b_reminders (lead_id, booking_uid, kind, channel, due_at, call_at, to_addr, subject, body, status, created_at, is_test) VALUES (?, 'calcom:cx1', 'T-24h', 'email', ?, ?, ?, 's', 'b', 'queued', 'x', 0)").bind(lead.id, days(4), days(5), lead.email).run();
+  await env.DB.prepare("INSERT INTO b2b_sms_thread (lead_id, direction, kind, body, status, created_at) VALUES (?, 'out', 'burst1', 'hi', 'queued', 'x')").bind(lead.id).run();
+  const before = await pending(env, lead.id, 'cx1');
+  assert.ok(before.followup >= 4 && before.setter >= 1 && before.reminders === 1 && before.sms === 1, JSON.stringify(before));
+  assert.ok((await byKind(env, lead.id)).email2.status === 'queued');
+  const t0 = Date.now();
+  const j = await hook(env, 'BOOKING_CANCELLED', lead, { uid: 'cx1', start: days(5), tz });
+  assert.equal(j.stage, 'Cancelled');
+  const l = await leadRow(env, lead.id);
+  assert.equal(l.stage, 'Cancelled');
+  assert.ok(Date.parse(l.cancelled_at) >= t0 - 1000 && Date.parse(l.cancelled_at) <= Date.now(), 'cancelled_at is the cancel time');
+  assert.equal(l.stage_at, l.cancelled_at);
+  assert.deepEqual(await pending(env, lead.id, 'cx1'), { followup: 0, setter: 0, reminders: 0, sms: 0 });
+  assert.equal((await byKind(env, lead.id)).email2.status, 'cancelled');
+  const n0 = emails().length + texts().length;
+  virt = 6 * 86400e3; await runFollowups(env); virt = 0;
+  assert.equal(emails().length + texts().length, n0, 'nothing goes out after the cancel');
+  // a retried delivery of the same cancel changes nothing
+  assert.equal((await hook(env, 'BOOKING_CANCELLED', lead, { uid: 'cx1', start: days(5), tz })).duplicate, true);
+  // the CRM lists it as Cancelled with the time
+  const { renderPipeline, renderLead } = await import('../public/d3/js/b2b.js');
+  const { ALL_STAGES } = await import('../src/b2b.js');
+  assert.ok(ALL_STAGES.includes('Cancelled'));
+  const cur = { ...(await rows(env, 'SELECT * FROM b2b_leads WHERE id = ?', lead.id))[0] };
+  assert.match(renderPipeline({ stages: ['Call Booked'], leads: [cur], off_stages: ['Started', 'Not a fit', 'Cancelled'] }), /<summary>Cancelled \(1\): booking cancelled in Cal\.com/);
+  assert.match(renderLead(cur, { all_stages: ALL_STAGES }), /<dt>Cancelled<\/dt>/);
+  // booking again: back to Call Booked
+  await hook(env, 'BOOKING_CREATED', lead, { uid: 'cx2', start: days(7), tz });
+  assert.equal((await leadRow(env, lead.id)).stage, 'Call Booked');
+});
+
+test('reschedule keeps Call Booked with the new time; the old uid\'s cancel then changes nothing; a Confirmed lead that cancels is Cancelled', async () => {
+  stubFetch(); virt = 0;
+  const env = makeEnv();
+  await setCfg(env, { ...LIVE, SETTER_ENABLED: '1', TELNYX_ASSISTANT_ID: 'assistant-1' });
+  const tz = dayTz();
+  const lead = await addLead(env, { tz });
+  await hook(env, 'BOOKING_CREATED', lead, { uid: 'rs1', start: days(5), tz });
+  const newStart = days(8);
+  const r = await hook(env, 'BOOKING_RESCHEDULED', lead, { uid: 'rs2', rescheduleUid: 'rs1', start: newStart, tz, meet: 'https://meet.google.com/new-meet-abc' });
+  assert.equal(r.booking, 'rescheduled');
+  let l = await leadRow(env, lead.id);
+  assert.equal(l.stage, 'Call Booked'); assert.equal(l.call_at, newStart); assert.equal(l.cancelled_at, null);
+  assert.equal((await rows(env, "SELECT meet_url FROM b2b_bookings WHERE uid = 'rs2'"))[0].meet_url, 'https://meet.google.com/new-meet-abc');
+  const live = await pending(env, lead.id, 'rs2');
+  // Cal.com's CANCELLED for the old uid (sent with a reschedule): superseded, the lead and the new booking's jobs stay
+  const c = await hook(env, 'BOOKING_CANCELLED', lead, { uid: 'rs1', start: days(5), tz });
+  assert.equal(c.superseded, true);
+  l = await leadRow(env, lead.id);
+  assert.equal(l.stage, 'Call Booked'); assert.equal(l.cancelled_at, null); assert.equal(l.call_at, newStart);
+  assert.deepEqual(await pending(env, lead.id, 'rs2'), live);
+  // a "yes" makes it Confirmed; cancelling the live booking then: Cancelled
+  const { confirmLead } = await import('../src/b2b_followup.js');
+  await confirmLead(env.DB, lead.id, 'rs2', 'email');
+  assert.equal((await leadRow(env, lead.id)).stage, 'Confirmed');
+  await hook(env, 'BOOKING_CANCELLED', lead, { uid: 'rs2', start: newStart, tz });
+  l = await leadRow(env, lead.id);
+  assert.equal(l.stage, 'Cancelled'); assert.ok(l.cancelled_at);
+  assert.deepEqual(await pending(env, lead.id, 'rs2'), { followup: 0, setter: 0, reminders: 0, sms: 0 });
+  // a lead past the call (Showed) is never moved back by a cancel
+  const s = await addLead(env, { tz, stage: 'Showed' });
+  await env.DB.prepare("INSERT INTO b2b_bookings (uid, chain_uid, lead_id, status, start_at, token, booked_at, updated_at) VALUES ('sh1', 'sh1', ?, 'booked', ?, ?, 'x', 'x')").bind(s.id, days(1), 'b'.repeat(32)).run();
+  await hook(env, 'BOOKING_CANCELLED', s, { uid: 'sh1', start: days(1), tz });
+  assert.equal((await leadRow(env, s.id)).stage, 'Showed');
+});

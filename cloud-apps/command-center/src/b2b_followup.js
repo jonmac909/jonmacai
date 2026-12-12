@@ -273,7 +273,7 @@ export async function followupCancelled(db, uid, lead, nowMs = Date.now()) {
   }
   if (bk.status === 'rescheduled') return { known: true, superseded: true }; // the old half of a reschedule: the new booking stays
   await db.prepare("UPDATE b2b_bookings SET status = 'cancelled', updated_at = ? WHERE uid = ?").bind(nowIso, uid).run();
-  const r = await db.prepare("UPDATE b2b_followup SET status = 'cancelled', error = 'booking cancelled', updated_at = ? WHERE booking_uid = ? AND status IN ('queued', 'failed')").bind(nowIso, uid).run();
+  const r = await db.prepare("UPDATE b2b_followup SET status = 'cancelled', error = 'booking cancelled', updated_at = ? WHERE booking_uid = ? AND status IN ('queued', 'retry', 'failed')").bind(nowIso, uid).run();
   return { known: true, superseded: false, cancelled: r?.meta?.changes || 0 };
 }
 // Leads with another live booking keep their setter jobs when one booking is cancelled.

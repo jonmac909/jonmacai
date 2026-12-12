@@ -30,6 +30,14 @@ RANK['Closed Lost'] = -1; // off the pipeline: never counts as reaching a step
 // text or email (nothing in the intake path sends; those only come from a booking, and neither stage gets a calendar).
 export const OFF_STAGES = ['Started', 'Not a fit'];
 for (const s of OFF_STAGES) { ALL_STAGES.push(s); RANK[s] = -1; }
+// A Cal.com cancel of the lead's live booking (Jon 2026-12-12) moves a Call Booked / Confirmed lead here; the time is in
+// b2b_leads.cancelled_at (migrations/0079). Off the pipeline (never a step reached); a new booking moves it back to
+// Call Booked. A reschedule never lands here (the old uid's cancel is superseded).
+export const CANCELLED_STAGE = 'Cancelled';
+ALL_STAGES.push(CANCELLED_STAGE); RANK[CANCELLED_STAGE] = -1;
+// The popup's app-end reasons: not_fit_role, not_fit_invest (any not_fit or not_fit_* reason counts as "Not a fit").
+export const isNotFit = (reason) => /^not_fit(_|$)/.test(String(reason || ''));
+export const notFitLabel = (reason) => (!isNotFit(reason) ? null : String(reason) === 'not_fit' ? 'Not a fit' : `Not a fit (${String(reason).slice(8).replace(/_/g, ' ')})`);
 
 // Step 2 of /apply (Jon 12-10, no money figures on the page): the fit question from his offer doc.
 // The old revenue bands stay valid for the CRM API and existing rows.
@@ -923,7 +931,15 @@ async function bookingCancelled(env, provider, eventId, type, leadId, email, uid
   if (uid && (await otherLiveBooking(env.DB, lead.id, uid))) return json({ ok: true, lead_id: lead.id, cancelled: 0, other_booking: true, followup_cancelled: fu?.cancelled || 0 });
   const r = await setterCancel(env, lead.id, 'booking cancelled');
   await smsOnCancelled(env, lead.id);
-  return json({ ok: true, lead_id: lead.id, cancelled: r.cancelled, followup_cancelled: fu?.cancelled || 0 });
+  // the lead's current booking is gone: out of Call Booked / Confirmed, with the time (Cal.com only)
+  let stage = lead.stage;
+  if (provider === 'calcom') {
+    const nowIso = iso();
+    const u = await env.DB.prepare(`UPDATE b2b_leads SET stage = ?, stage_at = ?, updated_at = ? WHERE id = ? AND stage IN ('Call Booked', 'Confirmed')`).bind(CANCELLED_STAGE, nowIso, nowIso, lead.id).run();
+    if (u?.meta?.changes) stage = CANCELLED_STAGE;
+    try { await env.DB.prepare('UPDATE b2b_leads SET cancelled_at = ? WHERE id = ?').bind(nowIso, lead.id).run(); } catch (err) { console.error('cancelled_at (migration 0079?)', String(err?.message || err).slice(0, 120)); }
+  }
+  return json({ ok: true, lead_id: lead.id, stage, cancelled: r.cancelled, followup_cancelled: fu?.cancelled || 0 });
 }
 
 async function webhookRoute(request, env, provider, ctx = null) {
@@ -1094,16 +1110,26 @@ async function crmView(db, withTest, env, origin = '') {
     const [v, e, st] = await Promise.all([
       db.prepare(`SELECT CASE WHEN path = '/' THEN '/' ELSE '/go' END AS p, variant, COUNT(DISTINCT session_id) AS n FROM mf_visits WHERE kind = 'page' AND path IN ('/', '/go', '/go/') AND variant IS NOT NULL AND is_bot = 0 AND team = 0${t} GROUP BY p, variant`).all(),
       db.prepare(`SELECT CASE WHEN path = '/' THEN '/' ELSE '/go' END AS p, variant, name, COUNT(DISTINCT session_id) AS n FROM mf_events WHERE path IN ('/', '/go', '/go/') AND variant IS NOT NULL AND name IN ('vsl_play', 'cta_click') AND is_bot = 0 AND team = 0${t} GROUP BY p, variant, name`).all(),
-      db.prepare(`SELECT name, COALESCE(value, '') AS value, COUNT(DISTINCT session_id) AS n FROM mf_events WHERE name IN ('app_open', 'app_step', 'app_end') AND is_bot = 0 AND team = 0${t} GROUP BY name, value`).all(),
+      // every not_fit / not_fit_* end reason counts as one "not_fit" (distinct sessions)
+      db.prepare(`SELECT name, CASE WHEN name = 'app_end' AND (value = 'not_fit' OR value LIKE 'not\\_fit\\_%' ESCAPE '\\') THEN 'not_fit' ELSE COALESCE(value, '') END AS v, COUNT(DISTINCT session_id) AS n FROM mf_events WHERE name IN ('app_open', 'app_step', 'app_end') AND is_bot = 0 AND team = 0${t} GROUP BY name, v`).all(),
     ]);
     for (const r of v.results || []) { const g = row(r.p, r.variant); if (g) g.views = r.n; }
     for (const r of e.results || []) { const g = row(r.p, r.variant); if (g) g[r.name === 'vsl_play' ? 'plays' : 'cta'] = r.n; }
-    const n = (name, value) => (st.results || []).find((r) => r.name === name && r.value === value)?.n || 0;
+    const n = (name, value) => (st.results || []).find((r) => r.name === name && r.v === value)?.n || 0;
     steps = [{ key: 'app_open', label: 'Opened the popup', n: (st.results || []).filter((r) => r.name === 'app_open').reduce((a, r) => a + r.n, 0) },
       ...APP_QUESTIONS.map((q, i) => ({ key: q.step, label: `${i + 1}. ${q.q}`, n: n('app_step', q.step) })),
       { key: 'qualified', label: 'Ended: calendar shown', n: n('app_end', 'qualified') }, { key: 'not_fit', label: 'Ended: not a fit', n: n('app_end', 'not_fit') }];
   } catch (err) { console.error('crm go funnel', String(err?.message || err).slice(0, 120)); } // before migration 0076: lead-side numbers only
-  return { ...d, off_stages: OFF_STAGES, go_funnel: { cols: GO_FUNNEL, rows: Object.values(go) }, app_steps: steps };
+  // the popup's reason on each Not a fit lead: "Not a fit (role)" / "Not a fit (invest)" in the lead's details
+  try {
+    const nf = d.leads.filter((l) => l.stage === 'Not a fit');
+    if (nf.length) {
+      const { results } = await db.prepare("SELECT lead_id, outcome FROM mf_app_sessions WHERE lead_id IS NOT NULL AND outcome LIKE 'not\\_fit%' ESCAPE '\\' ORDER BY updated_at").all();
+      const by = new Map((results || []).map((r) => [r.lead_id, r.outcome]));
+      for (const l of nf) l.not_fit_reason = notFitLabel(by.get(l.id)) || 'Not a fit';
+    }
+  } catch { /* before migration 0078 */ }
+  return { ...d, off_stages: [...OFF_STAGES, CANCELLED_STAGE], go_funnel: { cols: GO_FUNNEL, rows: Object.values(go) }, app_steps: steps };
 }
 async function crmApi(request, env, path) {
   if (!(await readSession(request, env))) return json({ ok: false, error: 'signed_out' }, 401);

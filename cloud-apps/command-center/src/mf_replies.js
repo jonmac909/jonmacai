@@ -8,7 +8,7 @@
 // (platforms, presence, blocker, show-up); answers a row does not have are an empty CSV cell (the dashboard shows "-").
 // b2b.js and b2b_pages.js import each other; entering the pair through b2b.js (as every other module does) lets
 // b2b_pages.js finish first, so b2b.js can read APP_QUESTIONS at load. Keep this import first.
-import './b2b.js';
+import { isNotFit, notFitLabel } from './b2b.js';
 import { APP_QUESTIONS } from './b2b_pages.js';
 import { kelowna } from './mftrack.js';
 
@@ -24,7 +24,7 @@ const ROW_CAP = 2000;
 const DASH = ''; // an empty cell: a "-" would get the formula guard's quote mark
 const kTime = (at) => (at ? kelowna(at).time : null);
 const parse = (s) => { try { const j = JSON.parse(s || '{}'); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; } };
-const QUALIFIED_STAGES = new Set(['Applied', 'Call Booked', 'Confirmed', 'Showed', 'Closed Won', 'Closed Lost']);
+const QUALIFIED_STAGES = new Set(['Applied', 'Call Booked', 'Confirmed', 'Showed', 'Closed Won', 'Closed Lost', 'Cancelled']);
 
 function fromSession(s) {
   const a = parse(s.answers);
@@ -34,7 +34,8 @@ function fromSession(s) {
     if (s.l_social_url) answers.link = s.l_social_url;
     answers.sms_consent = s.l_sms_consent_at ? 'Yes' : 'No';
   }
-  const status = hasLead ? s.l_stage : (s.outcome === 'not_fit_role' || s.outcome === 'not_fit_invest') ? 'Not a fit' : 'Partial';
+  // any not_fit / not_fit_* outcome is "Not a fit"; the specific reason stays in not_fit_reason ("Not a fit (role)")
+  const status = hasLead ? s.l_stage : isNotFit(s.outcome) ? 'Not a fit' : 'Partial';
   return {
     id: s.id, kind: 'session', at: s.created_at, time: kTime(s.created_at), updated_at: s.updated_at,
     name: (hasLead && s.l_name) || s.name || null, email: (hasLead && s.l_email) || s.email || null, phone: (hasLead && s.l_phone) || s.phone || null,
@@ -42,6 +43,7 @@ function fromSession(s) {
     utm_source: s.utm_source || (hasLead ? s.l_utm_source : null) || null, utm_campaign: s.utm_campaign || (hasLead ? s.l_utm_campaign : null) || null,
     booked: !!(hasLead && s.l_booked_at), booked_at: hasLead ? s.l_booked_at || null : null, call_at: hasLead ? s.l_call_at || null : null, call_time: hasLead ? kTime(s.l_call_at) : null,
     qualified: s.outcome === 'qualified' || (hasLead && QUALIFIED_STAGES.has(s.l_stage)), not_fit: status === 'Not a fit',
+    not_fit_reason: notFitLabel(s.outcome) || (status === 'Not a fit' ? 'Not a fit' : null),
     contact: !!((hasLead && s.l_phone) || s.phone), lead_id: s.l_id || null, max_q: Number(s.max_q) || 0, last_step: s.last_step || null, done: !!s.done_at,
     test: !!(Number(s.is_test) || Number(s.team) || (hasLead && Number(s.l_is_test))), answers,
   };
@@ -54,7 +56,7 @@ function fromLead(l) {
     id: l.id, kind: 'lead', at: l.created_at, time: kTime(l.created_at), updated_at: l.updated_at, name: l.name || null, email: l.email || null, phone: l.phone || null,
     status: l.stage, score: l.app_score ?? null, variant: l.app_variant || null, path: l.app_page || null, utm_source: l.utm_source || null, utm_campaign: l.utm_campaign || null,
     booked: !!l.booked_at, booked_at: l.booked_at || null, call_at: l.call_at || null, call_time: kTime(l.call_at),
-    qualified: l.tier === 'qualified' || QUALIFIED_STAGES.has(l.stage), not_fit: l.stage === 'Not a fit', contact: !!l.phone, lead_id: l.id,
+    qualified: l.tier === 'qualified' || QUALIFIED_STAGES.has(l.stage), not_fit: l.stage === 'Not a fit', not_fit_reason: l.stage === 'Not a fit' ? 'Not a fit' : null, contact: !!l.phone, lead_id: l.id,
     max_q: null, last_step: l.app_step || null, done: !!l.app_done_at, test: !!Number(l.is_test), answers,
   };
 }

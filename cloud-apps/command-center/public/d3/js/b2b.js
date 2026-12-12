@@ -90,6 +90,7 @@ function leadCard(l, nowMs, selectedId) {
   if (l.app_score != null) chips.push(`<span class="chip" title="application score (0-100)">score ${esc(l.app_score)}</span>`);
   if (l.app_page === '/' && l.app_variant) chips.push(`<span class="chip" title="Landing page and headline variant">/ ${esc(String(l.app_variant).toUpperCase())}</span>`);
   else if (l.app_page === '/go') chips.push(`<span class="chip" title="/go headline variant">/go ${esc(String(l.app_variant || '?').toUpperCase())}</span>`);
+  if (l.not_fit_reason && l.not_fit_reason !== 'Not a fit') chips.push(`<span class="chip" title="why the application ended">${esc(l.not_fit_reason)}</span>`);
   if (l.call_outcome) chips.push(`<span class="chip" title="AI call outcome">call: ${esc(l.call_outcome)}</span>`);
   if (l.is_test) chips.push('<span class="chip test">test</span>');
   const sm = l.sms || null;
@@ -131,9 +132,9 @@ export function renderPipeline(data, opts = {}) {
     return `<div class="col"><div class="col-h"><span>${esc(st)}</span><span class="col-c">${esc(n)}</span></div>${sub}${cards}</div>`;
   }).join('');
   const known = new Set(stages);
-  // The application popup's off-pipeline stages get their own lists: half-finished applications and not-a-fit answers.
-  const off = Array.isArray(d.off_stages) ? d.off_stages : ['Started', 'Not a fit'];
-  const offNote = { Started: 'half-finished applications (email given, never contacted automatically)', 'Not a fit': 'sent to AI Video Lab, never contacted automatically' };
+  // Off-pipeline stages get their own lists: half-finished applications, not-a-fit answers, cancelled bookings.
+  const off = Array.isArray(d.off_stages) ? d.off_stages : ['Started', 'Not a fit', 'Cancelled'];
+  const offNote = { Started: 'half-finished applications (email given, never contacted automatically)', 'Not a fit': 'sent to AI Video Lab, never contacted automatically', Cancelled: 'booking cancelled in Cal.com; a new booking moves them back to Call Booked' };
   const offHtml = off.map((st) => {
     const ls = leads.filter((l) => l.stage === st);
     return ls.length ? `<details class="lost"><summary>${esc(st)} (${esc(ls.length)}): ${esc(offNote[st] || '')}</summary><div class="list">${ls.map((l) => leadCard(l, nowMs, opts.selectedId)).join('')}</div></details>` : '';
@@ -184,7 +185,7 @@ export function renderGoFunnel(data) {
 }
 
 const FIELD_ORDER = [
-  ['id', 'ID'], ['stage', 'Stage'], ['stage_at', 'Stage since', 'date'], ['name', 'Name'], ['email', 'Email', 'mail'],
+  ['id', 'ID'], ['stage', 'Stage'], ['not_fit_reason', 'Why not a fit'], ['stage_at', 'Stage since', 'date'], ['name', 'Name'], ['email', 'Email', 'mail'],
   ['phone', 'Phone'], ['company', 'Company'], ['website', 'Website', 'link'], ['social_url', 'Social', 'link'],
   ['revenue_band', 'Revenue', 'band'], ['tier', 'Tier'], ['video_spend', 'Video spend'], ['bottleneck', 'Bottleneck'],
   ['readiness', 'Readiness'], ['sms_consent_at', 'Call/SMS consent', 'date'], ['sms_consent_version', 'Consent text'], ['tz', 'Time zone'], ['source', 'Source'], ['ref', 'Partner ref'], ['v', 'Video word'],
@@ -328,7 +329,7 @@ export function renderLead(lead, data, opts = {}) {
     .filter((k) => present(l[k]))
     .map((k) => [k === 'click_id' ? 'Click ID' : k, esc(l[k])]);
 
-  const tl = [['Created', 'created_at'], ['Booked', 'booked_at'], ['Confirmed', 'confirmed_at'], ['Call', 'call_at'], ['Showed', 'showed_at'], ['Won', 'won_at']]
+  const tl = [['Created', 'created_at'], ['Booked', 'booked_at'], ['Confirmed', 'confirmed_at'], ['Cancelled', 'cancelled_at'], ['Call', 'call_at'], ['Showed', 'showed_at'], ['Won', 'won_at']]
     .filter(([, k]) => present(l[k]))
     .map(([lab, k]) => [lab, esc(fmtDate(l[k]))]);
 
