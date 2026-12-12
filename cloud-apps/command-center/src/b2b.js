@@ -10,7 +10,7 @@ import { readSession, timingSafeEqualString } from './auth.js';
 import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './trackfilter.js';
 import { readVid } from './trackv2.js';
 import { serveR2 } from './prooffiles.js';
-import { applyPage, bookedPage, specPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL } from './b2b_pages.js';
+import { applyPage, bookedPage, specPage, privacyPage, termsPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL } from './b2b_pages.js';
 import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterWithScript, validTz, retryFailedCancels } from './telnyx_setter.js';
 import { smsOnBooked, smsOnCancelled, burstDone, modeFor, readSmsCfg, smsForCrm, smsSimulate } from './sms_flow.js';
 import { botOf } from './bots.js';
@@ -887,7 +887,7 @@ async function applyAsset(request, env, p) {
 export const MF_HOST = 'macframes.io';
 export const MF_SITE = `https://${MF_HOST}`;
 export const MF_HOSTS = new Set([MF_HOST, `www.${MF_HOST}`]);
-const MF_PAGES = new Map([['/', 'apply'], ['/booked', 'booked'], ['/booked/', 'booked'], ['/spec', 'spec'], ['/spec/', 'spec']]);
+const MF_PAGES = new Map([['/', 'apply'], ['/booked', 'booked'], ['/booked/', 'booked'], ['/spec', 'spec'], ['/spec/', 'spec'], ['/privacy', 'privacy'], ['/privacy/', 'privacy'], ['/terms', 'terms'], ['/terms/', 'terms']]);
 const MF_OLD = new Map([['/apply', '/'], ['/apply/', '/'], ['/apply/booked', '/booked'], ['/apply/booked/', '/booked'], ['/apply/spec', '/spec'], ['/apply/spec/', '/spec']]);
 // The raw query string as the visitor sent it (URL.search re-encodes some characters), without any #fragment.
 export function rawSearch(href) {
@@ -938,7 +938,8 @@ export async function macframesSite(request, env, ctx, url) {
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': NOINDEX } });
     const cfg = await readConfig(env.DB);
     // Visit tracking (src/mftrack.js): cookies on the page, the row written after it is sent; any error leaves the page as is.
-    const res = page === 'booked' ? html(bookedPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS)) : page === 'spec' ? html(specPage(MF_PATHS)) : html(applyPage(cfg, MF_PATHS));
+    const res = page === 'booked' ? html(bookedPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS)) : page === 'spec' ? html(specPage(MF_PATHS))
+      : page === 'privacy' ? html(privacyPage(MF_PATHS)) : page === 'terms' ? html(termsPage(MF_PATHS)) : html(applyPage(cfg, MF_PATHS));
     return trackPage(request, env, ctx, url, res, page);
   }
   { const a = await applyAsset(request, env, p); if (a) return a; }
