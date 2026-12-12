@@ -10,13 +10,13 @@ import { readSession, timingSafeEqualString } from './auth.js';
 import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './trackfilter.js';
 import { readVid } from './trackv2.js';
 import { serveR2 } from './prooffiles.js';
-import { applyPage, bookedPage, specPage, privacyPage, termsPage, goPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL, APP_QUESTIONS, APP_LABELS, appScore, GO_VARIANTS, GO_DEFAULT_VARIANT } from './b2b_pages.js';
-import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterWithScript, validTz, retryFailedCancels } from './telnyx_setter.js';
+import { applyPage, bookedPage, specPage, privacyPage, termsPage, goPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL, DEMO_BOOKING_URL, APP_QUESTIONS, APP_LABELS, APP_OFFER_MIN, APP_OFFER_MAX, appScore, GO_VARIANTS, GO_DEFAULT_VARIANT } from './b2b_pages.js';
+import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterWithScript, validTz, retryFailedCancels, CALCOM_EVENT_TYPE_DEMO } from './telnyx_setter.js';
 import { smsOnCancelled, smsForCrm, smsSimulate } from './sms_flow.js';
 import { bookingFromCal, recordBooking, queueFollowups, followupCancelled, otherLiveBooking, isQuiet, runNow, followupRoute, followupForCrm, retryFollowup } from './b2b_followup.js';
 import { botOf } from './bots.js';
 import { mfMail } from './mfmail.js';
-import { trackPage, trackRedirect, mfEventApi, mfLeadTouch, MF_EVENT_PATH, GO_VARIANT_RE } from './mftrack.js';
+import { trackPage, trackRedirect, mfEventApi, mfLeadTouch, MF_EVENT_PATH, GO_VARIANT_RE, cookieVal, isTeam, botReason } from './mftrack.js';
 export { retryFailedCancels };
 
 // Confirmed: the lead replied yes to the call (email or text, src/b2b_followup.js).
@@ -358,26 +358,35 @@ async function applyFinish(db, body, cfg, nowIso) {
   return json({ ok: true, lead_id: id, booking_url: url, screen: 'booking' });
 }
 
-// ---- step 'app': the one-question-at-a-time application popup (macframes.io and /go, card 4164a222) ----
-// The browser posts the answers so far: a partial save (final false) from Q8 on, then a final one. The first post makes the
-// row (stage Started) and returns lead_id + edit_key; later posts must carry both. Final: Q1 "starting" or Q10 "no" =
-// 'Not a fit' (tier downsell, the AI Video Lab screen); everything answered = 'Applied' (tier qualified) + the prefilled
-// Cal.com link. A finished row never changes again. Answers are stored as the labels shown (migrations/0076).
-const APP_Q = Object.fromEntries(APP_QUESTIONS.map((q) => [q.id, q]));
+// ---- step 'app': the one-question-at-a-time application popup (macframes.io, card 4164a222; v2 batch 2, 2026-12-12) ----
+// The browser posts the answers so far after EVERY answer, from screen 1 (final false), then a final one. Every post saves
+// into mf_app_sessions (first post makes the row, returns app_id + app_key; later posts carry both). From screen 4 (the
+// cell number, with name and email already in) the post also makes the b2b_leads row (stage Started, contact only, never
+// any call, text or email) and returns lead_id + edit_key. Final: screen 1 "starting" or screen 9 "no" = 'Not a fit'
+// (tier downsell, the AI Video Lab screen; a lead only if the contact details are in); everything answered = 'Applied'
+// (tier qualified) + the prefilled Cal.com link. A finished row never changes again. Answers are stored as the labels
+// shown (migrations/0076, 0078). Rate limits: partial saves only ever meet the loose caps, finished ones the strict one.
 const APP_STEPS = new Set(APP_QUESTIONS.map((q) => q.step));
+const APP_STEP_NO = Object.fromEntries(APP_QUESTIONS.map((q, i) => [q.step, i + 1]));
 const E164_RE = /^\+[1-9]\d{6,14}$/;
+const SINGLE = ['role', 'revenue', 'position', 'invest', 'timeline', 'presence', 'blocker'];
 export function appAnswers(raw = {}) {
   const a = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const out = {}; const bad = [];
-  for (const id of ['role', 'revenue', 'presence', 'blocker', 'invest', 'timeline']) {
+  for (const id of SINGLE) {
     const v = String(a[id] ?? '');
     if (!v) continue;
     if (APP_LABELS[id][v] == null) bad.push(id); else out[id] = v;
   }
-  if (a.platforms != null) {
+  if (a.offer != null && a.offer !== '') {
+    const t = String(a.offer).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (t.length < APP_OFFER_MIN || t.length > APP_OFFER_MAX) bad.push('offer'); else out.offer = t;
+  }
+  // v1 answers (an old tab resuming): still accepted, never required.
+  if (a.platforms != null && !(Array.isArray(a.platforms) && !a.platforms.length)) {
     const list = Array.isArray(a.platforms) ? [...new Set(a.platforms.map(String))] : null;
     if (!list || list.length > 6 || list.some((x) => APP_LABELS.platforms[x] == null) || (list.includes('none') && list.length > 1)) bad.push('platforms');
-    else if (list.length) out.platforms = list;
+    else out.platforms = list;
   }
   if (a.showup === true) out.showup = true;
   return { answers: out, bad };
@@ -387,14 +396,81 @@ export function appOutcome(a, final) {
   if (final && a.invest === 'no') return 'not_fit_invest';
   return final ? 'qualified' : 'started';
 }
-// Popup rate limits per IP (10-minute window): at most APP_START_RATE_MAX new applications (Started rows), and at most
-// RATE_MAX (B2B_APPLY_RATE_MAX) finished ones (qualified or not a fit). Partial saves never count toward the strict one.
+// The answers as stored on a session row: { id: label shown / text typed }.
+function appLabelled(a, lead, phone) {
+  const L = (id) => (a[id] ? APP_LABELS[id][a[id]] : undefined);
+  const out = { role: L('role'), revenue: L('revenue'), offer: a.offer, position: L('position'), link: lead.social_url || undefined, invest: L('invest'), timeline: L('timeline'),
+    platforms: a.platforms ? a.platforms.map((x) => APP_LABELS.platforms[x]).join(', ') : undefined, presence: L('presence'), blocker: L('blocker') };
+  return JSON.stringify(Object.fromEntries(Object.entries(out).filter(([, v]) => v != null && v !== '')));
+}
+
+// ---- the calendar the popup shows: the MacFrames Demo event (3-day rolling window), or the 30 min event when the
+// demo has fewer than DEMO_MIN_SLOTS open times (or Cal.com does not answer in time). Checked at most once a minute. ----
+export const DEMO_MIN_SLOTS = 3;
+const DEMO_CHECK_MS = 60 * 1000;
+let demoSlotsCache = { at: 0, n: null };
+export function resetDemoSlotsCache() { demoSlotsCache = { at: 0, n: null }; }
+export async function demoSlotCount(env, nowMs = Date.now()) {
+  if (!env.CALCOM_API_KEY) return 0; // Cal.com not connected (and never from tests): the 30 min event
+  if (demoSlotsCache.n != null && nowMs - demoSlotsCache.at < DEMO_CHECK_MS) return demoSlotsCache.n;
+  let n = 0;
+  try {
+    const u = new URL('https://api.cal.com/v2/slots');
+    u.searchParams.set('eventTypeId', CALCOM_EVENT_TYPE_DEMO); u.searchParams.set('start', iso(nowMs)); u.searchParams.set('end', iso(nowMs + 14 * 864e5));
+    const headers = { 'cal-api-version': '2024-09-04', Authorization: `Bearer ${env.CALCOM_API_KEY}` };
+    const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 2500);
+    const res = await fetch(u.toString(), { headers, signal: ac.signal }).finally(() => clearTimeout(t));
+    const j = res.ok ? await res.json().catch(() => null) : null;
+    if (j && j.data && typeof j.data === 'object') for (const v of Object.values(j.data)) if (Array.isArray(v)) n += v.length;
+  } catch { n = 0; }
+  demoSlotsCache = { at: nowMs, n };
+  return n;
+}
+async function popupBookingUrl(env, cfg, row) {
+  const n = await demoSlotCount(env);
+  if (n >= DEMO_MIN_SLOTS) { const u = bookingUrl(cfg.DEMO_BOOKING_URL || DEMO_BOOKING_URL, row); if (u) return u; }
+  return bookingUrl(cfg.BOOKING_URL, row) || bookingUrl(DEFAULT_BOOKING_URL, row);
+}
+// Popup rate limits per IP (10-minute window). Loose: at most APP_SESSION_RATE_MAX new popup sessions and
+// APP_START_RATE_MAX new leads (Started rows); partial saves of an existing session or lead are never limited (only
+// capped at APP_SESSION_SAVES_MAX saves a session). Strict: at most RATE_MAX (B2B_APPLY_RATE_MAX) finished applications
+// (qualified or not a fit with a lead). Partial saves never count toward the strict one.
 const APP_START_RATE_MAX = 20;
+const APP_SESSION_RATE_MAX = 40;
+export const APP_SESSION_SAVES_MAX = 120;
 const appRateLimited = () => json({ ok: false, error: 'rate_limited' }, 429, { 'Retry-After': '600' });
 async function appFinishLimited(db, env, request, now, ipHash = null) {
   const h = ipHash || (await sha256Hex(`b2b|${clientIp(request)}`));
   const done = await db.prepare('SELECT COUNT(*) AS n FROM b2b_leads WHERE ip_hash = ? AND app_done_at >= ?').bind(h, iso(now - RATE_WINDOW_MS)).first();
   return (done?.n || 0) >= (Number(env.B2B_APPLY_RATE_MAX) || RATE_MAX);
+}
+const mfId = (request, name) => { const v = cookieVal(request, name); return v && /^[0-9a-f]{32}$/.test(v) ? v : null; };
+// Saves the popup session row (mf_app_sessions). s: the values of this save. Answers { id, key } or { limited: true }.
+async function saveAppSession(db, env, request, body, s, now) {
+  const nowIso = iso(now);
+  const sid0 = String(body.app_id || ''); const sk0 = String(body.app_key || '');
+  if (/^s_[0-9a-f]{16}$/.test(sid0) && /^[0-9a-f]{32}$/.test(sk0)) {
+    const row = await db.prepare('SELECT id, app_key, saves, done_at FROM mf_app_sessions WHERE id = ?').bind(sid0).first();
+    if (row && timingSafeEqualString(row.app_key, sk0)) {
+      if (row.done_at || Number(row.saves) >= APP_SESSION_SAVES_MAX) return { id: row.id, key: sk0 }; // finished or capped: unchanged
+      await db.prepare(`UPDATE mf_app_sessions SET updated_at = ?, name = COALESCE(?, name), email = COALESCE(?, email), phone = COALESCE(?, phone), answers = ?,
+        last_step = COALESCE(?, last_step), max_q = MAX(max_q, ?), score = ?, outcome = ?, done_at = ?, page = ?, variant = ?, lead_id = COALESCE(?, lead_id), saves = saves + 1 WHERE id = ?`)
+        .bind(nowIso, s.name, s.email, s.phone, s.answers, s.step, s.maxQ, s.score, s.outcome, s.doneAt, s.page, s.variant, s.leadId, row.id).run();
+      return { id: row.id, key: sk0 };
+    } // unknown or wrong key: a new row (the loose cap below still applies)
+  }
+  const ipHash = await sha256Hex(`b2b|${clientIp(request)}`);
+  const recent = await db.prepare('SELECT COUNT(*) AS n FROM mf_app_sessions WHERE ip_hash = ? AND created_at >= ?').bind(ipHash, iso(now - RATE_WINDOW_MS)).first();
+  if ((recent?.n || 0) >= (Number(env.B2B_APP_SESSION_RATE_MAX) || APP_SESSION_RATE_MAX)) return { limited: true };
+  const id = `s_${randHex(8)}`; const key = randHex(16);
+  const at = s.at;
+  await db.prepare(`INSERT INTO mf_app_sessions (id, app_key, created_at, updated_at, lead_id, page, variant, last_step, max_q, outcome, done_at, answers, name, email, phone, score,
+    utm_source, utm_medium, utm_campaign, utm_content, utm_term, referrer, landing, visitor_id, session_id, ip_hash, team, is_bot)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(id, key, nowIso, nowIso, s.leadId, s.page, s.variant, s.step, s.maxQ, s.outcome, s.doneAt, s.answers, s.name, s.email, s.phone, s.score,
+      at.utm_source, at.utm_medium, at.utm_campaign, at.utm_content, at.utm_term, at.referrer, at.landing, mfId(request, 'mf_vid'), mfId(request, 'mf_sid'), ipHash,
+      isTeam(request, null) ? 1 : 0, botReason(request) ? 1 : 0).run();
+  return { id, key };
 }
 async function applyApp(request, env, ctx, body, cfg, now) {
   const db = env.DB; const nowIso = iso(now);
@@ -404,56 +480,73 @@ async function applyApp(request, env, ctx, body, cfg, now) {
   const lead = { name: clip([first, last].filter(Boolean).join(' '), 120), email: lower(clip(body.email, 254)), social_url: clip(body.social_url, 300) };
   const phone = body.phone == null || body.phone === '' ? null : String(body.phone).replace(/[^\d+]/g, '').slice(0, 16);
   if (!a.role) bad.push('role');
-  if (!lead.name) bad.push('name');
-  if (!lead.email || !EMAIL_RE.test(lead.email)) bad.push('email');
+  if (lead.email && !EMAIL_RE.test(lead.email)) bad.push('email');
   if (phone && !E164_RE.test(phone)) bad.push('phone');
   const outcome = appOutcome(a, final);
+  const id0 = String(body.lead_id || ''); const key0 = String(body.edit_key || '');
+  // A lead row from screen 4 on (name, email and cell number in), or a finish that has the name and email.
+  const wantLead = !!(id0 || key0) || !!(lead.name && lead.email && (phone || outcome !== 'started'));
+  if (wantLead) { if (!lead.name) bad.push('name'); if (!lead.email) bad.push('email'); }
   if (outcome === 'qualified') { // every question answered before the calendar
-    for (const id of ['revenue', 'platforms', 'presence', 'blocker', 'invest', 'timeline']) if (!a[id]) bad.push(id);
+    for (const id of ['revenue', 'offer', 'position', 'invest', 'timeline']) if (!a[id]) bad.push(id);
     if (!lead.social_url || !/\S\.\S/.test(lead.social_url)) bad.push('social_url');
     if (!first || !last) bad.push('name');
+    if (!lead.email) bad.push('email');
     if (!phone) bad.push('phone');
-    if (!a.showup) bad.push('showup');
   }
   if (bad.length) return json({ ok: false, error: 'invalid', fields: [...new Set(bad)] }, 400);
   const tier = outcome === 'qualified' ? 'qualified' : outcome === 'started' ? null : 'downsell';
   const stage = outcome === 'qualified' ? 'Applied' : outcome === 'started' ? 'Started' : 'Not a fit';
-  const page = body.page === '/go' ? '/go' : '/';
+  const page = body.page === '/go' ? '/go' : body.page === '/home' ? '/home' : '/';
   // The variant rides on leads from /go and from the root, which serves the /go page as variant d (Jon 2026-12-12).
-  const variant = GO_VARIANT_RE.test(String(body.variant || '')) && (page === '/go' || body.variant === 'd') ? String(body.variant) : null;
+  const variant = GO_VARIANT_RE.test(String(body.variant || '')) && (page === '/go' || (page === '/' && body.variant === 'd')) ? String(body.variant) : null;
   const step = APP_STEPS.has(String(body.last_step || '')) ? String(body.last_step) : null;
   const L = (id) => (a[id] ? APP_LABELS[id][a[id]] : null);
+  const score = appScore(a);
   const cols = {
     name: lead.name, email: lead.email, social_url: lead.social_url, phone,
     revenue_band: a.role === 'starting' ? 'est_no' : 'est_yes',
-    app_role: L('role'), app_revenue: L('revenue'), app_platforms: a.platforms ? a.platforms.map((x) => APP_LABELS.platforms[x]).join(', ') : null,
+    app_role: L('role'), app_revenue: L('revenue'), app_offer: a.offer || null, app_position: L('position'),
+    app_platforms: a.platforms ? a.platforms.map((x) => APP_LABELS.platforms[x]).join(', ') : null,
     app_presence: L('presence'), app_blocker: L('blocker'), app_invest: L('invest'), app_timeline: L('timeline'),
-    app_showup_at: a.showup ? nowIso : null, app_score: appScore(a), app_step: step, app_page: page, app_variant: variant,
+    app_showup_at: a.showup ? nowIso : null, app_score: score, app_step: step, app_page: page, app_variant: variant,
     app_done_at: outcome === 'started' ? null : nowIso,
   };
   const next = tier === 'downsell' ? nextFor('downsell', cfg) : tier === 'qualified' ? { screen: 'booking' } : { screen: 'questions' };
+  if (String(body.website_hp || '').trim()) return json({ ok: true, lead_id: null, app_id: null, tier, stage, next }); // honeypot: saves nothing
+
+  // 0. a finish held by the strict cap changes nothing, not even the session row (an already finished lead answers as before)
+  if (outcome !== 'started' && wantLead) {
+    const prev = /^l_[0-9a-f]{16}$/.test(id0) ? await db.prepare('SELECT app_done_at FROM b2b_leads WHERE id = ?').bind(id0).first() : null;
+    if (!prev?.app_done_at && (await appFinishLimited(db, env, request, now))) return appRateLimited();
+  }
+  // 1. the session row: every answer, from screen 1
+  const at = attribution(body, request);
+  const sv = { name: lead.name, email: lead.email, phone, answers: appLabelled(a, lead, phone), step, maxQ: APP_STEP_NO[step] || 0, score,
+    outcome: outcome === 'started' ? null : outcome, doneAt: outcome === 'started' ? null : nowIso, page, variant, leadId: null, at };
+  const sess = await saveAppSession(db, env, request, body, sv, now);
+  if (sess.limited) return appRateLimited();
+  const linkLead = (leadId) => db.prepare('UPDATE mf_app_sessions SET lead_id = ? WHERE id = ?').bind(leadId, sess.id).run();
   const done = async (id, editKey, row) => {
-    const out = { ok: true, lead_id: id, edit_key: editKey, tier, stage, next };
-    if (tier === 'qualified') {
-      const r = row || await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(id).first();
-      out.booking_url = bookingUrl(cfg.BOOKING_URL, r) || bookingUrl(DEFAULT_BOOKING_URL, r);
-    }
+    const out = { ok: true, lead_id: id, edit_key: editKey, app_id: sess.id, app_key: sess.key, tier, stage, next };
+    if (tier === 'qualified') out.booking_url = await popupBookingUrl(env, cfg, row || await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(id).first());
     return json(out);
   };
-  if (String(body.website_hp || '').trim()) return json({ ok: true, lead_id: null, tier, stage, next }); // honeypot: saves nothing
+  // 2. no lead yet (screens 1-3, or not a fit on screen 1): the session row is all there is
+  if (!wantLead) return json({ ok: true, lead_id: null, app_id: sess.id, app_key: sess.key, tier, stage: outcome === 'started' ? null : stage, next });
 
-  const id0 = String(body.lead_id || ''); const key0 = String(body.edit_key || '');
+  // 3. the lead row
   if (id0 || key0) { // a later save of the same application
     if (!/^l_[0-9a-f]{16}$/.test(id0) || !/^[0-9a-f]{32}$/.test(key0)) return json({ ok: false, error: 'invalid', fields: ['lead_id'] }, 400);
     const row = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(id0).first();
     if (!row || !row.edit_key || !row.app_page || !timingSafeEqualString(row.edit_key, key0)) return json({ ok: false, error: 'not_found' }, 404);
+    await linkLead(row.id);
     if (row.app_done_at) { // finished: answer as before, change nothing
       const t = row.tier === 'qualified' ? 'qualified' : 'downsell';
-      const out = { ok: true, lead_id: row.id, edit_key: key0, tier: t, stage: row.stage, next: t === 'downsell' ? nextFor('downsell', cfg) : { screen: 'booking' } };
-      if (t === 'qualified') out.booking_url = bookingUrl(cfg.BOOKING_URL, row) || bookingUrl(DEFAULT_BOOKING_URL, row);
+      const out = { ok: true, lead_id: row.id, edit_key: key0, app_id: sess.id, app_key: sess.key, tier: t, stage: row.stage, next: t === 'downsell' ? nextFor('downsell', cfg) : { screen: 'booking' } };
+      if (t === 'qualified') out.booking_url = await popupBookingUrl(env, cfg, row);
       return json(out);
     }
-    if (outcome !== 'started' && (await appFinishLimited(db, env, request, now))) return appRateLimited();
     const keys = Object.keys(cols);
     await db.prepare(`UPDATE b2b_leads SET ${keys.map((k) => `${k} = ?`).join(', ')}, tier = ?, stage = ?, stage_at = CASE WHEN stage = ? THEN stage_at ELSE ? END, updated_at = ? WHERE id = ?`)
       .bind(...keys.map((k) => cols[k] ?? null), tier, stage, stage, nowIso, nowIso, row.id).run();
@@ -461,13 +554,11 @@ async function applyApp(request, env, ctx, body, cfg, now) {
     if (tier === 'qualified') await promoteDemoLead(db, lead.email, row.id, nowIso);
     return done(row.id, key0);
   }
-  // the first save: a new row (never edits an existing lead). Rate limits per IP: new rows (mostly Q8 Started saves)
-  // have their own loose cap, so people sharing a mobile carrier's address are not held; finished applications keep the strict one.
+  // the first lead save: a new row (never edits an existing lead). Rate limits per IP: new rows (mostly screen-4 Started
+  // saves) have their own loose cap, so people sharing a mobile carrier's address are not held; finished applications keep the strict one.
   const ipHash = await sha256Hex(`b2b|${clientIp(request)}`);
   const recent = await db.prepare('SELECT COUNT(*) AS n FROM b2b_leads WHERE ip_hash = ? AND created_at >= ?').bind(ipHash, iso(now - RATE_WINDOW_MS)).first();
   if ((recent?.n || 0) >= (Number(env.B2B_APP_START_RATE_MAX) || APP_START_RATE_MAX)) return appRateLimited();
-  if (outcome !== 'started' && (await appFinishLimited(db, env, request, now, ipHash))) return appRateLimited();
-  const at = attribution(body, request);
   const editKey = randHex(16);
   const existing = await db.prepare('SELECT id, stage FROM b2b_leads WHERE email = ? ORDER BY created_at DESC LIMIT 1').bind(lead.email).first();
   const id = newLeadId();
@@ -476,6 +567,7 @@ async function applyApp(request, env, ctx, body, cfg, now) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ${ATTR.map(() => '?').join(', ')}, ?, ?, ?, ?, ?, ?, ${keys.map(() => '?').join(', ')})`)
     .bind(id, nowIso, nowIso, stage, nowIso, tier, sourceOf(at), ...ATTR.map((k) => at[k]), at.visitor_id, at.landing, at.referrer, ipHash, editKey,
       existing ? `Same email as earlier lead ${existing.id}` : null, ...keys.map((k) => cols[k] ?? null)).run();
+  await linkLead(id);
   if ('sms_consent' in body) await saveConsent(db, id, body, nowIso);
   { const t = mfLeadTouch(env, request, id, nowIso, at); if (ctx?.waitUntil) ctx.waitUntil(t); else await t; }
   if (tier === 'qualified') await promoteDemoLead(db, lead.email, id, nowIso);
@@ -852,9 +944,10 @@ async function webhookRoute(request, env, provider, ctx = null) {
     const eventId = `${type}:${p.uid || p.bookingId || ''}:${p.rescheduleUid || ''}`;
     const md = p.metadata || {}; const att = (p.attendees || [])[0] || {};
     if (type === 'PING') { await logEvent(db, provider, eventId || `PING:${Date.now()}`, type, null, 'ignored', 'ping'); return json({ ok: true, ping: true }); }
-    // only the 30 min strategy call event type (the webhook is scoped to it; this guards a user-level webhook too)
+    // only the call's event types: the 30 min one (setter config) and the popup's MacFrames Demo copy of it (the webhook
+    // is user-level, so it also fires for any other event type)
     const want = String((await readSetter(db)).CALCOM_EVENT_TYPE_ID || '8246369');
-    if (p.eventTypeId != null && String(p.eventTypeId) !== want) { await logEvent(db, provider, eventId, type, null, 'ignored', `event type ${p.eventTypeId}`); return json({ ok: true, ignored: 'event_type' }); }
+    if (p.eventTypeId != null && String(p.eventTypeId) !== want && String(p.eventTypeId) !== CALCOM_EVENT_TYPE_DEMO) { await logEvent(db, provider, eventId, type, null, 'ignored', `event type ${p.eventTypeId}`); return json({ ok: true, ignored: 'event_type' }); }
     if (type === 'BOOKING_CANCELLED') return bookingCancelled(env, provider, eventId, type, md.lead_id, att.email || p.responses?.email?.value, p.uid ? String(p.uid) : null);
     if (type !== 'BOOKING_CREATED' && type !== 'BOOKING_RESCHEDULED') { await logEvent(db, provider, eventId, type, null, 'ignored', null); return json({ ok: true, ignored: type }); }
     const b = bookingFromCal(p);

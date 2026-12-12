@@ -17,9 +17,12 @@ const BANNED = ['7,800', '7800', '15,000', '25,000', '997', '1,500', '39/mo', '3
 const REVENUE_Q = APP_QUESTIONS.find((q) => q.id === 'revenue');
 const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const REVENUE_RE = new RegExp(REVENUE_Q.opts.flatMap(([v, l]) => [`data-v="${v}"`, `<span>${l}</span>`]).map(reEsc).join('|'), 'g');
+// Batch 2 (2026-12-12): Q6 "What do you sell, and at what price?" shows an example of the VISITOR's price in its helper line.
+// It is not a MacFrames price, so that one exact helper is allowed; any other figure in the popup still fails.
+const OFFER_HELP = APP_QUESTIONS.find((q) => q.id === 'offer').help;
 export function priceProblems(html) {
   const out = [];
-  const t = html.replace(/\$500M\+|over \$500 million/g, '').replace(REVENUE_RE, '');
+  const t = html.replace(/\$500M\+|over \$500 million/g, '').replace(REVENUE_RE, '').split(OFFER_HELP).join('');
   for (const m of t.matchAll(/(\$|USD|US\$|€|£)\s?\d[\d,.]*\s*[kKmM]?/g)) out.push(`money ${m[0]}`);
   for (const b of BANNED) if (t.includes(b)) out.push(`banned ${b}`);
   if (/\d+(\.\d+)?\s?k\b/i.test(t.replace(/<style>[\s\S]*?<\/style>/g, ''))) out.push('k-figure');

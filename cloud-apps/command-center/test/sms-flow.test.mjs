@@ -36,7 +36,8 @@ function stubFetch() {
     calls.push({ url: u, method, body, at: timing.now() });
     if (u.startsWith('https://api.cal.com/v2/bookings')) {
       assert.equal(method, 'GET', 'Cal.com is read only');
-      assert.match(u, /eventTypeId=8246369/);
+      // Batch 2 (2026-12-12): the 30-min event and the popup's MacFrames Demo copy of it (8270130).
+      assert.match(u, /eventTypeIds=8246369%2C8270130(&|$)/);
       return Response.json({ status: 'success', data: calList });
     }
     if (!u.startsWith('https://api.telnyx.com/v2/')) throw new Error(`unexpected real request: ${u}`);
@@ -268,7 +269,8 @@ test('inbound duplicate bookings: ask which one, a "5pm" pick confirms it and fl
   const env = makeEnv(); stubFetch(); resetClock();
   const lead = await bookedLead(env);
   const four = localAt(2, 16, 'America/Vancouver'); const five = localAt(2, 17, 'America/Vancouver');
-  calList = [calBooking('c5', five, lead.email), calBooking('c4', four, lead.email), { ...calBooking('cx', five + 86400e3, lead.email), status: 'cancelled' }, { ...calBooking('c15', five, lead.email), eventTypeId: 8246367 }];
+  // c4 is on the popup's MacFrames Demo type (8270130): it counts as a booking; 8246367 (another type) never does.
+  calList = [calBooking('c5', five, lead.email), { ...calBooking('c4', four, lead.email), eventTypeId: 8270130 }, { ...calBooking('cx', five + 86400e3, lead.email), status: 'cancelled' }, { ...calBooking('c15', five, lead.email), eventTypeId: 8246367 }];
   await say(env, lead.phone, "That's it");
   const day = dayName(five, 'America/Vancouver');
   assert.deepEqual(sends().map((x) => x.body.text), ['Sounds good', `I see two bookings ${day}, 4pm and 5pm your time. Which one works better?`]);

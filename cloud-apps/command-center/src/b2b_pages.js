@@ -314,6 +314,10 @@ input[aria-invalid=true]{border-color:var(--err)}
 // bookingSuccessful the visitor goes to macframes.io/booked?lead=<id>. No linkReady within 15 s, a linkFailed event or the
 // script failing to load: a button opens the same prefilled link in a new tab. Non-Cal.com links (Calendly) get an iframe.
 export const DEFAULT_BOOKING_URL = 'https://cal.com/jon-mac-7tvk9z/jonmac';
+// The popup's calendar (batch 2, 2026-12-12): Cal.com event type 8270130 "MacFrames Demo", a copy of 8246369 (30 min,
+// Google Meet, same questions and host) with a 3-day rolling booking window. The popup falls back to DEFAULT_BOOKING_URL
+// (8246369) when it has fewer than 3 open times (src/b2b.js popupBookingUrl).
+export const DEMO_BOOKING_URL = 'https://cal.com/jon-mac-7tvk9z/macframes-demo';
 export const BOOKED_URL = 'https://macframes.io/booked';
 export const CAL_EMBED_SRC = 'https://app.cal.com/embed/embed.js';
 export const BOOK_JS = `
@@ -632,32 +636,47 @@ const ctaBtn = (cls = 'btn lg') => `<p class="cta"><a class="${cls}" href="#qual
 // Our own modal, no form tool. The reference's feel only (thin progress bar, one question a screen, auto-advance, number
 // keys, Enter = OK); none of its text or branding. Answers are stored as the labels below (migrations/0076). Not a fit:
 // Q1 "just getting started" or Q10 "No, not right now". Q2 revenue is scored, never disqualifying. No price anywhere.
+// v2 (Jon 2026-12-12, batch 2, modelled on g.closers.io/vsl): 10 screens. Contact details come early (2-4); from screen 4
+// the application is a Started lead (contact only, never any call, text or email). Every answer is saved on the server
+// as it is given (src/b2b.js applyApp, migrations/0078). Not a fit: screen 1 "just getting started" or screen 9 "No, not
+// right now". The role (screen 7) never disqualifies.
 export const APP_QUESTIONS = [
-  { id: 'role', step: 'q01_role', type: 'single', q: 'What best describes you?', opts: [['business', 'I run a business or brand'], ['creator', 'I’m a creator with an audience'], ['agency', 'I run an agency or serve clients'], ['starting', 'I’m just getting started']] },
-  { id: 'revenue', step: 'q02_revenue', type: 'single', q: 'What’s your business’s monthly revenue?', opts: [['under_10k', 'Under $10K/mo'], ['10k_50k', '$10K to $50K/mo'], ['50k_250k', '$50K to $250K/mo'], ['250k_plus', '$250K+/mo']] },
-  { id: 'platforms', step: 'q03_platforms', type: 'multi', q: 'Where do you post videos today?', help: 'Choose as many as you like.', opts: [['youtube', 'YouTube'], ['instagram', 'Instagram'], ['tiktok', 'TikTok'], ['linkedin', 'LinkedIn'], ['facebook', 'Facebook'], ['none', 'Not posting yet']] },
-  { id: 'link', step: 'q04_link', type: 'text', q: 'Drop your main channel or website link', help: 'YouTube, Instagram, TikTok, or website. Jon’s team reviews it before your call.', ph: 'youtube.com/@yourchannel' },
-  { id: 'presence', step: 'q05_presence', type: 'single', q: 'How do you want to show up in your videos?', opts: [['clone', 'An AI clone of me'], ['own_clips', 'My own filmed clips'], ['faceless', 'Fully faceless'], ['not_sure', 'Not sure yet']] },
-  { id: 'blocker', step: 'q06_blocker', type: 'single', q: 'What’s the biggest thing holding your content back right now?', opts: [['no_time', 'No time to film or edit'], ['what_to_post', 'Not sure what to post'], ['no_views', 'My videos don’t get views'], ['no_leads', 'I get views, but no leads or sales'], ['team', 'My team or editor can’t keep up'], ['ai_tools', 'AI tools keep confusing me or hitting usage caps']] },
-  { id: 'name', step: 'q07_name', type: 'name', q: 'What’s your name?', help: 'So Jon’s team knows who they’re talking to.' },
-  { id: 'email', step: 'q08_email', type: 'email', q: 'What’s the best email for your call details?' },
-  { id: 'phone', step: 'q09_phone', type: 'phone', q: 'What’s your cell number?' },
-  { id: 'invest', step: 'q10_invest', type: 'single', q: 'If MacFrames is a fit, are you ready to invest in installing it in your business?', help: 'MacFrames is an install with 4 months of hands-on support, then you own it, with no ongoing monthly retainer.', opts: [['ready', 'Yes, I have the budget ready'], ['free_up', 'Yes, but I’d need to free up budget or use financing'], ['no', 'No, not right now']] },
-  { id: 'timeline', step: 'q11_timeline', type: 'single', q: 'How soon do you want your first videos live?', opts: [['this_week', 'This week'], ['30_days', 'Within 30 days'], ['1_3_months', '1 to 3 months'], ['exploring', 'Just exploring']] },
-  { id: 'showup', step: 'q12_showup', type: 'check', q: 'Please only book a time you can make.', check: 'I’ll show up on time, or reschedule at least 24 hours ahead.' },
+  { id: 'role', step: 'q01_role', type: 'single', q: 'What best describes you?', help: 'MacFrames is for businesses already selling a product or service.', opts: [['business', 'I run a business or brand'], ['creator', 'I’m a creator with an audience'], ['agency', 'I run an agency or serve clients'], ['starting', 'I’m just getting started']] },
+  { id: 'name', step: 'q02_name', type: 'name', q: 'What’s your name?', help: 'So Jon’s team knows who they’re talking to.' },
+  { id: 'email', step: 'q03_email', type: 'email', q: 'What’s the best email for your call details?' },
+  { id: 'phone', step: 'q04_phone', type: 'phone', q: 'What’s your cell number?' },
+  { id: 'revenue', step: 'q05_revenue', type: 'single', q: 'What’s your business’s monthly revenue?', opts: [['under_10k', 'Under $10K/mo'], ['10k_50k', '$10K to $50K/mo'], ['50k_250k', '$50K to $250K/mo'], ['250k_plus', '$250K+/mo']] },
+  { id: 'offer', step: 'q06_offer', type: 'line', q: 'What do you sell, and at what price?', help: 'One line is fine, for example: Coaching program, $3,000.', ph: 'What you sell, and the price' },
+  { id: 'position', step: 'q07_position', type: 'single', q: 'What’s your role?', opts: [['owner', 'Owner or CEO'], ['cofounder', 'Co-founder or partner'], ['marketing', 'Marketing or content lead'], ['other', 'Other']] },
+  { id: 'link', step: 'q08_link', type: 'text', q: 'Drop your main channel or website link', help: 'YouTube, Instagram, TikTok, or website. Jon’s team reviews it before your call.', ph: 'youtube.com/@yourchannel' },
+  { id: 'invest', step: 'q09_invest', type: 'single', q: 'If MacFrames is a fit, are you ready to invest in installing it in your business?', help: 'MacFrames is an install with 4 months of hands-on support, then you own it, with no ongoing monthly retainer.', opts: [['ready', 'Yes, I have the budget ready'], ['free_up', 'Yes, but I’d need to free up budget or use financing'], ['no', 'No, not right now']] },
+  { id: 'timeline', step: 'q10_timeline', type: 'single', q: 'How soon do you want your first videos live?', opts: [['this_week', 'This week'], ['30_days', 'Within 30 days'], ['1_3_months', '1 to 3 months'], ['exploring', 'Just exploring']] },
 ];
-export const APP_LABELS = Object.fromEntries(APP_QUESTIONS.filter((q) => q.opts).map((q) => [q.id, Object.fromEntries(q.opts)]));
-// Lead score, 0-100 (documented in README "Application score"): Q2 revenue up to 40 + Q10 investment up to 35 + Q11
-// timeline up to 25. Unanswered parts add 0. Shown in the CRM; never decides fit (only Q1 and Q10 do).
+// The v1 questions that are gone from the popup (platforms, presence, blocker, the show-up box): old rows still show them.
+export const APP_OLD_QUESTIONS = [
+  { id: 'platforms', q: 'Where do you post videos today?', opts: [['youtube', 'YouTube'], ['instagram', 'Instagram'], ['tiktok', 'TikTok'], ['linkedin', 'LinkedIn'], ['facebook', 'Facebook'], ['none', 'Not posting yet']] },
+  { id: 'presence', q: 'How do you want to show up in your videos?', opts: [['clone', 'An AI clone of me'], ['own_clips', 'My own filmed clips'], ['faceless', 'Fully faceless'], ['not_sure', 'Not sure yet']] },
+  { id: 'blocker', q: 'What’s the biggest thing holding your content back right now?', opts: [['no_time', 'No time to film or edit'], ['what_to_post', 'Not sure what to post'], ['no_views', 'My videos don’t get views'], ['no_leads', 'I get views, but no leads or sales'], ['team', 'My team or editor can’t keep up'], ['ai_tools', 'AI tools keep confusing me or hitting usage caps']] },
+];
+export const APP_LABELS = Object.fromEntries([...APP_QUESTIONS, ...APP_OLD_QUESTIONS].filter((q) => q.opts).map((q) => [q.id, Object.fromEntries(q.opts)]));
+export const APP_OFFER_MIN = 3;
+export const APP_OFFER_MAX = 200;
+// Lead score, 0-100. Base (unchanged from v1, so old and new rows compare): revenue up to 40 + invest up to 35 +
+// timeline up to 25. Plus a small role adjustment (screen 7): Owner or CEO +5, Co-founder or partner +5, Marketing or
+// content lead 0 (neutral), Other -3. The total is kept within 0-100. Unanswered parts add 0. Shown in the CRM and Form
+// replies; it never decides fit (only screens 1 and 9 do).
 export const APP_SCORE = {
   revenue: { under_10k: 5, '10k_50k': 15, '50k_250k': 30, '250k_plus': 40 },
   invest: { ready: 35, free_up: 20, no: 0 },
   timeline: { this_week: 25, '30_days': 18, '1_3_months': 8, exploring: 0 },
 };
+export const APP_ROLE_WEIGHT = { owner: 5, cofounder: 5, marketing: 0, other: -3 };
 export function appScore(a = {}) {
   let s = 0; let any = false;
   for (const k of Object.keys(APP_SCORE)) { const v = APP_SCORE[k][a[k]]; if (v != null) { s += v; any = true; } }
-  return any ? s : null;
+  const r = APP_ROLE_WEIGHT[a.position];
+  if (r != null) { s += r; any = true; }
+  return any ? Math.max(0, Math.min(100, s)) : null;
 }
 // Phone country picker: dial codes only (the number becomes E.164 in the browser and is checked again on the server).
 export const APP_COUNTRIES = [['US', 'United States', '1'], ['CA', 'Canada', '1'], ['GB', 'United Kingdom', '44'], ['AU', 'Australia', '61'], ['NZ', 'New Zealand', '64'], ['IE', 'Ireland', '353'],
@@ -665,7 +684,13 @@ export const APP_COUNTRIES = [['US', 'United States', '1'], ['CA', 'Canada', '1'
   ['SE', 'Sweden', '46'], ['NO', 'Norway', '47'], ['DK', 'Denmark', '45'], ['FI', 'Finland', '358'], ['PT', 'Portugal', '351'], ['PL', 'Poland', '48'], ['AE', 'United Arab Emirates', '971'],
   ['IL', 'Israel', '972'], ['IN', 'India', '91'], ['SG', 'Singapore', '65'], ['PH', 'Philippines', '63'], ['HK', 'Hong Kong', '852'], ['JP', 'Japan', '81'], ['ZA', 'South Africa', '27'],
   ['MX', 'Mexico', '52'], ['BR', 'Brazil', '55']];
-export const APP_NOT_FIT = 'MacFrames is built for businesses ready to install it now. The best place to start is AI Video Lab, Jon’s community.';
+// The 2 s loading screen before the calendar: "{First name}, finding Jon's soonest open times..." with these lines rotating.
+export const APP_LOADING_HEAD = ', finding Jon’s soonest open times...';
+export const APP_LOADING = ['Checking Jon’s calendar...', 'Almost there...'];
+export const APP_LOADING_MS = 2000;
+export const APP_MAKE_IT = 'Please only book a time you can make.';
+export const APP_FALLBACK_CTA = 'Schedule Demo'; // the calendar fallback link matches the page button (variant d)
+export const APP_NOT_FIT ='MacFrames is built for businesses ready to install it now. The best place to start is AI Video Lab, Jon’s community.';
 export const APP_TAKES = 'Takes about 1 minute';
 
 const ARR_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>';
@@ -678,6 +703,8 @@ function appQuestion(q, i, paths) {
     body = `<div class="aopts" role="${multi ? 'group' : 'radiogroup'}" aria-labelledby="aq-${q.id}">${q.opts.map(([v, l], k) => `<button type="button" class="aopt" ${multi ? 'aria-pressed' : 'role="radio" aria-checked'}="false" data-v="${esc(v)}"><kbd aria-hidden="true">${k + 1}</kbd><span>${esc(l)}</span><i class="aok-tick" aria-hidden="true"></i></button>`).join('')}</div>`;
   } else if (q.type === 'text') {
     body = `<input class="ain" type="text" name="social_url" id="a-link" aria-labelledby="aq-link" inputmode="url" autocomplete="url" maxlength="300" placeholder="${esc(q.ph)}">`;
+  } else if (q.type === 'line') {
+    body = `<input class="ain" type="text" name="${esc(q.id)}" id="a-${esc(q.id)}" aria-labelledby="aq-${esc(q.id)}" autocomplete="off" minlength="${APP_OFFER_MIN}" maxlength="${APP_OFFER_MAX}" placeholder="${esc(q.ph)}">`;
   } else if (q.type === 'name') {
     body = `<div class="atwo"><label class="alab"><span>First name</span><input class="ain" type="text" name="first_name" autocomplete="given-name" maxlength="60"></label><label class="alab"><span>Last name</span><input class="ain" type="text" name="last_name" autocomplete="family-name" maxlength="60"></label></div>`;
   } else if (q.type === 'email') {
@@ -702,10 +729,12 @@ export function appModal(cfg = {}, paths = MF_PATHS) {
 <form class="abody" novalidate onsubmit="return false">
 ${APP_QUESTIONS.map((q, i) => appQuestion(q, i, paths)).join('\n')}
 <div class="hp" aria-hidden="true"><label>Website<input type="text" name="website_hp" tabindex="-1" autocomplete="off"></label></div>
+<div class="aend aload" data-end="loading" hidden aria-live="polite"><span class="aspin" aria-hidden="true"></span><h2 tabindex="-1" class="aloadh"></h2><p class="aloadp">${esc(APP_LOADING[0])}</p></div>
 <div class="aend" data-end="qualified" hidden><h2 tabindex="-1">Pick a time for your call</h2><p class="lead">Your details are filled in. Choose a day and time below.</p>
+<p class="amake">${esc(APP_MAKE_IT)}</p>
 <div id="calInline" class="calbox" aria-label="Booking calendar"><p class="calwait">Loading the calendar&hellip;</p></div>
 <div class="calfb" id="calFallback" hidden><p>The calendar did not load here. Open it in a new tab to pick your time.</p>
-<a class="btn" id="calFallbackLink" href="${esc(DEFAULT_BOOKING_URL)}" target="_blank" rel="noopener">${CTA_TEXT}</a></div></div>
+<a class="btn" id="calFallbackLink" href="${esc(DEFAULT_BOOKING_URL)}" target="_blank" rel="noopener">${esc(APP_FALLBACK_CTA)}</a></div></div>
 <div class="aend" data-end="not_fit" hidden><h2 tabindex="-1">Thanks!</h2><p class="anf">${esc(APP_NOT_FIT)}</p><p><a class="btn lg" id="skoolLink" href="${skool}" rel="noopener">Join AI Video Lab</a></p></div>
 <div class="aend" data-end="saved" hidden><h2 tabindex="-1">Thanks, your details are saved</h2></div>
 <p class="amsg" role="alert"></p>
@@ -760,6 +789,10 @@ html.alock,html.alock body{overflow:hidden}
 .anav[hidden]{display:none}
 .aend h2{text-align:left;outline:0}.aend .lead{text-align:left;margin:0 0 16px}
 .anf{font-size:17px;line-height:1.6;color:#D4D4D8;margin:0 0 20px}
+.aload{text-align:center;padding:48px 0 40px}.aload h2{text-align:center;font-size:clamp(20px,3vw,25px);margin:18px 0 8px}.aloadp{color:var(--muted);margin:0}
+.aspin{display:inline-block;width:40px;height:40px;border:3px solid rgba(255,255,255,.12);border-top-color:var(--blue-hover);border-radius:50%;animation:aspin .9s linear infinite}
+@keyframes aspin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.aspin{animation:none}}
+.amake{margin:0 0 14px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-weight:600;color:var(--ink)}
 .app .calbox{min-height:480px}
 @media(max-width:759px){.app{padding:0}.apanel{max-width:none;height:100%;max-height:none;border-radius:0;border:0}.ahint{display:none}.anav .btn{flex:1}}
 @media(hover:none){.ahint{display:none}.aopt kbd{display:none}}
@@ -768,17 +801,17 @@ html.alock,html.alock body{overflow:hidden}
 `;
 
 // The popup's browser code: written as a normal function and shipped with toString() (like bookedCal), so nothing in it
-// needs escaping. C: { page: '/' | '/go', variant, booking }. Session-resumable (sessionStorage mf_app_v1). Partial save
-// (stage Started) from Q8 on; Q1 "just getting started" before an email exists saves nothing (an app_end event only).
+// needs escaping. C: { page: '/' | '/go' | '/home', variant, booking, loading, offer }. Session-resumable (sessionStorage
+// mf_app_v2). Every answer is saved on the server as it is given (a session row from screen 1, a Started lead from screen 4).
 export function appClient(C) {
-  var D = document, W = window, KEY = 'mf_app_v1';
+  var D = document, W = window, KEY = 'mf_app_v2';
   var root = D.getElementById('mfApp'); if (!root) return;
   var panel = root.querySelector('.apanel'), bar = root.querySelector('.abar i'), qs = [].slice.call(root.querySelectorAll('.aq'));
   var ends = [].slice.call(root.querySelectorAll('.aend')), nav = root.querySelector('.anav'), msg = root.querySelector('.amsg');
   var okBtn = root.querySelector('.aok'), prev = root.querySelector('.aprev'), next = root.querySelector('.anext'), hp = root.querySelector('[name=website_hp]');
-  var EMAIL_I = qs.map(function (q) { return q.dataset.id; }).indexOf('email');
-  var st = load(), opener = null, busy = false, mounted = false, chain = Promise.resolve(), timer = null;
-  function load() { try { var s = JSON.parse(sessionStorage.getItem(KEY) || 'null'); if (s && typeof s === 'object' && s.a && typeof s.a === 'object') return s; } catch (e) {} return { i: 0, a: {}, lead: null, end: null }; }
+  var L = C.loading || { head: '', lines: [''], ms: 2000 }, OFFER = C.offer || [3, 200];
+  var st = load(), opener = null, busy = false, mounted = false, chain = Promise.resolve(), timer = null, spin = null;
+  function load() { try { var s = JSON.parse(sessionStorage.getItem(KEY) || 'null'); if (s && typeof s === 'object' && s.a && typeof s.a === 'object') { if (s.end === 'loading') s.end = 'qualified'; return s; } } catch (e) {} return { i: 0, a: {}, lead: null, sess: null, end: null }; }
   function save() { try { sessionStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
   function ev(n, v) { if (W.mfEv) W.mfEv(n, v); }
   function once(n, v) { if (W.mfOnce) W.mfOnce(n, v); }
@@ -823,6 +856,7 @@ export function appClient(C) {
     if (t === 'single') return v ? '' : 'Please choose an answer.';
     if (t === 'multi') return v.length ? '' : 'Please choose at least one.';
     if (t === 'text') return /\S\.\S/.test(v) ? '' : 'Please add your channel or website link.';
+    if (t === 'line') return v.length >= OFFER[0] && v.length <= OFFER[1] ? '' : 'Please add what you sell and the price, in one line.';
     if (t === 'name') return !v.first ? 'Please add your first name.' : !v.last ? 'Please add your last name.' : '';
     if (t === 'email') return /^[^\s@<>"']{1,64}@[^\s@<>"']{1,190}\.[a-z]{2,24}$/i.test(v) ? '' : 'Please add a valid email address.';
     if (t === 'phone') return e164(v) ? '' : 'Please add a valid cell number.';
@@ -843,26 +877,35 @@ export function appClient(C) {
   function body(final, step) {
     var a = st.a, at = attr(), n = a.name || {}, b = {
       step: 'app', final: !!final, page: C.page, variant: C.variant || '', last_step: step || '',
-      answers: { role: a.role || '', revenue: a.revenue || '', platforms: a.platforms || [], presence: a.presence || '', blocker: a.blocker || '', invest: a.invest || '', timeline: a.timeline || '', showup: a.showup === true },
+      answers: { role: a.role || '', revenue: a.revenue || '', offer: a.offer || '', position: a.position || '', invest: a.invest || '', timeline: a.timeline || '' },
       first_name: n.first || '', last_name: n.last || '', email: a.email || '', social_url: a.link || '', website_hp: hp ? hp.value : '',
     };
     if (a.phone) { b.phone = e164(a.phone); b.sms_consent = !!a.phone.consent; b.tz = tz(); }
-    ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'ref', 'click_id', 'v'].forEach(function (k) { if (at[k] && !(k === 'v' && C.page === '/go')) b[k] = at[k]; });
+    ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'ref', 'click_id', 'v'].forEach(function (k) { if (at[k] && !(k === 'v' && C.page !== '/home')) b[k] = at[k]; });
     b.landing = at.landing; b.referrer = at.referrer;
     if (st.lead) { b.lead_id = st.lead.id; b.edit_key = st.lead.key; }
+    if (st.sess) { b.app_id = st.sess.id; b.app_key = st.sess.key; }
     return b;
   }
   function post(b) {
     return fetch('/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(b) })
       .then(function (r) { return r.json().then(function (j) { j._status = r.status; return j; }); });
   }
-  // Saves run one after another (each needs the lead id the first one returned).
+  // Saves run one after another (each needs the session id / lead id an earlier one returned). Every answer is saved,
+  // from screen 1 on; a failed partial save never blocks the next question.
   function sync(final) {
     var b = body(final, (qs[st.i] && qs[st.i].dataset.step) || ''); // the answers as they are now, from the question just answered
     chain = chain.then(function () {
-      if (!st.a.email) return { ok: true, lead_id: null, tier: 'downsell' };
       if (st.lead) { b.lead_id = st.lead.id; b.edit_key = st.lead.key; }
-      return post(b).then(function (j) { if (j && j.ok && j.lead_id && j.edit_key) { st.lead = { id: j.lead_id, key: j.edit_key }; save(); } return j; });
+      if (st.sess) { b.app_id = st.sess.id; b.app_key = st.sess.key; }
+      return post(b).then(function (j) {
+        if (j && j.ok) {
+          if (j.app_id && j.app_key) st.sess = { id: j.app_id, key: j.app_key };
+          if (j.lead_id && j.edit_key) st.lead = { id: j.lead_id, key: j.edit_key };
+          save();
+        }
+        return j;
+      });
     }).catch(function () { return { ok: false, error: 'network' }; });
     return chain;
   }
@@ -875,15 +918,25 @@ export function appClient(C) {
     if (id === 'role' && v === 'starting') return finish('not_fit_role');
     if (id === 'invest' && v === 'no') return finish('not_fit_invest');
     if (st.i === qs.length - 1) return finish('qualified');
-    if (st.i >= EMAIL_I) sync(false);
+    sync(false);
     show(st.i + 1);
+  }
+  function errText(j) { return j && j.error === 'rate_limited' ? 'Too many tries from this connection. Please wait a few minutes.' : 'Something went wrong. Please check your answers and try again.'; }
+  // Qualified: the loading screen for at least C.loading.ms while the final save runs (the server picks the calendar).
+  function loading() {
+    var first = (st.a.name && st.a.name.first) || '', h = root.querySelector('.aloadh'), p = root.querySelector('.aloadp'), k = 0;
+    if (h) h.textContent = (first ? first : 'Hang tight') + L.head;
+    if (p) p.textContent = L.lines[0] || '';
+    clearInterval(spin); spin = setInterval(function () { k = (k + 1) % L.lines.length; if (p) p.textContent = L.lines[k]; }, Math.max(400, Math.round(L.ms / 2)));
+    st.end = 'loading'; endScreen(); st.end = null;
   }
   function finish(kind) {
     busy = true; okBtn.disabled = true; msg.textContent = '';
-    if (kind === 'qualified') once('form_submit');
-    sync(true).then(function (j) {
-      busy = false; okBtn.disabled = false;
-      if (!j || !j.ok) { msg.textContent = j && j.error === 'rate_limited' ? 'Too many tries from this connection. Please wait a few minutes.' : 'Something went wrong. Please check your answers and try again.'; return; }
+    var q = st.i, wait = Promise.resolve();
+    if (kind === 'qualified') { once('form_submit'); loading(); wait = new Promise(function (r) { setTimeout(r, L.ms); }); }
+    Promise.all([sync(true), wait]).then(function (x) {
+      var j = x[0]; busy = false; okBtn.disabled = false; clearInterval(spin);
+      if (!j || !j.ok) { if (kind === 'qualified') show(q); msg.textContent = errText(j); return; }
       st.end = j.tier === 'qualified' ? 'qualified' : j.tier === 'downsell' ? 'not_fit' : 'saved';
       st.url = j.booking_url || null; if (j.next && j.next.skool_url) st.skool = j.next.skool_url; save();
       ev('app_end', st.end === 'qualified' ? 'qualified' : st.end === 'not_fit' ? kind : 'saved');
@@ -979,7 +1032,8 @@ const FAQ_JS = `
 const jsonForScript = (o) => JSON.stringify(o).replace(/</g, '\\u003c');
 // wrangler bundles with esbuild keepNames, which adds __name(fn, "name") calls inside appClient's source; no __name
 // exists in a browser, so the shim (same as bookedCal's) keeps the popup alive.
-export const appScript = (opts) => `var __name=window.__name||function(f){return f};(${appClient.toString()})(${jsonForScript({ page: '/', variant: '', booking: DEFAULT_BOOKING_URL, cc: APP_COUNTRIES.map(([c, , d]) => `${c}:${d}`), ...opts })});`;
+export const appScript = (opts) => `var __name=window.__name||function(f){return f};(${appClient.toString()})(${jsonForScript({ page: '/', variant: '', booking: DEFAULT_BOOKING_URL, cc: APP_COUNTRIES.map(([c, , d]) => `${c}:${d}`),
+  loading: { head: APP_LOADING_HEAD, lines: APP_LOADING, ms: APP_LOADING_MS }, offer: [APP_OFFER_MIN, APP_OFFER_MAX], ...opts })});`;
 
 // The 4 "What you get" cards (Neon 12-10), all facts from the offer copy above.
 // Jon's credentials: no longer separate boxes on /apply (the credibility strip replaces them), still read by the
@@ -1063,7 +1117,7 @@ ${ctaBtn()}</div>
 </main>
 ${footer('by Jon Mac', mfLinks(paths, `<a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`), '', '', isMf(paths) ? legalDisclaimer(paths) : '')}
 ${appModal(cfg, paths)}`;
-  const script = ATTR_JS + (isMf(paths) ? TRACK_JS : '') + BOOK_JS + appScript({ page: paths.home }) + FAQ_JS + MEDIA_JS + VSL_JS + VV_JS + (isMf(paths) ? VV_TRACK_JS : '');
+  const script = ATTR_JS + (isMf(paths) ? TRACK_JS : '') + BOOK_JS + appScript({ page: isMf(paths) ? '/home' : paths.home }) + FAQ_JS + MEDIA_JS + VSL_JS + VV_JS + (isMf(paths) ? VV_TRACK_JS : '');
   return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS + VV_CSS + APP_CSS, script, canonical: CANONICAL });
 }
 
