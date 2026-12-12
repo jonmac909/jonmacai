@@ -369,7 +369,9 @@ test('Emily (text replies): 2b answer to notes + thanks, "no" after SMS 4 gets t
   assert.match(texts().at(-1).body.text, /^Perfect, thanks Sarah! You're all set (today|tomorrow|on \w+day) at /);
   const c = (await rows(env, 'SELECT stage, confirmed_at, confirmed_via FROM b2b_leads WHERE id = ?', lead.id))[0];
   assert.equal(c.stage, 'Confirmed'); assert.equal(c.confirmed_via, 'sms');
+  const nText = texts().length;
   assert.equal((await say('yes')).confirmed, false, 'no double confirm');
+  assert.equal(texts().length, nText, 'no second "all set" text');
   const ai = await say('wait are you a bot?');
   assert.equal(ai.intent, 'ai_question'); assert.match(texts().at(-1).body.text, /^Yes, I'm Jon's AI assistant/);
   const price = await say('how much does it cost?');
