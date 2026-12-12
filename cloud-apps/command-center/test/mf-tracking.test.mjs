@@ -231,6 +231,8 @@ const FIX = {
     { at: '2026-12-11T18:02:00.000Z', name: 'vsl_play', value: 'hero', visitor_id: 'bot', session_id: 's4', is_bot: 1 },
   ],
   leads: [{ lead_id: 'l_a', visitor_id: 'a', created_at: '2026-12-11T18:00:30.000Z', booked_at: null, is_test: 0 }],
+  // Booked = a real Cal.com booking (signed webhook -> b2b_bookings), not the /booked page view (test/mf-booked.test.mjs).
+  bookings: [{ lead_id: 'l_a', uid: 'bk_a', chain_uid: 'bk_a', status: 'booked', booked_at: '2026-12-11T18:01:30.000Z', is_test: 0 }],
 };
 
 test('Track aggregation on a fixed fixture: visits, visitors, sources, countries, Kelowna hour/weekday, funnel, recent', () => {

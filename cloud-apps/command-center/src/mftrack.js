@@ -364,8 +364,35 @@ const avgOf = (xs) => (xs.length ? Math.round(xs.reduce((a, x) => a + x, 0) / xs
 const medianOf = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2); };
 export const FUNNEL = [['visitors', 'Visitors'], ['vsl_play', 'Played the video'], ['vsl_50', 'Watched half'], ['form_start', 'Started the form'], ['lead', 'Became a lead'], ['booked', 'Booked a call']];
 
-// data: { visits, events, leads, times, time_since } (rows as stored; leads: { lead_id, visitor_id, created_at, booked_at,
-// is_test }; times: mf_time { session_id, active_ms }; time_since: when time counting started (the first mf_time row)).
+// Booked (card t_53249e10f15642c0, Jon 12-12: "leads is just filling out the form and Booked is they scheduled a call"):
+// only a real Cal.com booking, i.e. the signed Cal.com webhook (src/b2b.js webhookRoute -> b2b_bookings, one row per booking
+// uid, matched to the lead by metadata lead_id or email). A /booked page view, its refresh, a Cal.com click or the page's own
+// cal_booked beacon is not a booking. Per lead: 'booked' = at least one live booking (status 'booked'; a reschedule keeps the
+// call live, so one call counts once), booked_at = when the first live call was booked; 'cancelled' = every booking of the
+// lead was cancelled. Test bookings never count. rows: b2b_bookings { lead_id, uid, chain_uid, status, booked_at, is_test }.
+export function bookingByLead(rows = []) {
+  const chains = new Map();
+  for (const b of rows) {
+    if (Number(b.is_test) || !b.lead_id) continue;
+    const k = `${b.lead_id}|${b.chain_uid || b.uid}`;
+    const c = chains.get(k) || { lead_id: b.lead_id, live: false, at: null };
+    if (b.status === 'booked') c.live = true;
+    if (b.booked_at && (!c.at || b.booked_at < c.at)) c.at = b.booked_at;
+    chains.set(k, c);
+  }
+  const out = new Map();
+  for (const c of chains.values()) {
+    const o = out.get(c.lead_id) || { status: 'cancelled', booked_at: null, first_at: null };
+    if (c.at && (!o.first_at || c.at < o.first_at)) o.first_at = c.at;
+    if (c.live) { o.status = 'booked'; if (c.at && (!o.booked_at || c.at < o.booked_at)) o.booked_at = c.at; }
+    out.set(c.lead_id, o);
+  }
+  for (const o of out.values()) if (o.status === 'cancelled') o.booked_at = o.first_at;
+  return out;
+}
+
+// data: { visits, events, leads, bookings, times, time_since } (rows as stored; leads: mf_lead_touch { lead_id, visitor_id,
+// created_at, is_test }; bookings: see bookingByLead; times: mf_time { session_id, active_ms }; time_since: when time counting started (the first mf_time row)).
 // A visit's time on site = the sum of its page views' visible time; null ("no data") for a visit with no time row that
 // started before time_since (or when nothing was ever counted). opts: { from, to (Kelowna YYYY-MM-DD, for the daily axis), source, bots, team }. A visit = a session (its first page).
 export function mfAggregate(data = {}, opts = {}) {
@@ -399,7 +426,7 @@ export function mfAggregate(data = {}, opts = {}) {
     s.ms = timeBy.has(s.id) ? timeBy.get(s.id) : since && s.entry.at >= since && last < fresh ? 0 : null;
   }
   const timed = (ss) => ss.map((s) => s.ms).filter((x) => x != null);
-  const leads = (data.leads || []).filter((l) => !Number(l.is_test) && visitors.has(l.visitor_id));
+  const leads = (data.leads || []).filter((l) => !Number(l.is_test) && visitors.has(l.visitor_id)).map((l) => ({ ...l }));
   const leadVisitors = new Set(leads.map((l) => l.visitor_id));
   // A lead counts for the source/campaign/country/device of the visitor's session it came in (latest one started before it).
   const leadSession = (l) => {
@@ -408,34 +435,43 @@ export function mfAggregate(data = {}, opts = {}) {
   };
   const leadsBySession = new Map();
   for (const l of leads) { const s = leadSession(l); if (s) leadsBySession.set(s.id, (leadsBySession.get(s.id) || 0) + 1); }
-  const booked = new Set();
-  for (const s of list) {
-    if (s.pages.some((p) => /^\/booked\/?$/.test(p.path || ''))) booked.add(s.entry.visitor_id);
-    if ((evBy.get(s.id) || []).some((e) => e.name === 'cal_booked')) booked.add(s.entry.visitor_id);
+  const bk = bookingByLead(data.bookings || []);
+  for (const l of leads) { const b = bk.get(l.lead_id); l.bk = b ? b.status : null; l.bk_at = b ? b.booked_at : null; l.session = leadSession(l); }
+  const bookedLeads = leads.filter((l) => l.bk === 'booked');
+  const booked = new Set(bookedLeads.map((l) => l.visitor_id));
+  const bookedBySession = new Map();
+  for (const l of bookedLeads) if (l.session) bookedBySession.set(l.session.id, (bookedBySession.get(l.session.id) || 0) + 1);
+  // A visit row shows the visitor's booking (their first live call; else a cancelled one).
+  const bookOfVisitor = new Map();
+  for (const l of leads) {
+    if (!l.bk) continue;
+    const o = bookOfVisitor.get(l.visitor_id);
+    if (!o || (o.bk !== 'booked' && l.bk === 'booked') || (o.bk === l.bk && l.bk_at && l.bk_at < o.bk_at)) bookOfVisitor.set(l.visitor_id, l);
   }
-  for (const l of leads) if (l.booked_at) booked.add(l.visitor_id);
-  booked.delete(undefined); booked.delete(null);
 
   for (const s of list) s.k = kelowna(s.entry.at);
   const group = (keyOf, top = 0) => {
     const m = new Map();
     for (const s of list) {
       const k = keyOf(s.entry);
-      const g = m.get(k) || { key: k, visits: 0, v: new Set(), leads: 0, t: [] };
-      g.visits++; if (s.entry.visitor_id) g.v.add(s.entry.visitor_id); g.leads += leadsBySession.get(s.id) || 0; if (s.ms != null) g.t.push(s.ms);
+      const g = m.get(k) || { key: k, visits: 0, v: new Set(), leads: 0, booked: 0, t: [] };
+      g.visits++; if (s.entry.visitor_id) g.v.add(s.entry.visitor_id); g.leads += leadsBySession.get(s.id) || 0; g.booked += bookedBySession.get(s.id) || 0; if (s.ms != null) g.t.push(s.ms);
       m.set(k, g);
     }
-    const out = [...m.values()].map((g) => ({ key: g.key, visits: g.visits, visitors: g.v.size, leads: g.leads, timed: g.t.length, avg_ms: avgOf(g.t), median_ms: medianOf(g.t) }))
+    const out = [...m.values()].map((g) => ({ key: g.key, visits: g.visits, visitors: g.v.size, leads: g.leads, booked: g.booked, timed: g.t.length, avg_ms: avgOf(g.t), median_ms: medianOf(g.t) }))
       .sort((a, b) => b.visits - a.visits || (a.key < b.key ? -1 : 1));
     return top ? out.slice(0, top) : out;
   };
   // Daily, Kelowna days, from..to (empty days as 0).
   const dayMap = new Map();
   for (const s of list) { const d = dayMap.get(s.k.date) || { visits: 0, v: new Set(), t: [] }; d.visits++; if (s.entry.visitor_id) d.v.add(s.entry.visitor_id); if (s.ms != null) d.t.push(s.ms); dayMap.set(s.k.date, d); }
+  const leadDay = new Map(); const bookDay = new Map();
+  for (const l of leads) { const k = kelowna(l.created_at).date; leadDay.set(k, (leadDay.get(k) || 0) + 1); }
+  for (const l of bookedLeads) if (l.bk_at) { const k = kelowna(l.bk_at).date; bookDay.set(k, (bookDay.get(k) || 0) + 1); }
   const dates = [...dayMap.keys()].sort();
   const from = opts.from || dates[0]; const to = opts.to || dates[dates.length - 1];
   const daily = [];
-  if (from && to) for (let d = from, i = 0; d <= to && i < 4000; d = addDay(d, 1), i++) { const x = dayMap.get(d); daily.push({ date: d, visits: x?.visits || 0, visitors: x?.v.size || 0, timed: x?.t.length || 0, avg_ms: x ? avgOf(x.t) : null, median_ms: x ? medianOf(x.t) : null }); }
+  if (from && to) for (let d = from, i = 0; d <= to && i < 4000; d = addDay(d, 1), i++) { const x = dayMap.get(d); daily.push({ date: d, visits: x?.visits || 0, visitors: x?.v.size || 0, leads: leadDay.get(d) || 0, booked: bookDay.get(d) || 0, timed: x?.t.length || 0, avg_ms: x ? avgOf(x.t) : null, median_ms: x ? medianOf(x.t) : null }); }
   const byHour = Array(24).fill(0);
   const byWd = WEEKDAYS.map((d) => ({ day: d, visits: 0 }));
   for (const s of list) { byHour[s.k.hour]++; const i = WEEKDAYS.indexOf(s.k.weekday); if (i >= 0) byWd[i].visits++; }
@@ -447,7 +483,13 @@ export function mfAggregate(data = {}, opts = {}) {
     const e = s.entry;
     return { session_id: s.id, at: e.at, time: s.k.time, source: e.source || 'direct', campaign: e.utm_campaign || null, country: e.country || null, city: e.city || null,
       device: e.device || null, browser: e.browser || null, os: e.os || null, pages: s.pages.map((p) => p.path), events: (evBy.get(s.id) || []).map((x) => x.name), time_ms: s.ms,
-      lead: leadVisitors.has(e.visitor_id), new_visitor: !!Number(e.new_visitor), is_bot: !!Number(e.is_bot), team: !!Number(e.team) };
+      lead: leadVisitors.has(e.visitor_id), booked: bookOfVisitor.get(e.visitor_id)?.bk || null, booked_time: bookOfVisitor.has(e.visitor_id) && bookOfVisitor.get(e.visitor_id).bk_at ? kelowna(bookOfVisitor.get(e.visitor_id).bk_at).time : null, new_visitor: !!Number(e.new_visitor), is_bot: !!Number(e.is_bot), team: !!Number(e.team) };
+  });
+  // Leads in the range, newest first (no names or emails here: the CRM has them).
+  const leadsList = [...leads].sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0)).slice(0, 50).map((l) => {
+    const e = l.session?.entry || {};
+    return { lead_id: l.lead_id, at: l.created_at, time: kelowna(l.created_at).time, source: e.source || 'direct', campaign: e.utm_campaign || null, country: e.country || null, city: e.city || null,
+      booked: l.bk, booked_at: l.bk_at, booked_time: l.bk_at ? kelowna(l.bk_at).time : null };
   });
   const pageviews = list.reduce((a, s) => a + s.pages.length, 0);
   const all = timed(list);
@@ -458,7 +500,8 @@ export function mfAggregate(data = {}, opts = {}) {
   };
   return {
     tz: TZ, sources, excluded, filters: { source: opts.source || '', bots: !!opts.bots, team: !!opts.team },
-    totals: { visits: list.length, visitors: visitors.size, pageviews, new_visitors: list.filter((s) => Number(s.entry.new_visitor)).length, leads: leads.length, booked: booked.size },
+    totals: { visits: list.length, visitors: visitors.size, pageviews, new_visitors: list.filter((s) => Number(s.entry.new_visitor)).length, leads: leads.length, booked: bookedLeads.length, cancelled: leads.filter((l) => l.bk === 'cancelled').length },
+    rates: { lead_pct: pctOf(leads.length, list.length), booked_pct: pctOf(bookedLeads.length, leads.length) }, leads_list: leadsList,
     time, daily, by_source: group((e) => e.source || 'direct'), by_campaign: group((e) => e.utm_campaign || '(no campaign)'),
     by_country: group((e) => e.country || '??', 15), by_device: group((e) => e.device || 'unknown'), by_hour: byHour, by_weekday: byWd, funnel, recent,
   };
@@ -472,18 +515,21 @@ export async function mfTrackView(db, sp, range) {
   // Newest first, so a range over the row cap drops the oldest rows (and says so: capped), never the latest.
   try {
     // Leads: not the half-finished applications (stage Started, popup card 4164a222).
-    const [v, e, l, err, tm, ts] = await Promise.all([
+    const [v, e, l, err, tm, ts, bk] = await Promise.all([
       db.prepare(`SELECT id, at, kind, path, source, utm_campaign, country, city, device, browser, os, visitor_id, session_id, new_visitor, new_session, is_bot, team, is_test
         FROM mf_visits WHERE at >= ? AND at < ? ORDER BY at DESC LIMIT ${ROW_CAP}`).bind(lo, hi).all(),
       db.prepare(`SELECT id, at, name, value, visitor_id, session_id, is_bot, team, is_test FROM mf_events WHERE at >= ? AND at < ? ORDER BY at DESC LIMIT ${ROW_CAP * 2}`).bind(lo, hi).all(),
-      db.prepare(`SELECT t.lead_id, t.visitor_id, t.created_at, l.booked_at, COALESCE(l.is_test, 0) AS is_test FROM mf_lead_touch t LEFT JOIN b2b_leads l ON l.id = t.lead_id
+      db.prepare(`SELECT t.lead_id, t.visitor_id, t.created_at, COALESCE(l.is_test, 0) AS is_test FROM mf_lead_touch t LEFT JOIN b2b_leads l ON l.id = t.lead_id
         WHERE t.created_at >= ? AND t.created_at < ? AND COALESCE(l.stage, '') <> 'Started'`).bind(lo, hi).all(),
       db.prepare('SELECT COALESCE(SUM(n), 0) AS n FROM mf_log_errors WHERE day >= ? AND day <= ?').bind(lo.slice(0, 10), hi.slice(0, 10)).first().catch(() => null),
       // Time rows of the visits in range (a long visit's later page views can start hours after its first one).
       db.prepare(`SELECT session_id, active_ms FROM mf_time WHERE started_at >= ? AND started_at < ? ORDER BY started_at DESC LIMIT ${ROW_CAP * 2}`).bind(lo, Number.isFinite(Date.parse(hi)) ? iso(Date.parse(hi) + VISITOR_TTL_MS) : hi).all().catch(() => null),
       db.prepare('SELECT MIN(started_at) AS t FROM mf_time').first().catch(() => null),
+      // Cal.com bookings (signed webhook) of the leads in range.
+      db.prepare(`SELECT b.lead_id, b.uid, b.chain_uid, b.status, b.booked_at, COALESCE(b.is_test, 0) AS is_test FROM b2b_bookings b
+        WHERE b.lead_id IN (SELECT lead_id FROM mf_lead_touch WHERE created_at >= ? AND created_at < ?)`).bind(lo, hi).all().catch(() => null),
     ]);
-    const out = mfAggregate({ visits: v.results || [], events: e.results || [], leads: l.results || [], times: tm?.results || [], time_since: ts?.t || null }, opts);
+    const out = mfAggregate({ visits: v.results || [], events: e.results || [], leads: l.results || [], bookings: bk?.results || [], times: tm?.results || [], time_since: ts?.t || null }, opts);
     return { ok: true, range: { range: range.range, from: range.from, to: range.to }, ...out, log_errors: err?.n || 0, capped: (v.results || []).length >= ROW_CAP };
   } catch (err) {
     console.error('mf track view', String(err?.message || err).slice(0, 160));
