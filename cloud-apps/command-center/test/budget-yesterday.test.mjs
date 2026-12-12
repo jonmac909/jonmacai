@@ -1,4 +1,4 @@
-// Budget page Yesterday card (card t_717b58cc8aed49db, Jon 12-12): one new card with the daily RBC import's Yesterday
+// Budget page Yesterday (card t_717b58cc8aed49db, Jon 12-12; two clickable cards since the second ask): the the daily RBC import's Yesterday
 // line, Personal and Business total (count), Kelowna date, Travel left out. "No import yet" before today's import.
 // Everything else on the page stays as it was (sections, the This week rows from t_d9e3779c39794c8f).
 import test from 'node:test';
@@ -82,11 +82,10 @@ test('page: the Yesterday card shows Dec 11, Personal $93.31 (2), Business $153.
   const html = renderBudget(null, { ok: true, budget: budgetView(SUMMARY, NOW) }, { bgTravel: false });
   const card = /<section class="bgrow bgy">([\s\S]*?)<\/section>/.exec(html)?.[1] || '';
   assert.match(card, /<h2>Yesterday<\/h2>/);
-  assert.match(card, /class="bgc bgyc"><small>Yesterday<\/small><em>Dec 11<\/em>/);
-  assert.match(card, /Personal <b>\$93\.31<\/b> \(2\)[\s\S]*Business <b>\$153\.55<\/b> \(3\)/);
+  assert.match(card, /<small>Yesterday: Personal<\/small><em>Dec 11<\/em><b>\$93\.31<\/b><span>2 transactions<\/span>[\s\S]*<small>Yesterday: Business<\/small><em>Dec 11<\/em><b>\$153\.55<\/b><span>3 transactions<\/span>/);
   assert.doesNotMatch(html, /NaN|undefined|No import yet/);
   // Travel switch on: the card stays the import's line (Travel left out), like the import.
-  assert.match(renderBudget(null, { ok: true, budget: budgetView(SUMMARY, NOW) }, { bgTravel: true }), /Business <b>\$153\.55<\/b> \(3\)/);
+  assert.match(renderBudget(null, { ok: true, budget: budgetView(SUMMARY, NOW) }, { bgTravel: true }), /<b>\$153\.55<\/b><span>3 transactions<\/span>/);
 });
 
 test('no import yet today: the card says "No import yet", never a fake 0', () => {
@@ -94,7 +93,7 @@ test('no import yet today: the card says "No import yet", never a fake 0', () =>
     const b = budgetView(s, NOW);
     assert.equal(b.yesterday.imported, false);
     const card = /<section class="bgrow bgy">([\s\S]*?)<\/section>/.exec(renderBudget(null, { ok: true, budget: b }, {}))?.[1] || '';
-    assert.match(card, /<em>Dec 11<\/em><span class="mut">No import yet<\/span>/);
+    assert.equal((card.match(/<em>Dec 11<\/em><span class="mut">No import yet<\/span>/g) || []).length, 2);
     assert.doesNotMatch(card, /\$0|\(0\)|NaN|undefined/);
   }
   // 00:30 Dec 13, the import of Dec 12 is still to come: yesterday is Dec 12 with no numbers yet.
@@ -103,10 +102,11 @@ test('no import yet today: the card says "No import yet", never a fake 0', () =>
 
 test('sections: the before-list plus Yesterday only, in the same order', () => {
   const after = sections(renderBudget(null, { ok: true, budget: budgetView(SUMMARY, NOW) }, {}));
-  assert.deepEqual(after.filter((s) => !['row:Yesterday', '  card:Yesterday'].includes(s)), BEFORE);
-  assert.deepEqual(after.slice(0, 4), ['title:Budget', 'switch:Travel', 'row:Yesterday', '  card:Yesterday']);
-  assert.equal(after.length, BEFORE.length + 2);
-  assert.equal((renderBudget(null, { ok: true, budget: budgetView(SUMMARY, NOW) }, {}).match(/data-bgopen=/g) || []).length, 6); // the 6 tappable cards
+  const Y = ['row:Yesterday', '  card:Yesterday: Personal', '  card:Yesterday: Business'];
+  assert.deepEqual(after.filter((s) => !Y.includes(s)), BEFORE);
+  assert.deepEqual(after.slice(0, 5), ['title:Budget', 'switch:Travel', ...Y]);
+  assert.equal(after.length, BEFORE.length + 3);
+  assert.equal((renderBudget(null, { ok: true, budget: budgetView(SUMMARY, NOW) }, {}).match(/data-bgopen=/g) || []).length, 8); // the 8 tappable cards (2 Yesterday)
 });
 
 test('This week rows unchanged: Business and Personal periods are the same with or without the import mark', () => {

@@ -58,11 +58,12 @@ function txnRows(rows) {
 // open: { g, k, view: 'cats' | 'all' | 'line', line }. The panel covers the screen on phones and scrolls on its own.
 export function drawer(b, open, travel) { // also jonmac.ai/jacq (jacq.js)
   const grp = b.groups[open.g];
-  const p0 = grp?.periods?.[open.k];
+  const yd = open.k === 'yesterday';
+  const p0 = yd ? (grp ? yesterdayPeriod(b.yesterday, open.g) : null) : grp?.periods?.[open.k];
   if (!p0) return '';
   const p = shown(p0, travel);
   const base = `${grp.label} · ${p.label}`;
-  const total = `${money2(p.spent)} of ${money(p.budget)}${travel ? ' · travel counted' : ''}`;
+  const total = yd ? (p.spent == null ? 'No import yet' : money2(p.spent)) : `${money2(p.spent)} of ${money(p.budget)}${travel ? ' · travel counted' : ''}`;
   const cats = Array.isArray(p.categories) ? p.categories : [];
   const list = Array.isArray(p.transactions) ? p.transactions : null;
   let title = base;
@@ -89,13 +90,23 @@ export function drawer(b, open, travel) { // also jonmac.ai/jacq (jacq.js)
 <div class="bgdl">${body}</div></section></div>`;
 }
 
-// Yesterday card (card t_717b58cc8aed49db): the daily RBC import's Yesterday line, Personal and Business total (count),
-// Kelowna date, Travel left out. Before today's import: "No import yet", never a 0. y: budget.yesterday from the API.
+// Yesterday cards (card t_717b58cc8aed49db): the daily RBC import's Yesterday line as two cards, Personal and Business,
+// total and count, Kelowna date, Travel left out. Before today's import: "No import yet", never a 0. Tapping one opens the
+// same panel as the other cards (data-bgopen "<group>/yesterday"), listing yesterday's rows. y: budget.yesterday.
+// yesterdayPeriod: a group's Yesterday in the shape drawer() reads (no budget, no categories: the panel is the list).
+export function yesterdayPeriod(y, g) {
+  const r = y?.imported ? y.groups?.[g] : null;
+  const list = r ? (Array.isArray(r.transactions) ? r.transactions : null) : [];
+  return { label: 'Yesterday', from: y?.date || '', to: y?.date || '', budget: null, spent: r ? Number(r.spent) || 0 : null, count: r ? Number(r.count) || 0 : 0, transactions: list, categories: [] };
+}
 export function yesterdayCard(y) {
-  const line = (g) => `<span>${esc(g.label)} <b>${money2(g.spent)}</b> (${Number(g.count) || 0})</span>`;
-  const ok = y?.imported && y.groups?.personal && y.groups?.business;
-  const body = ok ? `${line(y.groups.personal)}${line(y.groups.business)}` : '<span class="mut">No import yet</span>';
-  return `<section class="bgrow bgy"><h2>Yesterday</h2><div class="bgcards"><div class="bgc bgyc"><small>Yesterday</small><em>${esc(y?.date ? short(y.date) : '')}</em>${body}</div></div></section>`;
+  const one = (g) => {
+    const p = yesterdayPeriod(y, g);
+    const n = p.count;
+    const body = p.spent == null ? '<span class="mut">No import yet</span>' : `<b>${money2(p.spent)}</b><span>${n} transaction${n === 1 ? '' : 's'}</span>`;
+    return `<button type="button" class="bgc" data-bgopen="${g}/yesterday"><small>Yesterday: ${g === 'business' ? 'Business' : 'Personal'}</small><em>${esc(y?.date ? short(y.date) : '')}</em>${body}</button>`;
+  };
+  return `<section class="bgrow bgy"><h2>Yesterday</h2><div class="bgcards">${one('personal')}${one('business')}</div></section>`;
 }
 
 // data: the API body ({ ok, budget }), null while loading, or { error }. ui: { bgOpen, bgTravel }.
