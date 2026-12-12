@@ -32,9 +32,10 @@ function browser() {
   const navigator = { sendBeacon: (_, b) => { beats.push(b); return true; } };
   const FakeDate = { now: () => t };
   const setInterval = (f, ms) => { tick = { f, ms }; return 1; };
+  const setTimeout = () => 0; // the early 3 s send is tested in mf-timefix.test.mjs
   const fire = (o, k, e = {}) => (o[k] || []).forEach((f) => f(e));
   const B = class { constructor(parts) { this.s = parts.join(''); } };
-  new Function('location', 'navigator', 'document', 'window', 'Blob', 'Date', 'setInterval', P.TRACK_JS)({ pathname: '/', hostname: 'macframes.io' }, navigator, document, window, B, FakeDate, setInterval);
+  new Function('location', 'navigator', 'document', 'window', 'Blob', 'Date', 'setInterval', 'setTimeout', P.TRACK_JS)({ pathname: '/', hostname: 'macframes.io' }, navigator, document, window, B, FakeDate, setInterval, setTimeout);
   const api = {
     // advance the clock, running the heartbeat timer as a browser would
     wait(ms) { const end = t + ms; while (tick && t + (tick.ms - ((t - 1_000_000) % tick.ms)) <= end) { t += tick.ms - ((t - 1_000_000) % tick.ms); tick.f(); } t = end; },
@@ -165,7 +166,7 @@ const FIX = {
     { pv_id: 'p3', session_id: 's2', active_ms: 5000 },
     { pv_id: 'p4', session_id: 's4', active_ms: 500000 }, { pv_id: 'p5', session_id: 's5', active_ms: 1200000 }, { pv_id: 'p6', session_id: 's6', active_ms: 400000 },
   ],
-  time_since: '2026-12-11T20:00:00.000Z', // s3 has no beats but came after time counting started: 0 s
+  time_since: '2026-12-11T20:00:00.000Z', // s3 has no beats (after time counting started): no data, left out (mf-timefix-1212)
   leads: [{ lead_id: 'l_a', visitor_id: 'a', created_at: '2026-12-12T18:00:30.000Z', booked_at: null, is_test: 0 }],
 };
 const OPTS = { from: '2026-12-11', to: '2026-12-12' };
@@ -173,25 +174,25 @@ const OPTS = { from: '2026-12-11', to: '2026-12-12' };
 test('Track: time on site = sum of the visit\'s page views; average, median, under 10 s, buckets; bots/team/test left out', () => {
   const d = M.mfAggregate(FIX, OPTS);
   assert.ok(d.time, 'time block');
-  assert.equal(d.time.known, 3);
-  assert.equal(d.time.avg_ms, 31667); assert.equal(d.time.median_ms, 5000); assert.equal(d.time.under10_pct, 66.7);
-  assert.deepEqual(d.time.buckets.map((b) => [b.label, b.n]), [['0-10 s', 2], ['10-30 s', 0], ['30 s-1 min', 0], ['1-3 min', 1], ['3-10 min', 0], ['10 min+', 0]]);
-  assert.equal(d.time.leads_median_ms, 45000); assert.equal(d.time.nonleads_median_ms, 5000);
+  assert.equal(d.time.known, 2); assert.equal(d.time.visits, 3);
+  assert.equal(d.time.avg_ms, 47500); assert.equal(d.time.median_ms, 47500); assert.equal(d.time.under10_pct, 50);
+  assert.deepEqual(d.time.buckets.map((b) => [b.label, b.n]), [['0-10 s', 1], ['10-30 s', 0], ['30 s-1 min', 0], ['1-3 min', 1], ['3-10 min', 0], ['10 min+', 0]]);
+  assert.equal(d.time.leads_median_ms, 90000); assert.equal(d.time.nonleads_median_ms, 5000);
   const s1 = d.recent.find((r) => r.session_id === 's1');
   assert.equal(s1.time_ms, 90000, 'sum of its two page views');
-  assert.equal(d.recent.find((r) => r.session_id === 's3').time_ms, 0);
-  assert.deepEqual(d.by_source.map((x) => [x.key, x.avg_ms, x.median_ms]), [['instagram', 45000, 45000], ['youtube', 5000, 5000]]);
-  assert.deepEqual(d.by_device.map((x) => [x.key, x.avg_ms]), [['phone', 45000], ['desktop', 5000]]);
+  assert.equal(d.recent.find((r) => r.session_id === 's3').time_ms, null);
+  assert.deepEqual(d.by_source.map((x) => [x.key, x.avg_ms, x.median_ms]), [['instagram', 90000, 90000], ['youtube', 5000, 5000]]);
+  assert.deepEqual(d.by_device.map((x) => [x.key, x.avg_ms]), [['phone', 90000], ['desktop', 5000]]);
   assert.ok(d.by_campaign.every((x) => 'avg_ms' in x)); assert.ok(d.by_country.every((x) => 'avg_ms' in x));
-  assert.deepEqual(d.daily.map((x) => [x.date, x.avg_ms]), [['2026-12-11', 47500], ['2026-12-12', 0]], 'Kelowna days');
+  assert.deepEqual(d.daily.map((x) => [x.date, x.avg_ms]), [['2026-12-11', 47500], ['2026-12-12', null]], 'Kelowna days');
   // bots and team back in: their time counts too (test rows never)
   const all = M.mfAggregate(FIX, { ...OPTS, bots: true, team: true });
-  assert.equal(all.time.known, 5); assert.equal(all.time.buckets.find((b) => b.label === '10 min+').n, 1);
+  assert.equal(all.time.known, 4); assert.equal(all.time.buckets.find((b) => b.label === '10 min+').n, 1);
 });
 
-test('Track: visits from before time counting have "no data", never 0', () => {
+test('Track: visits without a time row have "no data", never 0, before or after time counting started', () => {
   const old = M.mfAggregate({ ...FIX, time_since: '2026-12-12T00:00:00.000Z' }, OPTS);
-  assert.equal(old.recent.find((r) => r.session_id === 's3').time_ms, 0, 'after the start: 0 s');
+  assert.equal(old.recent.find((r) => r.session_id === 's3').time_ms, null, 'after the start, no row: no data');
   assert.equal(old.recent.find((r) => r.session_id === 's1').time_ms, 90000, 'has beats: counted');
   const none = M.mfAggregate({ ...FIX, times: [], time_since: null }, OPTS);
   assert.ok(none.recent.every((r) => r.time_ms === null));
@@ -235,7 +236,7 @@ test('Track: events listed in the order they happened, video milestones always 2
 test('Track page: time-on-site tiles, buckets, leads vs not, per day and per group, a Time on site column, plain labels', () => {
   const d = M.mfAggregate(FIX, OPTS);
   const html = T.renderTrack({ main: { ok: true, ...d } }, { view: 'macframes' }, {});
-  for (const s of ['Time on site', 'Average time on site', 'Median time on site', 'Visits under 10 s', '66.7%', '32s', '5s', '0-10 s', '10 min+', 'Leads', 'Not leads', '45s', '1m 30s', 'Time on site per day', 'Avg time']) assert.ok(html.includes(s), s);
+  for (const s of ['Time on site', 'Average time on site', 'Median time on site', 'Visits under 10 s', '50%', '48s', '5s', '0-10 s', '10 min+', 'Leads', 'Not leads', '1m 30s', 'based on 2 of 3 visits', 'Time on site per day', 'Avg time']) assert.ok(html.includes(s), s);
   assert.match(html, /Time on site is counted from/);
   assert.match(html, /<th[^>]*>Time on site<\/th>/);
   assert.equal(T.fmtDur(134000), '2m 14s'); assert.equal(T.fmtDur(0), '0s'); assert.equal(T.fmtDur(null), 'no data'); assert.equal(T.fmtDur(3725000), '1h 2m');

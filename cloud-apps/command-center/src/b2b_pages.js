@@ -568,8 +568,9 @@ window.addEventListener('message',function(e){if(!on||e.source!==f.contentWindow
 `;
 
 // macframes.io time on site (card t_bc7c6db6f5f24f36, src/mftrack.js mfTimeBeat): counts only while the tab is visible
-// (Page Visibility API) and sends the running total for this page view {n:'time', pv, ms} about every 15 s while visible,
-// plus once when the tab is hidden and on pagehide. A back/forward cache restore keeps counting the same page view.
+// (Page Visibility API) and sends the running total for this page view {n:'time', pv, ms} once early (3 s after the page
+// becomes visible, so a quick visit whose pagehide send is lost still has a time: QC 12-12), then about every 15 s while
+// visible, plus once when the tab is hidden and on pagehide. A back/forward cache restore keeps counting the same page view.
 // One page view stops at 60 minutes. A heartbeat over 45 s late means the device slept (no visibilitychange on a closed
 // lid): that gap is not counted. Never throws.
 export const TIME_JS = `
@@ -584,10 +585,11 @@ function send(){var ms=Math.floor(cur());if(done||ms<=last)return;last=ms;if(ms>
  if(w.fetch)w.fetch('/api/mf/e',{method:'POST',body:b,keepalive:true,credentials:'same-origin',headers:{'Content-Type':'text/plain'}}).catch(function(){})}catch(e){}}
 function pause(){if(t0!==null){acc+=Date.now()-t0;t0=null}}
 function hidden(){return d.visibilityState==='hidden'}
+function early(){if(!last&&!done)setTimeout(function(){if(!last&&t0!==null)send()},3000)}
 w.addEventListener('pagehide',function(){pause();send()});
-w.addEventListener('pageshow',function(e){if(e&&e.persisted&&!hidden()&&t0===null&&!done)t0=Date.now()});
-d.addEventListener('visibilitychange',function(){if(hidden()){pause();send()}else if(t0===null&&!done)t0=Date.now()});
-if(!hidden())t0=Date.now();
+w.addEventListener('pageshow',function(e){if(e&&e.persisted&&!hidden()&&t0===null&&!done){t0=Date.now();early()}});
+d.addEventListener('visibilitychange',function(){if(hidden()){pause();send()}else if(t0===null&&!done){t0=Date.now();early()}});
+if(!hidden()){t0=Date.now();early()}
 var lt=Date.now();
 setInterval(function(){var n=Date.now();if(t0!==null&&t0<lt&&n-lt>45000){acc+=Math.max(0,lt-t0);t0=n}lt=n;if(t0!==null)send()},15000);
 }catch(e){}})();
