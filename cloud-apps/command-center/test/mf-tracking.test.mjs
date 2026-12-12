@@ -144,7 +144,7 @@ test('a logging failure never breaks the page: 200, the page, the error counted'
 test('event beacon: stores a known event with the cookie ids, rejects junk, rate-limits per visitor', async () => {
   const db = sqliteD1();
   const ck = cookiesOf(await call('https://macframes.io/', { db }));
-  const post = (body, h = {}) => call('https://macframes.io/api/mf/e', { db, method: 'POST', headers: { Cookie: ck, 'Content-Type': 'text/plain', Origin: 'https://macframes.io', ...h }, body });
+  const post = (body, h = {}) => { const headers = { Cookie: ck, 'Content-Type': 'text/plain', Origin: 'https://macframes.io', ...h }; if (!headers.Origin) delete headers.Origin; return call('https://macframes.io/api/mf/e', { db, method: 'POST', headers, body }); };
   assert.equal((await post(JSON.stringify({ n: 'vsl_play', v: 'hero', p: '/' }))).status, 204);
   const e = rows(db, 'SELECT * FROM mf_events');
   assert.equal(e.length, 1);
@@ -155,14 +155,33 @@ test('event beacon: stores a known event with the cookie ids, rejects junk, rate
   assert.equal((await post(JSON.stringify({ n: 'vsl_play', v: 'x'.repeat(5000) }))).status, 413);
   assert.equal((await post(JSON.stringify({ n: 'form_start' }), { Origin: 'https://evil.example' })).status, 403);
   assert.equal((await call('https://macframes.io/api/mf/e', { db })).status, 405);
-  assert.equal((await call('https://macframes.io/api/mf/e', { db, method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ n: 'form_start' }) })).status, 400, 'no visitor cookie');
+  assert.equal((await call('https://macframes.io/api/mf/e', { db, method: 'POST', headers: { 'Content-Type': 'text/plain', Origin: 'https://macframes.io' }, body: JSON.stringify({ n: 'form_start' }) })).status, 400, 'no visitor cookie');
+  assert.equal((await post(JSON.stringify({ n: 'form_start' }), { Origin: '' })).status, 403, 'no Origin: not our page');
+  // a made-up visitor id (never given a page) stores nothing, so fresh random cookies cannot dodge the per-visitor limit
+  assert.equal((await post(JSON.stringify({ n: 'form_start' }), { Cookie: `mf_vid=${'ab'.repeat(16)}` })).status, 400);
+  assert.equal(rows(db, "SELECT COUNT(*) AS n FROM mf_events WHERE name = 'form_start'")[0].n, 0);
+  // session cookie gone (30 min away): the event joins the visitor's latest session
+  assert.equal((await post(JSON.stringify({ n: 'form_submit' }), { Cookie: ck.split('; ').filter((c) => c.startsWith('mf_vid')).join('') })).status, 204);
+  assert.equal(rows(db, "SELECT session_id FROM mf_events WHERE name = 'form_submit'")[0].session_id, vis.session_id);
   // once-per-session events are stored once
   await post(JSON.stringify({ n: 'vsl_play', v: 'hero', p: '/' }));
   assert.equal(rows(db, "SELECT COUNT(*) AS n FROM mf_events WHERE name = 'vsl_play'")[0].n, 1);
   // rate limit: at most EVENT_MAX per visitor per window
   for (let i = 0; i < M.EVENT_MAX + 5; i++) await post(JSON.stringify({ n: 'out_other', v: `h${i}.com` }));
   assert.equal(rows(db, 'SELECT COUNT(*) AS n FROM mf_events')[0].n, M.EVENT_MAX);
-  assert.equal(rows(db, "SELECT COUNT(*) AS n FROM mf_events WHERE name NOT IN ('vsl_play','out_other')")[0].n, 0, 'no junk stored');
+  assert.equal(rows(db, "SELECT COUNT(*) AS n FROM mf_events WHERE name NOT IN ('vsl_play','out_other','form_submit')")[0].n, 0, 'no junk stored');
+});
+
+test('page events: the main video is "hero" only on the main page; /booked videos are "booked"', async () => {
+  const P = await import('../src/b2b_pages.js');
+  const run = (path, inVsl) => { let label = null; const vd = { muted: false, volume: 1, closest: () => inVsl, addEventListener: (t, fn) => { if (t === 'play') fn(); } };
+    const g = { location: { pathname: path, hostname: 'macframes.io' }, navigator: { sendBeacon: (_, b) => { b.text().then((t) => { label = label || JSON.parse(t).v; }); return true; } }, Blob,
+      document: { querySelectorAll: () => [vd], getElementById: () => null, addEventListener() {} }, window: {} };
+    new Function('location', 'navigator', 'document', 'window', 'Blob', P.TRACK_JS)(g.location, g.navigator, g.document, g.window, Blob);
+    return new Promise((r) => setTimeout(() => r(label), 20)); };
+  assert.equal(await run('/', true), 'hero');
+  assert.equal(await run('/booked', true), 'booked');
+  assert.equal(await run('/', false), 'other');
 });
 
 test('a new lead gets its first-touch and last-touch source, utm set, click ids, landing, country and visitor id', async () => {

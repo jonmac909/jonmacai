@@ -247,7 +247,7 @@ function attribution(body, request) {
 }
 const EMAIL_RE = /^[^\s@<>"']{1,64}@[^\s@<>"']{1,190}\.[a-z]{2,24}$/i;
 
-export async function applyApi(request, env) {
+export async function applyApi(request, env, ctx) {
   if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405, { Allow: 'POST' });
   if (!env.DB) return json({ ok: false, error: 'not_configured' }, 503);
   const { text, tooBig } = await readBody(request, MAX_JSON);
@@ -289,7 +289,8 @@ export async function applyApi(request, env) {
       ...ATTR.map((k) => a[k]), a.visitor_id, a.landing, a.referrer, ipHash, editKey, existing ? `Same email as earlier lead ${existing.id}` : null).run();
   if (phone) await env.DB.prepare('UPDATE b2b_leads SET phone = ? WHERE id = ?').bind(phone, id).run();
   await saveConsent(env.DB, id, body, nowIso);
-  await mfLeadTouch(env, request, id, nowIso, a); // macframes.io first/last touch (src/mftrack.js); never throws
+  // macframes.io first/last touch (src/mftrack.js): after the response when the runtime allows, never throws.
+  { const t = mfLeadTouch(env, request, id, nowIso, a); if (ctx?.waitUntil) ctx.waitUntil(t); else await t; }
   if (existing && ['New Lead', 'Demo Sent', 'Demo Viewed'].includes(existing.stage)) await setStage(env.DB, existing.id, 'Applied', nowIso);
   return json({ ok: true, lead_id: id, edit_key: tier === 'qualified' ? editKey : undefined, tier, next: nextFor(tier, cfg) });
 }
@@ -946,7 +947,7 @@ export async function macframesSite(request, env, ctx, url) {
     try { return await bookedVideo(request, env); } catch (err) { console.error('booked video', String(err?.message || err).slice(0, 120)); return new Response('Not available', { status: 502, headers: { 'X-Robots-Tag': NOINDEX, 'X-Content-Type-Options': 'nosniff', 'Content-Type': 'text/plain; charset=utf-8' } }); }
   }
   if (p === '/api/b2b/apply') {
-    try { return await applyApi(request, env); } catch (err) { console.error('b2b api /apply (macframes.io)', err.message); return json({ ok: false, error: 'server_error' }, 500); }
+    try { return await applyApi(request, env, ctx); } catch (err) { console.error('b2b api /apply (macframes.io)', err.message); return json({ ok: false, error: 'server_error' }, 500); }
   }
   if (p === MF_EVENT_PATH) return mfEventApi(request, env); // page events beacon (src/mftrack.js), never throws
   if (p === '/api/b2b/precall') {
@@ -981,7 +982,7 @@ export async function routeB2B(request, env, ctx, url) {
   if (p.startsWith('/api/b2b/')) {
     const rest = p.slice('/api/b2b'.length);
     try {
-      if (rest === '/apply') return await applyApi(request, env);
+      if (rest === '/apply') return await applyApi(request, env, ctx);
       if (rest === '/precall') return await precallApi(request, env);
       if (rest === '/demos' || rest.startsWith('/demos/')) return await demosApi(request, env, rest);
       const wh = /^\/webhooks\/(calcom|calendly|stripe)$/.exec(rest);

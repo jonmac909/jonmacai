@@ -23,6 +23,7 @@ const ONCE = new Set(['vsl_play', 'vsl_25', 'vsl_50', 'vsl_75', 'vsl_95', 'vsl_u
 export const EVENT_MAX = 60; // per visitor per EVENT_WINDOW_MS
 const EVENT_WINDOW_MS = 10 * 60 * 1000;
 const EVENT_MAX_BYTES = 1024;
+const VISITOR_TTL_MS = 24 * 3600 * 1000; // an event needs a page view of that visitor within this time
 
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
 const clip = (s, n) => { const t = s == null ? '' : String(s).replace(/[\u0000-\u001f\u007f]/g, '').trim(); return t ? t.slice(0, n) : null; };
@@ -187,8 +188,8 @@ export function trackRedirect(request, env, ctx, url) {
 const ejson = (status, body, extra = {}) => new Response(body ? JSON.stringify(body) : null, { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', ...extra } });
 export async function mfEventApi(request, env) {
   if (request.method !== 'POST') return ejson(405, { ok: false, error: 'method' }, { Allow: 'POST' });
-  const origin = request.headers.get('Origin');
-  if (origin && origin !== ORIGIN) return ejson(403, { ok: false, error: 'origin' });
+  // Browsers send Origin on every beacon POST: no Origin or another site's = not our page.
+  if (request.headers.get('Origin') !== ORIGIN) return ejson(403, { ok: false, error: 'origin' });
   if (Number(request.headers.get('Content-Length') || 0) > EVENT_MAX_BYTES) return ejson(413, { ok: false, error: 'too_large' });
   let text = '';
   try { text = await request.text(); } catch { return ejson(400, { ok: false, error: 'body' }); }
@@ -198,14 +199,20 @@ export async function mfEventApi(request, env) {
   if (!b || typeof b !== 'object' || Array.isArray(b)) return ejson(400, { ok: false, error: 'invalid_json' });
   const name = String(b.n || '');
   if (!EVENTS.has(name)) return ejson(400, { ok: false, error: 'unknown_event' });
-  const vid = idCookie(request, 'mf_vid'); const sid = idCookie(request, 'mf_sid');
+  const vid = idCookie(request, 'mf_vid'); let sid = idCookie(request, 'mf_sid');
   if (!vid) return ejson(400, { ok: false, error: 'no_visitor' });
   const value = clip(b.v, 120);
   const path = typeof b.p === 'string' && /^\/[\w\-/.]{0,99}$/.test(b.p) ? b.p : null;
-  const h = sid ? { 'Set-Cookie': setCookie('mf_sid', sid, SESSION_S) } : {};
-  if (!env?.DB) return ejson(204, null, h);
+  if (!env?.DB) return ejson(204, null);
+  let h = {};
   try {
     const now = Date.now();
+    // Only a visitor id the server gave out (a stored page view in the last day): a made-up cookie stores nothing, so the
+    // per-visitor limit below cannot be dodged with fresh random ids. No session cookie (30 min away): their latest session.
+    const seen = await env.DB.prepare("SELECT session_id FROM mf_visits WHERE visitor_id = ? AND kind = 'page' AND at >= ? ORDER BY at DESC LIMIT 1").bind(vid, iso(now - VISITOR_TTL_MS)).first();
+    if (!seen) return ejson(400, { ok: false, error: 'unknown_visitor' });
+    if (!sid) sid = seen.session_id || null;
+    if (sid) h = { 'Set-Cookie': setCookie('mf_sid', sid, SESSION_S) };
     const bot = botReason(request) ? 1 : 0; const team = isTeam(request, null) ? 1 : 0;
     const once = ONCE.has(name) ? ' AND NOT EXISTS (SELECT 1 FROM mf_events WHERE session_id IS ? AND name = ? AND COALESCE(value, \'\') = ?)' : '';
     const args = [iso(now), name, value, path, vid, sid, bot, team, vid, iso(now - EVENT_WINDOW_MS), EVENT_MAX, ...(once ? [sid, name, value || ''] : [])];
@@ -340,14 +347,15 @@ const ROW_CAP = 50000;
 export async function mfTrackView(db, sp, range) {
   const opts = { from: range.from, to: range.to, source: clip(sp.get('source'), 40) || '', bots: sp.get('bots') === '1', team: sp.get('team') === '1' };
   const lo = range.fromUtc || ''; const hi = range.toUtc;
+  // Newest first, so a range over the row cap drops the oldest rows (and says so: capped), never the latest.
   try {
     const [v, e, l, err] = await Promise.all([
       db.prepare(`SELECT id, at, kind, path, source, utm_campaign, country, city, device, browser, os, visitor_id, session_id, new_visitor, new_session, is_bot, team, is_test
-        FROM mf_visits WHERE at >= ? AND at < ? ORDER BY at LIMIT ${ROW_CAP}`).bind(lo, hi).all(),
-      db.prepare(`SELECT id, at, name, value, visitor_id, session_id, is_bot, team, is_test FROM mf_events WHERE at >= ? AND at < ? ORDER BY at LIMIT ${ROW_CAP * 2}`).bind(lo, hi).all(),
+        FROM mf_visits WHERE at >= ? AND at < ? ORDER BY at DESC LIMIT ${ROW_CAP}`).bind(lo, hi).all(),
+      db.prepare(`SELECT id, at, name, value, visitor_id, session_id, is_bot, team, is_test FROM mf_events WHERE at >= ? AND at < ? ORDER BY at DESC LIMIT ${ROW_CAP * 2}`).bind(lo, hi).all(),
       db.prepare(`SELECT t.lead_id, t.visitor_id, t.created_at, l.booked_at, COALESCE(l.is_test, 0) AS is_test FROM mf_lead_touch t LEFT JOIN b2b_leads l ON l.id = t.lead_id
         WHERE t.created_at >= ? AND t.created_at < ?`).bind(lo, hi).all(),
-      db.prepare('SELECT COALESCE(SUM(n), 0) AS n FROM mf_log_errors WHERE day >= ?').bind(lo.slice(0, 10)).first().catch(() => null),
+      db.prepare('SELECT COALESCE(SUM(n), 0) AS n FROM mf_log_errors WHERE day >= ? AND day <= ?').bind(lo.slice(0, 10), hi.slice(0, 10)).first().catch(() => null),
     ]);
     const out = mfAggregate({ visits: v.results || [], events: e.results || [], leads: l.results || [] }, opts);
     return { ok: true, range: { range: range.range, from: range.from, to: range.to }, ...out, log_errors: err?.n || 0, capped: (v.results || []).length >= ROW_CAP };
