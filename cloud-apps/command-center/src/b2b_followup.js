@@ -530,6 +530,7 @@ async function notifyJon(env, ctx, lead, bk, subject, text, idem, extra = {}) {
 // ---------------- confirmations ----------------
 const NEG = /\b(no|not|can'?t|cannot|won'?t|unable|reschedul\w*|cancel\w*|move|another|different|later|sorry)\b/i;
 const YES = /^(yes|yep|yeah|yup|ya|yea|y|confirm(ed)?|i confirm|confirmed|got it|i (have|got) it|have it|ok(ay)?|k|sure|sounds good|perfect|great|will do|will be there|i'?ll be there|see you( then| there| soon)?|all good|all set|good to go|still good|works( for me)?|absolutely|definitely|for sure|👍|✅)\b/i;
+const ACK = /^(thanks|thank you|thx|ty|cheers|cool|awesome|nice|great|amazing|appreciate it|much appreciated|🙏|👌|🙂|😊)( (so much|a lot|again|jon|emily))?[ .!]*$/i;
 export function isConfirm(text) { const t = String(text || '').trim().replace(/\s+/g, ' '); return t.length <= 120 && YES.test(t) && !NEG.test(t); }
 export async function confirmLead(db, leadId, bkUid, via, nowMs = Date.now()) {
   const nowIso = iso(nowMs);
@@ -552,6 +553,7 @@ export function classifySms(text, lastOutKind) {
   if (lastOutKind === 'sms2b' && t.length > 12) return 'answer';
   if (isConfirm(t)) return lastOutKind === 'sms3' || lastOutKind === 'sms2a' || lastOutKind === 'sms1' ? 'ack' : 'confirm';
   if (t.includes('?')) return 'question';
+  if (ACK.test(t)) return 'ack';
   return 'other';
 }
 export function replyText(intent, bk, nowMs) {
@@ -560,11 +562,12 @@ export function replyText(intent, bk, nowMs) {
   switch (intent) {
     case 'answer': return `Love that, thanks ${first}! I'll pass it on to ${host} so he's ready for your call.`;
     case 'send_link': return L.join ? `No problem! Here's the Google Meet link for your call with ${host} ${rel} at ${t}: ${L.join}` : `No problem! The Google Meet link is in your calendar invite from ${host}. ${host} will see you ${rel} at ${t}.`;
-    case 'confirm': return `Perfect, thanks ${first}! You're all set for ${rel} at ${t}.`;
+    case 'confirm': return `Perfect, thanks ${first}! You're all set ${rel} at ${t}.`;
     case 'reschedule': return `No problem! You can pick a new time here: ${L.reschedule}`;
     case 'cancel': return `No problem. You can cancel here: ${L.cancel} If you'd rather pick a new time, use this link instead: ${L.reschedule}`;
     case 'ai_question': return `Yes, I'm ${host}'s AI assistant at MacFrames. ${host} will be on the call with you himself.`;
     case 'question': return `Good question! ${host} will cover that with you on the call.`;
+    case 'other': return `Thanks ${first}! ${host} will cover it with you on the call.`;
     default: return null;
   }
 }
@@ -592,7 +595,7 @@ export async function followupSmsInbound(env, ctx, lead, text, eventId, nowMs = 
     await db.prepare('UPDATE b2b_sms_conv SET needs_jon_at = ?, needs_jon_why = ?, needs_jon_text = ?, updated_at = ? WHERE lead_id = ?').bind(nowIso, flag, String(text).slice(0, 500), nowIso, lead.id).run();
     const who = String(lead.name || bk.attendee_name || 'A lead').trim();
     const tz = bk.tz || DEFAULT_TZ;
-    out.jon = await notifyJon(env, ctx, lead, bk, `MacFrames text: ${who} ${flag}`, `${who} ${flag}.\n\nTheir text: "${String(text).slice(0, 500)}"\n\nCall: ${longDayYear(Date.parse(bk.start_at), tz)} at ${clock(Date.parse(bk.start_at), tz)} ${zoneShort(Date.parse(bk.start_at), tz)}\nCRM: https://jonmac.ai/dash/b2b\n\n${intent === 'reschedule' || intent === 'cancel' ? 'Emily texted them the Cal.com link.' : intent === 'question' ? 'Emily said you will cover it on the call.' : 'Emily did not reply.'}`, `jon:${eventId}`);
+    out.jon = await notifyJon(env, ctx, lead, bk, `MacFrames text: ${who} ${flag}`, `${who} ${flag}.\n\nTheir text: "${String(text).slice(0, 500)}"\n\nCall: ${longDayYear(Date.parse(bk.start_at), tz)} at ${clock(Date.parse(bk.start_at), tz)} ${zoneShort(Date.parse(bk.start_at), tz)}\nCRM: https://jonmac.ai/dash/b2b\n\n${intent === 'reschedule' || intent === 'cancel' ? 'Emily texted them the Cal.com link.' : 'Emily said you will cover it on the call.'}`, `jon:${eventId}`);
   }
   const body = replyText(intent, bk, nowMs);
   if (!body) return out;
