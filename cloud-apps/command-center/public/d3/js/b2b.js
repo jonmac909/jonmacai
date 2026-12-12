@@ -88,7 +88,8 @@ function leadCard(l, nowMs, selectedId) {
   if (l.ref) chips.push(`<span class="chip" title="partner ref">ref: ${esc(l.ref)}</span>`);
   if (l.v) chips.push(`<span class="chip" title="video word">v: ${esc(l.v)}</span>`);
   if (l.app_score != null) chips.push(`<span class="chip" title="application score (0-100)">score ${esc(l.app_score)}</span>`);
-  if (l.app_page === '/go') chips.push(`<span class="chip" title="/go headline variant">/go ${esc(String(l.app_variant || '?').toUpperCase())}</span>`);
+  if (l.app_page === '/' && l.app_variant) chips.push(`<span class="chip" title="Landing page and headline variant">/ ${esc(String(l.app_variant).toUpperCase())}</span>`);
+  else if (l.app_page === '/go') chips.push(`<span class="chip" title="/go headline variant">/go ${esc(String(l.app_variant || '?').toUpperCase())}</span>`);
   if (l.call_outcome) chips.push(`<span class="chip" title="AI call outcome">call: ${esc(l.call_outcome)}</span>`);
   if (l.is_test) chips.push('<span class="chip test">test</span>');
   const sm = l.sms || null;
@@ -171,9 +172,9 @@ export function renderGoFunnel(data) {
   const f = data && data.go_funnel;
   if (!f || !Array.isArray(f.rows)) return '';
   const cols = Array.isArray(f.cols) ? f.cols : [];
-  const head = `<tr><th>Variant</th>${cols.map(([, l]) => `<th class="num">${esc(l)}</th>`).join('')}</tr>`;
+  const head = `<tr><th>Page</th><th>Variant</th>${cols.map(([, l]) => `<th class="num">${esc(l)}</th>`).join('')}</tr>`;
   const rate = (a, b) => (b ? `<span class="muted"> ${esc(Math.round((a / b) * 1000) / 10)}%</span>` : '');
-  const body = f.rows.map((r) => `<tr><td>${esc(String(r.variant).toUpperCase())}</td>${cols.map(([k], i) => `<td class="num">${esc(r[k] ?? 0)}${i ? rate(r[k] || 0, r[cols[i - 1][0]] || 0) : ''}</td>`).join('')}</tr>`).join('');
+  const body = f.rows.map((r) => `<tr><td>${esc(r.path || '/go')}</td><td>${esc(String(r.variant).toUpperCase())}</td>${cols.map(([k], i) => `<td class="num">${esc(r[k] ?? 0)}${i ? rate(r[k] || 0, r[cols[i - 1][0]] || 0) : ''}</td>`).join('')}</tr>`).join('');
   const steps = Array.isArray(data.app_steps) ? data.app_steps : [];
   const stepRows = steps.length
     ? steps.map((s) => `<tr><td>${esc(s.label)}</td><td class="num">${esc(s.n ?? 0)}</td></tr>`).join('')

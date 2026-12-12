@@ -24,7 +24,8 @@ async function page(href) {
   return r;
 }
 
-for (const href of ['https://macframes.io/', 'https://macframes.io/apply', 'https://jonmac.ai/apply']) {
+// The old homepage lives at /home since the root became the /go page (Jon 2026-12-12); /apply now lands on the root.
+for (const href of ['https://macframes.io/home']) {
   test(`hero subheadline is the new copy on ${href}`, async () => {
     const r = await page(href);
     assert.equal(r.status, 200);

@@ -45,7 +45,7 @@ async function get(href, e, headers = {}, method = 'GET') {
 const hero = (h) => (/<section class="wrap hero"[\s\S]*?<\/section>/.exec(h) || [''])[0];
 
 test('hero subheadline: two block lines, no dash, old sentence gone', async () => {
-  const h = await (await get('https://macframes.io/', await env())).text();
+  const h = await (await get('https://macframes.io/home', await env())).text();
   const s = hero(h);
   assert.ok(s.includes(`<p class="sub"><span class="sub-l">${L1.replace(' 7 days', ' 7&nbsp;days')}</span> <span class="sub-l">${L2.replace('hands-on support.', '<span class="nw">hands-on</span>&nbsp;support.')}</span></p>`), 'two-line markup');
   assert.match(h, /\.sub-l\{display:block[;}]/, 'line 2 always starts on its own line');
@@ -54,7 +54,7 @@ test('hero subheadline: two block lines, no dash, old sentence gone', async () =
 });
 
 test('VSL (2026-12-12): the YouTube hero replaces the mp4 even with VSL_URL set; the mp4 player still works when the constant is off', async () => {
-  const live = await (await get('https://macframes.io/', await env(VSL))).text();
+  const live = await (await get('https://macframes.io/home', await env(VSL))).text();
   assert.match(hero(live), /data-vsl="youtube"/); assert.doesNotMatch(live, /<video |vsl-1211\.mp4/);
   const h = applyPage({ VSL_URL: VSL, VSL_YOUTUBE_ID: '' });
   const v = (/<video [^>]*>/.exec(hero(h)) || [''])[0];
@@ -65,7 +65,7 @@ test('VSL (2026-12-12): the YouTube hero replaces the mp4 even with VSL_URL set;
 });
 
 test('VSL: other mp4 hosts get no poster', async () => {
-  const h = await (await get('https://macframes.io/', await env('https://cdn.example.com/v.mp4'))).text();
+  const h = await (await get('https://macframes.io/home', await env('https://cdn.example.com/v.mp4'))).text();
   assert.doesNotMatch((/<video [^>]*>/.exec(h) || [''])[0], /poster=/);
 });
 

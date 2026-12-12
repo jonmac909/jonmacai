@@ -12,7 +12,7 @@ const ASSETS = { fetch: async () => new Response('missing', { status: 404 }) };
 const APEX = { fetch: async () => new Response('apex', { status: 404 }) };
 
 async function page() {
-  const r = await worker.fetch(new Request('https://macframes.io/', { redirect: 'manual' }), { DB: sqliteD1(), ASSETS, APEX }, { waitUntil() {} });
+  const r = await worker.fetch(new Request('https://macframes.io/home', { redirect: 'manual' }), { DB: sqliteD1(), ASSETS, APEX }, { waitUntil() {} });
   assert.equal(r.status, 200);
   return r.text();
 }

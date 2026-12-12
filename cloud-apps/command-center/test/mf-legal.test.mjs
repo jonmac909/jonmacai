@@ -37,10 +37,12 @@ test('/terms: 200, SMS section #sms with every carrier item, guarantee #guarante
   assert.equal(status, 200);
   const sms = (/<h2 id="sms">[\s\S]*?<h2 /.exec(text) || [''])[0];
   for (const s of ['MacFrames strategy call reminders', 'booking confirmation, reminders, and replies to your questions', 'Message frequency varies', 'Msg &amp; data rates may apply', 'Reply STOP to opt out, HELP for help', 'Carriers are not liable for delayed or undelivered messages', 'href="/privacy"']) assert.ok(sms.includes(s), s);
-  assert.match(text, /<p id="guarantee"[^>]*><b>120-Day Guarantee\.<\/b>/);
+  assert.match(text, /<p id="guarantee"[^>]*><b>30-Video Guarantee\.<\/b> If we don&#39;t deliver 30 finished videos for your business within the first 30 days, you don&#39;t pay: we refund your installation fee in full\. &quot;Finished videos&quot; means videos produced by your MacFrames system and delivered to you ready to publish, Shorts, Reels and long-form videos combined\. The 30 days start once we have everything we need from you to begin \(account access, brand assets and the approvals listed in your onboarding checklist\)\. Delays caused by missing access, assets or approvals pause the 30 days\. This guarantee covers the delivery of videos\. It does not cover views, subscribers, leads, sales or income\.<\/p>/, 'the 30-Video Guarantee, verbatim');
   assert.ok(text.includes(esc(GUARANTEE)), 'guarantee wording from the page');
-  assert.match(text, /30 extra days of support/);
-  assert.match(text, /not a promise of views, followers, leads, sales or income/);
+  assert.doesNotMatch(text, /30 extra days of support|keep working (for )?free|120-Day/i, 'the old guarantee is gone');
+  const results = (/<h2 id="results">[\s\S]*?<h2 /.exec(text) || [''])[0];
+  assert.ok(results.includes('Some testimonials shown relate to Jon Mac&rsquo;s earlier programs and businesses, not to MacFrames services.'), 'testimonials sentence (footer parity)');
+  assert.ok(results.includes('Some of them, such as AI Video Lab, share common ownership with MacFrames.'), 'common ownership (footer parity)');
   assert.doesNotMatch(text, /\$\d/, 'no prices');
   assert.match(text, FOOT);
 });

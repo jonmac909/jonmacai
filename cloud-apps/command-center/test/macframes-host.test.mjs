@@ -29,10 +29,32 @@ async function call(href, init = {}, db = sqliteD1()) {
   return r;
 }
 
-test('macframes.io/ serves the same /apply page; /booked and /spec are the /apply/booked and /apply/spec pages', async () => {
-  const mf = await call('https://macframes.io/');
+test('macframes.io/ serves the /go page (variant d, 200, no redirect, noindex); /go is unchanged; /home is the old homepage', async () => {
+  const root = await call('https://macframes.io/?utm_source=meta');
+  assert.equal(root.status, 200, 'no redirect');
+  assert.equal(root.headers.get('Location'), null);
+  const rt = await root.text();
+  assert.match(rt, /<meta name="robots" content="noindex, nofollow">/); assert.match(root.headers.get('X-Robots-Tag'), /noindex/);
+  assert.match(rt, /<section class="wrap go" id="top" data-variant="d">/);
+  assert.match(rt, /<h1>Give Us <em class="hl">7 Days<\/em>, And We&#39;ll Install A Proven <em class="hl">AI Content Machine<\/em> Into Your Business<\/h1>/);
+  assert.match(rt, /window\.MF_VARIANT="d";/); assert.match(rt, /"page":"\/"/, 'the popup records page / for leads from the root');
+  assert.match(rt, />Schedule Demo →<\/a>/);
+  assert.doesNotMatch(rt, /id="proof"|id="compare"|class="hdr"/, 'not the old homepage');
+  assert.match(rt, /<div class="app" id="mfApp" hidden>/, 'the popup');
+  for (const cookie of ['', 'mf_var=a', 'mf_var=b', 'mf_var=c']) {
+    const t = await (await call('https://macframes.io/', { headers: cookie ? { Cookie: cookie } : {} })).text();
+    assert.match(t, /data-variant="d"/, `root with ${cookie || 'no cookie'} is d`);
+  }
+  const go = await (await call('https://macframes.io/go')).text();
+  assert.match(go, /data-variant="d"/); assert.match(go, /"page":"\/go"/, '/go keeps page /go');
+  assert.match(await (await call('https://macframes.io/go?v=b')).text(), /data-variant="b"/);
+  const mf = await call('https://macframes.io/home');
   assert.equal(mf.status, 200);
+  assert.match(mf.headers.get('X-Robots-Tag'), /noindex/);
   const a = await mf.text();
+  assert.match(a, /<meta name="robots" content="noindex, nofollow">/, '/home is noindex');
+  assert.match(a, /<h1>Install My AI Content Machine Inside Your Business<\/h1>/, 'the old homepage');
+  assert.equal((await call('https://macframes.io/home/')).status, 200);
   assert.match(a, /<link rel="canonical" href="https:\/\/macframes\.io\/"><meta property="og:url" content="https:\/\/macframes\.io\/">/);
   assert.match(a, /id="qualify"/, 'booking form');
   assert.match(a, /\/apply\/brand\/macframes-logo-dark\.png/, 'logo');
@@ -47,6 +69,8 @@ test('macframes.io/ serves the same /apply page; /booked and /spec are the /appl
     assert.equal((await call(`https://jonmac.ai${oldPath}`)).status, 301);
   }
   assert.match(await (await call('https://macframes.io/spec')).text(), /<a href="\/#apply">[^<]+<\/a> at macframes\.io\./);
+  assert.match(rt, /<span class="anc" id="apply"><\/span>/, 'the old /#apply links still land on the root page');
+  for (const p of ['/', '/go', '/home', '/booked', '/spec', '/terms', '/privacy']) assert.doesNotMatch(await (await call(`https://macframes.io${p}`)).text(), /href="(https:\/\/macframes\.io)?\/home\b/, `nothing links to /home (${p})`);
 });
 
 test('old /apply paths on macframes.io 301 to the root paths with the raw query string', async () => {

@@ -391,7 +391,7 @@ export function smsBody(kind, bk, sendMs) {
     case 'sms2a': return `Hey ${first}, I'm Emily from ${host}'s team at MacFrames! Just saw you booked your call with ${host} ${rel} at ${t}, wanted you to have this number before then in case anything comes up.`;
     case 'sms2b': return `By the way ${first}, what's the 1 thing you'd want your AI content machine to handle first? Just so ${host} knows where to start when you talk.`;
     case 'sms3': return 'Hey did my last text come through okay?';
-    case 'sms4': return `Hi ${first}, this is ${host} with MacFrames. We have a call ${rel} at ${t}, just wanted to confirm you have the link 🔗?`;
+    case 'sms4': return `Hi ${first}, this is ${host} with MacFrames. We have a call ${rel} at ${t}, just wanted to confirm you have the link?`; // no emoji: GSM-7, 1 segment (10DLC)
     case 'daybefore': return `Hey ${first}, Emily again from ${host}'s team. Still good for your call with ${host} ${rel} at ${t}?`;
     case 'sms_moved': return `MacFrames: your call with ${host} is moved to ${shortDate(start, tz)} at ${t}.`;
     default: return null;
