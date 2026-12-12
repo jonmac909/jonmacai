@@ -1142,7 +1142,7 @@ ${appModal(cfg, paths)}`;
 // [Bracketed] words are shown in the accent colour, **double-starred** ones in bold. A trailing asterisk links the guarantee
 // terms. No price, no scarcity, no revenue minimum.
 export const GO_VARIANTS = {
-  d: { h1: 'Give Us [7 Days], And We\'ll Install A Proven [AI Content Machine] Into Your Business', sub: 'If You Don\'t Get **30 Videos** Made In The First Month - You Don\'t Pay!*', cta: 'Schedule Demo →' },
+  d: { h1: 'Give Us [7 Days], And We\'ll Install A Proven [AI Content Machine] Into Your Business', sub: 'If You Don\'t Get **30 Videos** Made In The First Month - You Don\'t Pay!*', cta: 'Schedule Demo' },
   a: { h1: 'Give Us 30 Days, And We’ll Put [15 Shorts And 2 Long Videos] Live On Your Channel With [Your Own AI Content Machine]', sub: 'If your studio and videos aren’t running to spec, we keep working for free until they are, plus 30 extra days of support.*' },
   b: { h1: 'This [AI Content Machine] Is the Future of [Marketing Your Business]', sub: 'No filming every day, no editors, and no agency retainer.' },
   c: { h1: 'Get [15 Shorts and 2 Long Videos] Live in 30 Days with [Your Own AI Content Machine]', sub: 'All without filming every day, hiring an editor, or paying a monthly agency retainer' },
