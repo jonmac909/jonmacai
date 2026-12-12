@@ -52,3 +52,66 @@ test('vv-hero script: Watch unmutes and restarts at 0, full screen toggles, the 
   assert.match(VV_CSS, /\.vv-hero\b/); assert.match(VV_CSS, /\.vv-toggle\b/); assert.match(VV_CSS, /\.vv-fs\b/);
   assert.match(VV_TRACK_JS, /vsl_play/); assert.match(VV_TRACK_JS, /vsl_unmute/); assert.match(VV_TRACK_JS, /youtube\(-nocookie\)\?/);
 });
+
+// 2026-12-12 (Jon, iPhone Safari): the white Pause pill sat over the playing video the whole time (iOS keeps :hover after a
+// tap). Planted: fails on 2f2810f (a :hover rule showed the pill, paused said Resume, no vv-show/auto-hide), passes now.
+const hideRule = /\.vv-hero:hover \.vv-label/;
+test('vv-hero CSS: no hover rule; the pill shows while muted/paused or with .vv-show, else hidden and never takes taps', () => {
+  assert.doesNotMatch(VV_CSS, hideRule, 'no :hover rule (sticky on iOS)');
+  assert.match(VV_CSS, /\.vv-label\{pointer-events:none;/, 'the pill never takes taps');
+  assert.match(VV_CSS, /\.vv-label\{visibility:hidden;transition:opacity \.35s,visibility 0s linear \.35s\}/, 'faded = hidden after the fade');
+  assert.match(VV_CSS, /\.vv-hero:not\(\[data-state="playing"\]\) \.vv-label,\.vv-hero\.vv-show \.vv-label\{opacity:1;visibility:visible;/);
+  assert.match(VV_CSS, /\.vv-toggle\{position:absolute;inset:0;z-index:10;/, 'the full-frame tap layer stays');
+});
+
+// A tiny DOM for VV_JS: one .vv-hero with its iframe, toggle, label and full-screen button; fake timers.
+function player() {
+  const ev = (o) => { o.l = {}; o.addEventListener = (n, fn) => { (o.l[n] ||= []).push(fn); }; o.fire = (n, e = {}) => (o.l[n] || []).forEach((fn) => fn(e)); return o; };
+  const cls = () => { const s = new Set(); return { add: (c) => s.add(c), remove: (c) => s.delete(c), contains: (c) => s.has(c) }; };
+  const attrs = (o) => { o.a = {}; o.setAttribute = (k, v) => { o.a[k] = String(v); }; o.getAttribute = (k) => o.a[k] ?? null; return o; };
+  const sent = [];
+  const f = ev({ contentWindow: { postMessage: (m) => sent.push(JSON.parse(m).func) } });
+  const t = attrs(ev({})), l = { textContent: 'Watch' }, fs = attrs(ev({}));
+  const h = ev({ dataset: { state: 'muted' }, classList: cls(), querySelector: (q) => ({ iframe: f, '.vv-toggle': t, '.vv-label': l, '.vv-fs': fs })[q] || null });
+  const timers = []; let now = 0;
+  const env = {
+    document: ev({ querySelectorAll: () => [h], documentElement: { classList: cls() }, body: { classList: cls() }, fullscreenElement: null }),
+    setTimeout: (fn, ms) => timers.push({ fn, at: now + ms, id: timers.length + 1 }) , clearTimeout: (id) => { const x = timers.find((y) => y.id === id); if (x) x.fn = null; },
+  };
+  new Function('document', 'setTimeout', 'clearTimeout', VV_JS)(env.document, env.setTimeout, env.clearTimeout);
+  const tick = (ms) => { now += ms; for (const x of timers) if (x.fn && x.at <= now) { const fn = x.fn; x.fn = null; fn(); } };
+  const shown = () => h.dataset.state !== 'playing' || h.classList.contains('vv-show');
+  return { h, t, l, sent, tick, shown, tap: () => t.fire('click'), move: () => h.fire('mousemove') };
+}
+
+test('vv-hero script: muted Watch stays; playing hides the pill 1.5 s after a tap or mouse move; paused Play stays', () => {
+  const p = player();
+  assert.equal(p.l.textContent, 'Watch'); p.move(); p.tick(5000);
+  assert.ok(p.shown() && p.h.dataset.state === 'muted' && !p.h.classList.contains('vv-show'), 'muted: Watch pill unchanged, mouse moves do nothing');
+  p.tap(); // first tap: unmute + restart at 0
+  assert.deepEqual(p.sent.slice(0, 3), ['unMute', 'seekTo', 'playVideo']);
+  assert.equal(p.h.dataset.state, 'playing'); assert.equal(p.l.textContent, 'Pause'); assert.ok(p.shown(), 'Pause flashes after the tap');
+  p.tick(1400); assert.ok(p.shown()); p.tick(200); assert.ok(!p.shown(), 'gone 1.5 s after the tap');
+  p.tick(10000); assert.ok(!p.shown(), 'never visible during playback without input');
+  p.move(); assert.ok(p.shown(), 'mouse move shows it'); p.tick(1000); p.move(); p.tick(1000); assert.ok(p.shown(), 'each move restarts the 1.5 s');
+  p.tick(600); assert.ok(!p.shown());
+  p.tap(); // tap anywhere pauses
+  assert.equal(p.sent.at(-3), 'pauseVideo'); assert.equal(p.h.dataset.state, 'paused'); assert.equal(p.l.textContent, 'Play');
+  assert.equal(p.t.getAttribute('aria-label'), 'Play'); assert.ok(!p.h.classList.contains('vv-show'));
+  p.move(); p.tick(60000); assert.ok(p.shown(), 'Play stays until tapped');
+  p.tap(); assert.equal(p.h.dataset.state, 'playing'); assert.equal(p.l.textContent, 'Pause'); assert.ok(p.shown());
+  p.tick(1600); assert.ok(!p.shown(), 'resumed: fades again');
+});
+
+test('every jonmac.ai/clone page with the vv-hero player has the same auto-hide fix', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const dir = new URL('../../clone/public/', import.meta.url);
+  const pages = readdirSync(dir).filter((f) => f.endsWith('.html')).map((f) => [f, readFileSync(new URL(f, dir), 'utf8')]).filter(([, s]) => s.includes('class="video vv-hero"'));
+  assert.ok(pages.length >= 5, `clone pages with the player: ${pages.map(([f]) => f)}`);
+  for (const [f, s] of pages) {
+    assert.doesNotMatch(s, hideRule, `${f}: no :hover pill rule`);
+    assert.ok(s.includes('.vv-hero:not([data-state="playing"]) .vv-label,.vv-hero.vv-show .vv-label{opacity:1;visibility:visible;'), `${f}: vv-show CSS`);
+    assert.ok(s.includes("set('paused','Play')") && !s.includes("'Resume'"), `${f}: paused says Play`);
+    assert.ok(s.includes("h.addEventListener('mousemove',flash);"), `${f}: auto-hide script`);
+  }
+});
