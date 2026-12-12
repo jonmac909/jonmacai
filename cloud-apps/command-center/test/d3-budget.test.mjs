@@ -171,7 +171,9 @@ test('page: 2 rows x 3 cards, Travel switch both ways, categories then transacti
   assert.match(off, /<h2>Business<\/h2>[\s\S]*<h2>Personal<\/h2>/);
   assert.match(off, /class="bgc ok" data-bgopen="business\/week">[\s\S]*?\$400</);
   assert.match(off, /class="bgc ok" data-bgopen="personal\/thisweek">\s*<small>This week/);
-  assert.doesNotMatch(off, /Yesterday|yesterday/);
+  // The Business and Personal rows stay This week / Last 7 days / This month (t_d9e3779c39794c8f); only the separate
+  // Yesterday card (t_717b58cc8aed49db) says Yesterday.
+  assert.doesNotMatch(off.replace(/<section class="bgrow bgy">[\s\S]*?<\/section>/, ''), /Yesterday|yesterday/);
   assert.match(off, /this week, last 7 days, this month/);
   assert.match(off, /On track<i>on pace: \$2,100 of \$3,000 by today/);
   assert.doesNotMatch(off, /budget for \d+ of \d+ days|a day|\/day/); // no daily figure (Jon 12-01)

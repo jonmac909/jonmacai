@@ -58,6 +58,42 @@ test('refresh: a newer MoneyClaw summary is stored at once and GET /budget shows
   assert.equal(g.body.budget.latestPostedDate, '2026-11-21');
 });
 
+// Yesterday card (t_717b58cc8aed49db): a bot's refresh (rbc_watch.py, after a successful import) marks today as imported;
+// Jon's refresh does not; the 10-minute pull keeps the mark.
+test('refresh: a bot refresh marks today imported (Yesterday card), Jon\'s does not, the cron pull keeps it', async () => {
+  const { env, db } = await setup();
+  const mark = async () => JSON.parse((await db.prepare("SELECT data FROM snapshots WHERE source = 'moneyclaw'").first()).data).rbcImportDate;
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  const jonCookie = `${COOKIE}=${await signSession(SECRET, Math.floor(Date.now() / 1000) + 3600)}`;
+  const f = mockFetch(() => new Response(JSON.stringify(summary('2026-11-21')), { status: 200 }));
+  try {
+    assert.equal((await call(env, 'POST', '/budget/refresh', { bot: false, cookie: jonCookie })).status, 200);
+    assert.equal(await mark(), undefined);
+    assert.equal((await call(env, 'GET', '/budget')).body.budget.yesterday.imported, false);
+    assert.equal((await call(env, 'POST', '/budget/refresh')).status, 200);
+    assert.equal(await mark(), today);
+    assert.equal((await call(env, 'GET', '/budget')).body.budget.yesterday.imported, true);
+    const { pullMoneyClaw } = await import('../src/cron.js');
+    assert.equal((await pullMoneyClaw(env)).ok, true); // the cron's pull
+    assert.equal(await mark(), today);
+    assert.equal((await call(env, 'POST', '/budget/refresh', { bot: false, cookie: jonCookie })).status, 200);
+    assert.equal(await mark(), today);
+  } finally { f.restore(); }
+});
+
+test('refresh: a bot refresh that lands while the cron pull is fetching keeps its import mark', async () => {
+  const { env, db } = await setup();
+  const { pullMoneyClaw } = await import('../src/cron.js');
+  const f = mockFetch(async () => {
+    // The watcher's refresh writes today's mark while this cron pull waits on MoneyClaw.
+    await upsertSnapshot(db, 'moneyclaw', JSON.stringify({ ...summary('2026-11-20'), rbcImportDate: '2026-11-22' }), '2026-11-22T16:00:00.000Z', '2026-11-22T16:00:00.000Z');
+    return new Response(JSON.stringify(summary('2026-11-21')), { status: 200 });
+  });
+  try { assert.equal((await pullMoneyClaw(env)).ok, true); } finally { f.restore(); }
+  const data = JSON.parse((await db.prepare("SELECT data FROM snapshots WHERE source = 'moneyclaw'").first()).data);
+  assert.deepEqual([data.rbcImportDate, data.budgetSimple.latestPostedDate], ['2026-11-22', '2026-11-21']);
+});
+
 test('refresh: a failing upstream is a non-ok error and the stored snapshot is untouched', async () => {
   const { env, db } = await setup();
   const before = await db.prepare("SELECT data, collected_at FROM snapshots WHERE source = 'moneyclaw'").first();
