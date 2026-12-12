@@ -145,7 +145,7 @@ export function bookingFromCal(p) {
 export async function readFollowupCfg(db) {
   const c = await readConfig(db);
   const contacts = String(c.FOLLOWUP_TEST_CONTACTS || '').split(/\r?\n/).map((x) => x.trim().toLowerCase()).filter(Boolean);
-  return { email: c.FOLLOWUP_EMAIL === '1', sms: c.FOLLOWUP_SMS === '1', smsUs: c.FOLLOWUP_SMS_US === '1', from: c.FOLLOWUP_FROM || DEFAULT_FROM, replyTo: c.FOLLOWUP_REPLY_TO || DEFAULT_REPLY_TO, contacts };
+  return { email: c.FOLLOWUP_EMAIL === '1', email1: c.FOLLOWUP_EMAIL1 === '1', sms: c.FOLLOWUP_SMS === '1', smsUs: c.FOLLOWUP_SMS_US === '1', from: c.FOLLOWUP_FROM || DEFAULT_FROM, replyTo: c.FOLLOWUP_REPLY_TO || DEFAULT_REPLY_TO, contacts };
 }
 // NANP area codes in Canada (Telnyx 10DLC registration is for US numbers only).
 const CA_AREA = new Set('204 226 236 249 250 257 263 289 306 343 354 365 367 368 382 403 416 418 428 431 437 438 450 460 468 474 506 514 519 548 579 581 584 587 600 604 613 622 639 647 672 683 705 709 742 753 778 780 782 807 819 825 867 873 879 902 905 942'.split(' '));
@@ -160,6 +160,7 @@ export function liveBlock(cfg, env, s, row, lead, booking) {
     if (!env.RESEND_API_KEY) return 'no Resend key';
     if (!row.to_addr) return 'no address';
     if (row.is_test && !cfg.contacts.includes(String(row.to_addr).toLowerCase())) return 'test row';
+    if (row.kind === 'email1' && !cfg.email1 && !row.is_test) return 'Cal.com sends the confirmation';
     if (!['email1', 'jon_notify', 'forward'].includes(row.kind) && (booking?.email_opt_out_at || lead?.email_opt_out_at)) return 'unsubscribed';
     return null;
   }

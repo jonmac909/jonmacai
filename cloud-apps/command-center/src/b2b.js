@@ -55,6 +55,7 @@ export const CONFIG_KEYS = [
   { key: 'CONVERSATIONAL_SMS', label: 'Conversational SMS (AI setter)', help: 'Off by default: the two-way SMS flow runs as a dry run (bubbles recorded in the lead thread, nothing sent). On, with the Telnyx AI Setter master toggle on, consenting leads get the short-bubble texts after booking and the automatic replies.', kind: 'bool' },
   { key: 'SMS_SENDER_NAME', label: 'SMS sender name', help: 'Name in the first text: "Hey Dana, this is Jon from MacFrames".', kind: 'choice', options: ['Jon', 'Emily'] },
   { key: 'FOLLOWUP_EMAIL', label: 'Booking emails', help: 'On: the confirmation email right after a Cal.com booking, the day-of-call email and the "your call was moved" email.', kind: 'bool' },
+  { key: 'FOLLOWUP_EMAIL1', label: 'Our confirmation email', help: 'Off: Cal.com\'s own confirmation is the first email, so ours is skipped (turning off Cal.com\'s needs a paid Cal.com organization). On: ours also goes out right after a booking. Test contacts always get it.', kind: 'bool' },
   { key: 'FOLLOWUP_SMS', label: 'Booking texts', help: 'On: the post-booking texts from the Telnyx number (only to leads who ticked the SMS consent box; Canadian numbers only until the US switch below is on).', kind: 'bool' },
   { key: 'FOLLOWUP_SMS_US', label: 'Booking texts to US numbers', help: 'Turn on only after the Telnyx 10DLC brand and campaign are approved.', kind: 'bool' },
   { key: 'FOLLOWUP_FROM', label: 'Booking email sender', help: 'e.g. Jon Mac <jon@replies.jonmac.ai> (domain verified in Resend). Empty: Jon Mac <jon@replies.jonmac.ai>.', kind: 'text' },
@@ -65,7 +66,7 @@ export const CONFIG_DEFAULTS = {
   VSL_URL: '', PRECALL_VIDEO_URL: '', BOOKING_URL: '', STRIPE_PAYMENT_LINKS: '', SKOOL_URL: 'https://www.skool.com/jonmac',
   EXAMPLE_URLS: '', RESEND_FROM: '', TWILIO_FROM: '', SEND_ENABLED: '0', THANKS_VSL_URL: '', BOOKED_VIDEO_URLS: '',
   CONVERSATIONAL_SMS: '0', SMS_SENDER_NAME: 'Jon',
-  FOLLOWUP_EMAIL: '0', FOLLOWUP_SMS: '0', FOLLOWUP_SMS_US: '0', FOLLOWUP_FROM: '', FOLLOWUP_REPLY_TO: '', FOLLOWUP_TEST_CONTACTS: '',
+  FOLLOWUP_EMAIL: '0', FOLLOWUP_EMAIL1: '0', FOLLOWUP_SMS: '0', FOLLOWUP_SMS_US: '0', FOLLOWUP_FROM: '', FOLLOWUP_REPLY_TO: '', FOLLOWUP_TEST_CONTACTS: '',
 };
 
 const NOINDEX = 'noindex, nofollow';

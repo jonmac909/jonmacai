@@ -49,7 +49,7 @@ const texts = () => calls.filter((c) => c.url.endsWith('/v2/messages'));
 function makeEnv(extra = {}) { return { DB: sqliteD1(), SESSION_SECRET: 'sess', CALCOM_WEBHOOK_SECRET: 'cal-secret', TELNYX_API_KEY: 'k', TELNYX_PUBLIC_KEY: PUB, RESEND_API_KEY: 're_k', CALCOM_API_KEY: 'cal', ...extra }; }
 async function setCfg(env, kv) { for (const [k, v] of Object.entries(kv)) await env.DB.prepare('INSERT INTO b2b_config (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').bind(k, v, 'x').run(); }
 const rows = async (env, sql, ...a) => (await env.DB.prepare(sql).bind(...a).all()).results;
-const LIVE = { FOLLOWUP_EMAIL: '1', FOLLOWUP_SMS: '1', TELNYX_FROM: OUR, TELNYX_MESSAGING_PROFILE_ID: 'mp1' };
+const LIVE = { FOLLOWUP_EMAIL: '1', FOLLOWUP_EMAIL1: '1', FOLLOWUP_SMS: '1', TELNYX_FROM: OUR, TELNYX_MESSAGING_PROFILE_ID: 'mp1' };
 let n = 0;
 async function addLead(env, extra = {}) {
   n++;
@@ -246,6 +246,17 @@ test('US numbers wait for 10DLC; test rows only reach listed test contacts; Star
   await hook(env, 'BOOKING_CREATED', t2, { uid: 'tt2', start: days(5), tz });
   assert.equal((await byKind(env, t2.id)).email1.status, 'sent'); assert.equal((await byKind(env, t2.id)).sms1.status, 'sent');
   assert.equal(emails().length, before + 1);
+  // Our confirmation off (Cal.com's is the first email): skipped for real leads, test contacts still get it; Email 2 stays
+  await setCfg(env, { FOLLOWUP_EMAIL1: '0' });
+  const c1 = await addLead(env, { tz });
+  await hook(env, 'BOOKING_CREATED', c1, { uid: 'c1', start: days(5), tz });
+  const fc = await byKind(env, c1.id);
+  assert.equal(fc.email1.status, 'skipped'); assert.equal(fc.email1.error, 'Cal.com sends the confirmation');
+  assert.equal(fc.email2.status, 'queued');
+  const t3 = await addLead(env, { is_test: 1, tz, phone: '+17785559999', email: 'jon@inbox.test' });
+  await hook(env, 'BOOKING_CREATED', t3, { uid: 'tt3', start: days(5), tz });
+  assert.equal((await byKind(env, t3.id)).email1.status, 'sent');
+  await setCfg(env, { FOLLOWUP_EMAIL1: '1' });
   // Started / Not a fit: recorded, nothing queued, no call
   for (const stage of ['Started', 'Not a fit']) {
     const q = await addLead(env, { stage, tz });
