@@ -14,7 +14,7 @@
 // Idempotency: every bubble row has a unique idem_key; a send happens only after a compare-and-set claim
 // (queued -> sending), so retries, the cron and the inline runner can never send a bubble twice.
 // Tables: migrations/0072_sms_flow.sql (b2b_sms_thread, b2b_sms_conv, b2b_leads.voice_opt_out_at).
-import { readSetter, e164, validTz, nextInWindow, inWindow, DEFAULT_TZ, CALCOM_EVENT_TYPE_30, sendSms, phoneVariants, leadByPhone, setterCancel } from './telnyx_setter.js';
+import { readSetter, e164, validTz, nextInWindow, inWindow, DEFAULT_TZ, CALCOM_BOOKING_TYPES, sendSms, phoneVariants, leadByPhone, setterCancel } from './telnyx_setter.js';
 import { readConfig, webUrl, PRECALL_LINKS_MAX } from './b2b.js';
 import { followupSmsInbound, followupOptOut } from './b2b_followup.js';
 
@@ -335,17 +335,18 @@ export function decide(conv, text, links, bookings, tz) {
   return { replies: [], state, flag: 'no upcoming booking found' };
 }
 
-// ---- Cal.com: upcoming accepted bookings for the lead's email on the 30 min event type only (read-only) ----
+// ---- Cal.com: upcoming accepted bookings for the lead's email on the call's event types only (read-only): the 30 min
+// event and the popup's MacFrames Demo copy of it (CALCOM_BOOKING_TYPES) ----
 export async function calBookings(env, email, nowMs = Date.now()) {
   if (!env.CALCOM_API_KEY || !email) return null;
   const u = new URL('https://api.cal.com/v2/bookings');
-  u.searchParams.set('attendeeEmail', email); u.searchParams.set('status', 'upcoming'); u.searchParams.set('eventTypeId', CALCOM_EVENT_TYPE_30); u.searchParams.set('take', '20');
+  u.searchParams.set('attendeeEmail', email); u.searchParams.set('status', 'upcoming'); u.searchParams.set('eventTypeIds', [...CALCOM_BOOKING_TYPES].join(',')); u.searchParams.set('take', '20');
   try {
     const res = await fetch(u.toString(), { headers: { Authorization: `Bearer ${env.CALCOM_API_KEY}`, 'cal-api-version': '2024-08-13' } });
     if (!res.ok) return null;
     const j = await res.json().catch(() => null);
     const list = Array.isArray(j?.data) ? j.data : [];
-    return list.filter((b) => String(b.status || '').toLowerCase() === 'accepted' && String(b.eventTypeId ?? b.eventType?.id ?? '') === CALCOM_EVENT_TYPE_30
+    return list.filter((b) => String(b.status || '').toLowerCase() === 'accepted' && CALCOM_BOOKING_TYPES.has(String(b.eventTypeId ?? b.eventType?.id ?? ''))
       && (b.attendees || []).some((a) => String(a.email || '').toLowerCase() === String(email).toLowerCase()))
       .map((b) => ({ uid: String(b.uid || b.id), startMs: Date.parse(b.start || b.startTime || '') }))
       .filter((b) => Number.isFinite(b.startMs) && b.startMs > nowMs).sort((a, b) => a.startMs - b.startMs).slice(0, 5);

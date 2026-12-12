@@ -37,6 +37,10 @@ const RETRY_GAP_MS = 60 * 60 * 1000;
 // Cal.com "30 min meeting" (slug jonmac). Hard-locked (Jon 2026-12-10: "I only want the 30min connected not the 15"):
 // every Cal.com request uses this id; a b2b_config CALCOM_EVENT_TYPE_ID with any other value refuses all calendar tools.
 export const CALCOM_EVENT_TYPE_30 = '8246369';
+// The popup's own event (batch 2, 2026-12-12): "MacFrames Demo", a copy of the 30 min event with a 3-day window. Bookings on
+// it are the same call (webhook, follow-ups, texts, the setter); the setter's own calendar tools still only use the 30 min one.
+export const CALCOM_EVENT_TYPE_DEMO = '8270130';
+export const CALCOM_BOOKING_TYPES = new Set([CALCOM_EVENT_TYPE_30, CALCOM_EVENT_TYPE_DEMO]);
 // Bookings the voice tool makes per caller phone per America/Vancouver day, all paths (outbound, inbound known/unknown).
 export const BOOKINGS_PER_PHONE_PER_DAY = 2;
 const BOOKING_DAY_TZ = 'America/Vancouver';

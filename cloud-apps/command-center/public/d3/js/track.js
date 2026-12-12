@@ -21,6 +21,8 @@ export const API = {
   mrr: '/track2/mrr', // GET Skool and Viral View MRR (src/mrr.js)
   recentSales: '/track2/sales/recent', // GET ?range=&limit= : newest sales, matched or not
   macframes: '/track2/macframes', // GET ?range=&source=&bots=1&team=1 : macframes.io visits, sources, funnel (src/mftrack.js)
+  macframesReplies: '/track2/macframes/replies', // GET ?range= : the application popup's Form replies (src/mf_replies.js)
+  macframesRepliesCsv: '/track2/macframes/replies.csv', // GET ?range=&status=&variant=&test=1 : the same rows as CSV
 };
 // The Skool link tracker (jonmac.ai/track, src/skool.js): the same reads /track draws from, so every count matches it.
 // Absolute paths (no API_BASE). Only the email-step toggle writes here; add a link, reset and the sequence stay on /track.
@@ -71,11 +73,15 @@ export function rangeQuery(tk) {
 
 // macframes.io section (#track/macframes, src/mftrack.js): its own range (30 days by default), source and bots/team filters.
 export const MF_RANGES = [['today', 'Today'], ['yesterday', 'Yesterday'], ['7d', '7 days'], ['30d', '30 days'], ['90d', '90 days'], ['this_month', 'This month'], ['last_month', 'Last month'], ['all', 'All time'], ['custom', 'Custom']];
-export const mfState = (tk) => (tk.mf ||= { range: '30d', from: '', to: '', source: '', bots: false, team: false });
+// fr*: the Form replies filters (status, variant, test rows) and the rows opened to show every answer (page-side only).
+export const mfState = (tk) => (tk.mf ||= { range: '30d', from: '', to: '', source: '', bots: false, team: false, frstatus: '', frvariant: '', frtest: false, open: {} });
+export function mfRangeQuery(tk) {
+  const m = mfState(tk);
+  return m.range === 'custom' && /^\d{4}-\d{2}-\d{2}$/.test(m.from) && /^\d{4}-\d{2}-\d{2}$/.test(m.to) ? `range=custom&from=${m.from}&to=${m.to}` : `range=${m.range === 'custom' ? '30d' : encodeURIComponent(m.range || '30d')}`;
+}
 export function mfQuery(tk) {
   const m = mfState(tk);
-  const r = m.range === 'custom' && /^\d{4}-\d{2}-\d{2}$/.test(m.from) && /^\d{4}-\d{2}-\d{2}$/.test(m.to) ? `range=custom&from=${m.from}&to=${m.to}` : `range=${m.range === 'custom' ? '30d' : encodeURIComponent(m.range || '30d')}`;
-  return [r, m.source ? `source=${encodeURIComponent(m.source)}` : '', m.bots ? 'bots=1' : '', m.team ? 'team=1' : ''].filter(Boolean).join('&');
+  return [mfRangeQuery(tk), m.source ? `source=${encodeURIComponent(m.source)}` : '', m.bots ? 'bots=1' : '', m.team ? 'team=1' : ''].filter(Boolean).join('&');
 }
 
 // What one load reads: the key changes when the view, the range or a server-side filter changes.
@@ -86,7 +92,7 @@ export function trackPaths(route, tk) {
     return { main: `${API.platform(route.id)}?${f}` };
   }
   if (route.view === 'piece') return { main: `${API.piece(route.id)}?${q}`, skool: SKOOL.data };
-  if (route.view === 'macframes') return { main: `${API.macframes}?${mfQuery(tk)}` };
+  if (route.view === 'macframes') return { main: `${API.macframes}?${mfQuery(tk)}`, replies: `${API.macframesReplies}?${mfRangeQuery(tk)}` };
   if (route.view === 'links') return { main: SKOOL.data };
   if (route.view === 'leads') return { main: SKOOL.leads };
   if (route.view === 'insights') return { main: API.insights, outliers: API.outliers, collectors: API.collectors };
@@ -623,7 +629,68 @@ const mfCr = (n, base) => (n0(base) > 0 ? `${((n0(n) / n0(base)) * 100).toFixed(
 const hintStat = (label, value, hint) => `<div class="tkstat"><span class="mut">${esc(label)}</span><b>${value}</b><small class="mut tkhint">${esc(hint)}</small></div>`;
 // "Booked 2026-12-12 14:05" (Kelowna, the time the call was booked) / "Cancelled" / "No".
 const mfBookedTxt = (r) => (r.booked === 'booked' ? `<b>Booked${r.booked_time ? ` ${esc(r.booked_time)}` : ''}</b>` : r.booked === 'cancelled' ? '<span class="mut">Cancelled</span>' : '<span class="mut">No</span>');
-export function mfView(d = {}, tk = {}) {
+// ---- Form replies: the application popup's answers (src/mf_replies.js), newest first, times Kelowna ----
+export const FR_STATUS = ['Partial', 'Started', 'Applied', 'Call Booked', 'Confirmed', 'Showed', 'Closed Won', 'Closed Lost', 'Not a fit'];
+// A missing answer reads as a plain hyphen: the Track page never shows an em dash (test/d3-track.test.mjs).
+const DASH = '-';
+// Same rule as the server's CSV (filterReplies): test rows only when "Show test" is on.
+export function frFilter(rows, m = {}) {
+  return arr(rows).filter((r) => (m.frtest || !r.test) && (!m.frstatus || r.status === m.frstatus) && (!m.frvariant || (r.variant || 'none') === m.frvariant));
+}
+export function frSummary(rows) {
+  const n = arr(rows).length;
+  const c = (f) => arr(rows).filter(f).length;
+  const s = { replies: n, partial: c((r) => r.status === 'Partial'), contact: c((r) => r.contact), qualified: c((r) => r.qualified), not_fit: c((r) => r.not_fit), booked: c((r) => r.booked) };
+  s.contact_rate = pctOf(s.contact, n); s.qualified_rate = pctOf(s.qualified, n); s.booked_rate = pctOf(s.booked, s.qualified);
+  return s;
+}
+const pctOf = (a, b) => (b > 0 ? Math.round((a / b) * 1000) / 10 : null);
+// Drop-off by question: popup sessions only (the old form saved nothing before the email, so its rows have no max_q).
+// Answered = got past it; Stopped here = answered it, never answered the next one and never finished.
+export function frDropoff(rows, questions) {
+  const ss = arr(rows).filter((r) => r.kind === 'session' && r.max_q != null);
+  return arr(questions).map((q) => {
+    const answered = ss.filter((r) => r.max_q >= q.n).length;
+    const stopped = ss.filter((r) => r.max_q === q.n && !r.done).length;
+    return { n: q.n, label: q.label, answered, stopped, of_starts: pctOf(answered, ss.length) };
+  });
+}
+function frRow(r, fields, open) {
+  const who = [r.name, r.email, r.phone].filter(Boolean).map(esc).join('<br>') || `<span class="mut">${DASH}</span>`;
+  const src = [r.utm_source, r.utm_campaign].filter(Boolean).map(esc).join(' / ') || `<span class="mut">${DASH}</span>`;
+  const booked = r.booked ? `Yes${r.call_time ? `<br><small class="mut">${esc(r.call_time)}</small>` : ''}` : 'No';
+  const main = `<tr class="frrow${r.test ? ' frtest' : ''}"><td><button type="button" class="btn sm frtog" data-frtoggle="${esc(r.id)}" aria-expanded="${open ? 'true' : 'false'}" aria-label="${open ? 'Hide' : 'Show'} every answer">${open ? '&minus;' : '+'}</button></td>
+<td>${esc(r.time || '')}</td><td>${who}${r.test ? ' <small class="mut">test</small>' : ''}</td><td>${esc(r.status || DASH)}</td><td class="r">${r.score == null ? DASH : `${int(r.score)}/100`}</td>
+<td>${esc(r.variant ? r.variant.toUpperCase() : DASH)}</td><td>${esc(r.path || DASH)}</td><td>${src}</td><td>${booked}</td></tr>`;
+  if (!open) return main;
+  const dl = arr(fields).map(([k, label]) => `<dt>${esc(label)}</dt><dd>${r.answers && r.answers[k] != null && r.answers[k] !== '' ? esc(r.answers[k]) : DASH}</dd>`).join('');
+  return `${main}<tr class="frmore"><td></td><td colspan="8"><dl class="frdl">${dl}</dl><p class="mut">Last question answered: ${esc(r.last_step || DASH)}${r.lead_id ? ` &middot; lead ${esc(r.lead_id)}` : ''}</p></td></tr>`;
+}
+export function frView(d, tk = {}) {
+  if (!d) return card('Form replies', '<p class="mut">Loading form replies</p>');
+  if (d.failed) return card('Form replies', '<p class="mut">Could not load the form replies. They load again when you open this page.</p>');
+  const m = mfState(tk);
+  const all = arr(d.rows);
+  const rows = frFilter(all, m);
+  const s = frSummary(rows);
+  const opt = (v, l, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
+  const statuses = [...new Set([...FR_STATUS.filter((x) => all.some((r) => r.status === x)), ...all.map((r) => r.status).filter((x) => x && !FR_STATUS.includes(x)), m.frstatus].filter(Boolean))];
+  const variants = [...new Set([...all.map((r) => r.variant || 'none'), m.frvariant].filter(Boolean))].sort();
+  const tests = all.filter((r) => r.test).length;
+  const csvQ = [mfRangeQuery(tk), m.frstatus ? `status=${encodeURIComponent(m.frstatus)}` : '', m.frvariant ? `variant=${encodeURIComponent(m.frvariant)}` : '', m.frtest ? 'test=1' : ''].filter(Boolean).join('&');
+  const filters = `<div class="mffilters"><label>Dates <select data-mfrange>${MF_RANGES.filter(([k]) => k !== 'custom' || m.range === 'custom').map(([k, l]) => opt(k, l, m.range === k)).join('')}</select></label>
+<label>Status <select data-frstatus>${opt('', 'All statuses', !m.frstatus)}${statuses.map((x) => opt(x, x, m.frstatus === x)).join('')}</select></label>
+<label>Variant <select data-frvariant>${opt('', 'All variants', !m.frvariant)}${variants.map((x) => opt(x, x === 'none' ? 'None (/home)' : x.toUpperCase(), m.frvariant === x)).join('')}</select></label>
+<label><input type="checkbox" data-frtest${m.frtest ? ' checked' : ''}> Show test${tests ? ` (${int(tests)})` : ''}</label>
+<a class="btn sm" href="${esc(`${API_BASE}${API.macframesRepliesCsv}?${csvQ}`)}" download>Download CSV</a></div>`;
+  const stats = `<div class="tkstats">${stat('Replies', int(s.replies))}${stat('Gave contact details', `${int(s.contact)}${s.contact_rate == null ? '' : ` <small class="mut">${s.contact_rate}%</small>`}`)}${stat('Qualified', `${int(s.qualified)}${s.qualified_rate == null ? '' : ` <small class="mut">${s.qualified_rate}%</small>`}`)}${stat('Not a fit', int(s.not_fit))}${stat('Booked', `${int(s.booked)}${s.booked_rate == null ? '' : ` <small class="mut">${s.booked_rate}% of qualified</small>`}`)}${stat('Partial (no contact yet)', int(s.partial))}</div>`;
+  const table = rows.length ? `<div class="tkwrap"><table class="tktable frtable"><thead><tr><th aria-label="Answers"></th><th>Time (Kelowna)</th><th>Name / email / phone</th><th>Status</th><th class="r">Score</th><th>Variant</th><th>Page</th><th>Source / campaign</th><th>Booked</th></tr></thead><tbody>${rows.map((r) => frRow(r, d.fields, !!(m.open && m.open[r.id]))).join('')}</tbody></table></div>` : `<p class="mut tkempty">No form replies${all.length ? ' match these filters' : ' in this range'}${!m.frtest && tests ? ` (${int(tests)} test ${tests === 1 ? 'reply is' : 'replies are'} hidden)` : ''}</p>`;
+  const drop = frDropoff(rows, d.questions);
+  const dropCard = `<details class="frdrop"><summary>Drop-off by question</summary><div class="tkwrap"><table class="tktable"><thead><tr><th>Question</th><th class="r">Answered</th><th class="r">Stopped here</th><th class="r">% of starts</th></tr></thead><tbody>${drop.map((q) => `<tr><td>${q.n}. ${esc(q.label)}</td><td class="r">${int(q.answered)}</td><td class="r">${int(q.stopped)}</td><td class="r">${q.of_starts == null ? '' : `${q.of_starts}%`}</td></tr>`).join('')}</tbody></table></div><p class="mut">From the popup's saved sessions (every answer is saved from question 1). Not a fit ends on question 1 or 9 by design and is not counted as stopping.</p></details>`;
+  return card('Form replies', `${filters}${stats}${table}${dropCard}<p class="mut">Every answer from the application popup, newest first. Times are Kelowna time. Click + to see every answer; a question a reply never had (old form or new) shows a dash. Test replies (test leads and Jon's own browsers) are hidden unless Show test is on.${d.capped ? ' This range has more replies than one read holds: pick a shorter range.' : ''}</p>`, `${int(rows.length)} of ${int(all.length)}`);
+}
+
+export function mfView(d = {}, tk = {}, replies = null) {
   const t = d.totals || {};
   const ex = d.excluded || {};
   const left = [!d.filters?.bots && n0(ex.bots) ? `${int(ex.bots)} bot visits` : '', !d.filters?.team && n0(ex.team) ? `${int(ex.team)} team visits` : ''].filter(Boolean);
@@ -651,7 +718,7 @@ export function mfView(d = {}, tk = {}) {
   const recent = card('Recent visits', recentRows ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>Time (Kelowna)</th><th>Source</th><th>Campaign</th><th>Where</th><th>Device</th><th>Pages</th><th class="r">Time on site</th><th>What they did</th><th>Lead</th><th>Booked</th></tr></thead><tbody>${recentRows}</tbody></table></div><p class="mut">Newest 50 visits.</p>` : '<p class="mut tkempty">No visits yet</p>');
   const leadRows = arr(d.leads_list).map((l) => `<tr><td>${esc(l.time)}</td><td>${mfBookedTxt(l)}</td><td>${esc(l.source)}</td><td>${esc(l.campaign || '')}</td><td>${esc([l.city, l.country].filter(Boolean).join(', ') || 'Unknown')}</td></tr>`).join('');
   const leadsCard = card('Leads', leadRows ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>Sent the form (Kelowna)</th><th>Booked</th><th>Source</th><th>Campaign</th><th>Where</th></tr></thead><tbody>${leadRows}</tbody></table></div><p class="mut">Newest 50 leads in the range. Names and emails are in the CRM.</p>` : '<p class="mut tkempty">No leads yet</p>');
-  return `${head}${leadsCard}${bookDays}${timeCard}${days}${timeDays}${funnel}<div class="mfgrid">${mfTable('By source', d.by_source, 'Source')}${mfTable('By campaign', d.by_campaign, 'Campaign')}${mfTable('By country', d.by_country, 'Country (top 15)', (k) => esc(countryName(k)))}${mfTable('By device', d.by_device, 'Device')}${hourCard}${wdCard}</div>${recent}`;
+  return `${head}${frView(replies, tk)}${leadsCard}${bookDays}${timeCard}${days}${timeDays}${funnel}<div class="mfgrid">${mfTable('By source', d.by_source, 'Source')}${mfTable('By campaign', d.by_campaign, 'Campaign')}${mfTable('By country', d.by_country, 'Country (top 15)', (k) => esc(countryName(k)))}${mfTable('By device', d.by_device, 'Device')}${hourCard}${wdCard}</div>${recent}`;
 }
 
 export function renderTrack(data, route, ui = {}, now = Date.now()) {
@@ -664,7 +731,7 @@ export function renderTrack(data, route, ui = {}, now = Date.now()) {
   else if (r.view === 'piece') body = pieceView(data.main || {}, tk, data.skool);
   else if (r.view === 'links') body = linksView(data.main || {});
   else if (r.view === 'leads') body = leadsView(data.main || {});
-  else if (r.view === 'macframes') body = mfView(data.main || {}, tk);
+  else if (r.view === 'macframes') body = mfView(data.main || {}, tk, data.replies || { failed: true });
   else if (r.view === 'insights') body = insightsView(data);
   else if (r.view === 'competitors') body = competitorsView(data, tk);
   else body = homeView(data.main || {}, data.skool, data.audit, data.mrr, data.recent);
@@ -679,6 +746,8 @@ export function trackClick(e, ui, { render, reload, send, go, copy }) {
   if (range) { tk.range = range.dataset.tkrange; if (tk.range !== 'custom') reload(); else render(); return true; }
   if (t.closest('[data-tkapply]')) { if (tk.from && tk.to) reload(); return true; }
   if (t.closest('[data-mfapply]')) { const m = mfState(tk); if (m.from && m.to) reload(); return true; }
+  const frt = t.closest('[data-frtoggle]');
+  if (frt) { const m = mfState(tk); m.open ||= {}; const id = frt.dataset.frtoggle; m.open[id] = !m.open[id]; render(); return true; }
   const sort = t.closest('[data-tksort]');
   if (sort) {
     const k = sort.dataset.tksort;
@@ -726,6 +795,9 @@ export function trackChange(e, ui, { reload, render }) {
   if (t.matches('[data-mfsource]')) { mfState(tk).source = t.value; reload(); return true; }
   if (t.matches('[data-mfbots]')) { mfState(tk).bots = !!t.checked; reload(); return true; }
   if (t.matches('[data-mfteam]')) { mfState(tk).team = !!t.checked; reload(); return true; }
+  if (t.matches('[data-frstatus]')) { mfState(tk).frstatus = t.value; render(); return true; }
+  if (t.matches('[data-frvariant]')) { mfState(tk).frvariant = t.value; render(); return true; }
+  if (t.matches('[data-frtest]')) { mfState(tk).frtest = !!t.checked; render(); return true; }
   return trackInput(e, ui);
 }
 
