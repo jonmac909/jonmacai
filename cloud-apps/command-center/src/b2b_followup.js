@@ -17,12 +17,12 @@ import { readSetter, e164, validTz, localMidnight, DEFAULT_TZ, sendSms } from '.
 import { readConfig } from './b2b.js';
 import { readSession } from './auth.js';
 import { botOf } from './bots.js';
+import { mfMail, MF_ID_PREFIX, DEFAULT_FROM, DEFAULT_REPLY_TO } from './mfmail.js';
 
+export { DEFAULT_FROM, DEFAULT_REPLY_TO };
 export const FOLLOWUP_CRON = '* * * * *'; // must match wrangler.jsonc triggers.crons
 export const MF = 'https://macframes.io';
 export const API_BASE = 'https://jonmac.ai/api/b2b/followup';
-export const DEFAULT_FROM = 'Jon Mac <jon@replies.jonmac.ai>';
-export const DEFAULT_REPLY_TO = 'jon@macframes.io';
 export const NEVER_FORWARD_TO = 'jonstagger@gmail.com'; // Jon 2026-12-12: never used for anything
 export const QUIET_STAGES = ['started', 'not a fit'];
 const CHAIN_KINDS = ['email1', 'sms1', 'sms2a', 'sms2b']; // once per booking chain
@@ -145,7 +145,8 @@ export function bookingFromCal(p) {
 export async function readFollowupCfg(db) {
   const c = await readConfig(db);
   const contacts = String(c.FOLLOWUP_TEST_CONTACTS || '').split(/\r?\n/).map((x) => x.trim().toLowerCase()).filter(Boolean);
-  return { email: c.FOLLOWUP_EMAIL === '1', email1: c.FOLLOWUP_EMAIL1 === '1', sms: c.FOLLOWUP_SMS === '1', smsUs: c.FOLLOWUP_SMS_US === '1', from: c.FOLLOWUP_FROM || DEFAULT_FROM, replyTo: c.FOLLOWUP_REPLY_TO || DEFAULT_REPLY_TO, contacts };
+  return { email: c.FOLLOWUP_EMAIL === '1', email1: c.FOLLOWUP_EMAIL1 === '1', sms: c.FOLLOWUP_SMS === '1', smsUs: c.FOLLOWUP_SMS_US === '1', from: c.FOLLOWUP_FROM || DEFAULT_FROM, replyTo: c.FOLLOWUP_REPLY_TO || DEFAULT_REPLY_TO,
+    FOLLOWUP_FROM: c.FOLLOWUP_FROM || '', FOLLOWUP_REPLY_TO: c.FOLLOWUP_REPLY_TO || '', contacts }; // raw values: mfMail picks the sender
 }
 // NANP area codes in Canada (Telnyx 10DLC registration is for US numbers only).
 const CA_AREA = new Set('204 226 236 249 250 257 263 289 306 343 354 365 367 368 382 403 416 418 428 431 437 438 450 460 468 474 506 514 519 548 579 581 584 587 600 604 613 622 639 647 672 683 705 709 742 753 778 780 782 807 819 825 867 873 879 902 905 942'.split(' '));
@@ -157,7 +158,7 @@ export const isQuiet = (lead) => QUIET_STAGES.includes(String(lead?.stage || '')
 export function liveBlock(cfg, env, s, row, lead, booking) {
   if (row.channel === 'email') {
     if (!cfg.email) return 'email funnel off';
-    if (!env.RESEND_API_KEY) return 'no Resend key';
+    if (!mfMail(env, cfg).key) return 'no Resend key';
     if (!row.to_addr) return 'no address';
     if (row.is_test && !cfg.contacts.includes(String(row.to_addr).toLowerCase())) return 'test row';
     if (row.kind === 'email1' && !cfg.email1 && !row.is_test) return 'Cal.com sends the confirmation';
@@ -399,14 +400,19 @@ export function smsBody(kind, bk, sendMs) {
 }
 
 // ---------------- sending ----------------
+// Account and sender from mfMail (src/mfmail.js). An email sent on the MacFrames account stores provider_id 'mf:<id>' (its
+// key cannot read emails back, so the delivery poll skips it) and its errors read 'resend mf <status>' (a shared-account
+// 429 reads 'resend 429': runFollowups re-queues those once the MacFrames key exists).
 async function resendSend(env, cfg, row, msg, extraHeaders = {}) {
-  const body = { from: cfg.from, to: [row.to_addr], subject: msg.subject, html: msg.html, text: msg.text, headers: extraHeaders };
-  const replyTo = msg.replyTo === undefined ? cfg.replyTo : msg.replyTo; // null: no reply-to (notes to Jon)
+  const m = mfMail(env, cfg);
+  const body = { from: m.from, to: [row.to_addr], subject: msg.subject, html: msg.html, text: msg.text, headers: extraHeaders };
+  const replyTo = msg.replyTo === undefined ? m.replyTo : msg.replyTo; // null: no reply-to (notes to Jon)
   if (replyTo) body.reply_to = replyTo;
   if (msg.attachments) body.attachments = msg.attachments;
-  const res = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': `mf-fu-${row.id}` }, body: JSON.stringify(body) });
+  const res = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${m.key}`, 'Content-Type': 'application/json', 'Idempotency-Key': `mf-fu-${row.id}` }, body: JSON.stringify(body) });
   let j = null; try { j = await res.json(); } catch { /* empty */ }
-  return { ok: res.ok, status: res.status, id: j?.id || null, error: res.ok ? null : `resend ${res.status} ${String(j?.message || '').slice(0, 120)}` };
+  const mf = m.account === 'mf';
+  return { ok: res.ok, status: res.status, account: m.account, id: j?.id ? `${mf ? MF_ID_PREFIX : ''}${j.id}` : null, error: res.ok ? null : `resend ${mf ? 'mf ' : ''}${res.status} ${String(j?.message || '').slice(0, 120)}` };
 }
 const TOO_LATE_MS = { email1: -Infinity, email_moved: -Infinity, email2: 10 * 60000, sms1: 10 * 60000, sms2a: 10 * 60000, sms2b: 10 * 60000, sms3: 30 * 60000, sms4: 10 * 60000, daybefore: 30 * 60000, sms_moved: 30 * 60000 };
 // One row: claim, check every gate again, render, send. Returns the final status.
@@ -469,6 +475,10 @@ export async function runFollowups(env, nowMs = timing.now(), opts = {}) {
     await db.prepare("UPDATE b2b_followup SET status = 'retry', error = 'send interrupted', updated_at = ? WHERE status = 'sending' AND channel = 'email' AND updated_at < ?").bind(nowIso, iso(nowMs - 10 * 60000)).run();
     await db.prepare("UPDATE b2b_followup SET status = 'unknown', error = 'send interrupted: check Telnyx before resending', updated_at = ? WHERE status = 'sending' AND channel = 'sms' AND updated_at < ?").bind(nowIso, iso(nowMs - 10 * 60000)).run();
     await db.prepare(`UPDATE b2b_followup SET status = 'queued', updated_at = ? WHERE status = 'retry' AND updated_at < ?`).bind(nowIso, iso(nowMs - 2 * 60000)).run();
+    // the shared Resend account's daily cap (429) is not the MacFrames account's: once RESEND_API_KEY_MACFRAMES exists, an
+    // email (forwards and notes to Jon too) that failed or waits on a shared-account 429 in the last 3 days goes again on
+    // the MacFrames account with fresh attempts. Once per row: a MacFrames-account error reads 'resend mf ...'.
+    if (env.RESEND_API_KEY_MACFRAMES) await db.prepare("UPDATE b2b_followup SET status = 'queued', attempts = 0, updated_at = ? WHERE channel = 'email' AND status IN ('failed', 'retry') AND error LIKE 'resend 429%' AND updated_at > ?").bind(nowIso, iso(nowMs - 3 * 864e5)).run();
   } catch { return { sent: 0, skipped: 'no table' }; }
   const horizon = opts.horizonMs ?? 50000;
   const where = opts.chain ? 'AND chain_uid = ?' : '';
@@ -482,11 +492,13 @@ export async function runFollowups(env, nowMs = timing.now(), opts = {}) {
   if (!opts.chain) await refreshEmailDelivery(env).catch(() => {});
   return { sent, rows: out };
 }
-// Real delivery for sent emails (Resend last_event), a few per run.
-async function refreshEmailDelivery(env) {
+// Real delivery for sent emails (Resend last_event), a few per run. Shared-account emails only: the MacFrames key is
+// sending-only (GET /emails/{id} answers 401), so 'mf:' rows are never polled and simply stay 'sent'.
+export async function refreshEmailDelivery(env) {
   if (!env.RESEND_API_KEY) return;
-  const { results } = await env.DB.prepare("SELECT id, provider_id FROM b2b_followup WHERE channel = 'email' AND status = 'sent' AND provider_id IS NOT NULL AND (delivery IS NULL OR delivery IN ('sent', 'queued', 'scheduled', 'delivery_delayed')) AND sent_at > ? ORDER BY sent_at DESC LIMIT 5").bind(iso(Date.now() - 3 * 864e5)).all();
+  const { results } = await env.DB.prepare("SELECT id, provider_id FROM b2b_followup WHERE channel = 'email' AND status = 'sent' AND provider_id IS NOT NULL AND provider_id NOT LIKE 'mf:%' AND (delivery IS NULL OR delivery IN ('sent', 'queued', 'scheduled', 'delivery_delayed')) AND sent_at > ? ORDER BY sent_at DESC LIMIT 5").bind(iso(Date.now() - 3 * 864e5)).all();
   for (const r of results || []) {
+    if (String(r.provider_id).startsWith(MF_ID_PREFIX)) continue;
     const res = await fetch(`https://api.resend.com/emails/${encodeURIComponent(r.provider_id)}`, { headers: { Authorization: `Bearer ${env.RESEND_API_KEY}` } });
     if (!res.ok) continue;
     const j = await res.json().catch(() => null);
@@ -652,6 +664,9 @@ export function replyPart(text) {
   return (cut < 0 ? t : t.slice(0, cut)).split('\n').filter((l) => !/^\s*>/.test(l)).join('\n').trim();
 }
 export const addrOf = (s) => (/<([^>]+)>/.exec(String(s || '')) || [null, String(s || '')])[1].trim().toLowerCase();
+// Our own senders (never forwarded, so a forward can never loop): replies.jonmac.ai, macframes.io and its subdomains
+// (mail.macframes.io is the MacFrames Resend account's sending domain).
+export const isOwnSender = (from) => /@(replies\.jonmac\.ai|([a-z0-9-]+\.)*macframes\.io)$/i.test(String(from || ''));
 export async function handleInboundEmail(message, env, ctx) {
   const db = env.DB; const nowIso = iso();
   const size = Number(message.rawSize || 0);
@@ -663,7 +678,7 @@ export async function handleInboundEmail(message, env, ctx) {
   const ins = await db.prepare('INSERT OR IGNORE INTO b2b_inbound_email (message_id, received_at, from_addr, subject, status) VALUES (?, ?, ?, ?, ?)').bind(msgId, nowIso, from, subject, 'received').run();
   if (!ins?.meta?.changes) return { duplicate: true };
   const auto = /^(auto-replied|auto-generated)/i.test(h['auto-submitted'] || '') || /^(mailer-daemon|postmaster)@/i.test(from);
-  const own = /@(replies\.jonmac\.ai|macframes\.io)$/i.test(from);
+  const own = isOwnSender(from);
   const full = mimeText(raw); const reply = replyPart(full);
   // which booking: the sender's live booking, else a booking token quoted in the reply (our links carry it)
   let bk = from ? await db.prepare("SELECT * FROM b2b_bookings WHERE attendee_email = ? AND status = 'booked' ORDER BY start_at DESC LIMIT 1").bind(from).first() : null;
