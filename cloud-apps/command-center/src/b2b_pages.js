@@ -565,7 +565,7 @@ w.addEventListener('pageshow',function(e){if(e&&e.persisted&&!hidden()&&t0===nul
 d.addEventListener('visibilitychange',function(){if(hidden()){pause();send()}else if(t0===null&&!done)t0=Date.now()});
 if(!hidden())t0=Date.now();
 var lt=Date.now();
-setInterval(function(){var n=Date.now();if(t0!==null&&n-lt>45000){acc+=Math.max(0,lt-t0);t0=n}lt=n;if(t0!==null)send()},15000);
+setInterval(function(){var n=Date.now();if(t0!==null&&t0<lt&&n-lt>45000){acc+=Math.max(0,lt-t0);t0=n}lt=n;if(t0!==null)send()},15000);
 }catch(e){}})();
 `;
 

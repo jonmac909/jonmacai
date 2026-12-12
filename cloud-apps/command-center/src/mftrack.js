@@ -294,7 +294,7 @@ async function mfTimeBeat(request, env, b) {
     if (old) {
       const since = now - (Date.parse(old.updated_at) || now);
       if (since < 1000 || Number(old.beats) >= BEATS_MAX) return ejson(429, { ok: false, error: 'rate_limited' }, h);
-      const keep = Math.min(ms, was + since + TIME_SLACK_MS);
+      const keep = Math.min(ms, was + since + Math.min(TIME_SLACK_MS, since / 5)); // slack grows with the gap: no gain from fast writes
       await db.prepare('UPDATE mf_time SET active_ms = ?, updated_at = ?, beats = beats + 1 WHERE pv_id = ? AND visitor_id = ? AND active_ms < ?').bind(keep, iso(now), pv, vid, keep).run();
     } else {
       const r = await db.prepare(`INSERT INTO mf_time (pv_id, visitor_id, session_id, path, started_at, updated_at, active_ms) SELECT ?, ?, ?, ?, ?, ?, ?
