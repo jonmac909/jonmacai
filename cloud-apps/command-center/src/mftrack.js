@@ -204,6 +204,7 @@ export async function mfEventApi(request, env) {
   try { b = JSON.parse(text); } catch { /* junk */ }
   if (!b || typeof b !== 'object' || Array.isArray(b)) return ejson(400, { ok: false, error: 'invalid_json' });
   const name = String(b.n || '');
+  if (name === 'time') return mfTimeBeat(request, env, b);
   if (!EVENTS.has(name)) return ejson(400, { ok: false, error: 'unknown_event' });
   const vid = idCookie(request, 'mf_vid'); let sid = idCookie(request, 'mf_sid');
   if (!vid) return ejson(400, { ok: false, error: 'no_visitor' });
@@ -228,6 +229,51 @@ export async function mfEventApi(request, env) {
     const r = await env.DB.prepare(`INSERT INTO mf_events (at, name, value, path, visitor_id, session_id, is_bot, team, variant, ${EVENT_ATTR.join(', ')}, referrer) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       WHERE (SELECT COUNT(*) FROM mf_events WHERE visitor_id = ? AND at >= ?) < ?${once}`).bind(...args).run();
     if (!r?.meta?.changes && !once) return ejson(429, { ok: false, error: 'rate_limited' }, h);
+  } catch (err) { await countError(env, err); }
+  return ejson(204, null, h);
+}
+
+// ---- time on site: { n: 'time', pv: page-view id (32 hex, made by the page), ms: visible time so far, p?: path } ----
+// The page (src/b2b_pages.js TIME_JS) counts only while the tab is visible and sends the running total about every 15 s
+// and once more when the tab is hidden or closed. Stored per page view in mf_time (migrations/0077_mf_time.sql), a
+// total that only goes up, capped at 60 minutes. Same checks as the events (origin, size, a visitor the server gave
+// out) plus: a total can never be more than the time since the visit's first page view (+ a few seconds of clock
+// slack), a total smaller than the stored one is refused, and a visitor can start at most EVENT_MAX page views a window.
+export const TIME_CAP_MS = 60 * 60 * 1000;
+const TIME_SLACK_MS = 5000;
+async function mfTimeBeat(request, env, b) {
+  const pv = typeof b.pv === 'string' && ID_RE.test(b.pv) ? b.pv : null;
+  const raw = typeof b.ms === 'number' ? b.ms : NaN;
+  if (!pv || !Number.isFinite(raw) || raw < 0) return ejson(400, { ok: false, error: 'bad_time' });
+  const ms = Math.min(Math.round(raw), TIME_CAP_MS);
+  const vid = idCookie(request, 'mf_vid'); let sid = idCookie(request, 'mf_sid');
+  if (!vid) return ejson(400, { ok: false, error: 'no_visitor' });
+  const path = typeof b.p === 'string' && /^\/[\w\-/.]{0,99}$/.test(b.p) ? b.p : null;
+  if (!env?.DB) return ejson(204, null);
+  let h = {};
+  try {
+    const db = env.DB; const now = Date.now();
+    const seen = await db.prepare("SELECT session_id FROM mf_visits WHERE visitor_id = ? AND kind = 'page' AND at >= ? ORDER BY at DESC LIMIT 1").bind(vid, iso(now - VISITOR_TTL_MS)).first();
+    if (!seen) return ejson(400, { ok: false, error: 'unknown_visitor' });
+    if (!sid) sid = seen.session_id || null;
+    if (sid) h = { 'Set-Cookie': setCookie('mf_sid', sid, SESSION_S) };
+    const old = await db.prepare('SELECT visitor_id, session_id, active_ms FROM mf_time WHERE pv_id = ?').bind(pv).first();
+    if (old && old.visitor_id !== vid) return ejson(400, { ok: false, error: 'not_yours' }, h);
+    if (old && ms === Number(old.active_ms)) return ejson(204, null, h);
+    if (old && ms < Number(old.active_ms)) return ejson(400, { ok: false, error: 'backwards' }, h);
+    // The visit (session) this page view belongs to started at its first page view: visible time cannot be longer.
+    const vsid = old?.session_id || sid;
+    const start = await db.prepare("SELECT MIN(at) AS t FROM mf_visits WHERE visitor_id = ? AND session_id IS ? AND kind = 'page'").bind(vid, vsid).first();
+    const t0 = Date.parse(start?.t || '');
+    if (!Number.isFinite(t0) || ms > now - t0 + TIME_SLACK_MS) return ejson(400, { ok: false, error: 'too_big' }, h);
+    if (old) {
+      await db.prepare('UPDATE mf_time SET active_ms = ?, updated_at = ?, beats = beats + 1 WHERE pv_id = ? AND visitor_id = ? AND active_ms < ?').bind(ms, iso(now), pv, vid, ms).run();
+    } else {
+      const r = await db.prepare(`INSERT INTO mf_time (pv_id, visitor_id, session_id, path, started_at, updated_at, active_ms) SELECT ?, ?, ?, ?, ?, ?, ?
+        WHERE (SELECT COUNT(*) FROM mf_time WHERE visitor_id = ? AND started_at >= ?) < ? ON CONFLICT (pv_id) DO NOTHING`)
+        .bind(pv, vid, vsid, path, iso(now), iso(now), ms, vid, iso(now - EVENT_WINDOW_MS), EVENT_MAX).run();
+      if (!r?.meta?.changes) return ejson(429, { ok: false, error: 'rate_limited' }, h);
+    }
   } catch (err) { await countError(env, err); }
   return ejson(204, null, h);
 }
@@ -269,10 +315,30 @@ export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const byAt = (a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : (a.id || 0) - (b.id || 0));
 const addDay = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 const pctOf = (n, d) => (d > 0 ? Math.round((n / d) * 1000) / 10 : null);
+// Video steps of one video, in the order they can only happen. Two beacons sent in the same instant (a jump past 25% and
+// 50% at once) reach the server in parallel and can be stamped a few ms apart in either order (prod 12-12: 50% at .470,
+// 25% at .475), so the visit's list keeps every event at its time but puts these back in this order among themselves.
+export const VIDEO_STEPS = ['vsl_play', 'vsl_unmute', 'vsl_25', 'vsl_50', 'vsl_75', 'vsl_95', 'vsl_100'];
+export function orderEvents(list) {
+  const out = [...list].sort(byAt);
+  const slots = new Map(); // video (value) -> positions of its steps
+  out.forEach((e, i) => { if (VIDEO_STEPS.includes(e.name)) { const k = e.value || ''; if (!slots.has(k)) slots.set(k, []); slots.get(k).push(i); } });
+  for (const pos of slots.values()) {
+    const steps = pos.map((i) => out[i]).sort((a, b) => VIDEO_STEPS.indexOf(a.name) - VIDEO_STEPS.indexOf(b.name) || byAt(a, b));
+    pos.forEach((i, j) => { out[i] = steps[j]; });
+  }
+  return out;
+}
+// Time on site buckets (upper bound in ms, exclusive).
+export const TIME_BUCKETS = [['0-10 s', 10000], ['10-30 s', 30000], ['30 s-1 min', 60000], ['1-3 min', 180000], ['3-10 min', 600000], ['10 min+', Infinity]];
+const avgOf = (xs) => (xs.length ? Math.round(xs.reduce((a, x) => a + x, 0) / xs.length) : null);
+const medianOf = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2); };
 export const FUNNEL = [['visitors', 'Visitors'], ['vsl_play', 'Played the video'], ['vsl_50', 'Watched half'], ['form_start', 'Started the form'], ['lead', 'Became a lead'], ['booked', 'Booked a call']];
 
-// data: { visits, events, leads } (rows as stored; leads: { lead_id, visitor_id, created_at, booked_at, is_test }).
-// opts: { from, to (Kelowna YYYY-MM-DD, for the daily axis), source, bots, team }. A visit = a session (its first page).
+// data: { visits, events, leads, times, time_since } (rows as stored; leads: { lead_id, visitor_id, created_at, booked_at,
+// is_test }; times: mf_time { session_id, active_ms }; time_since: when time counting started (the first mf_time row)).
+// A visit's time on site = the sum of its page views' visible time; null ("no data") for a visit with no time row that
+// started before time_since (or when nothing was ever counted). opts: { from, to (Kelowna YYYY-MM-DD, for the daily axis), source, bots, team }. A visit = a session (its first page).
 export function mfAggregate(data = {}, opts = {}) {
   const keep = (r) => !Number(r.is_test) && (opts.bots || !Number(r.is_bot)) && (opts.team || !Number(r.team));
   const allPages = (data.visits || []).filter((r) => (r.kind || 'page') === 'page' && !Number(r.is_test)).sort(byAt);
@@ -292,6 +358,12 @@ export function mfAggregate(data = {}, opts = {}) {
   const events = (data.events || []).filter((e) => sids.has(e.session_id) && !Number(e.is_test)).sort(byAt);
   const evBy = new Map();
   for (const e of events) { if (!evBy.has(e.session_id)) evBy.set(e.session_id, []); evBy.get(e.session_id).push(e); }
+  for (const [k, v] of evBy) evBy.set(k, orderEvents(v));
+  const timeBy = new Map();
+  for (const t of data.times || []) if (sids.has(t.session_id)) timeBy.set(t.session_id, (timeBy.get(t.session_id) || 0) + Math.max(0, Math.min(Number(t.active_ms) || 0, TIME_CAP_MS)));
+  const since = data.time_since || null;
+  for (const s of list) s.ms = timeBy.has(s.id) ? timeBy.get(s.id) : since && s.entry.at >= since ? 0 : null;
+  const timed = (ss) => ss.map((s) => s.ms).filter((x) => x != null);
   const leads = (data.leads || []).filter((l) => !Number(l.is_test) && visitors.has(l.visitor_id));
   const leadVisitors = new Set(leads.map((l) => l.visitor_id));
   // A lead counts for the source/campaign/country/device of the visitor's session it came in (latest one started before it).
@@ -314,21 +386,21 @@ export function mfAggregate(data = {}, opts = {}) {
     const m = new Map();
     for (const s of list) {
       const k = keyOf(s.entry);
-      const g = m.get(k) || { key: k, visits: 0, v: new Set(), leads: 0 };
-      g.visits++; if (s.entry.visitor_id) g.v.add(s.entry.visitor_id); g.leads += leadsBySession.get(s.id) || 0;
+      const g = m.get(k) || { key: k, visits: 0, v: new Set(), leads: 0, t: [] };
+      g.visits++; if (s.entry.visitor_id) g.v.add(s.entry.visitor_id); g.leads += leadsBySession.get(s.id) || 0; if (s.ms != null) g.t.push(s.ms);
       m.set(k, g);
     }
-    const out = [...m.values()].map((g) => ({ key: g.key, visits: g.visits, visitors: g.v.size, leads: g.leads }))
+    const out = [...m.values()].map((g) => ({ key: g.key, visits: g.visits, visitors: g.v.size, leads: g.leads, timed: g.t.length, avg_ms: avgOf(g.t), median_ms: medianOf(g.t) }))
       .sort((a, b) => b.visits - a.visits || (a.key < b.key ? -1 : 1));
     return top ? out.slice(0, top) : out;
   };
   // Daily, Kelowna days, from..to (empty days as 0).
   const dayMap = new Map();
-  for (const s of list) { const d = dayMap.get(s.k.date) || { visits: 0, v: new Set() }; d.visits++; if (s.entry.visitor_id) d.v.add(s.entry.visitor_id); dayMap.set(s.k.date, d); }
+  for (const s of list) { const d = dayMap.get(s.k.date) || { visits: 0, v: new Set(), t: [] }; d.visits++; if (s.entry.visitor_id) d.v.add(s.entry.visitor_id); if (s.ms != null) d.t.push(s.ms); dayMap.set(s.k.date, d); }
   const dates = [...dayMap.keys()].sort();
   const from = opts.from || dates[0]; const to = opts.to || dates[dates.length - 1];
   const daily = [];
-  if (from && to) for (let d = from, i = 0; d <= to && i < 4000; d = addDay(d, 1), i++) { const x = dayMap.get(d); daily.push({ date: d, visits: x?.visits || 0, visitors: x?.v.size || 0 }); }
+  if (from && to) for (let d = from, i = 0; d <= to && i < 4000; d = addDay(d, 1), i++) { const x = dayMap.get(d); daily.push({ date: d, visits: x?.visits || 0, visitors: x?.v.size || 0, timed: x?.t.length || 0, avg_ms: x ? avgOf(x.t) : null, median_ms: x ? medianOf(x.t) : null }); }
   const byHour = Array(24).fill(0);
   const byWd = WEEKDAYS.map((d) => ({ day: d, visits: 0 }));
   for (const s of list) { byHour[s.k.hour]++; const i = WEEKDAYS.indexOf(s.k.weekday); if (i >= 0) byWd[i].visits++; }
@@ -339,14 +411,20 @@ export function mfAggregate(data = {}, opts = {}) {
   const recent = [...list].sort((a, b) => byAt(b.entry, a.entry)).slice(0, 50).map((s) => {
     const e = s.entry;
     return { session_id: s.id, at: e.at, time: s.k.time, source: e.source || 'direct', campaign: e.utm_campaign || null, country: e.country || null, city: e.city || null,
-      device: e.device || null, browser: e.browser || null, os: e.os || null, pages: s.pages.map((p) => p.path), events: (evBy.get(s.id) || []).map((x) => x.name),
+      device: e.device || null, browser: e.browser || null, os: e.os || null, pages: s.pages.map((p) => p.path), events: (evBy.get(s.id) || []).map((x) => x.name), time_ms: s.ms,
       lead: leadVisitors.has(e.visitor_id), new_visitor: !!Number(e.new_visitor), is_bot: !!Number(e.is_bot), team: !!Number(e.team) };
   });
   const pageviews = list.reduce((a, s) => a + s.pages.length, 0);
+  const all = timed(list);
+  const time = {
+    since, known: all.length, avg_ms: avgOf(all), median_ms: medianOf(all), under10_pct: pctOf(all.filter((x) => x < 10000).length, all.length),
+    buckets: TIME_BUCKETS.map(([label, hi], i) => ({ label, n: all.filter((x) => x < hi && (i === 0 || x >= TIME_BUCKETS[i - 1][1])).length })),
+    leads_median_ms: medianOf(timed(list.filter((s) => leadVisitors.has(s.entry.visitor_id)))), nonleads_median_ms: medianOf(timed(list.filter((s) => !leadVisitors.has(s.entry.visitor_id)))),
+  };
   return {
     tz: TZ, sources, excluded, filters: { source: opts.source || '', bots: !!opts.bots, team: !!opts.team },
     totals: { visits: list.length, visitors: visitors.size, pageviews, new_visitors: list.filter((s) => Number(s.entry.new_visitor)).length, leads: leads.length, booked: booked.size },
-    daily, by_source: group((e) => e.source || 'direct'), by_campaign: group((e) => e.utm_campaign || '(no campaign)'),
+    time, daily, by_source: group((e) => e.source || 'direct'), by_campaign: group((e) => e.utm_campaign || '(no campaign)'),
     by_country: group((e) => e.country || '??', 15), by_device: group((e) => e.device || 'unknown'), by_hour: byHour, by_weekday: byWd, funnel, recent,
   };
 }
@@ -359,15 +437,18 @@ export async function mfTrackView(db, sp, range) {
   // Newest first, so a range over the row cap drops the oldest rows (and says so: capped), never the latest.
   try {
     // Leads: not the half-finished applications (stage Started, popup card 4164a222).
-    const [v, e, l, err] = await Promise.all([
+    const [v, e, l, err, tm, ts] = await Promise.all([
       db.prepare(`SELECT id, at, kind, path, source, utm_campaign, country, city, device, browser, os, visitor_id, session_id, new_visitor, new_session, is_bot, team, is_test
         FROM mf_visits WHERE at >= ? AND at < ? ORDER BY at DESC LIMIT ${ROW_CAP}`).bind(lo, hi).all(),
       db.prepare(`SELECT id, at, name, value, visitor_id, session_id, is_bot, team, is_test FROM mf_events WHERE at >= ? AND at < ? ORDER BY at DESC LIMIT ${ROW_CAP * 2}`).bind(lo, hi).all(),
       db.prepare(`SELECT t.lead_id, t.visitor_id, t.created_at, l.booked_at, COALESCE(l.is_test, 0) AS is_test FROM mf_lead_touch t LEFT JOIN b2b_leads l ON l.id = t.lead_id
         WHERE t.created_at >= ? AND t.created_at < ? AND COALESCE(l.stage, '') <> 'Started'`).bind(lo, hi).all(),
       db.prepare('SELECT COALESCE(SUM(n), 0) AS n FROM mf_log_errors WHERE day >= ? AND day <= ?').bind(lo.slice(0, 10), hi.slice(0, 10)).first().catch(() => null),
+      // Time rows of the visits in range (a visit's beats can come up to an hour after its first page view).
+      db.prepare(`SELECT session_id, active_ms FROM mf_time WHERE started_at >= ? AND started_at < ? LIMIT ${ROW_CAP * 2}`).bind(lo, Number.isFinite(Date.parse(hi)) ? iso(Date.parse(hi) + 2 * 3600 * 1000) : hi).all().catch(() => null),
+      db.prepare('SELECT MIN(started_at) AS t FROM mf_time').first().catch(() => null),
     ]);
-    const out = mfAggregate({ visits: v.results || [], events: e.results || [], leads: l.results || [] }, opts);
+    const out = mfAggregate({ visits: v.results || [], events: e.results || [], leads: l.results || [], times: tm?.results || [], time_since: ts?.t || null }, opts);
     return { ok: true, range: { range: range.range, from: range.from, to: range.to }, ...out, log_errors: err?.n || 0, capped: (v.results || []).length >= ROW_CAP };
   } catch (err) {
     console.error('mf track view', String(err?.message || err).slice(0, 160));

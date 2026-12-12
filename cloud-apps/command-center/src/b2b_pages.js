@@ -543,6 +543,30 @@ window.addEventListener('message',function(e){if(!on||e.source!==f.contentWindow
 })();
 `;
 
+// macframes.io time on site (card t_bc7c6db6f5f24f36, src/mftrack.js mfTimeBeat): counts only while the tab is visible
+// (Page Visibility API) and sends the running total for this page view {n:'time', pv, ms} about every 15 s while visible,
+// plus once when the tab is hidden and on pagehide. A back/forward cache restore keeps counting the same page view.
+// One page view stops at 60 minutes. Never throws.
+export const TIME_JS = `
+(function(){try{
+var CAP=36e5,d=document,w=window,pv='',acc=0,t0=null,last=0,done=0,H='0123456789abcdef',r=null;
+try{r=new Uint8Array(32);w.crypto.getRandomValues(r)}catch(e){r=null}
+for(var i=0;i<32;i++)pv+=H.charAt(r?r[i]%16:Math.floor(Math.random()*16));
+function cur(){return Math.min(CAP,acc+(t0===null?0:Date.now()-t0))}
+function send(){var ms=Math.floor(cur());if(done||ms<=last)return;last=ms;if(ms>=CAP){done=1;t0=null}
+ var b=JSON.stringify({n:'time',pv:pv,ms:ms,p:location.pathname});
+ try{if(navigator.sendBeacon&&navigator.sendBeacon('/api/mf/e',new Blob([b],{type:'text/plain'})))return;
+ if(w.fetch)w.fetch('/api/mf/e',{method:'POST',body:b,keepalive:true,credentials:'same-origin',headers:{'Content-Type':'text/plain'}}).catch(function(){})}catch(e){}}
+function pause(){if(t0!==null){acc+=Date.now()-t0;t0=null}}
+function hidden(){return d.visibilityState==='hidden'}
+w.addEventListener('pagehide',function(){pause();send()});
+w.addEventListener('pageshow',function(e){if(e&&e.persisted&&!hidden()&&t0===null&&!done)t0=Date.now()});
+d.addEventListener('visibilitychange',function(){if(hidden()){pause();send()}else if(t0===null&&!done)t0=Date.now()});
+if(!hidden())t0=Date.now();
+setInterval(function(){if(t0!==null)send()},15000);
+}catch(e){}})();
+`;
+
 // macframes.io page events (card t_12cd15251a88451a, src/mftrack.js): a small beacon to POST /api/mf/e with the same
 // first-party visitor/session cookies the page view set. VSL play, 25/50/75/95% watched, unmute, form start (first focus),
 // form submit, CTA and Cal.com clicks, outbound Skool/WhatsApp/other links. At most 80 events a page; never throws.
@@ -568,7 +592,7 @@ document.addEventListener('click',function(e){var a=e.target&&e.target.closest&&
  if(/(^|\\.)skool\\.com$/.test(host))ev('out_skool',host);else if(/^wa\\.me$|(^|\\.)whatsapp\\.com$/.test(host))ev('out_whatsapp',host);else if(/(^|\\.)cal\\.com$/.test(host))ev('book_click',host);else ev('out_other',host)},true);
 }catch(e){}
 })();
-`;
+` + TIME_JS;
 
 // Placeholder player: click, tap, Enter or Space opens the application popup.
 const VSL_JS = `

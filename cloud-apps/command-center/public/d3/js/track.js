@@ -592,13 +592,22 @@ const MF_EVENT_LABEL = { vsl_play: 'played video', vsl_25: 'watched 25%', vsl_50
 const COUNTRY = (() => { try { return new Intl.DisplayNames(['en'], { type: 'region' }); } catch { return null; } })();
 export const countryName = (c) => { if (!c || c === '??') return 'Unknown'; try { return `${COUNTRY?.of(c) || c} (${c})`; } catch { return c; } };
 const pctTxt = (v) => (isNum(v) ? `${v}%` : '');
+// Time on site as "2m 14s" (null = "no data": a visit from before time counting started).
+export function fmtDur(ms) {
+  if (ms == null || !isNum(Number(ms))) return 'no data';
+  const s = Math.round(Number(ms) / 1000);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+const sinceTxt = (iso) => { try { return new Date(iso).toLocaleDateString('en-US', { timeZone: 'America/Vancouver', month: 'short', day: 'numeric', year: 'numeric' }); } catch { return String(iso).slice(0, 10); } };
 function mfTable(title, rows, keyLabel, fmt = (k) => esc(k)) {
-  const body = arr(rows).length ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>${esc(keyLabel)}</th><th class="r">Visits</th><th class="r">Visitors</th><th class="r">Leads</th></tr></thead><tbody>${arr(rows).map((r) => `<tr><td>${fmt(r.key)}</td><td class="r">${int(r.visits)}</td><td class="r">${int(r.visitors)}</td><td class="r">${int(r.leads)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mut tkempty">No visits yet</p>';
+  const body = arr(rows).length ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>${esc(keyLabel)}</th><th class="r">Visits</th><th class="r">Visitors</th><th class="r">Leads</th><th class="r">Avg time</th></tr></thead><tbody>${arr(rows).map((r) => `<tr><td>${fmt(r.key)}</td><td class="r">${int(r.visits)}</td><td class="r">${int(r.visitors)}</td><td class="r">${int(r.leads)}</td><td class="r">${esc(fmtDur(r.avg_ms))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mut tkempty">No visits yet</p>';
   return card(title, body);
 }
-function mfBars(values, labels, aria) {
+function mfBars(values, labels, aria, unit = 'visits') {
   const max = Math.max(...values.map(n0), 1);
-  return `<div class="tkchart mfbars" role="img" aria-label="${esc(aria)}">${values.map((v, i) => `<span class="tkbar" style="height:${Math.max(2, Math.round((n0(v) / max) * 100))}%" title="${esc(`${labels[i]}: ${int(v)} visits`)}"></span>`).join('')}</div>`;
+  return `<div class="tkchart mfbars" role="img" aria-label="${esc(aria)}">${values.map((v, i) => `<span class="tkbar" style="height:${Math.max(2, Math.round((n0(v) / max) * 100))}%" title="${esc(unit === 'visits' ? `${labels[i]}: ${int(v)} visits` : labels[i])}"></span>`).join('')}</div>`;
 }
 function mfFilters(d, tk) {
   const m = mfState(tk);
@@ -618,14 +627,22 @@ export function mfView(d = {}, tk = {}) {
   const daily = arr(d.daily);
   const days = card('Visits per day', daily.length ? `${mfBars(daily.map((x) => x.visits), daily.map((x) => `${x.date} (${int(x.visitors)} unique visitors)`), 'Visits per day')}<div class="tkaxis mut"><span>${esc(daily[0].date)}</span><span>${esc(daily[daily.length - 1].date)}</span></div>
 <details><summary>Day by day numbers</summary><div class="tkwrap"><table class="tktable"><thead><tr><th>Day</th><th class="r">Visits</th><th class="r">Unique visitors</th></tr></thead><tbody>${[...daily].reverse().map((x) => `<tr><td>${esc(x.date)}</td><td class="r">${int(x.visits)}</td><td class="r">${int(x.visitors)}</td></tr>`).join('')}</tbody></table></div></details>` : '<p class="mut tkempty">No visits yet</p>');
+  const tm = d.time || {};
+  const since = tm.since ? `Time on site is counted from ${esc(sinceTxt(tm.since))}: visits before that show "no data".` : 'Time on site is counted from the day it went live: visits before that show "no data".';
+  const buckets = arr(tm.buckets);
+  const timeCard = card('Time on site', `<div class="tkstats">${stat('Average time on site', esc(fmtDur(tm.avg_ms)))}${stat('Median time on site', esc(fmtDur(tm.median_ms)))}${stat('Visits under 10 s', isNum(tm.under10_pct) ? `${tm.under10_pct}%` : 'no data')}${stat('Leads (median)', esc(fmtDur(tm.leads_median_ms)))}${stat('Not leads (median)', esc(fmtDur(tm.nonleads_median_ms)))}</div>
+<div class="tkwrap"><table class="tktable"><thead><tr><th>How long they stayed</th><th class="r">Visits</th><th class="r">Share</th></tr></thead><tbody>${buckets.map((b) => `<tr><td>${esc(b.label)}</td><td class="r">${int(b.n)}</td><td class="r">${n0(tm.known) ? `${Math.round((n0(b.n) / n0(tm.known)) * 1000) / 10}%` : ''}</td></tr>`).join('')}</tbody></table></div>
+<p class="mut">Time on site = how long the page was open and on screen, added up over the pages of one visit (each page stops at 60 minutes). ${since} Out of ${int(tm.known)} visits with a time.</p>`);
+  const timeDays = card('Time on site per day', daily.length ? `${mfBars(daily.map((x) => (x.avg_ms == null ? 0 : Math.round(x.avg_ms / 1000))), daily.map((x) => `${x.date} average ${fmtDur(x.avg_ms)}`), 'Average time on site per day', 'seconds')}<div class="tkaxis mut"><span>${esc(daily[0].date)}</span><span>${esc(daily[daily.length - 1].date)}</span></div>
+<details><summary>Day by day</summary><div class="tkwrap"><table class="tktable"><thead><tr><th>Day</th><th class="r">Visits</th><th class="r">Average</th><th class="r">Median</th></tr></thead><tbody>${[...daily].reverse().map((x) => `<tr><td>${esc(x.date)}</td><td class="r">${int(x.visits)}</td><td class="r">${esc(fmtDur(x.avg_ms))}</td><td class="r">${esc(fmtDur(x.median_ms))}</td></tr>`).join('')}</tbody></table></div></details>` : '<p class="mut tkempty">No visits yet</p>');
   const funnel = card('Funnel', `<div class="tkwrap"><table class="tktable"><thead><tr><th>Step</th><th class="r">People</th><th class="r">vs step before</th><th class="r">vs visitors</th></tr></thead><tbody>${arr(d.funnel).map((s) => `<tr><td>${esc(s.label)}</td><td class="r">${int(s.n)}</td><td class="r">${pctTxt(s.rate)}</td><td class="r">${pctTxt(s.of_first)}</td></tr>`).join('')}</tbody></table></div><p class="mut">People = different visitors in the range. Video steps count the video at the top of the page. Steps can be skipped (someone can fill in the form without watching), so a step can be bigger than the one before it.</p>`);
   const hours = arr(d.by_hour).length === 24 ? d.by_hour : Array(24).fill(0);
   const hourCard = card('Hour of day (Kelowna)', `${mfBars(hours, hours.map((_, h) => `${h}:00`), 'Visits by hour of day, Kelowna time')}<div class="tkaxis mut"><span>0:00</span><span>12:00</span><span>23:00</span></div>`);
   const wd = arr(d.by_weekday);
   const wdCard = card('Day of week', `<div class="tkwrap"><table class="tktable"><thead><tr>${wd.map((x) => `<th class="r">${esc(x.day)}</th>`).join('')}</tr></thead><tbody><tr>${wd.map((x) => `<td class="r">${int(x.visits)}</td>`).join('')}</tr></tbody></table></div><p class="mut">Visits by weekday, Kelowna time.</p>`);
-  const recentRows = arr(d.recent).map((r) => `<tr><td>${esc(r.time)}</td><td>${esc(r.source)}${r.is_bot ? ' <small class="mut">bot</small>' : ''}${r.team ? ' <small class="mut">team</small>' : ''}</td><td>${esc(r.campaign || '')}</td><td>${esc([r.city, r.country].filter(Boolean).join(', ') || 'Unknown')}</td><td>${esc([r.device, r.browser, r.os].filter(Boolean).join(', '))}${r.new_visitor ? '' : ' <small class="mut">return</small>'}</td><td>${esc(arr(r.pages).join(' '))}</td><td>${esc([...new Set(arr(r.events))].map((e) => MF_EVENT_LABEL[e] || e).join(', '))}</td><td>${r.lead ? 'Yes' : 'No'}</td></tr>`).join('');
-  const recent = card('Recent visits', recentRows ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>Time (Kelowna)</th><th>Source</th><th>Campaign</th><th>Where</th><th>Device</th><th>Pages</th><th>What they did</th><th>Lead</th></tr></thead><tbody>${recentRows}</tbody></table></div><p class="mut">Newest 50 visits.</p>` : '<p class="mut tkempty">No visits yet</p>');
-  return `${head}${days}${funnel}<div class="mfgrid">${mfTable('By source', d.by_source, 'Source')}${mfTable('By campaign', d.by_campaign, 'Campaign')}${mfTable('By country', d.by_country, 'Country (top 15)', (k) => esc(countryName(k)))}${mfTable('By device', d.by_device, 'Device')}${hourCard}${wdCard}</div>${recent}`;
+  const recentRows = arr(d.recent).map((r) => `<tr><td>${esc(r.time)}</td><td>${esc(r.source)}${r.is_bot ? ' <small class="mut">bot</small>' : ''}${r.team ? ' <small class="mut">team</small>' : ''}</td><td>${esc(r.campaign || '')}</td><td>${esc([r.city, r.country].filter(Boolean).join(', ') || 'Unknown')}</td><td>${esc([r.device, r.browser, r.os].filter(Boolean).join(', '))}${r.new_visitor ? '' : ' <small class="mut">return</small>'}</td><td>${esc(arr(r.pages).join(' '))}</td><td class="r">${esc(fmtDur(r.time_ms))}</td><td>${esc([...new Set(arr(r.events))].map((e) => MF_EVENT_LABEL[e] || e).join(', '))}</td><td>${r.lead ? 'Yes' : 'No'}</td></tr>`).join('');
+  const recent = card('Recent visits', recentRows ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>Time (Kelowna)</th><th>Source</th><th>Campaign</th><th>Where</th><th>Device</th><th>Pages</th><th class="r">Time on site</th><th>What they did</th><th>Lead</th></tr></thead><tbody>${recentRows}</tbody></table></div><p class="mut">Newest 50 visits.</p>` : '<p class="mut tkempty">No visits yet</p>');
+  return `${head}${timeCard}${days}${timeDays}${funnel}<div class="mfgrid">${mfTable('By source', d.by_source, 'Source')}${mfTable('By campaign', d.by_campaign, 'Campaign')}${mfTable('By country', d.by_country, 'Country (top 15)', (k) => esc(countryName(k)))}${mfTable('By device', d.by_device, 'Device')}${hourCard}${wdCard}</div>${recent}`;
 }
 
 export function renderTrack(data, route, ui = {}, now = Date.now()) {
