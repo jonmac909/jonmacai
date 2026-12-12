@@ -17,6 +17,7 @@ import { readConfig, bookingUrl, paymentLinks, httpsUrl, newLeadId } from './b2b
 import { CONSENT_VERSION } from './b2b_pages.js';
 import { smsInbound } from './sms_flow.js';
 import { smsDeliveryEvent } from './b2b_followup.js';
+import { mfMail } from './mfmail.js';
 
 export const TELNYX_API = 'https://api.telnyx.com/v2';
 export const ASSISTANT_NAME = 'MacFrames AI Setter';
@@ -291,11 +292,12 @@ async function runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs, seq 
   const to = e164(lead.phone); const nowIso = iso(nowMs); const bookingUid = booking.uid || null;
   try {
     if (j.channel === 'email') {
-      if (!(env.RESEND_API_KEY && cfg.RESEND_FROM)) return insertJob(db, j, lead.id, bookingUid, 'skipped', null, 'email not set up', nowIso);
+      const m = mfMail(env, cfg, { from: cfg.RESEND_FROM, replyTo: null }); // MacFrames Resend account when its key exists
+      if (!(m.key && cfg.RESEND_FROM)) return insertJob(db, j, lead.id, bookingUid, 'skipped', null, 'email not set up', nowIso);
       const when = Number.isFinite(Date.parse(booking.start || '')) ? fmtLocal(Date.parse(booking.start), tz) : 'the booked time';
       const name = String(lead.name || '').split(/\s+/)[0] || 'there';
-      const res = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: cfg.RESEND_FROM, to: [lead.email], subject: 'Your MacFrames strategy call is booked', text: `Hi ${name},\n\nYour MacFrames strategy call with Jon's team is booked for ${when}.\n\nBefore the call, please watch the short pre-call video and skim the 1-page spec:\n${MF_SITE}/booked\n${MF_SITE}/spec\n\nJon Mac's team` }) });
+      const res = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${m.key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: m.from, ...(m.replyTo ? { reply_to: m.replyTo } : {}), to: [lead.email], subject: 'Your MacFrames strategy call is booked', text: `Hi ${name},\n\nYour MacFrames strategy call with Jon's team is booked for ${when}.\n\nBefore the call, please watch the short pre-call video and skim the 1-page spec:\n${MF_SITE}/booked\n${MF_SITE}/spec\n\nJon Mac's team` }) });
       return insertJob(db, j, lead.id, bookingUid, res.ok ? 'sent' : 'failed', null, res.ok ? null : `resend ${res.status}`, nowIso);
     }
     if (!telnyxReady(env, s)) return insertJob(db, j, lead.id, bookingUid, 'skipped', null, 'telnyx not set up', nowIso);
