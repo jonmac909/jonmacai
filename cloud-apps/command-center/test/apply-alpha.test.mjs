@@ -64,10 +64,11 @@ test('#qualify: one card form with the exact fields and labels; id="apply" kept 
 
 test('consent: exact text + fine print, unchecked by default, never required', async () => {
   const h = await page();
-  const box = h.match(/<label class="consent"><input ([^>]*)><span>([^<]*)<\/span><\/label>\s*<p class="fine" id="consent-fine">([^<]*)<\/p>/);
+  const box = h.match(/<label class="consent"><input ([^>]*)><span>([^<]*)<\/span><\/label>\s*<p class="fine" id="consent-fine">([^<]*?) ?(<span class="clinks">[\s\S]*?<\/span>)?<\/p>/);
   assert.ok(box, 'consent checkbox + fine print');
   assert.equal(box[2].replace(/&amp;/g, '&'), CONSENT);
   assert.equal(box[3], FINE);
+  assert.match(box[4] || '', /Privacy Policy<\/a> &middot; <a [^>]*>Terms<\/a>/, 'legal links after the fine print (e7e7aa7a)');
   assert.match(box[1], /type="checkbox" name="sms_consent"/);
   assert.doesNotMatch(box[1], /checked|required/);
   assert.doesNotMatch(h, /RULES=[^;]*sms_consent/, 'client validation never asks for consent');

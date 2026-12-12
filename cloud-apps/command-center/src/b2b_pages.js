@@ -101,6 +101,14 @@ const footer = (text, links = '', cls = '', note = '') => `<footer class="foot${
 // macframes.io only (card t_12cd15251a88451a): the one privacy line under the footer links (src/mftrack.js).
 export const PRIVACY_NOTE = 'We count visits with a first-party cookie and never sell your data.';
 const isMf = (paths) => paths?.label === 'macframes.io';
+// Legal links (Telnyx 10DLC vetting, card e7e7aa7a): every macframes.io page footer has Privacy Policy, Terms, SMS Terms and
+// the copyright line; the call/SMS consent box links Privacy Policy and Terms after its fine print (its wording unchanged).
+export const COPYRIGHT = '\u00A9 2026 MacFrames';
+export const PRIVACY_EMAIL = 'privacy@macframes.io';
+const legalLinks = (paths = MF_PATHS) => `<a href="${paths.privacy || '/privacy'}">Privacy Policy</a> &middot; <a href="${paths.terms || '/terms'}">Terms</a> &middot; <a href="${paths.terms || '/terms'}#sms">SMS Terms</a>`;
+const mfLinks = (paths, links = '') => [links, isMf(paths) ? legalLinks(paths) : ''].filter(Boolean).join(' &middot; ');
+const mfNote = (paths) => (isMf(paths) ? `${esc(COPYRIGHT)}. ${PRIVACY_NOTE}` : '');
+export const consentLinks = (paths = MF_PATHS) => `<span class="clinks"><a href="${paths.privacy || '/privacy'}" target="_blank" rel="noopener">Privacy Policy</a> &middot; <a href="${paths.terms || '/terms'}#sms" target="_blank" rel="noopener">Terms</a></span>`;
 
 // A video slot: YouTube, Loom or MP4 from config, else '' (the caller shows the studio showcase instead).
 export function videoSlot(url, label) {
@@ -236,6 +244,7 @@ input[aria-invalid=true]{border-color:var(--err)}
 .consent{display:flex;gap:12px;align-items:flex-start;font-size:14.5px;line-height:1.5;cursor:pointer;margin:0}
 .consent input{width:20px;height:20px;margin:2px 0 0;flex:none;accent-color:#2563EB}
 .fine{font-size:12.5px;line-height:1.5;color:var(--muted);margin:6px 0 18px 32px}
+.clinks{white-space:nowrap}.clinks a{color:var(--muted);text-decoration:underline}.clinks a:hover{color:var(--ink)}
 .ferr{color:var(--err);font-size:14px;margin:6px 0 0}.ferr:empty{margin:0}
 .err{color:var(--err);font-size:14px;margin:0 0 10px}.err:empty{display:none}
 .qual .btn{width:100%}
@@ -645,8 +654,8 @@ export const CONSENT_FINE = 'Msg & data rates may apply. Calls may use an AI ass
 const field = (name, label, type, extra = '') => `<div class="fld"><label for="f-${name}">${label}</label><input type="${type}" id="f-${name}" name="${name}" required aria-describedby="e-${name}" ${extra}><p class="ferr" id="e-${name}" aria-live="polite"></p></div>`;
 
 // Page links per host: jonmac.ai serves the funnel under /apply, macframes.io at its root (src/b2b.js macframesSite).
-export const APPLY_PATHS = { home: '/apply', booked: '/apply/booked', spec: '/apply/spec', label: 'jonmac.ai/apply' };
-export const MF_PATHS = { home: '/', booked: '/booked', spec: '/spec', label: 'macframes.io' };
+export const APPLY_PATHS = { home: '/apply', booked: '/apply/booked', spec: '/apply/spec', label: 'jonmac.ai/apply', privacy: 'https://macframes.io/privacy', terms: 'https://macframes.io/terms' };
+export const MF_PATHS = { home: '/', booked: '/booked', spec: '/spec', label: 'macframes.io', privacy: '/privacy', terms: '/terms' };
 export const CANONICAL = 'https://macframes.io/';
 
 export function applyPage(cfg, paths = APPLY_PATHS) {
@@ -670,7 +679,7 @@ ${ctaBtn()}
 ${field('email', 'Business email', 'email', 'autocomplete="email" maxlength="254"')}
 ${field('phone', 'Cell phone', 'tel', 'autocomplete="tel" inputmode="tel" maxlength="20" placeholder="+1 555 123 4567"')}
 <label class="consent"><input type="checkbox" name="sms_consent" value="1" aria-describedby="consent-fine"><span>${esc(CONSENT_TEXT)}</span></label>
-<p class="fine" id="consent-fine">${esc(CONSENT_FINE)}</p>
+<p class="fine" id="consent-fine">${esc(CONSENT_FINE)} ${consentLinks(paths)}</p>
 <fieldset class="fld" aria-describedby="e-established"><legend>Do you run an established business, brand, or channel?</legend>
 <div class="yn"><label class="opt"><input type="radio" name="established" value="yes" required aria-describedby="e-established"><span>Yes</span></label><label class="opt"><input type="radio" name="established" value="no" aria-describedby="e-established"><span>No</span></label></div>
 <p class="ferr" id="e-established" aria-live="polite"></p></fieldset>
@@ -725,7 +734,7 @@ ${ctaBtn()}
 ${ctaBtn()}</div>
 </section>
 </main>
-${footer('by Jon Mac', `<a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`, '', isMf(paths) ? PRIVACY_NOTE : '')}`;
+${footer('by Jon Mac', mfLinks(paths, `<a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`), '', mfNote(paths))}`;
   return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS + VV_CSS, script: BOOK_JS + APPLY_JS + MEDIA_JS + VSL_JS + VV_JS + (isMf(paths) ? TRACK_JS + VV_TRACK_JS : ''), canonical: CANONICAL });
 }
 
@@ -1058,7 +1067,7 @@ ${ARROW}
 </div>
 </section>
 </main>
-${footer('by Jon Mac', `<a href="https://macframes.io/">macframes.io</a> &middot; <a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`, 'bkf', isMf(paths) ? PRIVACY_NOTE : '')}`;
+${footer('by Jon Mac', mfLinks(paths, `<a href="https://macframes.io/">macframes.io</a> &middot; <a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`), 'bkf', mfNote(paths))}`;
   return shell('Your call is booked · MacFrames', body, { extraCss: BOOKED_CSS, script: BOOKED_JS + MEDIA_JS + (isMf(paths) ? TRACK_JS : '') });
 }
 
@@ -1082,9 +1091,124 @@ export function specPage(paths = APPLY_PATHS) {
 <h2>The 120-day guarantee</h2><p>${esc(GUARANTEE)}</p><p class="mut sm">${esc(DISCLAIMER)}</p>
 <h2>Next step</h2><p><a href="${paths.home}#apply">${CTA_TEXT}</a> at ${paths.label}.</p>
 </main></div>
-${footer('by Jon Mac', '', 'noprint', isMf(paths) ? PRIVACY_NOTE : '')}
+${footer('by Jon Mac', mfLinks(paths), 'noprint', mfNote(paths))}
 <script>if(new URLSearchParams(location.search).get('print')==='1')addEventListener('load',function(){setTimeout(function(){window.print()},300)});</script>`;
   return shell('MacFrames 1-page spec', body, { extraCss: SPEC_CSS, script: isMf(paths) ? TRACK_JS : '' });
+}
+
+// ---- macframes.io /privacy and /terms (Telnyx 10DLC vetting, card e7e7aa7a) ----
+// Plain-language pages in the spec sheet look. Only facts that are true today: the processors we use (Cloudflare, Cal.com,
+// Telnyx, Resend, Google Meet; YouTube for embedded videos), the first-party analytics in src/mftrack.js, the consent box.
+// The 10DLC sharing sentence is verbatim from the carrier requirement. No prices, no earnings claims.
+export const LEGAL_UPDATED = 'December 12, 2026';
+export const SMS_PROGRAM = 'MacFrames strategy call reminders';
+export const SMS_NO_SHARE = 'No mobile information will be shared with third parties or affiliates for marketing or promotional purposes. Text messaging originator opt-in data and consent will not be shared with any third parties.';
+const LEGAL_CSS = `
+.legal{max-width:820px;margin:32px auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:clamp(20px,5vw,40px)}
+.legal h1{font-size:clamp(28px,5vw,36px);margin:0 0 6px;text-align:left}
+.legal h2{font-size:clamp(19px,3vw,22px);margin:28px 0 8px;text-align:left;scroll-margin-top:90px}
+.legal p,.legal li{font-size:15px;line-height:1.65;color:#D4D4D8}
+.legal ul{margin:0 0 12px;padding-left:20px}.legal li{margin:0 0 6px}
+.legal .upd{color:var(--muted);font-size:13.5px;margin:0 0 20px}
+.legal .box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+.legal .box p:last-child,.legal .box ul:last-child{margin-bottom:0}
+.legal b{color:var(--ink)}
+.gq{scroll-margin-top:90px}
+.toc{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:14px;margin:0 0 8px}
+`;
+const mail = `<a href="mailto:${PRIVACY_EMAIL}">${PRIVACY_EMAIL}</a>`;
+function legalShell(title, inner, paths) {
+  const body = `${header(`<a class="btn ghost" href="${paths.home}" style="width:auto">MacFrames home</a>`)}
+<div class="wrap"><main class="legal">${inner}</main></div>
+${footer('by Jon Mac', mfLinks(paths), '', mfNote(paths))}`;
+  return shell(title, body, { extraCss: LEGAL_CSS, script: isMf(paths) ? TRACK_JS : '' });
+}
+
+export function privacyPage(paths = MF_PATHS) {
+  return legalShell('Privacy Policy · MacFrames', `<h1>Privacy Policy</h1>
+<p class="upd">Last updated: ${LEGAL_UPDATED}</p>
+<p>MacFrames (&ldquo;MacFrames&rdquo;, &ldquo;we&rdquo;, &ldquo;us&rdquo;) is Jon Mac&rsquo;s AI content installation service at macframes.io. This policy explains what we collect when you visit macframes.io, apply for and book a strategy call, and hear from us. Questions or requests: ${mail}.</p>
+<h2 id="collect">What we collect</h2>
+<ul>
+<li><b>Your application answers:</b> what describes you, your business&rsquo;s revenue range, where you post videos, your main channel or website link, how you want to appear in videos, what holds your content back, whether you are ready to invest, and how soon you want videos live.</li>
+<li><b>Contact details:</b> your name, email and mobile number, and whether you agreed to texts and calls (with the date, time and wording of that consent).</li>
+<li><b>Booking data:</b> the time and time zone of your call, the meeting link, and anything you send us before the call (questions, self-grades, links).</li>
+<li><b>First-party analytics:</b> macframes.io sets its own cookies to count visits and sessions. We record the page, the referring site, campaign tags (UTM), approximate location from your IP address (country, region, city), device and browser type, and on-page events such as video plays, button clicks and which application step you reached. We do not use third-party advertising trackers or pixels.</li>
+<li><b>Messages:</b> texts, emails and call records between you and us, including calls handled by an AI assistant.</li>
+</ul>
+<h2 id="use">How we use it</h2>
+<ul>
+<li>To review your application and prepare for your strategy call.</li>
+<li>To schedule your call and send the confirmation, reminders and replies to your questions by email and, if you agreed, by text and phone.</li>
+<li>To improve our pages and offer, using combined visit numbers.</li>
+<li>To keep the site secure and prevent spam and abuse.</li>
+<li>To meet our legal obligations.</li>
+</ul>
+<p>We do not sell your personal information.</p>
+<h2 id="sms">Text messages and your mobile number</h2>
+<div class="box"><p><b>${esc(SMS_NO_SHARE)}</b></p>
+<p>Texts and calls about your strategy call are only sent if you tick the consent box, which is never pre-ticked and is not a condition of purchase. Reply STOP to any text to opt out, or HELP for help. See the <a href="${paths.terms}#sms">SMS Terms</a>.</p></div>
+<h2 id="processors">Service providers we use</h2>
+<p>These companies process data on our behalf, only to provide their service to us:</p>
+<ul>
+<li><b>Cloudflare:</b> website hosting, database and security.</li>
+<li><b>Cal.com:</b> call scheduling and booking.</li>
+<li><b>Telnyx:</b> text messages and phone calls, including AI-assisted calls.</li>
+<li><b>Resend:</b> email delivery.</li>
+<li><b>Google Meet:</b> the video call itself.</li>
+</ul>
+<p>Videos on our pages are embedded from YouTube (youtube-nocookie.com). When you play one, YouTube&rsquo;s own privacy policy applies.</p>
+<h2 id="keep">How long we keep it</h2>
+<p>We keep application, booking and message records while they are useful for working with you, and delete them when you ask, unless the law requires us to keep them.</p>
+<h2 id="choices">Your choices</h2>
+<ul>
+<li>Ask to see, correct or delete your information: email ${mail}.</li>
+<li>Stop texts: reply STOP. Stop emails: use the unsubscribe link or reply to the email.</li>
+<li>Block or delete cookies in your browser settings. The site still works.</li>
+</ul>
+<h2 id="children">Children</h2>
+<p>macframes.io is for business owners and is not directed at anyone under 18.</p>
+<h2 id="changes">Changes</h2>
+<p>If we change this policy we will update this page and the date at the top.</p>`, paths);
+}
+
+export function termsPage(paths = MF_PATHS) {
+  return legalShell('Terms · MacFrames', `<h1>Terms</h1>
+<p class="upd">Last updated: ${LEGAL_UPDATED}</p>
+<p class="toc"><a href="#site">Site &amp; booking</a><a href="#sms">SMS Terms</a><a href="#results">Results &amp; guarantee</a><a href="#other">Other terms</a></p>
+<p>These terms cover your use of macframes.io and booking a strategy call with MacFrames (&ldquo;we&rdquo;, &ldquo;us&rdquo;). By using the site or booking a call you agree to them. Questions: ${mail}.</p>
+<h2 id="site">The site and your booking</h2>
+<ul>
+<li>The strategy call is free. Booking a call does not commit you to buy anything.</li>
+<li>Any MacFrames install is covered by a separate written agreement, which takes priority over this page.</li>
+<li>Please give accurate information. Only book a time you can make, and reschedule at least 24 hours ahead if you can&rsquo;t.</li>
+<li>We may decline, reschedule or cancel a call, for example if the application shows MacFrames isn&rsquo;t a fit.</li>
+<li>How we handle your information is explained in our <a href="${paths.privacy}">Privacy Policy</a>.</li>
+</ul>
+<h2 id="sms">SMS Terms</h2>
+<div class="box">
+<p><b>Program name:</b> ${esc(SMS_PROGRAM)}</p>
+<ul>
+<li><b>What you&rsquo;ll get:</b> booking confirmation, reminders, and replies to your questions about your strategy call. Calls may use an AI assistant.</li>
+<li><b>How you opt in:</b> by ticking the consent box when you apply. It is never pre-ticked, and consent is not a condition of purchase.</li>
+<li>Message frequency varies.</li>
+<li>Msg &amp; data rates may apply.</li>
+<li>Reply STOP to opt out, HELP for help. You can also email ${mail}.</li>
+<li>Carriers are not liable for delayed or undelivered messages.</li>
+<li>${esc(SMS_NO_SHARE)} See our <a href="${paths.privacy}">Privacy Policy</a>.</li>
+</ul></div>
+<h2 id="results">Results, testimonials and the 120-Day Guarantee</h2>
+<p id="guarantee" class="gq"><b>120-Day Guarantee.</b> ${esc(GUARANTEE)} The guarantee covers the install being in place and working to spec. It is not a promise of views, followers, leads, sales or income. The exact terms are in your written agreement.</p>
+<p><b>No earnings claims.</b> We don&rsquo;t promise views or income. Nobody honest can. Results depend on your offer, your niche, how consistently you post and many things outside our control.</p>
+<p><b>Examples and testimonials.</b> Videos, view counts and testimonials on our pages show the experiences of specific people and channels. They are not typical, and individual results vary.</p>
+<p><b>Timelines.</b> Timelines such as &ldquo;live in 7 days&rdquo; assume you finish the intake form, connect your tool accounts and reply to approvals within 48 business hours.</p>
+<h2 id="other">Other terms</h2>
+<ul>
+<li><b>Our content:</b> the text, videos and design of macframes.io belong to MacFrames. Please don&rsquo;t copy them without permission.</li>
+<li><b>Other services:</b> booking runs on Cal.com and videos play from YouTube. Their own terms apply to their services.</li>
+<li><b>No warranty:</b> the site is provided as it is. To the extent the law allows, we are not liable for indirect losses from using it.</li>
+<li><b>Changes:</b> if we change these terms we will update this page and the date at the top.</li>
+</ul>`, paths);
 }
 
 const DEMO_CSS = `
@@ -1129,5 +1253,5 @@ ${sample ? '<p class="banner">Sample page: every name, video and number below is
 }
 
 export function notFoundPage(paths = APPLY_PATHS) {
-  return shell('Not found', `${header()}<main class="wrap"><section><h1>Page not found</h1><p class="lead">This page does not exist or is no longer available.</p><p class="cta"><a class="btn" href="${paths.home}">Go to MacFrames</a></p></section></main>`);
+  return shell('Not found', `${header()}<main class="wrap"><section><h1>Page not found</h1><p class="lead">This page does not exist or is no longer available.</p><p class="cta"><a class="btn" href="${paths.home}">Go to MacFrames</a></p></section></main>${isMf(paths) ? footer('by Jon Mac', mfLinks(paths), '', mfNote(paths)) : ''}`);
 }
