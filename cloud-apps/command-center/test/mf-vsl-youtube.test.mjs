@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
-import { VSL_YOUTUBE_ID, vslYouTube, vslYouTubeSrc, VV_CSS, VV_JS, VV_TRACK_JS } from '../src/b2b_pages.js';
+import { VSL_YOUTUBE_ID, VSL_YOUTUBE_FALLBACK_ID, vslYouTube, vslYouTubeSrc, VV_CSS, VV_JS, VV_TRACK_JS } from '../src/b2b_pages.js';
 
-const ID = 'gJbLp3wLqUY';
+// 2026-12-12: vsl-v2 (VSL + testimonial reel) is the live id; the first upload stays as the fallback.
+const ID = 'oDKNMi1-Lfs';
 const SRC = `https://www.youtube-nocookie.com/embed/${ID}?autoplay=1&amp;mute=1&amp;controls=0&amp;loop=1&amp;playlist=${ID}&amp;playsinline=1&amp;rel=0&amp;modestbranding=1&amp;iv_load_policy=3&amp;disablekb=1&amp;fs=0&amp;cc_load_policy=3&amp;cc_lang_pref=invalid&amp;enablejsapi=1&amp;vq=hd1080&amp;start=0`;
 const ASSETS = { fetch: async () => new Response('missing', { status: 404 }) };
 const APEX = { fetch: async () => new Response('apex', { status: 404 }) };
@@ -26,6 +27,8 @@ const hero = (h) => (/<section class="wrap hero"[\s\S]*?<\/section>/.exec(h) || 
 
 test('YouTube hero: one id constant, exactly the clone parameters, playlist = id', () => {
   assert.equal(VSL_YOUTUBE_ID, ID);
+  assert.equal(VSL_YOUTUBE_FALLBACK_ID, 'gJbLp3wLqUY', 'the first upload is kept as the fallback');
+  assert.match(vslYouTube(VSL_YOUTUBE_FALLBACK_ID), /embed\/gJbLp3wLqUY\?[^"]*playlist=gJbLp3wLqUY/);
   assert.equal(vslYouTubeSrc(ID).replace(/&/g, '&amp;'), SRC);
   assert.equal(vslYouTube('bad id"><script>'), '', 'a malformed id renders nothing');
   assert.equal(vslYouTube(''), '');

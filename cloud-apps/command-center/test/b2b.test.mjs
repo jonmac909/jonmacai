@@ -263,7 +263,7 @@ test('CRM API: signed out 401; signed in reads pipeline, moves stage, marks show
   assert.equal(good.config.VSL_URL, 'https://youtu.be/abcdefghijk');
   const page = await (await call(env, '/apply')).text();
   // The hero is the fixed YouTube constant (VSL_YOUTUBE_ID, 2026-12-12); VSL_URL in config is the fallback only.
-  assert.match(page, /youtube-nocookie\.com\/embed\/gJbLp3wLqUY\?/, '/apply shows the YouTube hero');
+  assert.match(page, /youtube-nocookie\.com\/embed\/oDKNMi1-Lfs\?/, '/apply shows the YouTube hero (vsl-v2)');
   assert.doesNotMatch(page, /embed\/abcdefghijk/, 'config VSL_URL is ignored while the constant is set');
 });
 
@@ -362,7 +362,8 @@ test('B2B pages name the Skool group AI Video Lab, never AI Income (Jon 2026-12-
   const r = await call(env, '/apply');
   assert.equal(r.status, 200);
   const h = await r.text();
-  assert.ok(h.includes('Join AI Video Lab on Skool'));
+  assert.ok(h.includes('>Join AI Video Lab</a>'), 'the popup\'s not-a-fit screen links AI Video Lab');
+  assert.ok(h.includes('AI Video Lab on Skool'), 'the FAQ names it too');
   assert.match(h, /skool\.com\/jonmac/);
   assert.doesNotMatch(h, /AI Income/i);
   const { CONFIG_KEYS } = await import('../src/b2b.js');

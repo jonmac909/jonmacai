@@ -1,20 +1,25 @@
 // Jon 12-10 (relayed by Neon, msg fac93a67): /apply uses his offer doc but never mentions the price, and every CTA is
 // "Book a Call". Covers /apply, /apply/booked, /apply/spec and /demo/* (page + sample thumbnails).
-// The only money figure allowed is Jon's track record ("$500M+" / "over $500 million").
+// The only money figure allowed is Jon's track record ("$500M+" / "over $500 million"), plus (card 4164a222) the
+// application popup's Q2 "What's your business's monthly revenue?" answer labels, which ask about the visitor's revenue and
+// are not a price. Nothing else in the popup may carry a figure.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
 import { routeB2B, sampleSvg, Q5 } from '../src/b2b.js';
-import { demoPage } from '../src/b2b_pages.js';
+import { demoPage, APP_QUESTIONS } from '../src/b2b_pages.js';
 
 const BASE = 'https://jonmac.ai';
 import { b2bCall } from './mfsite.mjs';
 const get = (env, path) => b2bCall(BASE, path, undefined, env);
 const BANNED = ['7,800', '7800', '15,000', '25,000', '997', '1,500', '39/mo', '39/month', '250/mo', '5/video', '18k', '10k-', '10k–', '/mo', 'per month', 'checkout'];
 
+const REVENUE_Q = APP_QUESTIONS.find((q) => q.id === 'revenue');
+const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const REVENUE_RE = new RegExp(REVENUE_Q.opts.flatMap(([v, l]) => [`data-v="${v}"`, `<span>${l}</span>`]).map(reEsc).join('|'), 'g');
 export function priceProblems(html) {
   const out = [];
-  const t = html.replace(/\$500M\+|over \$500 million/g, '');
+  const t = html.replace(/\$500M\+|over \$500 million/g, '').replace(REVENUE_RE, '');
   for (const m of t.matchAll(/(\$|USD|US\$|€|£)\s?\d[\d,.]*\s*[kKmM]?/g)) out.push(`money ${m[0]}`);
   for (const b of BANNED) if (t.includes(b)) out.push(`banned ${b}`);
   if (/\d+(\.\d+)?\s?k\b/i.test(t.replace(/<style>[\s\S]*?<\/style>/g, ''))) out.push('k-figure');
@@ -63,12 +68,12 @@ for (const [label, cfg] of [['default config', null], ['BOOKING_URL set', { BOOK
   });
 }
 
-test('every CTA says Book a Call; every button goes to the booking form under the hero (#qualify)', async () => {
+test('every CTA says Book a Call; every button opens the application popup (#qualify)', async () => {
   const d = await pages(null);
-  const a = ctaTexts(d.apply);
-  assert.ok(a.length >= 5, `nav + hero + mid + bottom + submit (${a.length})`);
+  const a = ctaTexts(d.apply.replace(/<div class="app" id="mfApp"[\s\S]*$/, '')); // the popup's own OK button is not a CTA
+  assert.ok(a.length >= 4, `nav + hero + mid + bottom (${a.length})`);
   for (const t of a) assert.equal(t, 'Book a Call');
-  assert.ok((d.apply.match(/<a class="(btn[^"]*|hb)" href="#qualify">/g) || []).length >= 4);
+  assert.ok((d.apply.match(/<a class="(btn[^"]*|hb)" href="#qualify"( data-app-open)?>/g) || []).length >= 4);
   assert.match(d.apply, /scroll-behavior:smooth/);
   for (const t of ctaTexts(d.demo)) assert.equal(t, 'Book a Call');
   assert.equal(ctaTexts(d.demo).length, 2);
@@ -85,8 +90,9 @@ test('every CTA says Book a Call; every button goes to the booking form under th
   assert.doesNotMatch(d.apply + d.spec + d.booked, /Skool DMs|I&#39;m in|I'm in/);
 });
 
-test('form: no budget step; the Who is this for FAQ links DIYers to AI Video Lab with no price', async () => {
-  const { apply } = await pages(null);
+test('page: no budget step outside the popup; the Who is this for FAQ links DIYers to AI Video Lab with no price', async () => {
+  const { apply: full } = await pages(null);
+  const apply = full.replace(/<div class="app" id="mfApp"[\s\S]*$/, '');
   assert.doesNotMatch(apply, /budget|investment|invest\b|revenue<|video spend/i);
   assert.equal(Q5.filter((v) => apply.includes(`value="${v}"`)).length, 0, 'the readiness step is gone');
   assert.match(apply, /Who is this for\?[\s\S]*?<a href="https:\/\/www\.skool\.com\/jonmac"[^>]*>AI Video Lab on Skool<\/a>/);

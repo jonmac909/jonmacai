@@ -56,7 +56,7 @@ test('dark + blue design on /apply, /apply/booked, /apply/spec, /demo/* and 404'
 
 test('/apply keeps the offer doc content in the askmyalpha 9-section flow (12-10)', async () => {
   const h = await (await get({ DB: sqliteD1() }, '/apply')).text();
-  const order = ['class="hdr"', '<h1>Install My AI Content Machine Inside Your Business</h1>', 'data-vsl="youtube"', 'id="qualify"', 'id="proof"', 'class="credline"', 'id="what-you-get"', 'id="how-it-works"', 'class="gbar"', 'id="compare"', 'id="questions"', 'id="get-started"', 'class="foot"'];
+  const order = ['class="hdr"', '<h1>Install My AI Content Machine Inside Your Business</h1>', 'data-vsl="youtube"', 'data-app-open>Book a Call</a>', 'class="takes"', 'id="proof"', 'class="credline"', 'id="what-you-get"', 'id="how-it-works"', 'class="gbar"', 'id="compare"', 'id="questions"', 'id="get-started"', 'class="foot"'];
   let at = -1; for (const s of order) { const i = h.indexOf(s); assert.ok(i > at, `${s} in order`); at = i; }
   assert.match(h, /<p class="sub"><span class="sub-l">Your reels and long videos go live in 7&nbsp;days<\/span> <span class="sub-l">with a DM lead engine and 4 months of <span class="nw">hands-on<\/span>&nbsp;support\.<\/span><\/p>/);
   for (const a of ['#how-it-works', '#compare', '#questions', '#qualify']) assert.ok(h.includes(`href="${a}"`), `header anchor ${a}`);

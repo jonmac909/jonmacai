@@ -13,16 +13,16 @@ const call = (env, path, init) => b2bCall('https://jonmac.ai', path, init, env);
 const post = (env, body) => call(env, '/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.77' }, body: JSON.stringify(body) });
 const CAL = 'https://cal.com/jon-mac-7tvk9z/jonmac';
 
-test('page: no "we will text you" screen anywhere; the #apply card has the inline calendar + dark fallback button', async () => {
+test('page: no "we will text you" screen anywhere; the popup\'s qualified ending has the inline calendar + dark fallback button', async () => {
   const h = await (await call({ DB: sqliteD1() }, '/apply')).text();
   assert.doesNotMatch(h, /text you a time|will text you|We will text/i);
-  const q = h.match(/<div class="qual" id="apply">[\s\S]*?<\/section>/)[0];
-  assert.match(q, /<div class="screen" data-screen="book" hidden>[\s\S]*<div id="calInline" class="calbox"/);
+  const q = h.match(/<div class="app" id="mfApp"[\s\S]*$/)[0];
+  assert.match(q, /<div class="aend" data-end="qualified" hidden>[\s\S]*<div id="calInline" class="calbox"/);
   assert.match(q, /<div class="calfb" id="calFallback" hidden>[\s\S]*<a class="btn" id="calFallbackLink" href="https:\/\/cal\.com\/jon-mac-7tvk9z\/jonmac" target="_blank" rel="noopener">/);
   const js = h.match(/<script>([\s\S]*?)<\/script>/)[1];
   assert.doesNotThrow(() => new Function(js));
   assert.ok(js.includes('window.mfBook=function'), 'booking script on the page');
-  assert.match(js, /box\.classList\.add\('wide'\);screen\('book'\);window\.mfBook\(k\.booking_url\|\|BOOK_DEFAULT,lead\.id\)/, 'finish always opens the calendar');
+  assert.match(js, /root\.classList\.add\('wide'\); if \(!mounted && W\.mfBook\) \{ mounted = true; W\.mfBook\(st\.url \|\| C\.booking, st\.lead && st\.lead\.id\)/, 'a qualified ending always opens the calendar (default event when no URL came back)');
   assert.match(h, /\.calfb\{background:var\(--card\)/, 'fallback is a dark card');
 });
 

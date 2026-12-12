@@ -87,6 +87,8 @@ function leadCard(l, nowMs, selectedId) {
   if (l.source) chips.push(`<span class="chip" title="source">${esc(l.source)}</span>`);
   if (l.ref) chips.push(`<span class="chip" title="partner ref">ref: ${esc(l.ref)}</span>`);
   if (l.v) chips.push(`<span class="chip" title="video word">v: ${esc(l.v)}</span>`);
+  if (l.app_score != null) chips.push(`<span class="chip" title="application score (0-100)">score ${esc(l.app_score)}</span>`);
+  if (l.app_page === '/go') chips.push(`<span class="chip" title="/go headline variant">/go ${esc(String(l.app_variant || '?').toUpperCase())}</span>`);
   if (l.call_outcome) chips.push(`<span class="chip" title="AI call outcome">call: ${esc(l.call_outcome)}</span>`);
   if (l.is_test) chips.push('<span class="chip test">test</span>');
   const sm = l.sms || null;
@@ -128,11 +130,18 @@ export function renderPipeline(data, opts = {}) {
     return `<div class="col"><div class="col-h"><span>${esc(st)}</span><span class="col-c">${esc(n)}</span></div>${sub}${cards}</div>`;
   }).join('');
   const known = new Set(stages);
-  const lost = leads.filter((l) => !known.has(l.stage));
+  // The application popup's off-pipeline stages get their own lists: half-finished applications and not-a-fit answers.
+  const off = Array.isArray(d.off_stages) ? d.off_stages : ['Started', 'Not a fit'];
+  const offNote = { Started: 'half-finished applications (email given, never contacted automatically)', 'Not a fit': 'sent to AI Video Lab, never contacted automatically' };
+  const offHtml = off.map((st) => {
+    const ls = leads.filter((l) => l.stage === st);
+    return ls.length ? `<details class="lost"><summary>${esc(st)} (${esc(ls.length)}): ${esc(offNote[st] || '')}</summary><div class="list">${ls.map((l) => leadCard(l, nowMs, opts.selectedId)).join('')}</div></details>` : '';
+  }).join('');
+  const lost = leads.filter((l) => !known.has(l.stage) && !off.includes(l.stage));
   const lostHtml = lost.length
     ? `<details class="lost"><summary>Closed Lost and other (${esc(lost.length)})</summary><div class="list">${lost.map((l) => leadCard(l, nowMs, opts.selectedId)).join('')}</div></details>`
     : '';
-  return `<h2>Pipeline</h2><div class="pipe-scroll"><div class="pipe">${cols}</div></div>${lostHtml}`;
+  return `<h2>Pipeline</h2><div class="pipe-scroll"><div class="pipe">${cols}</div></div>${offHtml}${lostHtml}`;
 }
 
 export function renderKpis(data) {
@@ -140,7 +149,8 @@ export function renderKpis(data) {
   const k = (label, n, extra = '') =>
     `<div class="card kpi"><div class="l">${esc(label)}</div><div class="n">${esc(n ?? 0)}</div>${extra}</div>`;
   return k('Leads', t.leads) + k('Qualified', t.qualified) + k('Calls booked', t.booked) +
-    k('Closed won', t.won, `<div class="x">${esc(money(t.won_cents))}</div>`);
+    k('Closed won', t.won, `<div class="x">${esc(money(t.won_cents))}</div>`) +
+    (t.started != null ? k('Started (partial)', t.started) + k('Not a fit', t.not_fit) : '');
 }
 
 export function renderAttribution(data) {
@@ -152,7 +162,24 @@ export function renderAttribution(data) {
       : '<tr><td colspan="5" class="muted">No data</td></tr>';
     return `<div class="card"><h3>${esc(title)}</h3><div class="tw"><table><thead><tr><th>Key</th><th class="num">Leads</th><th class="num">Qual.</th><th class="num">Booked</th><th class="num">Won</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
   };
-  return `<h2>Attribution</h2><div class="attr">${table('Source', a.source)}${table('Video word', a.v)}${table('Partner ref', a.ref)}</div>`;
+  return `<h2>Attribution</h2><div class="attr">${table('Source', a.source)}${table('Video word', a.v)}${table('Partner ref', a.ref)}</div>${renderGoFunnel(data)}`;
+}
+
+// /go headline test (card 6176a161): views -> video plays -> CTA clicks -> started -> applications -> qualified -> booked per
+// variant (views/plays/clicks = distinct sessions without bots or the team), and how many sessions answered each popup question.
+export function renderGoFunnel(data) {
+  const f = data && data.go_funnel;
+  if (!f || !Array.isArray(f.rows)) return '';
+  const cols = Array.isArray(f.cols) ? f.cols : [];
+  const head = `<tr><th>Variant</th>${cols.map(([, l]) => `<th class="num">${esc(l)}</th>`).join('')}</tr>`;
+  const rate = (a, b) => (b ? `<span class="muted"> ${esc(Math.round((a / b) * 1000) / 10)}%</span>` : '');
+  const body = f.rows.map((r) => `<tr><td>${esc(String(r.variant).toUpperCase())}</td>${cols.map(([k], i) => `<td class="num">${esc(r[k] ?? 0)}${i ? rate(r[k] || 0, r[cols[i - 1][0]] || 0) : ''}</td>`).join('')}</tr>`).join('');
+  const steps = Array.isArray(data.app_steps) ? data.app_steps : [];
+  const stepRows = steps.length
+    ? steps.map((s) => `<tr><td>${esc(s.label)}</td><td class="num">${esc(s.n ?? 0)}</td></tr>`).join('')
+    : '<tr><td colspan="2" class="muted">No data</td></tr>';
+  return `<h2>/go funnel by headline</h2><div class="card"><div class="tw"><table><thead>${head}</thead><tbody>${body}</tbody></table></div></div>` +
+    `<h2>Application popup: sessions per question</h2><div class="card"><div class="tw"><table><thead><tr><th>Step</th><th class="num">Sessions</th></tr></thead><tbody>${stepRows}</tbody></table></div></div>`;
 }
 
 const FIELD_ORDER = [
@@ -168,6 +195,10 @@ const FIELD_ORDER = [
   ['voice_opt_out_at', 'AI calls off (STOP)', 'date'],
   ['call_goal', 'AI call: main goal'], ['call_channels', 'AI call: channels / links'], ['call_decision', 'AI call: partner / decision-maker'],
   ['call_heard', 'AI call: how they heard'], ['call_questions', 'AI call: questions'],
+  ['app_role', 'App: describes them'], ['app_revenue', 'App: monthly revenue'], ['app_platforms', 'App: posts on'], ['app_presence', 'App: how they show up'],
+  ['app_blocker', 'App: biggest blocker'], ['app_invest', 'App: ready to invest'], ['app_timeline', 'App: first videos live'],
+  ['app_showup_at', 'App: show-up promise', 'date'], ['app_score', 'App: score (0-100)'], ['app_step', 'App: last step'],
+  ['app_done_at', 'App: finished', 'date'], ['app_page', 'App: page'], ['app_variant', 'App: /go variant'],
 ];
 
 // Two-way SMS thread (src/sms_flow.js). Every value escaped; bodies as text only.

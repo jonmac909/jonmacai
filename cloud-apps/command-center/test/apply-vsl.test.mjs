@@ -43,16 +43,16 @@ test('planted: the old hero fails every check, the new page passes', async () =>
   assert.deepEqual(heroProblems(live), []);
 });
 
-test('blank VSL_URL (YouTube constant off): the placeholder player renders, accessible, scrolls to #qualify, decorative bar hidden', async () => {
+test('blank VSL_URL (YouTube constant off): the placeholder player renders, accessible, opens the application popup, decorative bar hidden', async () => {
   const h = applyPage({ VSL_URL: '', VSL_YOUTUBE_ID: '' });
   assert.equal((h.match(/class="vsl"/g) || []).length, 1, 'exactly one player');
-  assert.match(h, /<div class="vsl-ph" role="button" tabindex="0" aria-label="Watch the overview \(scrolls to the booking form\)">/);
+  assert.match(h, /<div class="vsl-ph" role="button" tabindex="0" aria-label="Watch the overview \(opens the booking questions\)">/);
   assert.match(h, /<div class="vsl-bar" aria-hidden="true">.*<span>0:00<\/span><span class="vsl-track">/);
   assert.match(h, /<span class="vsl-play" aria-hidden="true">/);
   assert.match(h, /\.vsl-play\{[^}]*border-radius:50%[^}]*background:#2563EB/);
   assert.match(h, /\.vsl-ph:focus-visible\{outline:2px solid/);
-  assert.match(h, /document\.getElementById\('qualify'\)[\s\S]*ph\.addEventListener\('click',go\)[\s\S]*e\.key==='Enter'/);
-  assert.ok(h.indexOf('id="qualify"') > h.indexOf('class="vsl"'), 'booking form is below the player');
+  assert.match(h, /function go\(\)\{if\(window\.mfApp\)window\.mfApp\.open\(\)\}[\s\S]*ph\.addEventListener\('click',go\)[\s\S]*e\.key==='Enter'/);
+  assert.ok(h.indexOf('data-app-open>Book a Call') > h.indexOf('class="vsl"'), 'the Book a Call button is below the player');
   assert.doesNotMatch(h, /<iframe src=|<video /);
 });
 
