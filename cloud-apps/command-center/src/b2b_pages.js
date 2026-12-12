@@ -72,6 +72,7 @@ input,select,textarea,button{font-size:16px;font-family:inherit}
 .foot{border-top:1px solid var(--line);margin-top:28px}
 .foot .wrap{padding-block:28px 40px;display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:space-between;color:var(--muted);font-size:13.5px}
 .foot a{color:var(--muted)}.foot a:hover{color:var(--ink)}
+.foot .fnote{flex-basis:100%;font-size:12.5px}
 table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:10px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-weight:600;color:var(--muted);font-size:13px}
 .tl{list-style:none;margin:0;padding:0;counter-reset:s}
 .tl li{position:relative;padding:0 0 18px 46px}.tl li:before{counter-increment:s;content:counter(s);position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;background:var(--blue-soft);border:1px solid rgba(59,130,246,0.5);color:var(--blue-text);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600}
@@ -96,7 +97,10 @@ ${canonical ? `<link rel="canonical" href="${canonical}"><meta property="og:url"
 export const LOGO_DARK = '/apply/brand/macframes-logo-dark.png';
 const logoImg = (h) => `<img src="${LOGO_DARK}" alt="MacFrames" width="${Math.round(493 * h / 128)}" height="${h}">`;
 const header = (right = '', cls = '') => `<header class="hdr${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="logo">${logoImg(30)}</span>${right}</div></header>`;
-const footer = (text, links = '', cls = '') => `<footer class="foot${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="flogo">${logoImg(20)}<span>${text}</span></span>${links ? `<span>${links}</span>` : ''}</div></footer>`;
+const footer = (text, links = '', cls = '', note = '') => `<footer class="foot${cls ? ` ${cls}` : ''}"><div class="wrap"><span class="flogo">${logoImg(20)}<span>${text}</span></span>${links ? `<span>${links}</span>` : ''}${note ? `<span class="fnote">${note}</span>` : ''}</div></footer>`;
+// macframes.io only (card t_12cd15251a88451a): the one privacy line under the footer links (src/mftrack.js).
+export const PRIVACY_NOTE = 'We count visits with a first-party cookie and never sell your data.';
+const isMf = (paths) => paths?.label === 'macframes.io';
 
 // A video slot: YouTube, Loom or MP4 from config, else '' (the caller shows the studio showcase instead).
 export function videoSlot(url, label) {
@@ -292,10 +296,11 @@ window.mfBook=function(url,lead,opt){
  function fallback(){if(ready||done)return;box.hidden=true;fb.hidden=false}
  // v2: the booking's start/end (ISO) and the meeting link, when the event has them, ride along for display on /booked only.
  function okT(s){return typeof s==='string'&&s.length<=40&&/^\\d{4}-\\d{2}-\\d{2}T/.test(s)&&!isNaN(Date.parse(s))}
- function booked(e){if(done)return;done=true;var d=(e&&e.detail&&e.detail.data)||{},b=d.booking||{},s=d.startTime||b.startTime||'',en=d.endTime||b.endTime||'',mt=d.videoCallUrl||(b.metadata&&b.metadata.videoCallUrl)||'',p=[];
+ function booked(e){if(done)return;done=true;if(W.mfEv)W.mfEv('cal_booked');var d=(e&&e.detail&&e.detail.data)||{},b=d.booking||{},s=d.startTime||b.startTime||'',en=d.endTime||b.endTime||'',mt=d.videoCallUrl||(b.metadata&&b.metadata.videoCallUrl)||'',p=[];
   if(lead)p.push('lead='+encodeURIComponent(lead));if(okT(s))p.push('start='+encodeURIComponent(s));if(okT(en))p.push('end='+encodeURIComponent(en));
   if(typeof mt==='string'&&mt.length<=300&&/^https:\\/\\/[^\\s"'<>]+$/.test(mt))p.push('meet='+encodeURIComponent(mt));
   W.location.href=${JSON.stringify(BOOKED_URL)}+(p.length?'?'+p.join('&'):'')}
+ if(W.mfOnce)W.mfOnce('cal_shown');
  var ft=W.setTimeout(fallback,opt.timeout||15000);
  if(!/(^|\\.)cal\\.com$/.test(u.hostname)){var f=D.createElement('iframe'),eu=new URL(u.toString());if(/calendly\\.com$/.test(eu.hostname))eu.searchParams.set('embed_domain',W.location.hostname);
   f.className='book';f.title='Book a call';f.src=eu.toString();f.onload=function(){ready=true};box.innerHTML='';box.appendChild(f);return}
@@ -434,6 +439,32 @@ export function vslPlayer(url) {
   return `<div class="vsl" data-vsl="placeholder"><div class="vsl-ph" role="button" tabindex="0" aria-label="Watch the overview (scrolls to the booking form)"><span class="vsl-play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span>${bar}</div></div>`;
 }
 
+// macframes.io page events (card t_12cd15251a88451a, src/mftrack.js): a small beacon to POST /api/mf/e with the same
+// first-party visitor/session cookies the page view set. VSL play, 25/50/75/95% watched, unmute, form start (first focus),
+// form submit, CTA and Cal.com clicks, outbound Skool/WhatsApp/other links. At most 80 events a page; never throws.
+export const TRACK_JS = `
+(function(){
+var sent={},n=0,P=location.pathname;
+function ev(name,v){if(n>=80)return;n++;try{var b=JSON.stringify({n:name,v:v?String(v).slice(0,120):'',p:P});
+ if(navigator.sendBeacon&&navigator.sendBeacon('/api/mf/e',new Blob([b],{type:'text/plain'})))return;
+ if(window.fetch)fetch('/api/mf/e',{method:'POST',body:b,keepalive:true,credentials:'same-origin',headers:{'Content-Type':'text/plain'}}).catch(function(){})}catch(e){}}
+function once(name,v){var k=name+'|'+(v||'');if(sent[k])return;sent[k]=1;ev(name,v)}
+window.mfEv=ev;window.mfOnce=once;
+try{
+[].forEach.call(document.querySelectorAll('video'),function(vd){var w=/^\\/booked\\/?$/.test(P)?'booked':vd.closest&&vd.closest('.vsl')?'hero':'other',m=[25,50,75,95],mu=vd.muted||vd.volume===0;
+ vd.addEventListener('play',function(){once('vsl_play',w)});
+ vd.addEventListener('timeupdate',function(){var d=vd.duration;if(!(d>0)||!isFinite(d))return;var p=vd.currentTime/d*100;m.forEach(function(x){if(p>=x)once('vsl_'+x,w)})});
+ vd.addEventListener('volumechange',function(){var now=vd.muted||vd.volume===0;if(mu&&!now)once('vsl_unmute',w);mu=now})});
+var f=document.getElementById('qf');if(f){f.addEventListener('focusin',function(){once('form_start')});f.addEventListener('submit',function(){once('form_submit')})}
+document.addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href')||'';
+ if(h.charAt(0)==='#'){if(h==='#qualify'||h==='#apply')ev('cta_click');return}
+ if(a.id==='calFallbackLink'){ev('book_click');return}
+ var u;try{u=new URL(a.href,location.href)}catch(x){return}if(u.hostname===location.hostname)return;var host=u.hostname.replace(/^www\\./,'');
+ if(/(^|\\.)skool\\.com$/.test(host))ev('out_skool',host);else if(/^wa\\.me$|(^|\\.)whatsapp\\.com$/.test(host))ev('out_whatsapp',host);else if(/(^|\\.)cal\\.com$/.test(host))ev('book_click',host);else ev('out_other',host)},true);
+}catch(e){}
+})();
+`;
+
 // Placeholder player: click, tap, Enter or Space scrolls to the booking card.
 const VSL_JS = `
 (function(){
@@ -559,8 +590,8 @@ ${ctaBtn()}
 ${ctaBtn()}</div>
 </section>
 </main>
-${footer('by Jon Mac', `<a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`)}`;
-  return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS, script: BOOK_JS + APPLY_JS + MEDIA_JS + VSL_JS, canonical: CANONICAL });
+${footer('by Jon Mac', `<a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`, '', isMf(paths) ? PRIVACY_NOTE : '')}`;
+  return shell('MacFrames: AI Content Machine · Book a Call', body, { extraCss: APPLY_CSS, script: BOOK_JS + APPLY_JS + MEDIA_JS + VSL_JS + (isMf(paths) ? TRACK_JS : ''), canonical: CANONICAL });
 }
 
 // ---- macframes.io/booked: the 4-step thank-you page after booking (Jon 2026-12-10, cards t_a22587f7cc79496c + v2 redesign) ----
@@ -892,8 +923,8 @@ ${ARROW}
 </div>
 </section>
 </main>
-${footer('by Jon Mac', `<a href="https://macframes.io/">macframes.io</a> &middot; <a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`, 'bkf')}`;
-  return shell('Your call is booked · MacFrames', body, { extraCss: BOOKED_CSS, script: BOOKED_JS + MEDIA_JS });
+${footer('by Jon Mac', `<a href="https://macframes.io/">macframes.io</a> &middot; <a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`, 'bkf', isMf(paths) ? PRIVACY_NOTE : '')}`;
+  return shell('Your call is booked · MacFrames', body, { extraCss: BOOKED_CSS, script: BOOKED_JS + MEDIA_JS + (isMf(paths) ? TRACK_JS : '') });
 }
 
 const SPEC_CSS = `
@@ -916,9 +947,9 @@ export function specPage(paths = APPLY_PATHS) {
 <h2>The 120-day guarantee</h2><p>${esc(GUARANTEE)}</p><p class="mut sm">${esc(DISCLAIMER)}</p>
 <h2>Next step</h2><p><a href="${paths.home}#apply">${CTA_TEXT}</a> at ${paths.label}.</p>
 </main></div>
-${footer('by Jon Mac', '', 'noprint')}
+${footer('by Jon Mac', '', 'noprint', isMf(paths) ? PRIVACY_NOTE : '')}
 <script>if(new URLSearchParams(location.search).get('print')==='1')addEventListener('load',function(){setTimeout(function(){window.print()},300)});</script>`;
-  return shell('MacFrames 1-page spec', body, { extraCss: SPEC_CSS });
+  return shell('MacFrames 1-page spec', body, { extraCss: SPEC_CSS, script: isMf(paths) ? TRACK_JS : '' });
 }
 
 const DEMO_CSS = `

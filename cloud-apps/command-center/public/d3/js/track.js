@@ -20,6 +20,7 @@ export const API = {
   audit: '/track2/audit', // GET ?range= : stored clicks, removed by reason, kept
   mrr: '/track2/mrr', // GET Skool and Viral View MRR (src/mrr.js)
   recentSales: '/track2/sales/recent', // GET ?range=&limit= : newest sales, matched or not
+  macframes: '/track2/macframes', // GET ?range=&source=&bots=1&team=1 : macframes.io visits, sources, funnel (src/mftrack.js)
 };
 // The Skool link tracker (jonmac.ai/track, src/skool.js): the same reads /track draws from, so every count matches it.
 // Absolute paths (no API_BASE). Only the email-step toggle writes here; add a link, reset and the sequence stay on /track.
@@ -54,7 +55,7 @@ export function trackRoute(hash) {
   if (String(parts[0] || '').toLowerCase() !== 'track') return { view: 'home' };
   const a = String(parts[1] || '').toLowerCase();
   if (!a) return { view: 'home' };
-  if (a === 'insights' || a === 'competitors' || a === 'links' || a === 'leads') return { view: a };
+  if (a === 'insights' || a === 'competitors' || a === 'links' || a === 'leads' || a === 'macframes') return { view: a };
   if (a === 'piece') return /^[\w-]{1,64}$/.test(parts[2] || '') ? { view: 'piece', id: parts[2] } : { view: 'home' };
   const code = codeOf(a);
   return code ? { view: 'platform', id: code } : { view: 'home' };
@@ -68,6 +69,15 @@ export function rangeQuery(tk) {
   return `range=${tk.range === 'custom' ? '7d' : encodeURIComponent(tk.range || '7d')}`;
 }
 
+// macframes.io section (#track/macframes, src/mftrack.js): its own range (30 days by default), source and bots/team filters.
+export const MF_RANGES = [['today', 'Today'], ['yesterday', 'Yesterday'], ['7d', '7 days'], ['30d', '30 days'], ['90d', '90 days'], ['this_month', 'This month'], ['last_month', 'Last month'], ['all', 'All time'], ['custom', 'Custom']];
+export const mfState = (tk) => (tk.mf ||= { range: '30d', from: '', to: '', source: '', bots: false, team: false });
+export function mfQuery(tk) {
+  const m = mfState(tk);
+  const r = m.range === 'custom' && /^\d{4}-\d{2}-\d{2}$/.test(m.from) && /^\d{4}-\d{2}-\d{2}$/.test(m.to) ? `range=custom&from=${m.from}&to=${m.to}` : `range=${m.range === 'custom' ? '30d' : encodeURIComponent(m.range || '30d')}`;
+  return [r, m.source ? `source=${encodeURIComponent(m.source)}` : '', m.bots ? 'bots=1' : '', m.team ? 'team=1' : ''].filter(Boolean).join('&');
+}
+
 // What one load reads: the key changes when the view, the range or a server-side filter changes.
 export function trackPaths(route, tk) {
   const q = rangeQuery(tk);
@@ -76,6 +86,7 @@ export function trackPaths(route, tk) {
     return { main: `${API.platform(route.id)}?${f}` };
   }
   if (route.view === 'piece') return { main: `${API.piece(route.id)}?${q}`, skool: SKOOL.data };
+  if (route.view === 'macframes') return { main: `${API.macframes}?${mfQuery(tk)}` };
   if (route.view === 'links') return { main: SKOOL.data };
   if (route.view === 'leads') return { main: SKOOL.leads };
   if (route.view === 'insights') return { main: API.insights, outliers: API.outliers, collectors: API.collectors };
@@ -220,7 +231,7 @@ function header(route, tk) {
     ? `<div class="tkcustom"><label>From <input type="date" data-tkfrom value="${esc(tk.from)}"></label><label>To <input type="date" data-tkto value="${esc(tk.to)}"></label><button type="button" class="btn sm" data-tkapply>Apply</button></div>`
     : '';
   return `<div class="tkhead"><h1>Track</h1><p class="mut">Views, clicks, sales, upsells and revenue for every piece, on every platform. <a href="#track-old">Old Track page</a></p></div>
-<div class="tkbarrow"><nav class="tktabs" aria-label="Track">${tab('#track', 'Overview', home)}${tab('#track/links', 'Short links', route.view === 'links')}${tab('#track/leads', 'Leads', route.view === 'leads')}${tab('#track/insights', 'Insights', route.view === 'insights')}${tab('#track/competitors', 'Competitors', route.view === 'competitors')}</nav>${usesRange ? `<div class="seg tkrange" role="group" aria-label="Date range">${ranges}</div>` : ''}</div>${custom}`;
+<div class="tkbarrow"><nav class="tktabs" aria-label="Track">${tab('#track', 'Overview', home)}${tab('#track/links', 'Short links', route.view === 'links')}${tab('#track/leads', 'Leads', route.view === 'leads')}${tab('#track/insights', 'Insights', route.view === 'insights')}${tab('#track/competitors', 'Competitors', route.view === 'competitors')}${tab('#track/macframes', 'macframes.io', route.view === 'macframes')}</nav>${usesRange ? `<div class="seg tkrange" role="group" aria-label="Date range">${ranges}</div>` : ''}</div>${custom}`;
 }
 
 // ---- views ----
@@ -576,6 +587,47 @@ function pieceLinks(p, skool) {
   return mine.length ? card(`Skool short links (${mine.length})`, linkTable(mine), '<a href="#track/links">All short links</a>') : '';
 }
 
+// ---- macframes.io (src/mftrack.js mfAggregate). Visits = sessions (30 min); times are Kelowna. ----
+const MF_EVENT_LABEL = { vsl_play: 'played video', vsl_25: 'watched 25%', vsl_50: 'watched 50%', vsl_75: 'watched 75%', vsl_95: 'watched 95%', vsl_unmute: 'unmuted', form_start: 'started form', form_submit: 'sent form', cta_click: 'clicked Book a Call', cal_shown: 'saw calendar', book_click: 'opened booking link', cal_booked: 'booked', booked_view: 'booked page', lead: 'became a lead', out_skool: 'went to Skool', out_whatsapp: 'went to WhatsApp', out_other: 'outside link' };
+const COUNTRY = (() => { try { return new Intl.DisplayNames(['en'], { type: 'region' }); } catch { return null; } })();
+export const countryName = (c) => { if (!c || c === '??') return 'Unknown'; try { return `${COUNTRY?.of(c) || c} (${c})`; } catch { return c; } };
+const pctTxt = (v) => (isNum(v) ? `${v}%` : '');
+function mfTable(title, rows, keyLabel, fmt = (k) => esc(k)) {
+  const body = arr(rows).length ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>${esc(keyLabel)}</th><th class="r">Visits</th><th class="r">Visitors</th><th class="r">Leads</th></tr></thead><tbody>${arr(rows).map((r) => `<tr><td>${fmt(r.key)}</td><td class="r">${int(r.visits)}</td><td class="r">${int(r.visitors)}</td><td class="r">${int(r.leads)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mut tkempty">No visits yet</p>';
+  return card(title, body);
+}
+function mfBars(values, labels, aria) {
+  const max = Math.max(...values.map(n0), 1);
+  return `<div class="tkchart mfbars" role="img" aria-label="${esc(aria)}">${values.map((v, i) => `<span class="tkbar" style="height:${Math.max(2, Math.round((n0(v) / max) * 100))}%" title="${esc(`${labels[i]}: ${int(v)} visits`)}"></span>`).join('')}</div>`;
+}
+function mfFilters(d, tk) {
+  const m = mfState(tk);
+  const opt = (v, l, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
+  const sources = [...new Set([...arr(d.sources), m.source].filter(Boolean))];
+  const custom = m.range === 'custom' ? `<label>From <input type="date" data-mffrom value="${esc(m.from)}"></label><label>To <input type="date" data-mfto value="${esc(m.to)}"></label><button type="button" class="btn sm" data-mfapply>Apply</button>` : '';
+  return `<div class="mffilters"><label>Dates <select data-mfrange>${MF_RANGES.map(([k, l]) => opt(k, l, m.range === k)).join('')}</select></label>
+<label>Source <select data-mfsource>${opt('', 'All sources', !m.source)}${sources.map((x) => opt(x, x, m.source === x)).join('')}</select></label>
+<label><input type="checkbox" data-mfbots${m.bots ? ' checked' : ''}> Include bots</label><label><input type="checkbox" data-mfteam${m.team ? ' checked' : ''}> Include team</label>${custom}</div>`;
+}
+export function mfView(d = {}, tk = {}) {
+  const t = d.totals || {};
+  const ex = d.excluded || {};
+  const left = [!d.filters?.bots && n0(ex.bots) ? `${int(ex.bots)} bot visits` : '', !d.filters?.team && n0(ex.team) ? `${int(ex.team)} team visits` : ''].filter(Boolean);
+  const head = card('macframes.io visits', `${mfFilters(d, tk)}<div class="tkstats">${stat('Visits', int(t.visits))}${stat('Unique visitors', int(t.visitors))}${stat('New visitors', int(t.new_visitors))}${stat('Page views', int(t.pageviews))}${stat('Leads', int(t.leads))}${stat('Booked calls', int(t.booked))}</div>
+<p class="mut">A visit is one sitting (a new one after 30 minutes away). Times are Kelowna time. ${left.length ? `Not counted: ${left.join(', ')}.` : 'Bots and team visits are not counted.'}${d.note ? ` ${esc(d.note)}` : ''}${n0(d.log_errors) ? ` Logging errors in this range: ${int(d.log_errors)}.` : ''}${d.capped ? ' This range has more visits than one read holds: the oldest are left out. Pick a shorter range.' : ''}</p>`);
+  const daily = arr(d.daily);
+  const days = card('Visits per day', daily.length ? `${mfBars(daily.map((x) => x.visits), daily.map((x) => `${x.date} (${int(x.visitors)} unique visitors)`), 'Visits per day')}<div class="tkaxis mut"><span>${esc(daily[0].date)}</span><span>${esc(daily[daily.length - 1].date)}</span></div>
+<details><summary>Day by day numbers</summary><div class="tkwrap"><table class="tktable"><thead><tr><th>Day</th><th class="r">Visits</th><th class="r">Unique visitors</th></tr></thead><tbody>${[...daily].reverse().map((x) => `<tr><td>${esc(x.date)}</td><td class="r">${int(x.visits)}</td><td class="r">${int(x.visitors)}</td></tr>`).join('')}</tbody></table></div></details>` : '<p class="mut tkempty">No visits yet</p>');
+  const funnel = card('Funnel', `<div class="tkwrap"><table class="tktable"><thead><tr><th>Step</th><th class="r">People</th><th class="r">Of the step before</th><th class="r">Of all visitors</th></tr></thead><tbody>${arr(d.funnel).map((s) => `<tr><td>${esc(s.label)}</td><td class="r">${int(s.n)}</td><td class="r">${pctTxt(s.rate)}</td><td class="r">${pctTxt(s.of_first)}</td></tr>`).join('')}</tbody></table></div><p class="mut">People = different visitors in the range. Video steps count the video at the top of the page.</p>`);
+  const hours = arr(d.by_hour).length === 24 ? d.by_hour : Array(24).fill(0);
+  const hourCard = card('Hour of day (Kelowna)', `${mfBars(hours, hours.map((_, h) => `${h}:00`), 'Visits by hour of day, Kelowna time')}<div class="tkaxis mut"><span>0:00</span><span>12:00</span><span>23:00</span></div>`);
+  const wd = arr(d.by_weekday);
+  const wdCard = card('Day of week', `<div class="tkwrap"><table class="tktable"><thead><tr>${wd.map((x) => `<th class="r">${esc(x.day)}</th>`).join('')}</tr></thead><tbody><tr>${wd.map((x) => `<td class="r">${int(x.visits)}</td>`).join('')}</tr></tbody></table></div><p class="mut">Visits by weekday, Kelowna time.</p>`);
+  const recentRows = arr(d.recent).map((r) => `<tr><td>${esc(r.time)}</td><td>${esc(r.source)}${r.is_bot ? ' <small class="mut">bot</small>' : ''}${r.team ? ' <small class="mut">team</small>' : ''}</td><td>${esc(r.campaign || '')}</td><td>${esc([r.city, r.country].filter(Boolean).join(', ') || 'Unknown')}</td><td>${esc([r.device, r.browser, r.os].filter(Boolean).join(', '))}${r.new_visitor ? '' : ' <small class="mut">return</small>'}</td><td>${esc(arr(r.pages).join(' '))}</td><td>${esc([...new Set(arr(r.events))].map((e) => MF_EVENT_LABEL[e] || e).join(', '))}</td><td>${r.lead ? 'Yes' : 'No'}</td></tr>`).join('');
+  const recent = card('Recent visits', recentRows ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>Time (Kelowna)</th><th>Source</th><th>Campaign</th><th>Where</th><th>Device</th><th>Pages</th><th>What they did</th><th>Lead</th></tr></thead><tbody>${recentRows}</tbody></table></div><p class="mut">Newest 50 visits.</p>` : '<p class="mut tkempty">No visits yet</p>');
+  return `${head}${days}${funnel}<div class="mfgrid">${mfTable('By source', d.by_source, 'Source')}${mfTable('By campaign', d.by_campaign, 'Campaign')}${mfTable('By country', d.by_country, 'Country (top 15)', (k) => esc(countryName(k)))}${mfTable('By device', d.by_device, 'Device')}${hourCard}${wdCard}</div>${recent}`;
+}
+
 export function renderTrack(data, route, ui = {}, now = Date.now()) {
   const tk = tkState(ui);
   const r = route || { view: 'home' };
@@ -586,6 +638,7 @@ export function renderTrack(data, route, ui = {}, now = Date.now()) {
   else if (r.view === 'piece') body = pieceView(data.main || {}, tk, data.skool);
   else if (r.view === 'links') body = linksView(data.main || {});
   else if (r.view === 'leads') body = leadsView(data.main || {});
+  else if (r.view === 'macframes') body = mfView(data.main || {}, tk);
   else if (r.view === 'insights') body = insightsView(data);
   else if (r.view === 'competitors') body = competitorsView(data, tk);
   else body = homeView(data.main || {}, data.skool, data.audit, data.mrr, data.recent);
@@ -599,6 +652,7 @@ export function trackClick(e, ui, { render, reload, send, go, copy }) {
   const range = t.closest('[data-tkrange]');
   if (range) { tk.range = range.dataset.tkrange; if (tk.range !== 'custom') reload(); else render(); return true; }
   if (t.closest('[data-tkapply]')) { if (tk.from && tk.to) reload(); return true; }
+  if (t.closest('[data-mfapply]')) { const m = mfState(tk); if (m.from && m.to) reload(); return true; }
   const sort = t.closest('[data-tksort]');
   if (sort) {
     const k = sort.dataset.tksort;
@@ -642,6 +696,10 @@ export function trackChange(e, ui, { reload, render }) {
   if (t.matches('[data-tkftag]')) { tk.ftag = t.value; reload(); return true; }
   if (t.matches('[data-tkfformat]')) { tk.fformat = t.value; reload(); return true; }
   if (t.matches('[data-tkfposted]')) { tk.fposted = t.value; render(); return true; }
+  if (t.matches('[data-mfrange]')) { const m = mfState(tk); m.range = t.value; if (m.range !== 'custom') reload(); else render(); return true; }
+  if (t.matches('[data-mfsource]')) { mfState(tk).source = t.value; reload(); return true; }
+  if (t.matches('[data-mfbots]')) { mfState(tk).bots = !!t.checked; reload(); return true; }
+  if (t.matches('[data-mfteam]')) { mfState(tk).team = !!t.checked; reload(); return true; }
   return trackInput(e, ui);
 }
 
@@ -657,6 +715,8 @@ export function trackInput(e, ui, piece) {
   if (t.matches('[data-tkcomp]')) { tk.comp[t.dataset.tkcomp] = t.value; return true; }
   if (t.matches('[data-tkfrom]')) { tk.from = t.value; return true; }
   if (t.matches('[data-tkto]')) { tk.to = t.value; return true; }
+  if (t.matches('[data-mffrom]')) { mfState(tk).from = t.value; return true; }
+  if (t.matches('[data-mfto]')) { mfState(tk).to = t.value; return true; }
   return false;
 }
 
