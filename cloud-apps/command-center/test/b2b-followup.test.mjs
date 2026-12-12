@@ -361,8 +361,12 @@ test('Emily (text replies): 2b answer to notes + thanks, "no" after SMS 4 gets t
   await env.DB.prepare("UPDATE b2b_followup SET status = 'sent', sent_at = ? WHERE lead_id = ? AND kind = 'sms4'").bind(new Date(timing.now()).toISOString(), lead.id).run();
   const no = await say('no');
   assert.equal(no.intent, 'send_link'); assert.match(texts().at(-1).body.text, /https:\/\/meet\.google\.com\/abc-defg-hij/);
+  const odd = await say('my dog ate my laptop lol');
+  assert.equal(odd.intent, 'other'); assert.match(texts().at(-1).body.text, /^Thanks Sarah! Jon will cover it with you on the call\.$/);
+  assert.ok(emails().some((e) => e.body.to[0] === JON_INBOX && /did not understand/.test(e.body.subject)), 'unknown text flagged to Jon');
   const yes = await say('Yes got it, thanks!');
   assert.equal(yes.intent, 'confirm'); assert.equal(yes.confirmed, true);
+  assert.match(texts().at(-1).body.text, /^Perfect, thanks Sarah! You're all set (today|tomorrow|on \w+day) at /);
   const c = (await rows(env, 'SELECT stage, confirmed_at, confirmed_via FROM b2b_leads WHERE id = ?', lead.id))[0];
   assert.equal(c.stage, 'Confirmed'); assert.equal(c.confirmed_via, 'sms');
   assert.equal((await say('yes')).confirmed, false, 'no double confirm');
@@ -390,6 +394,9 @@ test('Emily (text replies): 2b answer to notes + thanks, "no" after SMS 4 gets t
   assert.equal(classifySms('I need to cancel', null), 'cancel');
   assert.equal(classifySms('yes', 'daybefore'), 'confirm');
   assert.equal(isConfirm("Yes but I can't make it"), false);
+  assert.equal(classifySms('Thanks so much!', 'daybefore'), 'ack');
+  assert.equal(classifySms('thank you', null), 'ack');
+  assert.equal(classifySms('my dog ate my laptop', 'daybefore'), 'other');
 });
 
 test('reply inbox: a "yes" email confirms the lead and is forwarded to Jon (never jonstagger@gmail.com), with no auto-reply; duplicates ignored', async () => {
