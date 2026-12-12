@@ -1535,3 +1535,9 @@ html[data-theme="dark"] body{background:#0b0b0c}
   .d3 .tkmock .tmarrow{flex:1 1 100%;flex-direction:row;justify-content:flex-start}
   .d3 .tkmock .tmstep{flex:1 1 100%}
 }
+/* Track: macframes.io section (#track/macframes, track.js mfView) */
+.d3 .tkv2 .mfgrid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.d3 .tkv2 .mffilters{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:12px}
+.d3 .tkv2 .mffilters select,.d3 .tkv2 .mffilters input[type=date]{max-width:100%}
+.d3 .tkv2 .mfbars{height:110px}
+.d3 .tkv2 details summary{cursor:pointer;margin-top:8px}

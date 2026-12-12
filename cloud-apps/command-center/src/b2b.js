@@ -14,6 +14,7 @@ import { applyPage, bookedPage, specPage, demoPage, notFoundPage, CONSENT_VERSIO
 import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterWithScript, validTz, retryFailedCancels } from './telnyx_setter.js';
 import { smsOnBooked, smsOnCancelled, burstDone, modeFor, readSmsCfg, smsForCrm, smsSimulate } from './sms_flow.js';
 import { botOf } from './bots.js';
+import { trackPage, trackRedirect, mfEventApi, mfLeadTouch, MF_EVENT_PATH } from './mftrack.js';
 export { retryFailedCancels };
 
 export const STAGES = ['New Lead', 'Demo Sent', 'Demo Viewed', 'Applied', 'Call Booked', 'Showed', 'Closed Won'];
@@ -288,6 +289,7 @@ export async function applyApi(request, env) {
       ...ATTR.map((k) => a[k]), a.visitor_id, a.landing, a.referrer, ipHash, editKey, existing ? `Same email as earlier lead ${existing.id}` : null).run();
   if (phone) await env.DB.prepare('UPDATE b2b_leads SET phone = ? WHERE id = ?').bind(phone, id).run();
   await saveConsent(env.DB, id, body, nowIso);
+  await mfLeadTouch(env, request, id, nowIso, a); // macframes.io first/last touch (src/mftrack.js); never throws
   if (existing && ['New Lead', 'Demo Sent', 'Demo Viewed'].includes(existing.stage)) await setStage(env.DB, existing.id, 'Applied', nowIso);
   return json({ ok: true, lead_id: id, edit_key: tier === 'qualified' ? editKey : undefined, tier, next: nextFor(tier, cfg) });
 }
@@ -934,9 +936,9 @@ export async function macframesSite(request, env, ctx, url) {
   if (page) {
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': NOINDEX } });
     const cfg = await readConfig(env.DB);
-    if (page === 'booked') return html(bookedPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS));
-    if (page === 'spec') return html(specPage(MF_PATHS));
-    return html(applyPage(cfg, MF_PATHS));
+    // Visit tracking (src/mftrack.js): cookies on the page, the row written after it is sent; any error leaves the page as is.
+    const res = page === 'booked' ? html(bookedPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS)) : page === 'spec' ? html(specPage(MF_PATHS)) : html(applyPage(cfg, MF_PATHS));
+    return trackPage(request, env, ctx, url, res, page);
   }
   { const a = await applyAsset(request, env, p); if (a) return a; }
   { const mm = MF_MEDIA_PATH.exec(p); if (mm) return serveR2(request, env, `media/${mm[1]}.${mm[2]}`, mm[2] === 'mp4' ? 'video/mp4' : 'image/jpeg', MF_MEDIA_HEADERS); }
@@ -946,6 +948,7 @@ export async function macframesSite(request, env, ctx, url) {
   if (p === '/api/b2b/apply') {
     try { return await applyApi(request, env); } catch (err) { console.error('b2b api /apply (macframes.io)', err.message); return json({ ok: false, error: 'server_error' }, 500); }
   }
+  if (p === MF_EVENT_PATH) return mfEventApi(request, env); // page events beacon (src/mftrack.js), never throws
   if (p === '/api/b2b/precall') {
     try { return await precallApi(request, env); } catch (err) { console.error('b2b api /precall (macframes.io)', String(err?.message || err).slice(0, 120)); return json({ ok: false, error: 'server_error' }, 500); }
   }
@@ -970,7 +973,7 @@ export async function routeB2B(request, env, ctx, url) {
   const p = url.pathname;
   // The funnel moved to macframes.io (Jon 2026-12-10): the old pages 301 there with every query param kept byte for byte.
   // Their files (/apply/brand, /apply/fonts, /apply/img) stay here: /dash/b2b and /mf use the logo and favicon too.
-  if (MF_OLD.has(p)) return moved(`${MF_SITE}${MF_OLD.get(p)}${rawSearch(request.url)}`);
+  if (MF_OLD.has(p)) { trackRedirect(request, env, ctx, url); return moved(`${MF_SITE}${MF_OLD.get(p)}${rawSearch(request.url)}`); } // the hop is logged (kind 'redirect')
   { const a = await applyAsset(request, env, p); if (a) return a; }
   if (p.startsWith('/apply/')) return html(notFoundPage(), 404);
   if (p.startsWith('/demo/')) return demoRoute(request, env, ctx, p.slice('/demo'.length));
