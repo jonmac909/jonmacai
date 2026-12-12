@@ -208,7 +208,7 @@ test('a booking made after the last day shown still adds up: the chart says so a
   assert.equal(e.totals.booked, 1); assert.equal(e.booked_outside, 1);
   assert.equal(e.daily.reduce((a, x) => a + x.booked, 0), 0);
   const html = T.renderTrack({ main: { ok: true, ...e } }, { view: 'macframes' }, { tk: { mf: { range: '30d' } } });
-  assert.match(html, /1 booked call was booked after the last day shown/);
+  assert.match(html, /1 booked call was booked outside the days shown/);
 });
 
 test('a failing bookings read says so instead of quietly showing 0', async () => {
