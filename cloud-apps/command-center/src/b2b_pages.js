@@ -1153,14 +1153,14 @@ export const goHighlight = (t) => esc(t).replace(/\[([^\]]+)\]/g, '<em class="hl
 const GO_CSS = `
 body{background:radial-gradient(ellipse at top,rgba(37,99,235,0.18),transparent 62%) top center/100% 900px no-repeat,var(--bg)}
 .go{padding-top:clamp(22px,4.2vh,48px);padding-bottom:clamp(20px,3vh,32px);text-align:center}
-.go h1{font-size:clamp(30px,2.9vw,46px);font-weight:700;line-height:1.16;max-width:1160px;margin:0 auto 12px;text-wrap:balance}
+.go h1{font-size:clamp(24px,calc(21.5px + 0.75vw),38px);font-weight:700;line-height:1.15;max-width:1160px;margin:0 auto 12px;text-wrap:balance}
 .go .hl{font-style:normal;color:var(--blue-text)}
-.go .sub{color:#D4D4D8;font-weight:500;font-size:clamp(16px,1.45vw,20px);max-width:880px;margin:0 auto clamp(16px,2.6vh,24px);text-wrap:balance}
+.go .sub{color:#D4D4D8;font-weight:500;font-size:clamp(15px,1.45vw,20px);max-width:880px;margin:0 auto clamp(16px,2.6vh,24px);text-wrap:balance}
 .go .sub .ast{color:var(--blue-text);text-decoration:none;font-weight:700;padding:0 2px}
 .go .stage{width:min(100%,1000px,max(560px,calc((100svh - 400px) * 16 / 9)));margin:0 auto}
 .go .cta{margin:clamp(18px,2.8vh,26px) 0 0}
 .gof{margin-top:clamp(20px,5vh,56px)}.gof .wrap{justify-content:center;text-align:center;flex-direction:column;align-items:center;gap:10px;max-width:900px}
-@media(max-width:759px){.go h1{font-size:clamp(30px,8.6vw,34px);line-height:1.2}.go .stage{width:auto;margin-inline:calc(-1 * clamp(20px,5vw,32px))}.go .vsl{border-radius:0;border-left:0;border-right:0}}
+@media(max-width:759px){.go{padding-top:18px}.go h1{margin-bottom:10px}.go .sub{line-height:1.45;margin-bottom:14px}.go .stage{width:auto;margin-inline:calc(-1 * clamp(20px,5vw,32px))}.go .vsl{border-radius:0;border-left:0;border-right:0}}
 `;
 // pagePath: '/go', or '/' when the root serves this page (the popup's lead then records page '/').
 export function goPage(cfg = {}, variant = GO_DEFAULT_VARIANT, paths = MF_PATHS, pagePath = '/go') {
