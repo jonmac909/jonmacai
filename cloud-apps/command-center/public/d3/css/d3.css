@@ -1539,5 +1539,7 @@ html[data-theme="dark"] body{background:#0b0b0c}
 .d3 .tkv2 .mfgrid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
 .d3 .tkv2 .mffilters{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:12px}
 .d3 .tkv2 .mffilters select,.d3 .tkv2 .mffilters input[type=date]{max-width:100%}
+.d3 .tkv2 .mffilters label{display:inline-flex;flex-direction:row;align-items:center;gap:6px}
+.d3 .tkv2 .mffilters input[type=checkbox]{width:16px;height:16px;min-width:16px;margin:0;padding:0;flex:none}
 .d3 .tkv2 .mfbars{height:110px}
 .d3 .tkv2 details summary{cursor:pointer;margin-top:8px}
