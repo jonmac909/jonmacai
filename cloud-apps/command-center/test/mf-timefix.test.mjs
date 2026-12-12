@@ -130,3 +130,17 @@ test('page: a tab opened hidden sends early only after 3 s of being visible; hid
   b.show(); b.wait(3500);
   assert.equal(b.sent().length, 1); assert.ok(b.sent()[0].ms >= 2000 && b.sent()[0].ms <= 4000, `got ${b.sent()[0].ms}`);
 });
+
+test('group tables say how many visits have a time; a tile with no visits says so', () => {
+  const html = render(M.mfAggregate(FIX, OPTS));
+  assert.match(html, /<th class="r">With time<\/th><th class="r">Avg time<\/th>/);
+  const noLeads = render(M.mfAggregate({ ...FIX, leads: [] }, OPTS));
+  assert.match(noLeads, /no visits<\/small>/); assert.doesNotMatch(noLeads, /based on 0 of 0/);
+});
+
+test('page: the 15 s heartbeat is skipped when a send went out under 1 s before (server allows 1 write/s)', () => {
+  const b = browser(); b.hide(); b.wait(11800); b.show(); // early send due at 14.8 s, heartbeat at 15 s
+  b.wait(3300);
+  assert.equal(b.sent().length, 1, `sent ${JSON.stringify(b.sent().map((x) => x.ms))}`);
+  b.wait(15000); assert.equal(b.sent().length, 2, 'the next heartbeat goes out');
+});

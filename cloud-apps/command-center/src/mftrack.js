@@ -259,7 +259,7 @@ export async function mfEventApi(request, env) {
 // - refused (400, nothing stored): junk, a total smaller than the stored one, a total longer than the visit so far (its
 //   first page view + a little clock slack), another visitor's page view;
 // - a jump bigger than the time since the last stored beat (+ slack) is cut to that (a late beat costs a few seconds,
-//   then the next beats catch up); a page view's first total is at most FIRST_MAX (the first beat is due at 15 s);
+//   then the next beats catch up); a page view's first total is at most FIRST_MAX (the first beat is due at about 3 s visible, then every 15 s);
 // - a page view takes at most one write a second and BEATS_MAX writes; a visitor starts at most EVENT_MAX page views a window.
 export const TIME_CAP_MS = 60 * 60 * 1000;
 const TIME_SLACK_MS = 2000;

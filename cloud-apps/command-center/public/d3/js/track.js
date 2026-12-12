@@ -598,7 +598,7 @@ const MF_EVENT_LABEL = { vsl_play: 'played video', vsl_25: 'watched 25%', vsl_50
 const COUNTRY = (() => { try { return new Intl.DisplayNames(['en'], { type: 'region' }); } catch { return null; } })();
 export const countryName = (c) => { if (!c || c === '??') return 'Unknown'; try { return `${COUNTRY?.of(c) || c} (${c})`; } catch { return c; } };
 const pctTxt = (v) => (isNum(v) ? `${v}%` : '');
-// Time on site as "2m 14s" (null = "no data": a visit from before time counting started).
+// Time on site as "2m 14s" (null = "no data": a visit with no time row, e.g. from before time counting started).
 export function fmtDur(ms) {
   if (ms == null || !isNum(Number(ms))) return 'no data';
   const s = Math.round(Number(ms) / 1000);
@@ -608,7 +608,7 @@ export function fmtDur(ms) {
 }
 const sinceTxt = (iso) => { try { return new Date(iso).toLocaleDateString('en-US', { timeZone: 'America/Vancouver', month: 'short', day: 'numeric', year: 'numeric' }); } catch { return String(iso).slice(0, 10); } };
 function mfTable(title, rows, keyLabel, fmt = (k) => esc(k)) {
-  const body = arr(rows).length ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>${esc(keyLabel)}</th><th class="r">Visits</th><th class="r">Visitors</th><th class="r">Leads</th><th class="r">Booked</th><th class="r">Avg time</th><th class="r">Median time</th></tr></thead><tbody>${arr(rows).map((r) => `<tr><td>${fmt(r.key)}</td><td class="r">${int(r.visits)}</td><td class="r">${int(r.visitors)}</td><td class="r">${int(r.leads)}</td><td class="r">${int(r.booked)}</td><td class="r">${esc(fmtDur(r.avg_ms))}</td><td class="r">${esc(fmtDur(r.median_ms))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mut tkempty">No visits yet</p>';
+  const body = arr(rows).length ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>${esc(keyLabel)}</th><th class="r">Visits</th><th class="r">Visitors</th><th class="r">Leads</th><th class="r">Booked</th><th class="r">With time</th><th class="r">Avg time</th><th class="r">Median time</th></tr></thead><tbody>${arr(rows).map((r) => `<tr><td>${fmt(r.key)}</td><td class="r">${int(r.visits)}</td><td class="r">${int(r.visitors)}</td><td class="r">${int(r.leads)}</td><td class="r">${int(r.booked)}</td><td class="r">${int(r.timed)}</td><td class="r">${esc(fmtDur(r.avg_ms))}</td><td class="r">${esc(fmtDur(r.median_ms))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mut tkempty">No visits yet</p>';
   return card(title, body);
 }
 function mfBars(values, labels, aria, unit = 'visits') {
@@ -704,7 +704,7 @@ export function mfView(d = {}, tk = {}, replies = null) {
   const tm = d.time || {};
   const since = tm.since ? `Time on site is counted from ${esc(sinceTxt(tm.since))}: visits before that show "no data".` : 'Time on site is counted from the day it went live: visits before that show "no data".';
   // Each time tile says how many visits it is based on: only visits with time data count (no time row = "no data", never 0s).
-  const based = (n, m) => `<small class="mut">based on ${int(n)} of ${int(m)} visit${n0(m) === 1 ? '' : 's'}</small>`;
+  const based = (n, m) => `<small class="mut">${n0(m) ? `based on ${int(n)} of ${int(m)} visit${n0(m) === 1 ? '' : 's'}` : 'no visits'}</small>`;
   const tstat = (label, value, n, m) => `<div class="tkstat"><span class="mut">${esc(label)}</span><b>${value}</b>${based(n, m)}</div>`;
   const buckets = arr(tm.buckets);
   const timeCard = card('Time on site', `<div class="tkstats">${tstat('Average time on site', esc(fmtDur(tm.avg_ms)), tm.known, tm.visits)}${tstat('Median time on site', esc(fmtDur(tm.median_ms)), tm.known, tm.visits)}${tstat('Visits under 10 s', isNum(tm.under10_pct) ? `${tm.under10_pct}%` : 'no data', tm.known, tm.visits)}${tstat('Leads (median)', esc(fmtDur(tm.leads_median_ms)), tm.leads_known, tm.leads_visits)}${tstat('Not leads (median)', esc(fmtDur(tm.nonleads_median_ms)), tm.nonleads_known, tm.nonleads_visits)}</div>
