@@ -1540,5 +1540,11 @@ html[data-theme="dark"] body{background:#0b0b0c}
 .d3 .tkv2 .mffilters select,.d3 .tkv2 .mffilters input[type=date]{max-width:100%}
 .d3 .tkv2 .mffilters label{display:inline-flex;flex-direction:row;align-items:center;gap:6px}
 .d3 .tkv2 .mffilters input[type=checkbox]{width:16px;height:16px;min-width:16px;margin:0;padding:0;flex:none}
+.d3 .tkv2 .frtable td{vertical-align:top}.d3 .tkv2 .frtable .frtog{min-width:30px;padding:2px 8px;line-height:1.2}
+.d3 .tkv2 .frtable tr.frtest td{opacity:.7}
+.d3 .tkv2 .frtable tr.frmore td{border-top:0;padding-top:0}
+.d3 .tkv2 .frdl{display:grid;grid-template-columns:minmax(150px,max-content) 1fr;gap:4px 14px;margin:4px 0 8px}
+.d3 .tkv2 .frdl dt{color:var(--muted)}.d3 .tkv2 .frdl dd{margin:0;word-break:break-word}
+.d3 .tkv2 .frdrop{margin:12px 0 4px}.d3 .tkv2 .frdrop summary{cursor:pointer;font-weight:600}
 .d3 .tkv2 .mfbars{height:110px}
 .d3 .tkv2 details summary{cursor:pointer;margin-top:8px}

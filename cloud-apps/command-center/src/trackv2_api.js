@@ -11,6 +11,7 @@ import { lumpedJoinIds, missingSkoolRenewals, skoolCash, skoolCashflowFor } from
 import { clickFilter, clickAudit, hiddenLead, uniqueCols, uniqueClicks, countBy } from './trackfilter.js';
 import { mrrView } from './mrr.js';
 import { mfTrackView } from './mftrack.js';
+import { formReplies, formRepliesCsv } from './mf_replies.js';
 import { isPlaceholder } from './shortlinks.js';
 import { CHROME_STALE_MS, chromeOwned, STALE_MS, TOPIC_LABELS } from './trackv2_collect.js';
 
@@ -1168,6 +1169,9 @@ export async function handleTrackApi(request, env, rest) {
     if (seg[0] === 'collectors' && seg.length === 1 && m === 'GET') return json(await collectors(db));
     if (seg[0] === 'audit' && seg.length === 1 && m === 'GET') return json(await audit(db, parseRange(sp, now)));
     if (seg[0] === 'macframes' && seg.length === 1 && m === 'GET') return json(await mfTrackView(db, sp, parseRange(sp, now))); // macframes.io visits (src/mftrack.js)
+    // macframes.io Form replies (src/mf_replies.js): JSON for the page, CSV download
+    if (seg[0] === 'macframes' && seg.length === 2 && seg[1] === 'replies' && m === 'GET') return json(await formReplies(db, parseRange(sp, now)));
+    if (seg[0] === 'macframes' && seg.length === 2 && seg[1] === 'replies.csv' && m === 'GET') return await formRepliesCsv(db, parseRange(sp, now), sp);
     if (seg[0] === 'mrr' && seg.length === 1 && m === 'GET') return json(await mrrView(env, now)); // Overview MRR cards (src/mrr.js)
     if (seg[0] === 'outliers' && seg.length === 1 && m === 'GET') return json(await outliers(db, parseRange(sp, now)));
     if (seg[0] === 'insights' && seg.length === 1 && m === 'GET') return json(await insights(db, parseRange(sp, now), sp.get('date'), now));

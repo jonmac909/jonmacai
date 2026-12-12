@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
 import worker from '../src/worker.js';
 import './dnsstub.mjs';
-import { routeB2B, goVariant, appAnswers, appOutcome, ALL_STAGES, OFF_STAGES, STAGES } from '../src/b2b.js';
-import { appScore, APP_SCORE, goPage, GO_VARIANTS, goHighlight, MF_PATHS, VSL_YOUTUBE_ID, RESULTS_LINE, appClient, legalDisclaimer, LEGAL_DISCLAIMER, applyPage } from '../src/b2b_pages.js';
+import { routeB2B, goVariant, appAnswers, appOutcome, ALL_STAGES, OFF_STAGES, STAGES, APP_SESSION_SAVES_MAX } from '../src/b2b.js';
+import { appScore, APP_SCORE, APP_ROLE_WEIGHT, goPage, GO_VARIANTS, goHighlight, MF_PATHS, VSL_YOUTUBE_ID, RESULTS_LINE, appClient, legalDisclaimer, LEGAL_DISCLAIMER, applyPage } from '../src/b2b_pages.js';
 import { signSession, COOKIE } from '../src/auth.js';
 import { renderGoFunnel, renderPipeline, renderKpis } from '../public/d3/js/b2b.js';
 import { priceProblems } from './apply-offer.test.mjs';
@@ -21,20 +21,47 @@ async function mf(env, path, init = {}) {
   return r;
 }
 const app = (env, body, ip = '203.0.113.7') => mf(env, '/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip }, body: JSON.stringify({ step: 'app', ...body }) });
-const ANSWERS = { role: 'business', revenue: '50k_250k', platforms: ['youtube', 'instagram'], presence: 'clone', blocker: 'no_leads', invest: 'ready', timeline: '30_days', showup: true };
+const ANSWERS = { role: 'business', revenue: '50k_250k', offer: 'Coaching program, $3,000', position: 'owner', invest: 'ready', timeline: '30_days' };
 const WHO = { first_name: 'Qc', last_name: 'Tester', email: 'QC+app@example.com', social_url: 'youtube.com/@qc', page: '/go', variant: 'b', utm_source: 'meta', utm_campaign: 'go-test', landing: '/go?v=b&utm_source=meta' };
+// v2 (batch 2, 2026-12-12): what the browser has sent by each screen (1 role, 2 name, 3 email, 4 cell number, 5 revenue,
+// 6 offer, 7 role in the business, 8 link, 9 invest, 10 timeline).
+const upTo = (n, extra = {}) => {
+  const b = { final: false, last_step: ['q01_role', 'q02_name', 'q03_email', 'q04_phone', 'q05_revenue', 'q06_offer', 'q07_position', 'q08_link', 'q09_invest', 'q10_timeline'][n - 1], page: '/go', variant: 'b', utm_source: 'meta', utm_campaign: 'go-test', landing: '/go?v=b&utm_source=meta' };
+  const keys = ['role', null, null, null, 'revenue', 'offer', 'position', null, 'invest', 'timeline'];
+  b.answers = Object.fromEntries(keys.slice(0, n).filter(Boolean).map((k) => [k, ANSWERS[k]]));
+  if (n >= 2) { b.first_name = WHO.first_name; b.last_name = WHO.last_name; }
+  if (n >= 3) b.email = WHO.email;
+  if (n >= 4) { b.phone = '+16045550123'; b.sms_consent = false; b.tz = 'America/Vancouver'; }
+  if (n >= 8) b.social_url = WHO.social_url;
+  return { ...b, ...extra };
+};
+const AUTOMATION = ['b2b_reminders', 'b2b_followup', 'b2b_setter_jobs', 'b2b_sms_conv', 'b2b_sms_thread', 'b2b_bookings'];
+async function noAutomation(env) {
+  for (const t of AUTOMATION) assert.equal((await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t}`).first()).n, 0, `nothing in ${t}`);
+}
+const sessRow = (env, id) => env.DB.prepare('SELECT * FROM mf_app_sessions WHERE id = ?').bind(id).first();
 
-test('score: Q2 revenue + Q10 invest + Q11 timeline, 0-100, documented weights', () => {
+test('score (v2): revenue + invest + timeline as before, plus a small role weight; 0-100; role never disqualifies', () => {
   assert.deepEqual(APP_SCORE, { revenue: { under_10k: 5, '10k_50k': 15, '50k_250k': 30, '250k_plus': 40 }, invest: { ready: 35, free_up: 20, no: 0 }, timeline: { this_week: 25, '30_days': 18, '1_3_months': 8, exploring: 0 } });
-  assert.equal(appScore({ revenue: '250k_plus', invest: 'ready', timeline: 'this_week' }), 100);
-  assert.equal(appScore({ revenue: 'under_10k', invest: 'no', timeline: 'exploring' }), 5);
-  assert.equal(appScore(ANSWERS), 83);
+  assert.deepEqual(APP_ROLE_WEIGHT, { owner: 5, cofounder: 5, marketing: 0, other: -3 });
+  assert.equal(appScore(ANSWERS), 88, '30 + 35 + 18 + owner 5');
+  assert.equal(appScore({ ...ANSWERS, position: 'cofounder' }), 88, 'co-founder = owner');
+  assert.equal(appScore({ ...ANSWERS, position: 'marketing' }), 83, 'marketing is neutral');
+  assert.equal(appScore({ ...ANSWERS, position: 'other' }), 80, 'other is slightly lower');
+  assert.equal(appScore({ revenue: '250k_plus', invest: 'ready', timeline: 'this_week', position: 'owner' }), 100, '105 is kept at 100');
+  assert.equal(appScore({ revenue: 'under_10k', invest: 'no', timeline: 'exploring', position: 'other' }), 2);
+  assert.equal(appScore({ position: 'other' }), 0, 'never below 0');
   assert.equal(appScore({}), null);
   assert.equal(appOutcome({ role: 'starting' }, false), 'not_fit_role', 'Q1 just getting started ends it');
-  assert.equal(appOutcome({ role: 'business', revenue: 'under_10k', invest: 'ready' }, true), 'qualified', 'revenue never disqualifies');
+  assert.equal(appOutcome({ role: 'business', revenue: 'under_10k', position: 'other', invest: 'ready' }, true), 'qualified', 'revenue and role never disqualify');
   assert.equal(appOutcome({ role: 'business', invest: 'no' }, true), 'not_fit_invest');
-  assert.deepEqual(appAnswers({ platforms: ['none', 'youtube'] }).bad, ['platforms'], 'Not posting yet is exclusive');
   assert.deepEqual(appAnswers({ role: 'ceo' }).bad, ['role']);
+  assert.deepEqual(appAnswers({ position: 'boss' }).bad, ['position']);
+  assert.deepEqual(appAnswers({ offer: 'ab' }).bad, ['offer'], 'at least 3 characters');
+  assert.deepEqual(appAnswers({ offer: 'x'.repeat(201) }).bad, ['offer'], 'at most 200');
+  assert.equal(appAnswers({ offer: 'x'.repeat(200) }).answers.offer.length, 200);
+  assert.equal(appAnswers({ offer: '  Coaching\n\tprogram,   $3,000 ' }).answers.offer, 'Coaching program, $3,000', 'one line, spaces tidied');
+  assert.deepEqual(appAnswers({ platforms: ['none', 'youtube'] }).bad, ['platforms'], 'an old tab resuming: still checked');
 });
 
 test('stages: Started and Not a fit are off the pipeline (never a step reached)', () => {
@@ -42,92 +69,145 @@ test('stages: Started and Not a fit are off the pipeline (never a step reached)'
   for (const s of OFF_STAGES) { assert.ok(ALL_STAGES.includes(s)); assert.ok(!STAGES.includes(s)); }
 });
 
-test('API: partial save at Q8 = Started (no call, text or email queued); finish = Applied + prefilled Cal.com link with lead_id', async () => {
+test('API v2: every answer saved from screen 1 (session row); Started lead at screen 4 with no automation; finish = Applied + Cal.com link', async () => {
   const env = envOf();
-  const p = await (await app(env, { final: false, last_step: 'q08_email', answers: { ...ANSWERS, invest: '', timeline: '', showup: false }, ...WHO })).json();
-  assert.equal(p.ok, true, JSON.stringify(p)); assert.equal(p.stage, 'Started'); assert.equal(p.tier, null); assert.match(p.edit_key, /^[0-9a-f]{32}$/);
-  assert.equal(p.booking_url, undefined, 'no calendar for a partial');
-  let r = await env.DB.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(p.lead_id).first();
-  assert.equal(r.stage, 'Started'); assert.equal(r.email, 'qc+app@example.com'); assert.equal(r.name, 'Qc Tester'); assert.equal(r.app_step, 'q08_email');
-  assert.equal(r.app_role, 'I run a business or brand'); assert.equal(r.app_revenue, '$50K to $250K/mo'); assert.equal(r.app_platforms, 'YouTube, Instagram');
-  assert.equal(r.app_page, '/go'); assert.equal(r.app_variant, 'b'); assert.equal(r.utm_source, 'meta'); assert.equal(r.utm_campaign, 'go-test'); assert.equal(r.app_done_at, null);
-  // Q9 partial: phone + consent left unticked (the test identity never gives SMS consent).
-  const q9 = await (await app(env, { final: false, last_step: 'q09_phone', answers: { ...ANSWERS, invest: '', timeline: '', showup: false }, ...WHO, phone: '+16045550123', sms_consent: false, tz: 'America/Vancouver', lead_id: p.lead_id, edit_key: p.edit_key })).json();
-  assert.equal(q9.stage, 'Started');
-  // A wrong key changes nothing.
-  assert.equal((await app(env, { final: true, answers: ANSWERS, ...WHO, phone: '+16045550123', lead_id: p.lead_id, edit_key: 'f'.repeat(32) })).status, 404);
-  const f = await (await app(env, { final: true, last_step: 'q12_showup', answers: ANSWERS, ...WHO, phone: '+16045550123', sms_consent: false, tz: 'America/Vancouver', lead_id: p.lead_id, edit_key: p.edit_key })).json();
+  // screen 1: a session row, no lead
+  const s1 = await (await app(env, upTo(1))).json();
+  assert.equal(s1.ok, true, JSON.stringify(s1)); assert.equal(s1.lead_id, null); assert.equal(s1.stage, null);
+  assert.match(s1.app_id, /^s_[0-9a-f]{16}$/); assert.match(s1.app_key, /^[0-9a-f]{32}$/);
+  let s = await sessRow(env, s1.app_id);
+  assert.deepEqual(JSON.parse(s.answers), { role: 'I run a business or brand' });
+  assert.equal(s.max_q, 1); assert.equal(s.last_step, 'q01_role'); assert.equal(s.lead_id, null); assert.equal(s.page, '/go'); assert.equal(s.variant, 'b');
+  assert.equal(s.utm_source, 'meta'); assert.equal(s.utm_campaign, 'go-test'); assert.equal(s.landing, '/go?v=b&utm_source=meta'); assert.equal(s.is_test, 0);
+  const K = { app_id: s1.app_id, app_key: s1.app_key };
+  // screens 2 and 3: the same row, still no lead (no cell number yet)
+  for (const n of [2, 3]) { const j = await (await app(env, upTo(n, K))).json(); assert.equal(j.lead_id, null, `screen ${n}`); assert.equal(j.app_id, s1.app_id); }
+  s = await sessRow(env, s1.app_id);
+  assert.equal(s.name, 'Qc Tester'); assert.equal(s.email, 'qc+app@example.com'); assert.equal(s.max_q, 3); assert.equal(s.saves, 3);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM b2b_leads').first()).n, 0, 'no lead before the cell number');
+  // screen 4: the Started lead with contact details; the consent box left unticked; nothing sent or queued
+  const s4 = await (await app(env, upTo(4, K))).json();
+  assert.equal(s4.stage, 'Started'); assert.equal(s4.tier, null); assert.match(s4.lead_id, /^l_[0-9a-f]{16}$/); assert.match(s4.edit_key, /^[0-9a-f]{32}$/);
+  assert.equal(s4.booking_url, undefined, 'no calendar for a partial');
+  let r = await env.DB.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(s4.lead_id).first();
+  assert.equal(r.stage, 'Started'); assert.equal(r.name, 'Qc Tester'); assert.equal(r.email, 'qc+app@example.com'); assert.equal(r.phone, '+16045550123');
+  assert.equal(r.app_step, 'q04_phone'); assert.equal(r.app_role, 'I run a business or brand'); assert.equal(r.sms_consent_at, null, 'unticked box: no consent');
+  assert.equal(r.app_page, '/go'); assert.equal(r.app_variant, 'b'); assert.equal(r.utm_source, 'meta'); assert.equal(r.app_done_at, null);
+  assert.equal((await sessRow(env, s1.app_id)).lead_id, s4.lead_id, 'the session points at its lead');
+  await noAutomation(env);
+  const LK = { ...K, lead_id: s4.lead_id, edit_key: s4.edit_key };
+  // screens 5-9: saved on the session and the lead as they come in
+  for (const n of [5, 6, 7, 8, 9]) assert.equal((await (await app(env, upTo(n, LK))).json()).stage, 'Started', `screen ${n}`);
+  s = await sessRow(env, s1.app_id);
+  assert.deepEqual(JSON.parse(s.answers), { role: 'I run a business or brand', revenue: '$50K to $250K/mo', offer: 'Coaching program, $3,000', position: 'Owner or CEO', link: 'youtube.com/@qc', invest: 'Yes, I have the budget ready' });
+  assert.equal(s.max_q, 9);
+  r = await env.DB.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(s4.lead_id).first();
+  assert.equal(r.app_offer, 'Coaching program, $3,000'); assert.equal(r.app_position, 'Owner or CEO'); assert.equal(r.social_url, 'youtube.com/@qc');
+  await noAutomation(env);
+  // a wrong key changes nothing
+  assert.equal((await app(env, upTo(10, { ...LK, final: true, edit_key: 'f'.repeat(32) }))).status, 404);
+  // screen 10: the finish
+  const f = await (await app(env, upTo(10, { ...LK, final: true }))).json();
   assert.equal(f.ok, true, JSON.stringify(f)); assert.equal(f.tier, 'qualified'); assert.equal(f.stage, 'Applied');
   const u = new URL(f.booking_url);
-  assert.equal(`${u.origin}${u.pathname}`, 'https://cal.com/jon-mac-7tvk9z/jonmac');
-  assert.equal(u.searchParams.get('metadata[lead_id]'), p.lead_id); assert.equal(u.searchParams.get('name'), 'Qc Tester');
+  assert.equal(`${u.origin}${u.pathname}`, 'https://cal.com/jon-mac-7tvk9z/jonmac', 'Cal.com not connected in tests: the 30 min event');
+  assert.equal(u.searchParams.get('metadata[lead_id]'), s4.lead_id); assert.equal(u.searchParams.get('name'), 'Qc Tester');
   assert.equal(u.searchParams.get('email'), 'qc+app@example.com'); assert.equal(u.searchParams.get('attendeePhoneNumber'), '+16045550123');
   assert.equal(u.searchParams.get('metadata[utm_source]'), 'meta'); assert.equal(u.searchParams.get('metadata[variant]'), 'b');
-  r = await env.DB.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(p.lead_id).first();
-  assert.equal(r.stage, 'Applied'); assert.equal(r.tier, 'qualified'); assert.equal(r.revenue_band, 'est_yes'); assert.equal(r.app_score, 83);
-  assert.equal(r.app_invest, 'Yes, I have the budget ready'); assert.equal(r.app_timeline, 'Within 30 days'); assert.equal(r.app_presence, 'An AI clone of me');
-  assert.equal(r.app_blocker, 'I get views, but no leads or sales'); assert.ok(r.app_showup_at); assert.ok(r.app_done_at); assert.equal(r.phone, '+16045550123');
-  assert.equal(r.sms_consent_at, null, 'unticked box: no consent'); assert.equal(r.tz, 'America/Vancouver');
-  // Finished: posting again returns the same outcome and changes nothing.
-  const again = await (await app(env, { final: true, answers: { ...ANSWERS, invest: 'no' }, ...WHO, phone: '+16045550123', lead_id: p.lead_id, edit_key: p.edit_key })).json();
-  assert.equal(again.tier, 'qualified'); assert.equal((await env.DB.prepare('SELECT stage FROM b2b_leads WHERE id = ?').bind(p.lead_id).first()).stage, 'Applied');
-  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM b2b_reminders').first()).n, 0, 'nothing queued by the intake path');
-  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM b2b_leads').first()).n, 1, 'one row per application');
+  r = await env.DB.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(s4.lead_id).first();
+  assert.equal(r.stage, 'Applied'); assert.equal(r.tier, 'qualified'); assert.equal(r.revenue_band, 'est_yes'); assert.equal(r.app_score, 88);
+  assert.equal(r.app_invest, 'Yes, I have the budget ready'); assert.equal(r.app_timeline, 'Within 30 days'); assert.ok(r.app_done_at); assert.equal(r.app_showup_at, null, 'no show-up screen any more');
+  s = await sessRow(env, s1.app_id);
+  assert.equal(s.outcome, 'qualified'); assert.ok(s.done_at); assert.equal(s.max_q, 10); assert.equal(s.score, 88);
+  // finished: posting again answers the same and changes nothing
+  const again = await (await app(env, upTo(10, { ...LK, final: true, answers: { ...ANSWERS, invest: 'no' } }))).json();
+  assert.equal(again.tier, 'qualified'); assert.equal((await env.DB.prepare('SELECT stage FROM b2b_leads WHERE id = ?').bind(s4.lead_id).first()).stage, 'Applied');
+  assert.equal((await sessRow(env, s1.app_id)).outcome, 'qualified', 'a finished session never changes');
+  await noAutomation(env); // the intake never sends anything; only a Cal.com booking does
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM b2b_leads').first()).n, 1, 'one lead per application');
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM mf_app_sessions').first()).n, 1, 'one session row per application');
 });
 
-test('API: not a fit (Q10 No, or Q1 just getting started) = stage Not a fit, AI Video Lab link, no calendar, nothing queued', async () => {
+test('API v2: not a fit at screen 1 (session only, no lead) and at screen 9 (the Started lead becomes Not a fit); nothing queued', async () => {
   const env = envOf();
-  const p = await (await app(env, { final: false, answers: { role: 'creator' }, ...WHO, page: '/', variant: 'b' })).json();
-  assert.equal(p.stage, 'Started');
-  const n = await (await app(env, { final: true, answers: { ...ANSWERS, role: 'creator', invest: 'no', timeline: '', showup: false }, ...WHO, page: '/', variant: 'b', phone: '+16045550123', lead_id: p.lead_id, edit_key: p.edit_key })).json();
-  assert.equal(n.tier, 'downsell'); assert.equal(n.stage, 'Not a fit'); assert.equal(n.booking_url, undefined); assert.equal(n.next.skool_url, 'https://www.skool.com/jonmac');
-  const r = await env.DB.prepare('SELECT stage, app_page, app_variant, app_invest, app_done_at FROM b2b_leads WHERE id = ?').bind(p.lead_id).first();
-  assert.deepEqual({ ...r, app_done_at: !!r.app_done_at }, { stage: 'Not a fit', app_page: '/', app_variant: null, app_invest: 'No, not right now', app_done_at: true });
-  const s = await (await app(env, { final: true, answers: { role: 'starting' }, ...WHO, email: 'other@example.com' })).json();
-  assert.equal(s.stage, 'Not a fit'); assert.equal(s.tier, 'downsell');
-  assert.equal((await env.DB.prepare("SELECT revenue_band FROM b2b_leads WHERE id = ?").bind(s.lead_id).first()).revenue_band, 'est_no', 'established = Q1 is not just getting started');
-  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM b2b_reminders').first()).n, 0);
+  const n1 = await (await app(env, { ...upTo(1), final: true, answers: { role: 'starting' } })).json();
+  assert.equal(n1.ok, true); assert.equal(n1.lead_id, null, 'no contact details yet: no lead'); assert.equal(n1.stage, 'Not a fit'); assert.equal(n1.tier, 'downsell');
+  assert.equal(n1.booking_url, undefined); assert.equal(n1.next.skool_url, 'https://www.skool.com/jonmac');
+  const s = await sessRow(env, n1.app_id);
+  assert.equal(s.outcome, 'not_fit_role'); assert.ok(s.done_at); assert.deepEqual(JSON.parse(s.answers), { role: 'I’m just getting started' });
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM b2b_leads').first()).n, 0);
+  // screen 9 "No, not right now": the lead made at screen 4 is closed as Not a fit
+  const s1 = await (await app(env, upTo(1), '203.0.113.8')).json(); const K = { app_id: s1.app_id, app_key: s1.app_key };
+  const s4 = await (await app(env, upTo(4, K), '203.0.113.8')).json();
+  const n9 = await (await app(env, upTo(9, { ...K, lead_id: s4.lead_id, edit_key: s4.edit_key, final: true, answers: { ...ANSWERS, invest: 'no', timeline: '' } }), '203.0.113.8')).json();
+  assert.equal(n9.stage, 'Not a fit'); assert.equal(n9.tier, 'downsell'); assert.equal(n9.booking_url, undefined);
+  const r = await env.DB.prepare('SELECT stage, app_invest, app_done_at, app_score FROM b2b_leads WHERE id = ?').bind(s4.lead_id).first();
+  assert.deepEqual({ ...r, app_done_at: !!r.app_done_at }, { stage: 'Not a fit', app_invest: 'No, not right now', app_done_at: true, app_score: 35 });
+  assert.equal((await sessRow(env, s1.app_id)).outcome, 'not_fit_invest');
+  // an old-style finish that already has name and email still makes a Not a fit lead (est_no)
+  const old = await (await app(env, { final: true, answers: { role: 'starting' }, ...WHO, email: 'other@example.com' }, '203.0.113.9')).json();
+  assert.equal(old.stage, 'Not a fit');
+  assert.equal((await env.DB.prepare('SELECT revenue_band FROM b2b_leads WHERE id = ?').bind(old.lead_id).first()).revenue_band, 'est_no');
+  await noAutomation(env);
 });
 
-test('API: a qualified finish needs every answer, the link, a valid phone and the show-up box; honeypot saves nothing', async () => {
+test('API v2: a qualified finish needs every answer (offer and role in the business too), the link and a valid phone; honeypot saves nothing', async () => {
   const env = envOf();
   const bad = await (await app(env, { final: true, answers: { role: 'business', invest: 'ready' }, ...WHO })).json();
-  assert.equal(bad.ok, false); assert.deepEqual(bad.fields.sort(), ['blocker', 'phone', 'platforms', 'presence', 'revenue', 'showup', 'timeline'].sort());
-  const ph = await (await app(env, { final: false, answers: ANSWERS, ...WHO, phone: '6045550123' })).json();
+  assert.equal(bad.ok, false); assert.deepEqual(bad.fields.sort(), ['offer', 'phone', 'position', 'revenue', 'timeline'].sort());
+  assert.ok(!bad.fields.includes('showup'), 'the show-up box is gone');
+  assert.deepEqual((await (await app(env, upTo(10, { final: true, answers: { ...ANSWERS, offer: 'ab' } }))).json()).fields, ['offer']);
+  assert.deepEqual((await (await app(env, upTo(10, { final: true, social_url: 'nolink' }))).json()).fields, ['social_url']);
+  const ph = await (await app(env, { ...upTo(4), phone: '6045550123' })).json();
   assert.deepEqual(ph.fields, ['phone'], 'E.164 only');
-  const noMail = await (await app(env, { final: false, answers: ANSWERS, ...WHO, email: 'nope' })).json();
+  const noMail = await (await app(env, { ...upTo(4), email: 'nope' })).json();
   assert.deepEqual(noMail.fields, ['email']);
-  const hp = await (await app(env, { final: false, answers: ANSWERS, ...WHO, website_hp: 'x' })).json();
-  assert.equal(hp.lead_id, null);
+  const hp = await (await app(env, { ...upTo(4), website_hp: 'x' })).json();
+  assert.equal(hp.lead_id, null); assert.equal(hp.app_id, null);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM mf_app_sessions').first()).n, 0, 'nothing saved for the honeypot or a bad post');
 });
 
-// Planted: before this change every Q8 "Started" save counted toward 5 per IP per 10 minutes, so people sharing one
-// mobile-carrier (CGNAT) address were told "please wait" after 5 strangers had only reached the email question.
-test('rate limit: Started saves never count toward the 5 finished applications per IP per 10 min; Started has its own cap of 20', async () => {
+// Planted: before this change every partial save counted toward the strict 5 per IP per 10 minutes, so people sharing one
+// mobile-carrier (CGNAT) address were held after 5 strangers had only started. Partial saves now only meet the loose caps.
+test('rate limit: partial saves meet only the loose caps (40 sessions, 20 Started leads per IP); the strict 5 is for finishes only', async () => {
   const env = envOf(); const IP = '198.51.100.1';
-  const fin = { final: true, last_step: 'q12_showup', answers: ANSWERS, ...WHO, phone: '+16045550123', sms_consent: false };
   const starts = [];
-  for (let i = 0; i < 8; i++) {
-    const r = await app(env, { final: false, last_step: 'q08_email', answers: { role: 'business' }, ...WHO, email: `r${i}@example.com` }, IP);
-    assert.equal(r.status, 200, `Started save ${i + 1} from a shared IP`); starts.push(await r.json());
+  for (let i = 0; i < 8; i++) { // 8 people on one address reach the cell number
+    const s1 = await (await app(env, upTo(1), IP)).json();
+    const r = await app(env, upTo(4, { app_id: s1.app_id, app_key: s1.app_key, email: `r${i}@example.com` }), IP);
+    assert.equal(r.status, 200, `Started save ${i + 1} from a shared IP`); starts.push({ ...(await r.json()), app_id: s1.app_id, app_key: s1.app_key });
   }
-  for (let i = 0; i < 5; i++) { // five of those people finish: all fine
-    const r = await app(env, { ...fin, email: `r${i}@example.com`, lead_id: starts[i].lead_id, edit_key: starts[i].edit_key }, IP);
-    assert.equal(r.status, 200, `finish ${i + 1}`); assert.equal((await r.json()).stage, 'Applied');
-  }
-  // the sixth finished application from the same IP in 10 minutes is held (strict limit on final submissions only)
-  const six = await app(env, { ...fin, email: 'r5@example.com', lead_id: starts[5].lead_id, edit_key: starts[5].edit_key }, IP);
-  assert.equal(six.status, 429);
+  const fin = (i, extra = {}) => upTo(10, { final: true, email: `r${i}@example.com`, lead_id: starts[i].lead_id, edit_key: starts[i].edit_key, app_id: starts[i].app_id, app_key: starts[i].app_key, ...extra });
+  for (let i = 0; i < 5; i++) { const r = await app(env, fin(i), IP); assert.equal(r.status, 200, `finish ${i + 1}`); assert.equal((await r.json()).stage, 'Applied'); }
+  // the sixth finished application from the same IP in 10 minutes is held, and changes nothing (lead or session)
+  assert.equal((await app(env, fin(5), IP)).status, 429);
   assert.equal((await env.DB.prepare('SELECT stage FROM b2b_leads WHERE id = ?').bind(starts[5].lead_id).first()).stage, 'Started', 'held finish changes nothing');
-  // a finish that arrives as the first save (no partial) is a final submission too
-  assert.equal((await app(env, { ...fin, email: 'direct@example.com' }, IP)).status, 429);
+  const held = await sessRow(env, starts[5].app_id);
+  assert.equal(held.outcome, null); assert.equal(held.done_at, null); assert.equal(held.max_q, 4);
+  // a finish that arrives as the first save is a finish too
+  assert.equal((await app(env, upTo(10, { final: true, email: 'direct@example.com' }), IP)).status, 429);
   // later partial saves of an existing application are never limited
-  assert.equal((await app(env, { final: false, last_step: 'q09_phone', answers: { role: 'business' }, ...WHO, email: 'r6@example.com', lead_id: starts[6].lead_id, edit_key: starts[6].edit_key }, IP)).status, 200);
-  // Started rows: their own cap, 20 new applications per IP per 10 minutes (bots), counting every new row from the IP
-  for (let i = 8; i < 20; i++) assert.equal((await app(env, { final: false, answers: { role: 'business' }, ...WHO, email: `r${i}@example.com` }, IP)).status, 200, `Started ${i + 1}`);
-  assert.equal((await app(env, { final: false, answers: { role: 'business' }, ...WHO, email: 'r20@example.com' }, IP)).status, 429, '21st new application from one IP');
+  assert.equal((await app(env, upTo(5, { email: 'r6@example.com', lead_id: starts[6].lead_id, edit_key: starts[6].edit_key, app_id: starts[6].app_id, app_key: starts[6].app_key }), IP)).status, 200);
+  // Started leads: their own cap of 20 new rows per IP per 10 minutes
+  for (let i = 8; i < 20; i++) assert.equal((await app(env, upTo(4, { email: `r${i}@example.com` }), IP)).status, 200, `Started ${i + 1}`);
+  assert.equal((await app(env, upTo(4, { email: 'r20@example.com' }), IP)).status, 429, '21st new lead from one IP');
+  // sessions: their own cap of 40 new rows per IP per 10 minutes (the held finishes above made none)
+  const used = (await env.DB.prepare('SELECT COUNT(*) AS n FROM mf_app_sessions').first()).n;
+  for (let i = used; i < 40; i++) assert.equal((await app(env, upTo(1), IP)).status, 200, `session ${i + 1}`);
+  assert.equal((await app(env, upTo(1), IP)).status, 429, '41st new session from one IP');
   // another IP is unaffected
-  assert.equal((await app(env, { ...fin, email: 'other@example.com' }, '198.51.100.2')).status, 200);
+  assert.equal((await app(env, upTo(10, { final: true, email: 'other@example.com' }), '198.51.100.2')).status, 200);
+});
+
+test('session saves: an unknown or wrong session key starts a new row; a session stops changing after 120 saves', async () => {
+  const env = envOf();
+  const s1 = await (await app(env, upTo(1))).json();
+  const w = await (await app(env, upTo(2, { app_id: s1.app_id, app_key: 'e'.repeat(32) }))).json();
+  assert.notEqual(w.app_id, s1.app_id, 'a wrong key never edits the row');
+  assert.equal((await sessRow(env, s1.app_id)).max_q, 1);
+  await env.DB.prepare('UPDATE mf_app_sessions SET saves = ? WHERE id = ?').bind(APP_SESSION_SAVES_MAX, s1.app_id).run();
+  assert.equal((await app(env, upTo(3, { app_id: s1.app_id, app_key: s1.app_key }))).status, 200);
+  assert.equal((await sessRow(env, s1.app_id)).max_q, 1, 'capped: unchanged');
 });
 
 test('/go: 3 headline variants, highlighted words, A asterisk to the guarantee terms, one CTA, the vsl-v2 embed, legal footer + results line', async () => {
@@ -238,9 +318,10 @@ test('CRM: Started is not counted as a lead; Started / Not a fit totals; the /go
   const ck = r.headers.get('Set-Cookie'); const vid = /mf_vid=([^;]+)/.exec(ck)[1]; const sid = /mf_sid=([^;]+)/.exec(ck)[1];
   const ev = (b) => mf(env, '/api/mf/e', { method: 'POST', headers: { ...UA, Origin: 'https://macframes.io', Cookie: `mf_vid=${vid}; mf_sid=${sid}` }, body: JSON.stringify(b) });
   await ev({ n: 'vsl_play', v: 'hero', p: '/go', x: 'b' }); await ev({ n: 'cta_click', p: '/go', x: 'b' }); await ev({ n: 'app_step', v: 'q01_role', p: '/go', x: 'b' });
-  const p = await (await app(env, { final: false, answers: { role: 'agency' }, ...WHO })).json();
-  await app(env, { final: true, answers: ANSWERS, ...WHO, phone: '+16045550123', lead_id: p.lead_id, edit_key: p.edit_key });
-  await app(env, { final: false, answers: { role: 'agency' }, ...WHO, email: 'half@example.com' });
+  await app(env, upTo(1, { answers: { role: 'agency' } })); // screen 1 only: a session row, never a lead
+  const p = await (await app(env, upTo(4, { answers: { role: 'agency' } }))).json();
+  await app(env, upTo(10, { final: true, lead_id: p.lead_id, edit_key: p.edit_key }));
+  await app(env, upTo(4, { answers: { role: 'agency' }, email: 'half@example.com' }));
   await app(env, { final: true, answers: { role: 'starting' }, ...WHO, email: 'nf@example.com' });
   const cookie = `${COOKIE}=${await signSession('sess', Math.floor(Date.now() / 1000) + 3600)}`;
   const d = await (await routeB2B(new Request('https://jonmac.ai/api/b2b/crm', { headers: { Cookie: cookie } }), env, undefined, new URL('https://jonmac.ai/api/b2b/crm'))).json();
@@ -255,7 +336,7 @@ test('CRM: Started is not counted as a lead; Started / Not a fit totals; the /go
   const pipe = renderPipeline(d);
   assert.match(pipe, /<summary>Started \(1\)/); assert.match(pipe, /<summary>Not a fit \(1\)/);
   assert.match(renderKpis(d), /Started \(partial\)/);
-  assert.match(pipe, /score 83/); assert.match(pipe, /\/go B/);
+  assert.match(pipe, /score 88/); assert.match(pipe, /\/go B/);
   assert.match(html, /<th>Page<\/th><th>Variant<\/th>/); assert.match(html, /<tr><td>\/<\/td><td>D<\/td>/); assert.match(html, /<tr><td>\/go<\/td><td>B<\/td>/);
 });
 
@@ -286,10 +367,26 @@ test('the root and /go are split by landing path: page views, events and leads c
   assert.deepEqual(row('/go'), { variant: 'd', path: '/go', views: 1, plays: 1, cta: 1, started: 1, applications: 1, qualified: 1, booked: 0 });
 });
 
-test('popup client: auto-advance, number keys, Enter, Esc, resume, partial save from the email question', () => {
+test('popup client (v2): auto-advance, number keys, Enter, Esc, resume, a save after every answer, the 2 s loading screen', () => {
   const src = appClient.toString();
-  for (const s of ["timer = setTimeout(ok, 260)", "/^[1-9]$/.test(e.key)", "e.key === 'Enter'", "e.key === 'Escape'", "sessionStorage.setItem(KEY", "if (st.i >= EMAIL_I) sync(false)",
+  for (const s of ["timer = setTimeout(ok, 260)", "/^[1-9]$/.test(e.key)", "e.key === 'Enter'", "e.key === 'Escape'", "sessionStorage.setItem(KEY", "var D = document, W = window, KEY = 'mf_app_v2'",
+    "var id = q.dataset.id; st.a[id] = v; save(); once('app_step', q.dataset.step);", "    sync(false);\n    show(st.i + 1);", "if (j.app_id && j.app_key) st.sess = { id: j.app_id, key: j.app_key };",
+    "if (st.sess) { b.app_id = st.sess.id; b.app_key = st.sess.key; }", "if (kind === 'qualified') { once('form_submit'); loading(); wait = new Promise(function (r) { setTimeout(r, L.ms); }); }",
+    "Promise.all([sync(true), wait])", "h.textContent = (first ? first : 'Hang tight') + L.head;", "if (t === 'line') return v.length >= OFFER[0] && v.length <= OFFER[1]",
     "if (id === 'role' && v === 'starting') return finish('not_fit_role')", "if (id === 'invest' && v === 'no') return finish('not_fit_invest')", "W.mfBook(st.url || C.booking, st.lead && st.lead.id)",
     "D.documentElement.classList.add('alock')", "once('app_step', q.dataset.step)"]) assert.ok(src.includes(s), s);
   assert.doesNotMatch(src, /sms_consent\s*[:=]\s*true/, 'consent only ever comes from the checkbox');
+});
+
+test('popup config (v2): the loading lines and 2 s, the offer limits, and /home recorded as its own page', async () => {
+  const cfg = (h) => JSON.parse(h.match(/\n\}\)\((\{"page"[^\n]*?\})\);/)[1]);
+  const d = cfg(goPage({}, 'd', MF_PATHS));
+  assert.deepEqual(d.loading, { head: ', finding Jon’s soonest open times...', lines: ['Checking Jon’s calendar...', 'Almost there...'], ms: 2000 });
+  assert.deepEqual(d.offer, [3, 200]); assert.equal(d.page, '/go');
+  assert.equal(cfg(goPage({}, 'd', MF_PATHS, '/')).page, '/');
+  const home = await (await mf(envOf(), '/home')).text();
+  assert.equal(cfg(home).page, '/home', 'the old page is /home, never mixed into the root numbers');
+  const env = envOf();
+  const r = await (await app(env, upTo(4, { page: '/home', variant: 'b' }))).json();
+  assert.deepEqual(await env.DB.prepare('SELECT app_page, app_variant FROM b2b_leads WHERE id = ?').bind(r.lead_id).first(), { app_page: '/home', app_variant: null });
 });

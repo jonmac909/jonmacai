@@ -49,7 +49,7 @@ test('hero: exact H1 + blue subheadline, the 16:9 VSL, one big Book a Call butto
   assert.match(h, /function go\(\)\{if\(window\.mfApp\)window\.mfApp\.open\(\)\}/);
 });
 
-test('popup: 12 questions in order with the exact wording, one per screen, no inline form; not-a-fit + calendar endings', async () => {
+test('popup (v2 batch 2, 2026-12-12): 10 questions in order with the exact wording, one per screen, no inline form; loading, not-a-fit + calendar endings', async () => {
   const h = await page();
   assert.doesNotMatch(h, /<form id="qf"|class="qual"/, 'the inline form card is gone');
   const m = h.match(/<div class="app" id="mfApp" hidden>[\s\S]*$/)[0];
@@ -58,31 +58,35 @@ test('popup: 12 questions in order with the exact wording, one per screen, no in
   assert.match(m, /<button type="button" class="ax" data-app-close aria-label="Close">&times;<\/button>/);
   const qs = [...m.matchAll(/<div class="aq" data-i="(\d+)" data-id="(\w+)" data-type="(\w+)" data-step="(\w+)"( hidden)?>[\s\S]*?<h2 class="aqh" id="aq-\2" tabindex="-1">([^<]+)<\/h2>/g)];
   assert.deepEqual(qs.map((x) => x[6].replace(/&#39;/g, "'")), [
-    'What best describes you?', 'What’s your business’s monthly revenue?', 'Where do you post videos today?', 'Drop your main channel or website link',
-    'How do you want to show up in your videos?', 'What’s the biggest thing holding your content back right now?', 'What’s your name?',
-    'What’s the best email for your call details?', 'What’s your cell number?', 'If MacFrames is a fit, are you ready to invest in installing it in your business?',
-    'How soon do you want your first videos live?', 'Please only book a time you can make.']);
-  assert.deepEqual(qs.map((x) => x[5] ? 'h' : 's'), ['s', ...Array(11).fill('h')], 'one question visible at a time');
+    'What best describes you?', 'What’s your name?', 'What’s the best email for your call details?', 'What’s your cell number?',
+    'What’s your business’s monthly revenue?', 'What do you sell, and at what price?', 'What’s your role?',
+    'Drop your main channel or website link', 'If MacFrames is a fit, are you ready to invest in installing it in your business?',
+    'How soon do you want your first videos live?']);
+  assert.deepEqual(qs.map((x) => x[4]), ['q01_role', 'q02_name', 'q03_email', 'q04_phone', 'q05_revenue', 'q06_offer', 'q07_position', 'q08_link', 'q09_invest', 'q10_timeline']);
+  assert.deepEqual(qs.map((x) => x[5] ? 'h' : 's'), ['s', ...Array(9).fill('h')], 'one question visible at a time');
+  assert.doesNotMatch(m, /data-id="(platforms|presence|blocker|showup)"|name="showup"/, 'platforms, presence, blocker and the show-up screen are gone');
   const opts = (id) => [...m.match(new RegExp(`data-id="${id}"[\\s\\S]*?</div></div>`))[0].matchAll(/<kbd aria-hidden="true">(\d)<\/kbd><span>([^<]+)<\/span>/g)].map((x) => x[2]);
   assert.deepEqual(opts('role'), ['I run a business or brand', 'I’m a creator with an audience', 'I run an agency or serve clients', 'I’m just getting started']);
+  assert.match(m, /<h2 class="aqh" id="aq-role" tabindex="-1">What best describes you\?<\/h2><p class="aqhelp">MacFrames is for businesses already selling a product or service\.<\/p>/);
   assert.deepEqual(opts('revenue'), ['Under $10K/mo', '$10K to $50K/mo', '$50K to $250K/mo', '$250K+/mo']);
-  assert.deepEqual(opts('platforms'), ['YouTube', 'Instagram', 'TikTok', 'LinkedIn', 'Facebook', 'Not posting yet']);
-  assert.deepEqual(opts('presence'), ['An AI clone of me', 'My own filmed clips', 'Fully faceless', 'Not sure yet']);
-  assert.deepEqual(opts('blocker'), ['No time to film or edit', 'Not sure what to post', 'My videos don’t get views', 'I get views, but no leads or sales', 'My team or editor can’t keep up', 'AI tools keep confusing me or hitting usage caps']);
+  assert.deepEqual(opts('position'), ['Owner or CEO', 'Co-founder or partner', 'Marketing or content lead', 'Other']);
   assert.deepEqual(opts('invest'), ['Yes, I have the budget ready', 'Yes, but I’d need to free up budget or use financing', 'No, not right now']);
   assert.deepEqual(opts('timeline'), ['This week', 'Within 30 days', '1 to 3 months', 'Just exploring']);
+  assert.match(m, /<p class="aqhelp">One line is fine, for example: Coaching program, \$3,000\.<\/p><input class="ain" type="text" name="offer" id="a-offer" [^>]*minlength="3" maxlength="200"/);
   assert.match(m, /<p class="aqhelp">YouTube, Instagram, TikTok, or website\. Jon’s team reviews it before your call\.<\/p><input [^>]*placeholder="youtube\.com\/@yourchannel">/);
   assert.match(m, /<p class="aqhelp">So Jon’s team knows who they’re talking to\.<\/p>/);
   assert.match(m, /<p class="aqhelp">MacFrames is an install with 4 months of hands-on support, then you own it, with no ongoing monthly retainer\.<\/p>/);
-  assert.match(m, /<input type="checkbox" name="showup" value="1" required><span>I’ll show up on time, or reschedule at least 24 hours ahead\.<\/span>/);
   assert.match(m, /name="first_name" autocomplete="given-name"[\s\S]*name="last_name" autocomplete="family-name"/, 'first + last on one screen');
   assert.match(m, /<select class="ain acc" id="a-cc" name="cc" autocomplete="tel-country-code"><option value="US:1">United States \+1<\/option>/);
+  assert.match(m, /data-id="phone"[\s\S]*?<input type="checkbox" name="sms_consent" value="1" aria-describedby="consent-fine">[\s\S]*?data-id="revenue"/, 'the consent box stays on the cell number screen');
+  assert.match(m, /<div class="aend aload" data-end="loading" hidden aria-live="polite"><span class="aspin" aria-hidden="true"><\/span><h2 tabindex="-1" class="aloadh"><\/h2><p class="aloadp">Checking Jon’s calendar\.\.\.<\/p><\/div>/, 'the 2 s loading screen');
   assert.match(m, /<div class="aend" data-end="not_fit" hidden><h2 tabindex="-1">Thanks!<\/h2><p class="anf">MacFrames is built for businesses ready to install it now\. The best place to start is AI Video Lab, Jon’s community\.<\/p><p><a class="btn lg" id="skoolLink" href="https:\/\/www\.skool\.com\/jonmac" rel="noopener">/);
   assert.doesNotMatch(m.match(/data-end="not_fit"[\s\S]*?<\/div>/)[0], /calInline|cal\.com/, 'no calendar on not a fit');
-  assert.match(m, /<div class="aend" data-end="qualified" hidden>[\s\S]*<div id="calInline" class="calbox"[\s\S]*id="calFallback" hidden>/);
+  assert.match(m, /<div class="aend" data-end="qualified" hidden>[\s\S]*<p class="amake">Please only book a time you can make\.<\/p>\s*<div id="calInline" class="calbox"[\s\S]*id="calFallback" hidden>/, 'the show-up line sits above the calendar');
+  assert.match(m, /<a class="btn" id="calFallbackLink" href="[^"]+" target="_blank" rel="noopener">Schedule Demo<\/a>/, 'the hidden calendar fallback reads Schedule Demo, like the button');
   assert.equal((h.match(/id="calInline"/g) || []).length, 1);
   assert.match(m, /<div class="hp" aria-hidden="true"><label>Website<input type="text" name="website_hp" tabindex="-1" autocomplete="off"><\/label><\/div>/);
-  assert.deepEqual(priceProblems(m), [], 'no price (the Q2 revenue answer labels are the only $ figures)');
+  assert.deepEqual(priceProblems(m), [], 'no price (the revenue answer labels and the Q6 example are the only $ figures)');
 });
 
 test('consent: exact text + fine print, unchecked by default, never required', async () => {
