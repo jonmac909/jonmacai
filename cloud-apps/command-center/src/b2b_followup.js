@@ -338,7 +338,8 @@ function calBlockText(L) {
 export function email1(bk) {
   const L = links(bk); const tz = bk.tz || DEFAULT_TZ; const host = bk.host_name || 'Jon Mac'; const first = firstName(bk.attendee_name);
   const when = `${clock(L.start, tz, { pad: true })} (${cityOf(tz)} Time) on ${longDayYear(L.start, tz)}`;
-  const subject = `Confirmed: Your MacFrames Strategy Call on ${longDay(L.start, tz)} at ${clock(L.start, tz)}`;
+  // Not "Confirmed: ..." so it never reads as a copy of Cal.com's own confirmation email.
+  const subject = `Before your MacFrames call on ${longDay(L.start, tz)}: what to have ready`;
   const bullets = [
     ['This is NOT a coaching call.', 'It\'s a strategy session to map out your next steps with us and, if it\'s a fit, lock in your MacFrames install.'],
     ['You\'ve already passed our quick application.', 'So we can skip the basics and get straight into your channel and your plan.'],

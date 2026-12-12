@@ -122,7 +122,9 @@ test('SMS timing: first contact 8 AM-9 PM else 9 AM; SMS 3 +3 h in 9-7 else next
 test('wording: Email 1 subject/body, Email 2 plain text, the texts; attendee tz, city and short zone, duration from the event', () => {
   const bk = { uid: 'u1', chain_uid: 'u1', lead_id: 'l_0000000000000001', start_at: '2026-12-14T17:30:00.000Z', end_at: '2026-12-14T18:00:00.000Z', minutes: 30, tz: VAN, attendee_name: 'Sarah Lee', attendee_email: 's@x.test', host_name: 'Jon Mac', meet_url: 'https://meet.google.com/abc-defg-hij', token: 'a'.repeat(32) };
   const e1 = email1(bk);
-  assert.equal(e1.subject, 'Confirmed: Your MacFrames Strategy Call on Monday, December 14 at 9:30am');
+  assert.equal(e1.subject, 'Before your MacFrames call on Monday, December 14: what to have ready');
+  assert.doesNotMatch(e1.subject, /^(Confirmed|New event|Accepted)\b/i, 'never reads as a copy of the Cal.com confirmation');
+  assert.doesNotMatch(e1.subject, /\$|price|free|!|guarantee/i, 'factual: no price, no hype');
   assert.match(e1.text, /^Hi Sarah,\n\nYour MacFrames Strategy Call with Jon Mac at 09:30am \(Los Angeles Time\) on Monday, December 14, 2026 is scheduled\./);
   for (const s of ['Your AI Content Machine Is One Call Away', 'This is NOT a coaching call.', "You've already passed our quick application.", 'Your 7-day launch plan.', 'with only 2 to 3 hours of your time in Month 1', 'This is a Google Meet video call.', 'MacFrames by Jon Mac', 'Unsubscribe from notifications about this event']) assert.ok(e1.text.includes(s), s);
   for (const h of ['>Prepare for your call<', '>Join now<', '>Google<', '>Outlook<', '>Apple (.ics)<', '>Reschedule<', '>Cancel<', 'name="viewport"', 'max-width:600px']) assert.ok(e1.html.includes(h), h);
@@ -178,7 +180,7 @@ test('booking: Email 1 within the webhook, before anything else; duplicates harm
   const sent = emails()[0];
   assert.equal(sent.headers['Idempotency-Key'], `mf-fu-${f.email1.id}`);
   assert.equal(sent.body.from, 'Jon Mac <jon@replies.jonmac.ai>'); assert.equal(sent.body.reply_to, 'jon@macframes.io');
-  assert.match(sent.body.subject, /^Confirmed: Your MacFrames Strategy Call on /);
+  assert.match(sent.body.subject, /^Before your MacFrames call on .+: what to have ready$/);
   assert.ok(sent.body.html && sent.body.text);
   assert.match(sent.body.headers['List-Unsubscribe'], /^<https:\/\/jonmac\.ai\/api\/b2b\/followup\/u\/[0-9a-f]{32}>$/);
   assert.equal(sent.body.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
