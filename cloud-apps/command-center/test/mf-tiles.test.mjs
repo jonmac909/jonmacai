@@ -80,6 +80,9 @@ test('CR shows "-" when the base is 0 and 1 decimal otherwise', () => {
 test('bots, team and test rows are left out by default; filters still apply', () => {
   const all = topRow(render(fixture(), { bots: true, team: true }).html).cards.map((c) => c.value);
   assert.deepEqual(all, ['42', '5', '11.9%', '3', '60.0%']); // + bot + team; test never
+  // the source filter changes the row the same way (the date range is applied in the SQL read, mfTrackView)
+  assert.deepEqual(topRow(render(fixture(), { source: 'facebook' }).html).cards.map((c) => c.value), ['0', '0', '-', '0', '-']);
+  assert.deepEqual(topRow(render(fixture(), { source: 'youtube' }).html).cards.map((c) => c.value), ['40', '3', '7.5%', '1', '33.3%']);
 });
 
 test('time on site is not in the top row; the rest of the section is still there', () => {
