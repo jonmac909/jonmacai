@@ -588,7 +588,11 @@ export async function followupSmsInbound(env, ctx, lead, text, eventId, nowMs = 
     await db.prepare('UPDATE b2b_bookings SET sms_answer_at = COALESCE(sms_answer_at, ?) WHERE chain_uid = ?').bind(nowIso, bk.chain_uid).run();
     await db.prepare("UPDATE b2b_followup SET status = 'cancelled', error = 'lead replied', updated_at = ? WHERE chain_uid = ? AND kind = 'sms3' AND status = 'queued'").bind(nowIso, bk.chain_uid).run();
   }
-  if (intent === 'confirm') out.confirmed = await confirmLead(db, lead.id, bk.uid, 'sms', nowMs);
+  if (intent === 'confirm') {
+    out.confirmed = await confirmLead(db, lead.id, bk.uid, 'sms', nowMs);
+    // a second "yes" changes nothing and gets no second "you're all set"
+    if (!out.confirmed && (await db.prepare("SELECT 1 AS x FROM b2b_followup WHERE chain_uid = ? AND kind = 'reply_confirm' AND status IN ('queued', 'sending', 'sent', 'delivered', 'unknown') LIMIT 1").bind(bk.chain_uid).first())) return out;
+  }
   const flag = { reschedule: 'wants to reschedule', cancel: 'wants to cancel', question: 'asked something Emily can\'t answer', other: 'sent a text Emily did not understand' }[intent];
   if (flag) {
     await db.prepare("INSERT OR IGNORE INTO b2b_sms_conv (lead_id, state, turns, updated_at) VALUES (?, 'new', 0, ?)").bind(lead.id, nowIso).run();
