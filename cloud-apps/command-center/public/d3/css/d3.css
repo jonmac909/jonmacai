@@ -469,6 +469,10 @@ html[data-theme="dark"] body{background:#0b0b0c}
 .d3 .tkv2 .tkstats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}
 .d3 .tkv2 .tkstat{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border-radius:14px;border:1px solid var(--line)}
 .d3 .tkv2 .tkstat b{font-family:var(--disp);font-size:24px;font-weight:500;color:var(--ink)}
+.d3 .tkv2 .tkstats.mftop{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+.d3 .tkv2 .tkstats.mftop>.tkstat{min-width:0}.d3 .tkv2 .tkstats.mftop b{overflow-wrap:anywhere}
+.d3 .tkv2 .tkstat .tkhint{font-size:12px}
+@media (max-width:760px){.d3 .tkv2 .tkstats.mftop{grid-template-columns:repeat(6,minmax(0,1fr))}.d3 .tkv2 .tkstats.mftop>.tkstat{grid-column:span 2}.d3 .tkv2 .tkstats.mftop>.tkstat:nth-child(n+4){grid-column:span 3}.d3 .tkv2 .tkstats.mftop>.tkstat{padding:10px}.d3 .tkv2 .tkstats.mftop b{font-size:20px}}
 .d3 .tkv2 .tktiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}
 .d3 .tkv2 .tktile{text-align:left;gap:10px;cursor:pointer;color:var(--ink)}
 .d3 .tkv2 .tktile:hover{border-color:var(--fill)}
