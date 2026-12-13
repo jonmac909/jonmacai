@@ -80,15 +80,15 @@ function hashRangeOf(sp) {
 // The range part of the state, for links: tabs, tiles, piece rows and crumbs carry it like plat/acct. 7 days, the default,
 // stays out of the link (filterQs), so default links look as before.
 export const rangeOf = (tk = {}) => (tk.range === 'custom' ? (DATE_RE.test(tk.from || '') && DATE_RE.test(tk.to || '') ? { range: 'custom', from: tk.from, to: tk.to } : {}) : RANGE_KEYS.has(tk.range) ? { range: tk.range } : {});
-// A range in the hash wins over the remembered one (a refresh or a shared link opens on it); none = keep the page's range.
+// A range in the hash wins over the remembered one (a refresh or a shared link opens on it); none = keep the page's range
+// (a fresh page with none opens on 7 days, as before).
 // Applied once per new hash range, so a redraw after picking Custom (hash not changed yet) does not undo the pick.
 export function hashRange(tk, route) {
   if (!tk) return tk;
   const seen = route?.range ? [route.range, route.from, route.to].join('|') : '';
   if (seen === (tk.hashRange || '')) return tk;
-  const had = tk.hashRange;
   tk.hashRange = seen;
-  if (!seen) { if (had) { tk.range = '7d'; tk.from = ''; tk.to = ''; } return tk; } // back to a link with no range = the default
+  if (!seen) return tk; // a link with no range (nav, Short links, old links) keeps the page's range, as before
   tk.range = route.range;
   if (route.range === 'custom') { tk.from = route.from; tk.to = route.to; }
   return tk;
@@ -473,7 +473,7 @@ ${yt ? ytCells(p) : ''}
   return `<p class="tkcrumb"><a href="#track${esc(fq)}">All platforms</a> / ${esc(name)}</p>${card(name, totalsRow(body.kpis || body.totals, body.wired))}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}${unmatchedCard(code, body, !!(tk.ftag || tk.fformat || tk.fposted))}`;
 }
 
-function pieceView(body, tk, skool) {
+function pieceView(body, tk, skool, rg = {}) {
   const p = body.piece || {};
   const f = body.funnel || p;
   const plat = codeOf(p.platform);
@@ -491,7 +491,7 @@ function pieceView(body, tk, skool) {
   const meta = [platformLabel(plat), day(p.posted_at), p.format].filter(Boolean).join(', ');
   const lt = body.lifetime;
   const life = lt ? `<p class="mut">All time: ${[[lt.views, 'views'], [lt.likes, 'likes'], [lt.comments, 'comments']].filter(([v]) => isNum(v)).map(([v, l]) => `${int(v)} ${l}`).join(', ')} (read ${esc(day(`${lt.as_of}T12:00:00Z`))})</p>` : '';
-  const rq = filterQs(rangeOf(tk));
+  const rq = filterQs(rg);
   return `<p class="tkcrumb"><a href="#track${esc(rq)}">All platforms</a>${plat ? ` / <a href="#track/${esc(plat)}${esc(rq)}">${esc(platformLabel(plat))}</a>` : ''} / ${esc(p.title || 'Piece')}</p>
 ${card(p.title || 'Piece', `<p class="mut">${esc(meta)}${url ? ` <a href="${esc(url)}" target="_blank" rel="noopener">Open post</a>` : ''}</p>${life}<div class="tkfunnel">${steps}</div>`)}
 ${card('Day by day', dayChart(body.daily))}
@@ -873,12 +873,14 @@ export function landingView(d = {}, tk = {}) {
 
 export function renderTrack(data, route, ui = {}, now = Date.now()) {
   const tk = tkState(ui);
-  const r = { ...(route || { view: 'home' }), ...rangeOf(tk) }; // links keep the range (rangeOf) like plat/acct
+  const r0 = route || { view: 'home' };
+  const rg = rangeOf(tk.range === 'custom' ? r0 : tk); // Custom picked but not applied yet: links keep the applied (hash) range
+  const r = { ...r0, ...rg }; // links keep the range like plat/acct
   let body;
   if (!data) body = card('', '<p class="mut">Loading Track</p>');
   else if (data.failed || data.signedOut) body = card('', `<p class="mut">${data.signedOut ? 'You are signed out.' : 'Could not load Track. It tries again when you open this page.'}</p>`);
   else if (r.view === 'platform') body = platformView(r.id, data.main || {}, tk, now, r);
-  else if (r.view === 'piece') body = pieceView(data.main || {}, tk, data.skool);
+  else if (r.view === 'piece') body = pieceView(data.main || {}, tk, data.skool, rg);
   else if (r.view === 'links') body = linksView(data.main || {});
   else if (r.view === 'leads') body = leadsView(data.main || {});
   else if (r.view === 'landing') body = landingView(data.main || {}, tk);
@@ -953,7 +955,7 @@ export function filterHash(hash, next) {
 export function trackChange(e, ui, { reload, render, go }) {
   const tk = tkState(ui);
   const t = e.target;
-  if (t.matches('[data-tkplat]') || t.matches('[data-tkacct]')) { if (go) go(filterHash(globalThis.location?.hash || '#track', { ...rangeOf(tk), ...(t.matches('[data-tkplat]') ? { plat: t.value, acct: '' } : { acct: t.value }) })); return true; }
+  if (t.matches('[data-tkplat]') || t.matches('[data-tkacct]')) { if (go) go(filterHash(globalThis.location?.hash || '#track', { ...(tk.range === 'custom' ? {} : rangeOf(tk)), ...(t.matches('[data-tkplat]') ? { plat: t.value, acct: '' } : { acct: t.value }) })); return true; }
   if (t.matches('[data-tkftag]')) { tk.ftag = t.value; reload(); return true; }
   if (t.matches('[data-tkfformat]')) { tk.fformat = t.value; reload(); return true; }
   if (t.matches('[data-tkfposted]')) { tk.fposted = t.value; render(); return true; }

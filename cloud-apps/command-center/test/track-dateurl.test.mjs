@@ -22,8 +22,11 @@ test('a range in the hash is read, opens the page on it, and a bad or missing on
   assert.match(trackPaths(trackRoute('#track/landing?plat=yt'), old).main, /range=7d/, 'an old link opens on 7 days as before');
   tk.range = 'custom'; hashRange(tk, trackRoute('#track/landing?range=30d'));
   assert.equal(tk.range, 'custom', 'a redraw after picking Custom does not undo the pick');
-  hashRange(tk, trackRoute('#track/landing'));
-  assert.equal(tk.range, '7d', 'back to a link with no range = 7 days');
+  hashRange(tk, trackRoute('#track/landing?range=90d')); hashRange(tk, trackRoute('#track/links'));
+  assert.equal(tk.range, '90d', 'a link with no range (nav, Short links) keeps the chosen range, as before');
+  const cu = { tk: { ...tkState({}), range: 'custom', from: '2026-11-01', to: '2026-11-20' } };
+  const unapplied = renderTrack({ main: { platforms: [], totals: {} } }, trackRoute('#track?range=30d'), cu);
+  assert.match(unapplied, /href="#track\/landing\?range=30d"/, 'Custom picked but not applied: links keep the applied range');
 });
 
 test('tabs, tiles, piece rows and crumbs keep the range like plat/acct; filter changes keep it', () => {

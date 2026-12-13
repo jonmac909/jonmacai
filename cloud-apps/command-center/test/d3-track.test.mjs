@@ -204,7 +204,7 @@ test('Today and Yesterday buttons render first and send range=today / range=yest
   for (const r of ['today', 'yesterday']) {
     const ui = {}; const x = io();
     assert.ok(trackClick({ target: el({ tkrange: r }) }, ui, x));
-    assert.deepEqual([ui.tk.range, x.log], [r, ['reload']]);
+    assert.deepEqual([ui.tk.range, x.log], [r, [`go:#track?range=${r}`]], 'the range goes in the link (t_2fc16a7e94424c35)');
     assert.match(renderTrack({ main: HOME }, trackRoute('#track'), ui), new RegExp(`data-tkrange="${r}" aria-pressed="true"`));
     for (const h of ['#track', '#track/yt', '#track/piece/7']) assert.ok(trackPaths(trackRoute(h), ui.tk).main.endsWith(`?range=${r}`), `${h}: ${trackPaths(trackRoute(h), ui.tk).main}`);
   }
@@ -214,11 +214,11 @@ test('Controls: range re-reads, sort only redraws, copy, open, seed, remove, fil
   const ui = {};
   let x = io();
   assert.ok(trackClick({ target: el({ tkrange: '30d' }) }, ui, x));
-  assert.equal(ui.tk.range, '30d'); assert.deepEqual(x.log, ['reload']);
+  assert.equal(ui.tk.range, '30d'); assert.deepEqual(x.log, ['go:#track?range=30d'], 'the range goes in the link, which re-reads');
   x = io(); trackClick({ target: el({ tkrange: 'custom' }) }, ui, x); assert.deepEqual(x.log, ['render'], 'custom waits for Apply');
   x = io(); trackClick({ target: el({ tkapply: '' }) }, ui, x); assert.deepEqual(x.log, [], 'Apply needs both dates');
   trackInput({ target: el({ tkfrom: '' }, { value: '2026-11-01' }) }, ui); trackChange({ target: el({ tkto: '' }, { value: '2026-11-20' }) }, ui, x);
-  x = io(); trackClick({ target: el({ tkapply: '' }) }, ui, x); assert.deepEqual(x.log, ['reload']);
+  x = io(); trackClick({ target: el({ tkapply: '' }) }, ui, x); assert.deepEqual(x.log, ['go:#track?range=custom&from=2026-11-01&to=2026-11-20'], 'Apply puts the custom range in the link');
   x = io(); trackClick({ target: el({ tksort: 'views' }) }, ui, x); assert.deepEqual([ui.tk.sort, ui.tk.dir, x.log], ['views', 'desc', ['render']]);
   trackClick({ target: el({ tksort: 'views' }) }, ui, x); assert.equal(ui.tk.dir, 'asc');
   x = io(); const cp = el({ tkcopy: 'https://jonmac.ai/go/yt-1' }); trackClick({ target: cp }, ui, x); await tick();
