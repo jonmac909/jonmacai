@@ -621,6 +621,7 @@ async function salesView(db, sp, rg, nowMs = Date.now()) {
 // The same reads Overview counts: linkStats (jonmac.ai links, kept clicks, since the /track reset), kept tr_clicks per
 // piece (clickFilter), every sale in the range with Track's attribution (salesAttributed), plus the macframes.io card's
 // word-link clicks and leads (mfTrackView) and macframes.io /pay, /plan redirects, which Overview does not count.
+const LEAD_PAGES = new Set(['free', 'waitlist']);
 async function landingView(db, rg, nowMs = Date.now()) {
   const since = await statsResetAt(db);
   const leadFrom = since && since > rg.fromUtc ? since : rg.fromUtc; // leads count from the reset, as linkStats
@@ -636,13 +637,15 @@ async function landingView(db, rg, nowMs = Date.now()) {
       .bind(rg.fromUtc, rg.toUtc).all().then((r) => r.results || [], () => []),
   ]);
   const per = new Map(clicks.map((c) => [c.piece_id, c.n]));
+  const known = new Set(words.map((w) => w.slug));
   const ids = (f) => [...new Set(sales.map((s) => s.via?.click).filter((c) => c != null && f(c)).map(Math.abs))];
   const clickSlug = new Map(), clickPiece = new Map();
   const neg = ids((c) => c < 0), pos = ids((c) => c > 0);
   if (neg.length) for (const r of (await db.prepare('SELECT id, slug FROM skool_clicks WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(neg)).all()).results || []) clickSlug.set(r.id, r.slug);
   if (pos.length) for (const r of (await db.prepare('SELECT id, piece_id FROM tr_clicks WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(pos)).all()).results || []) clickPiece.set(r.id, r.piece_id);
   const out = landingTable({
-    words, pieces: pieceRows.map((p) => ({ ...p, clicks: per.get(p.id) || 0 })), leads: leadRows.filter((l) => !hiddenLead(l)).map((l) => ({ slug: l.slug })),
+    // Leads as linkStats counts them: Track links and the /free, /waitlist pages only (no test or unknown links), hidden sign-ups out.
+    words, pieces: pieceRows.map((p) => ({ ...p, clicks: per.get(p.id) || 0 })), leads: leadRows.filter((l) => !hiddenLead(l) && (known.has(l.slug) || LEAD_PAGES.has(l.slug))).map((l) => ({ slug: l.slug })),
     mf: mf && mf.by_word ? { by_word: mf.by_word, totals: mf.totals } : null, mfRedirects: redirects,
     sales: sales.map((s) => ({ kind: s.out.kind, amount: s.out.amount, via: s.via })), clickSlug, clickPiece,
   });

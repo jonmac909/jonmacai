@@ -18,11 +18,13 @@ export const TYPES = [
 ];
 export const NO_DATA = {
   lead_form: { clicks: 'Page views of jonmac.ai/free and /waitlist are not logged; only the sign-ups are.' },
-  macframes: { sales: 'MacFrames deals are not in Track sales (Track counts Skool and Commas sales only).' },
+  macframes: { sales: 'MacFrames deals are not in Track sales (Track counts Skool and Commas sales only).', revenue: 'MacFrames deals are not in Track sales (Track counts Skool and Commas sales only).' },
   commas: { leads: 'A checkout page takes no email Track can see before the sale.' },
   other: { leads: 'These pages (WhatsApp, Cal.com, Google Docs, resources) take no email Track stores.' },
   none: { clicks: 'Sales with no tracked click: renewals, and sales no click or lead could be tied to.', leads: 'Sales only.' },
 };
+// A row whose number is not a click count (macframes.io visits): its clicks cell is no data, its visits go in the note.
+const VISITS_WHY = 'Visits (30 min sessions) are not link clicks, so they are not in the clicks or the rates.';
 export const NOTES = {
   skool: 'jonmac.ai word links, bio links, /skool and /go links: all go straight to skool.com. Leads here are only from the old email step on a link.',
   lead_form: 'jonmac.ai/free and /waitlist: email sign-up pages (skool_leads). A sale counts here when the buyer signed up there first (same email).',
@@ -87,8 +89,8 @@ export function landingTable(input = {}) {
     const t = input.mf.totals || {};
     const restV = Math.max(0, (Number(t.visits) || 0) - visits), restL = Math.max(0, (Number(t.leads) || 0) - leads);
     if (restV || restL) {
-      const r = row('mf:(visits)', 'macframes', 'macframes.io visits with no word link', { in_track: false, note: 'Visits (30 min sessions), not link clicks: YouTube descriptions, direct, Skool.' });
-      r.clicks += restV; r.leads += restL;
+      const r = row('mf:(visits)', 'macframes', 'macframes.io visits with no word link', { in_track: false, visits: restV, note: `${restV} visits (30 min sessions) from YouTube descriptions, direct, Skool: not link clicks.`, why: { clicks: VISITS_WHY } });
+      r.clicks = null; r.leads += restL;
     }
   }
   for (const x of input.mfRedirects || []) {
@@ -115,18 +117,33 @@ export function landingTable(input = {}) {
     r.sales += 1; r.revenue += Number(s.amount) || 0;
   }
 
-  // Types: sums, then "no data" cells (null) where Track has no source, and the rates.
+  // Types: sums; a no-data cell (null) only where the type really has nothing for it (a MacFrames sale on a /go link to
+  // macframes.io still shows); rates only from the rows that have clicks, so visits or click-less pages never skew them.
+  const num = (v) => (v == null ? 0 : v);
+  const rate = (x, rowsWithClicks) => {
+    const c = rowsWithClicks.reduce((n, r) => n + r.clicks, 0);
+    const l = rowsWithClicks.some((r) => r.leads == null) ? null : rowsWithClicks.reduce((n, r) => n + r.leads, 0);
+    const sl = rowsWithClicks.reduce((n, r) => n + num(r.sales), 0), rv = rowsWithClicks.reduce((n, r) => n + num(r.revenue), 0);
+    const salesKnown = x.sales != null;
+    return { lead_pct: x.leads == null ? null : pct(l, c), sale_pct: salesKnown ? pct(sl, c) : null, per_click: salesKnown && c > 0 ? r2(rv / c) : null };
+  };
   const types = TYPES.map(([type, label]) => {
     const links = [...rows.values()].filter((r) => r.type === type);
-    const t = { type, label, note: NOTES[type], no_data: NO_DATA[type] || {}, clicks: 0, leads: 0, sales: 0, revenue: 0, track_clicks: 0, links };
+    const t = { type, label, note: NOTES[type], no_data: {}, clicks: 0, leads: 0, sales: 0, revenue: 0, overview_clicks: 0, links };
     for (const r of links) {
-      for (const k of ['clicks', 'leads', 'sales', 'revenue']) t[k] += r[k];
-      if (r.in_track) t.track_clicks += r.clicks;
+      for (const k of ['clicks', 'leads', 'sales', 'revenue']) t[k] += num(r[k]);
+      if (r.in_track) t.overview_clicks += num(r.clicks);
       r.revenue = r2(r.revenue);
     }
     t.revenue = r2(t.revenue);
-    for (const k of Object.keys(t.no_data)) { t[k] = null; for (const r of links) r[k] = null; }
-    for (const x of [t, ...links]) Object.assign(x, { lead_pct: pct(x.leads, x.clicks), sale_pct: pct(x.sales, x.clicks), per_click: x.clicks > 0 && x.revenue != null ? r2(x.revenue / x.clicks) : null });
+    for (const [k, why] of Object.entries(NO_DATA[type] || {})) {
+      if (t[k] !== 0) continue; // the type has real numbers here after all: show them
+      t.no_data[k] = why; t[k] = null;
+      for (const r of links) if (r[k] === 0) r[k] = null;
+    }
+    if (type === 'macframes' && links.some((r) => r.visits) && t.clicks === 0 && !links.some((r) => r.clicks)) { t.clicks = null; t.no_data.clicks = VISITS_WHY; }
+    Object.assign(t, rate(t, links.filter((r) => r.clicks > 0)));
+    for (const r of links) Object.assign(r, rate(r, r.clicks > 0 ? [r] : []), r.clicks > 0 ? {} : { lead_pct: null, sale_pct: null, per_click: null });
     links.sort((a, b) => (b.revenue || 0) - (a.revenue || 0) || (b.sales || 0) - (a.sales || 0) || (b.clicks || 0) - (a.clicks || 0) || (b.leads || 0) - (a.leads || 0) || a.label.localeCompare(b.label));
     return t;
   }).filter((t) => t.links.length || t.type !== 'none');
@@ -134,8 +151,7 @@ export function landingTable(input = {}) {
   const totals = {
     clicks: sum('clicks'), leads: sum('leads'), sales: sum('sales'), revenue: sum('revenue'),
     // The part Overview counts too (jonmac.ai links); macframes.io clicks and visits are extra.
-    track_clicks: types.reduce((n, t) => n + t.track_clicks, 0),
+    track_clicks: types.reduce((n, t) => n + t.overview_clicks, 0),
   };
-  for (const t of types) delete t.track_clicks;
   return { types, totals };
 }

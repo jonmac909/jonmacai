@@ -22,7 +22,7 @@ async function get(env, path) {
   return { status: r.status, body: await r.json().catch(() => null) };
 }
 
-async function seed() {
+async function seed({ mfSale = false } = {}) {
   const db = sqliteD1();
   const run = (sql, ...b) => db.prepare(sql).bind(...b).run();
   await run("INSERT OR IGNORE INTO tr_platforms (code, name, created_at) VALUES ('yt', 'YouTube', 'x')");
@@ -78,6 +78,13 @@ async function seed() {
   await sale('skool:m2:join:1', 'skool', 'join', 39, NOW - 1 * D, 'buyer.two@gmail.com');
   await sale('skool:m3:renewal:1', 'skool', 'renewal', 9, NOW - 1 * D, 'old@gmail.com');
   await sale('skool:m4:cancel:1', 'skool', 'cancel', null, NOW - 1 * D, 'gone@gmail.com');
+  // A sign-up on a link that is not a Track link (a test page): never a lead, as linkStats.
+  await lead('popover-test', 'tester@gmail.com', NOW - 4 * D);
+  if (mfSale) { // review must-fix: a /go link straight to the macframes.io page, with a $500 Commas sale on its click
+    await piece('mfgo', 'yt', 'mfvideo0001', 'MacFrames VSL video', 'https://macframes.io/?v=go', 'yt-9');
+    const c = await tr(P.mfgo);
+    await sale('commas:o2', 'commas', 'upsell', 500, NOW - 1 * D, 'buyer.four@gmail.com', P.mfgo, c);
+  }
   return { db, env: { DB: db, SESSION_SECRET: SECRET } };
 }
 const byType = (body) => Object.fromEntries(body.types.map((t) => [t.type, t]));
@@ -89,7 +96,7 @@ test('landing endpoint: per-type clicks, leads and sales; team and bot clicks le
   const T = byType(r.body);
   assert.deepEqual([T.skool.clicks, T.skool.sales, T.skool.revenue], [3, 1, 39], 'Skool: 3 kept clicks (team + bot out), the $39 join on its click');
   assert.deepEqual([T.lead_form.clicks, T.lead_form.leads, T.lead_form.sales, T.lead_form.revenue], [null, 3, 1, 39], 'Lead form: no click data, 3 visible sign-ups, the join of the /free signup');
-  assert.deepEqual([T.macframes.clicks, T.macframes.sales], [2, null], 'MacFrames: 2 kept macframes.io clicks, no sales source');
+  assert.deepEqual([T.macframes.clicks, T.macframes.sales, T.macframes.revenue, T.macframes.per_click], [2, null, null, null], 'MacFrames: 2 kept macframes.io clicks, no sales source (count and $)');
   assert.deepEqual([T.commas.clicks, T.commas.leads, T.commas.sales, T.commas.revenue], [2, null, 1, 97], 'Commas: 2 kept /hq clicks, the $97 upsell');
   assert.deepEqual([T.other.clicks, T.other.leads, T.other.sales], [1, null, 0], 'Other: /chat');
   assert.deepEqual([T.none.sales, T.none.revenue, T.none.clicks], [1, 9, null], 'the renewal has no tracked link; the cancel is no sale');
@@ -143,4 +150,16 @@ test('Track page: a Landing pages tab with the date range, no-data cells with a 
   html = renderTrack({ main }, route, ui);
   assert.match(html, /jonmac\.ai\/vidlink/);
   assert.doesNotMatch(html, /—/, 'no em dash on Track');
+});
+
+test('review must-fix: a sale on a /go link to macframes.io shows on MacFrames and still adds up to Overview', async () => {
+  const { env } = await seed({ mfSale: true });
+  const [l, h] = await Promise.all([get(env, 'landing?range=30d'), get(env, 'home?range=30d')]);
+  const T = byType(l.body);
+  assert.deepEqual([T.macframes.clicks, T.macframes.sales, T.macframes.revenue], [3, 1, 500]);
+  assert.equal(T.macframes.per_click, 166.67);
+  assert.equal(T.macframes.no_data.sales, undefined, 'real numbers are never hidden as no data');
+  assert.equal(l.body.totals.track_clicks, h.body.totals.clicks);
+  assert.equal(l.body.totals.sales, h.body.totals.joins + h.body.totals.renewals + h.body.totals.upsells);
+  assert.equal(l.body.totals.revenue, h.body.totals.revenue);
 });

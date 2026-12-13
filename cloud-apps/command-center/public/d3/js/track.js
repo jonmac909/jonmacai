@@ -769,15 +769,15 @@ export function landingView(d = {}, tk = {}) {
   const rows = types.map((t) => {
     const on = !!open[t.type];
     const links = arr(t.links);
-    const top = `<tr class="lptype" data-lptoggle="${esc(t.type)}" aria-expanded="${on}"><td><b>${on ? '\u25BE' : '\u25B8'} ${esc(t.label)}</b> <small class="mut">${int(links.length)} link${links.length === 1 ? '' : 's'}</small>${t.note ? `<br><small class="mut">${esc(t.note)}</small>` : ''}</td>${LP_COLS.map(([k]) => `<td class="r">${lpCell(t, k, t.no_data)}</td>`).join('')}</tr>`;
+    const top = `<tr class="lptype" data-lptoggle="${esc(t.type)}"><td><button type="button" class="btn sm lpopen" data-lptoggle="${esc(t.type)}" aria-expanded="${on}">${on ? '\u25BE' : '\u25B8'} ${esc(t.label)}</button> <small class="mut">${int(links.length)} link${links.length === 1 ? '' : 's'}</small>${t.note ? `<br><small class="mut">${esc(t.note)}</small>` : ''}</td>${LP_COLS.map(([k]) => `<td class="r">${lpCell(t, k, t.no_data)}</td>`).join('')}</tr>`;
     if (!on) return top;
-    const sub = links.map((l) => `<tr class="lplink"><td>${esc(l.label)}${l.title ? `<br><small class="mut">${esc(l.title)}</small>` : ''}${l.in_track === false ? '<br><small class="mut">not in Overview totals</small>' : ''}${l.note ? `<br><small class="mut">${esc(l.note)}</small>` : ''}</td>${LP_COLS.map(([k]) => `<td class="r">${lpCell(l, k, t.no_data)}</td>`).join('')}</tr>`).join('');
+    const sub = links.map((l) => `<tr class="lplink"><td>${esc(l.label)}${l.title ? `<br><small class="mut">${esc(l.title)}</small>` : ''}${l.in_track === false ? '<br><small class="mut">not in Overview totals</small>' : ''}${l.note ? `<br><small class="mut">${esc(l.note)}</small>` : ''}</td>${LP_COLS.map(([k]) => `<td class="r">${lpCell(l, k, { ...t.no_data, ...(l.why || {}) })}</td>`).join('')}</tr>`).join('');
     return top + (sub || `<tr class="lplink"><td colspan="${LP_COLS.length + 1}" class="mut">No links in this range</td></tr>`);
   }).join('');
   const t = d.totals || {};
   const note = `Kept clicks only (team, bots and link checks left out, as on Overview). Sales use Track's attribution (last click, else the email lead or the buyer's own answer). Cancels are not sales. Click a type to see its links.${d.mf_note ? ` ${esc(d.mf_note)}` : ''}`;
   return `${card('Landing pages compared', lpChart(types))}${card('Landing pages', `<p class="mut">${note}</p><div class="tkwrap"><table class="tktable lptable"><thead>${head}</thead><tbody>${rows}</tbody></table></div>`,
-    `<span class="mut">${int(t.clicks)} clicks &middot; ${int(t.leads)} leads &middot; ${int(t.sales)} sales &middot; ${money(t.revenue)}</span>`)}`;
+    `<span class="mut">${int(t.track_clicks)} clicks as on Overview${n0(t.clicks) > n0(t.track_clicks) ? ` + ${int(n0(t.clicks) - n0(t.track_clicks))} macframes.io` : ''} &middot; ${int(t.leads)} leads &middot; ${int(t.sales)} sales &middot; ${money(t.revenue)}</span>`)}`;
 }
 
 export function renderTrack(data, route, ui = {}, now = Date.now()) {
