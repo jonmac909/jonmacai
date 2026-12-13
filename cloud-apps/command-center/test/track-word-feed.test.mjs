@@ -27,16 +27,22 @@ async function register(e, word, title, youtube_url) {
   assert.equal(r.status, 201, `register ${word}`);
 }
 const NOW = Date.parse('2026-12-13T15:00:00Z');
-const AI = 'UCVLKdNuEVq3dxNCU2EMxqOg';
+const AI = 'UCVLKdNuEVq3dxNCU2EMxqOg', OTHERS = ['UC21BTzNwbWbQF4d22iq950w', 'UCkFjK8d-7lfxqv3QUg8cI5Q', 'UC-IKqe1B22dw4ki-C_L_Aig'];
 const esc = (s) => s.replace(/&/g, '&amp;');
-const entry = ([id, title, at, desc]) => `<entry><yt:videoId>${id}</yt:videoId><title>${title}</title><link rel="alternate" href="https://www.youtube.com/watch?v=${id}"/><published>${at}</published><media:group><media:title>${title}</media:title><media:thumbnail url="https://i1.ytimg.com/vi/${id}/hqdefault.jpg"/><media:description>${esc(desc)}</media:description><media:community><media:starRating count="3" average="5.00"/><media:statistics views="10"/></media:community></media:group></entry>`;
-const fetchOf = (list) => async (url) => (new URL(url).searchParams.get('channel_id') === AI
-  ? new Response(`<?xml version="1.0"?><feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">${list.map(entry).join('')}</feed>`)
-  : new Response('', { status: 404 }));
+const entry = ([id, title, at, desc, short]) => `<entry><yt:videoId>${id}</yt:videoId><title>${title}</title><link rel="alternate" href="https://www.youtube.com/${short ? 'shorts/' : 'watch?v='}${id}"/><published>${at}</published><media:group><media:title>${title}</media:title><media:thumbnail url="https://i1.ytimg.com/vi/${id}/hqdefault.jpg"/><media:description>${esc(desc)}</media:description><media:community><media:starRating count="3" average="5.00"/><media:statistics views="10"/></media:community></media:group></entry>`;
+const xmlOf = (list) => `<?xml version="1.0"?><feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">${list.map(entry).join('')}</feed>`;
+// The other three channels each serve one plain video; down = a channel whose feed fails.
+const fetchOf = (list, { down = null } = {}) => async (url) => {
+  const ch = new URL(url).searchParams.get('channel_id');
+  if (ch === down) return new Response('', { status: 500 });
+  if (ch === AI) return new Response(xmlOf(list));
+  const i = OTHERS.indexOf(ch);
+  return i < 0 ? new Response('', { status: 404 }) : new Response(xmlOf([[`PLAINVIDEO${i}`, 'Plain', '2026-12-01T15:00:00+00:00', 'Join: jonmac.ai/free']]));
+};
 const tie = (e, slug) => e.DB.prepare('SELECT p.external_id FROM tr_slug_pieces s JOIN tr_pieces p ON p.id = s.piece_id WHERE s.slug = ?').bind(slug).first().then((r) => r?.external_id);
 const url = (e, w) => e.DB.prepare('SELECT youtube_url FROM skool_words WHERE word = ?').bind(w).first().then((r) => r?.youtube_url ?? null);
 const QWEN = ['AUOa1twiVDE', "Give Me 15 Mins and You'll Know If Qwen 4 Is Local Claude Opus", '2026-12-12T16:00:11+00:00', 'Join free: https://jonmac.ai/free\nQwen setup: https://jonmac.ai/qwen?s=yt&x=1\nSponsor: jonmac.ai/sponsor'];
-const run = (e, list, nowMs = NOW) => discoverYouTube({ DB: e.DB }, { fetchFn: fetchOf(list), nowMs, force: true });
+const run = (e, list, nowMs = NOW, opt = {}) => discoverYouTube({ DB: e.DB }, { fetchFn: fetchOf(list, opt), nowMs, force: true });
 
 test('planted: a word registered with no URL is tied to the one feed video whose description names it; a repeat changes nothing', async () => {
   const e = env();
@@ -76,7 +82,23 @@ test('a word that already has its URL, or already counts on another real video, 
   assert.deepEqual(r.words.attached, []);
 });
 
+test('a Short carrying the word, a description naming 2+ open words, or a failed channel feed ties nothing', async () => {
+  const e = env();
+  for (const w of ['dots', 'next', 'solo']) await register(e, w, w);
+  const short = ['SHORTSHORT1', 'Dots in 30s', '2026-12-12T15:00:00+00:00', 'Full video: jonmac.ai/dots', true];
+  const promo = ['PROMOPROMO1', 'This week', '2026-12-12T17:00:00+00:00', 'Today: jonmac.ai/next  Next week: jonmac.ai/solo'];
+  const r = await run(e, [short, promo]);
+  for (const w of ['dots', 'next', 'solo']) assert.equal(await tie(e, w), `link:${w}`, w);
+  assert.deepEqual(r.words.ambiguous, ['next', 'solo']);
+  const r2 = await run(e, [['DOTSDOTSDO1', 'Dots', '2026-12-12T16:00:20+00:00', 'jonmac.ai/dots']], NOW + 3600e3, { down: OTHERS[0] });
+  assert.equal(r2.words, null);
+  assert.equal(await tie(e, 'dots'), 'link:dots');
+  const r3 = await run(e, [['DOTSDOTSDO1', 'Dots', '2026-12-12T16:00:20+00:00', 'jonmac.ai/dots']], NOW + 7200e3);
+  assert.deepEqual(r3.words.attached, ['dots']);
+  assert.equal(await tie(e, 'dots'), 'DOTSDOTSDO1');
+});
+
 test('descriptionWords reads jonmac.ai/<word> links, lowercased, once each', () => {
-  assert.deepEqual(descriptionWords('https://jonmac.ai/Qwen?x=1 jonmac.ai/gpt. (jonmac.ai/qwen) jonmac.ai/go/yt-7257 example.com/dots'), ['qwen', 'gpt', 'go']);
+  assert.deepEqual(descriptionWords('https://jonmac.ai/Qwen?x=1 jonmac.ai/gpt. (jonmac.ai/qwen) jonmac.ai/go/yt-7257 example.com/dots notjonmac.ai/evil'), ['qwen', 'gpt', 'go']);
   assert.deepEqual(descriptionWords(null), []);
 });

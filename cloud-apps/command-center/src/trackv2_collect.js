@@ -991,10 +991,11 @@ async function feedRun(db, fetchFn, nowMs) {
   await setCollector(db, YT_FEED, { status: missing.length || errors.length ? 'blocked' : 'live', reason, error: errors.join('; ') || null, ok: !missing.length && !errors.length,
     items: ids.length, cursor: { checked: ids.length, missing, added, checked_at: now } }, nowMs);
   // Link words named in a video's description, registered with no URL: tie them to that video (t_f0f941d1f5f348f7).
+  // Only when every channel's feed was read (a missing feed could hide a second video naming the same word).
   let words = null;
-  if (left(db) > 40) {
+  if (!errors.length && left(db) > 20) {
     try {
-      words = await tieWordsFromFeed(db, videos, nowMs);
+      words = await tieWordsFromFeed(db, videos, nowMs, { canRun: () => left(db) > 20 }); // one tie costs about 11 queries
       if (words.attached.length) console.log('feed words tied to videos', words.attached.join(' '));
     } catch (err) { console.error('feed words', err?.message || err); }
   }

@@ -123,21 +123,27 @@ export async function repointWords(db, nowMs = Date.now()) {
 // Words are registered before the upload with no URL, and nothing sent the URL afterwards, so /qwen, /gpt and /dots
 // counted on their placeholders, not their videos (t_f0f941d1f5f348f7). The hourly feed run reads each video's
 // description: a registered word with no URL yet, named as jonmac.ai/<word> by exactly one feed video, is tied to that
-// video through attachVideo (same guards: never moved off another real video). A word named by 2+ feed videos is left.
-export const descriptionWords = (text) => [...new Set([...String(text || '').matchAll(/jonmac\.ai\/([a-z0-9-]{2,40})(?![a-z0-9-])/gi)].map((m) => m[1].toLowerCase()))];
-export async function tieWordsFromFeed(db, videos, nowMs = Date.now(), { max = 5 } = {}) {
-  const owners = new Map();
-  for (const v of videos || []) for (const w of descriptionWords(v.description)) owners.set(w, new Set([...(owners.get(w) || []), v.id]));
+// video through attachVideo (same guards: never moved off another real video). Left alone (ambiguous): a word named by
+// 2+ feed videos, and every word of a video whose description names 2+ open words (a cross-promo "next week: jonmac.ai/x"
+// must not take another video's word). Shorts are skipped: a Short promoting the long video carries the same word.
+export const descriptionWords = (text) => [...new Set([...String(text || '').matchAll(/(?<![\w.-])jonmac\.ai\/([a-z0-9-]{2,40})(?![a-z0-9-])/gi)].map((m) => m[1].toLowerCase()))];
+export async function tieWordsFromFeed(db, videos, nowMs = Date.now(), { max = 5, canRun = () => true } = {}) {
+  const named = (videos || []).filter((v) => v?.id && !v.short).map((v) => ({ id: v.id, words: descriptionWords(v.description) }));
   const out = { attached: [], pending: [], refused: [], ambiguous: [] };
-  const names = [...owners.keys()].slice(0, 90);
+  const names = [...new Set(named.flatMap((v) => v.words))].slice(0, 90);
   if (!names.length) return out;
-  const open = ((await db.prepare(`SELECT word FROM skool_words WHERE (youtube_url IS NULL OR youtube_url = '') AND word IN (${names.map(() => '?').join(', ')}) ORDER BY word`)
-    .bind(...names).all()).results || []).map((r) => r.word);
-  let tried = 0;
-  for (const word of open) {
+  const open = new Set(((await db.prepare(`SELECT word FROM skool_words WHERE (youtube_url IS NULL OR youtube_url = '') AND word IN (${names.map(() => '?').join(', ')})`)
+    .bind(...names).all()).results || []).map((r) => r.word));
+  const owners = new Map(), crowded = new Set();
+  for (const v of named) {
+    const mine = v.words.filter((w) => open.has(w));
+    if (mine.length > 1) mine.forEach((w) => crowded.add(w));
+    for (const w of mine) owners.set(w, new Set([...(owners.get(w) || []), v.id]));
+  }
+  for (const word of [...owners.keys()].sort()) {
     const vids = [...owners.get(word)];
-    if (vids.length !== 1) { out.ambiguous.push(word); continue; }
-    if (tried++ >= max) break; // the rest waits for the next hour
+    if (vids.length !== 1 || crowded.has(word)) { out.ambiguous.push(word); continue; }
+    if (out.attached.length + out.pending.length >= max || !canRun()) break; // the rest waits for the next hour
     const r = await attachVideo(db, word, `https://www.youtube.com/watch?v=${vids[0]}`, nowMs);
     (!r.ok ? out.refused : r.status === 'pending' ? out.pending : out.attached).push(word);
   }
