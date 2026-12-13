@@ -550,7 +550,9 @@ function wordGroups(clickRows = [], list = [], leads = [], opts = {}) {
     const keep = Number(c.ok) ? true : Number(c.tm) ? !!opts.team : !!opts.bots;
     if (!keep || !c.slug) continue;
     const w = String(c.slug).toLowerCase(); const n = Number(c.n) || 0;
-    if (opts.wordIn && !opts.wordIn(w)) continue;
+    // Filter only macframes.io clicks here: jonmac.ai counts attach to listed words, which the last line filters (Track's
+    // Landing note names words wordIn turns away, so a jonmac.ai-only slug must never reach it, t_2fc16a7e94424c35).
+    if (c.d === 'mf' && opts.wordIn && !opts.wordIn(w)) continue;
     if (c.d === 'mf') g(w).mf_clicks += n; else jm.set(w, (jm.get(w) || 0) + n);
   }
   for (const s of list) if (s.entry.word) g(s.entry.word).visits++;
