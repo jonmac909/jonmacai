@@ -335,7 +335,7 @@ const ytFeedFetch = (views) => async (url) => {
 
 test('YouTube feed: parses id, title, date, views and likes', () => {
   const v = parseYtFeed(feed([['AAAAAAAAAA1', 'A &amp; B', '2026-11-27T15:00:00+00:00', 120, 9]]));
-  assert.deepEqual(v, [{ id: 'AAAAAAAAAA1', title: 'A & B', posted_at: '2026-11-27T15:00:00+00:00', views: 120, likes: 9, thumbnail: 'https://i1.ytimg.com/vi/AAAAAAAAAA1/hqdefault.jpg' }]);
+  assert.deepEqual(v, [{ id: 'AAAAAAAAAA1', title: 'A & B', posted_at: '2026-11-27T15:00:00+00:00', views: 120, likes: 9, thumbnail: 'https://i1.ytimg.com/vi/AAAAAAAAAA1/hqdefault.jpg', description: '' }]);
 });
 
 test('YouTube public: both channels give pieces with links and real views (lifetime on the posted day), last 90 days only', async () => {
