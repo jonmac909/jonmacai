@@ -127,3 +127,26 @@ test('a lead after a word click carries the word (first touch), and Track shows 
   const html = T.renderTrack({ main: { ok: true, ...d } }, { view: 'macframes' }, { tk: { mf: { range: '7d' } } });
   assert.match(html, /macframes\.io\/robotx2/); assert.match(html, /Robot Video Two/);
 });
+
+test('macframes.io clicks never count as jonmac.ai (Skool) clicks: the Track click filter and the click audit leave them out', async () => {
+  const { clickFilter, clickAudit } = await import('../src/trackfilter.js');
+  const db = sqliteD1();
+  await call('https://jonmac.ai/neon', { db });
+  const count = async (opts) => { const F = await clickFilter(db, 'skool_clicks', 'k', opts); return (await db.prepare(`SELECT COUNT(*) AS n FROM skool_clicks k WHERE ${F.clause}`).bind(...F.params).first()).n; };
+  const before = await count(); const auditBefore = await clickAudit(db, 'skool_clicks');
+  await call('https://macframes.io/neon', { db, headers: { 'CF-Connecting-IP': '198.51.100.99' } });
+  assert.equal(clicks(db).length, 2);
+  assert.equal(await count(), before, 'jonmac.ai counts unchanged');
+  assert.equal(await count({ macframes: true }), before + 1, 'the macframes.io card sees it');
+  assert.deepEqual(await clickAudit(db, 'skool_clicks'), auditBefore, 'audit unchanged');
+});
+
+test('words with no video and no lead (typos, scanners) collapse into one Other row; real words keep their title', () => {
+  const rows = [{ word: 'wp-admin', mf_clicks: 9, jm_clicks: 0, visits: 3, leads: 0, booked: 0 }, { word: 'neon', mf_clicks: 2, jm_clicks: 5, visits: 1, leads: 0, booked: 0 },
+    { word: 'typo1', mf_clicks: 1, jm_clicks: 0, visits: 1, leads: 1, booked: 0 }];
+  const out = M.finishWords(rows, new Map([['neon', { title: 'Gemini 4 Neon' }]]));
+  assert.deepEqual(out.map((x) => [x.word, x.title, x.mf_clicks]), [['neon', 'Gemini 4 Neon', 2], ['typo1', null, 1], [null, null, 9]]);
+  assert.equal(out[2].other, 1);
+  const html = T.renderTrack({ main: { ok: true, by_word: out } }, { view: 'macframes' }, { tk: { mf: { range: '7d' } } });
+  assert.match(html, /Other words \(1\)/); assert.doesNotMatch(html, /wp-admin/);
+});

@@ -143,7 +143,7 @@ const VISIT_COLS = ['at', 'kind', 'host', 'path', 'query', 'utm_source', 'utm_me
   'referrer', 'referrer_host', 'source', 'country', 'region', 'city', 'timezone', 'device', 'browser', 'os', 'ua', 'visitor_id', 'session_id', 'new_visitor', 'new_session', 'is_bot', 'bot_reason', 'team', 'variant', 'word'];
 const putVisit = (db, row, cols) => db.prepare(`INSERT INTO mf_visits (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...cols.map((k) => row[k] ?? null)).run();
 // Before migration 0080 (no word column) the row without the word.
-const insertVisit = (db, row) => putVisit(db, row, VISIT_COLS).catch((err) => { if (!/word/.test(String(err?.message || err))) throw err; return putVisit(db, row, VISIT_COLS.filter((k) => k !== 'word')); });
+const insertVisit = (db, row) => putVisit(db, row, VISIT_COLS).catch((err) => { if (!NO_WORD_COL.test(String(err?.message || err))) throw err; return putVisit(db, row, VISIT_COLS.filter((k) => k !== 'word')); });
 const insertEvent = (db, e) => db.prepare('INSERT INTO mf_events (at, name, value, path, visitor_id, session_id, is_bot, team) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
   .bind(e.at, e.name, e.value ?? null, e.path ?? null, e.visitor_id ?? null, e.session_id ?? null, e.is_bot ? 1 : 0, e.team ? 1 : 0).run();
 
@@ -345,7 +345,7 @@ export async function mfLeadTouch(env, request, leadId, nowIso, attr = {}) {
     const vals = [leadId, nowIso, vid, sid, cfStr(request, 'country', 8), cfStr(request, 'region'), cfStr(request, 'city'), visits, ...TOUCH.map((k) => f[k] ?? null), ...TOUCH.map((k) => l[k] ?? null)];
     const wcols = ['first_word', 'last_word']; const wvals = [firstWord || fallback.word || null, l.word ?? null];
     const put = (c, v) => db.prepare(`INSERT OR IGNORE INTO mf_lead_touch (${c.join(', ')}) VALUES (${c.map(() => '?').join(', ')})`).bind(...v).run();
-    await put([...cols, ...wcols], [...vals, ...wvals]).catch((err) => { if (!/_word/.test(String(err?.message || err))) throw err; return put(cols, vals); }); // before migration 0080
+    await put([...cols, ...wcols], [...vals, ...wvals]).catch((err) => { if (!NO_WORD_COL.test(String(err?.message || err))) throw err; return put(cols, vals); }); // before migration 0080
     if (vid) await insertEvent(db, { at: nowIso, name: 'lead', value: leadId, path: '/', visitor_id: vid, session_id: sid, is_bot: botReason(request) ? 1 : 0, team: isTeam(request, null) ? 1 : 0 });
   } catch (err) { await countError(env, err); }
 }
@@ -548,12 +548,25 @@ function wordGroups(clickRows = [], list = [], leads = [], opts = {}) {
   for (const s of list) if (s.entry.word) g(s.entry.word).visits++;
   for (const l of leads) { const w = leadWord(l); if (!w) continue; g(w).leads++; if (l.bk === 'booked') g(w).booked++; }
   for (const x of m.values()) x.jm_clicks = jm.get(x.word) || 0;
-  return [...m.values()].sort((a, b) => b.mf_clicks - a.mf_clicks || b.visits - a.visits || b.leads - a.leads || (a.word < b.word ? -1 : 1)).slice(0, WORD_TOP);
+  return [...m.values()].sort(wordOrder);
+}
+const wordOrder = (a, b) => b.mf_clicks - a.mf_clicks || b.visits - a.visits || b.leads - a.leads || (a.word < b.word ? -1 : 1);
+// Titles on the word rows (titles: Map word -> { title, url }); a word with no video and no lead (a typo, a scanner's
+// /wp-admin) goes into one "other" row (word null, n = how many), so junk never fills the list. Top WORD_TOP.
+export function finishWords(rows = [], titles = new Map()) {
+  const out = []; const other = { word: null, other: 0, title: null, url: null, mf_clicks: 0, jm_clicks: 0, visits: 0, leads: 0, booked: 0 };
+  for (const x of rows) {
+    const t = titles.get(x.word);
+    if (t || x.leads) { out.push({ ...x, title: t?.title || null, url: t?.url || null }); continue; }
+    other.other++; for (const k of ['mf_clicks', 'jm_clicks', 'visits', 'leads', 'booked']) other[k] += x[k];
+  }
+  const top = out.sort(wordOrder).slice(0, WORD_TOP);
+  return other.other ? [...top, other] : top;
 }
 // Word-link clicks in range, grouped (src/trackfilter.js clickFilter decides ok, as on Track). Null when not readable.
 async function wordClicks(db, lo, hi) {
   try {
-    const F = await clickFilter(db, 'skool_clicks', 'k');
+    const F = await clickFilter(db, 'skool_clicks', 'k', { macframes: true });
     return (await db.prepare(`SELECT k.slug, CASE WHEN k.dest = 'macframes' THEN 'mf' ELSE 'jm' END AS d, CASE WHEN ${F.clause} THEN 1 ELSE 0 END AS ok,
       CASE WHEN COALESCE(k.team, 0) = 1 OR COALESCE(k.is_test, 0) = 1 THEN 1 ELSE 0 END AS tm, COALESCE(k.is_bot, 0) AS bot, COUNT(*) AS n
       FROM skool_clicks k WHERE k.at >= ? AND k.at < ? GROUP BY 1, 2, 3, 4, 5`).bind(...F.params, lo, hi).all()).results || [];
@@ -577,7 +590,8 @@ async function wordTitles(db, words) {
 
 const ROW_CAP = 50000;
 // A read with the migration 0080 word columns, else (older database) the same read without them.
-const withWord = (fn) => fn(true).catch((err) => { if (!/word/.test(String(err?.message || err))) throw err; return fn(false); });
+const NO_WORD_COL = /no such column: \S*word|has no column named \S*word/i;
+const withWord = (fn) => fn(true).catch((err) => { if (!NO_WORD_COL.test(String(err?.message || err))) throw err; return fn(false); });
 // range: src/trackv2_api.js parseRange ({ from, to, fromUtc, toUtc }); sp: source, bots=1, team=1.
 export async function mfTrackView(db, sp, range) {
   const opts = { from: range.from, to: range.to, source: clip(sp.get('source'), 40) || '', bots: sp.get('bots') === '1', team: sp.get('team') === '1' };
@@ -601,8 +615,7 @@ export async function mfTrackView(db, sp, range) {
       wordClicks(db, lo, hi),
     ]);
     const out = mfAggregate({ visits: v.results || [], events: e.results || [], leads: l.results || [], bookings: bk?.results || [], times: tm?.results || [], time_since: ts?.t || null, word_clicks: wc || [] }, opts);
-    const titles = await wordTitles(db, out.by_word.map((x) => x.word));
-    for (const x of out.by_word) { const t = titles.get(x.word); x.title = t?.title || null; x.url = t?.url || null; }
+    out.by_word = finishWords(out.by_word, await wordTitles(db, out.by_word.map((x) => x.word)));
     if (wc == null) out.note = [out.note, 'Word-link clicks could not be read just now: the clicks columns show 0.'].filter(Boolean).join(' ');
     if (bk?.failed) out.note = [out.note, 'Bookings could not be read just now: Booked shows 0. Reload to try again.'].filter(Boolean).join(' ');
     return { ok: true, range: { range: range.range, from: range.from, to: range.to }, ...out, log_errors: err?.n || 0, capped: (v.results || []).length >= ROW_CAP };
