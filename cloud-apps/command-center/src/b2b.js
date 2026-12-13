@@ -1194,6 +1194,15 @@ export const MF_HOSTS = new Set([MF_HOST, `www.${MF_HOST}`]);
 // The root serves the /go page as variant d (Jon 2026-12-12, no redirect); the old homepage stays at /home (noindex, nothing
 // links to it) so it can be switched back fast.
 const MF_PAGES = new Map([['/', 'root'], ['/home', 'apply'], ['/home/', 'apply'], ['/go', 'go'], ['/go/', 'go'], ['/booked', 'booked'], ['/booked/', 'booked'], ['/prep', 'prep'], ['/prep/', 'prep'], ['/spec', 'spec'], ['/spec/', 'spec'], ['/privacy', 'privacy'], ['/privacy/', 'privacy'], ['/terms', 'terms'], ['/terms/', 'terms']]);
+// macframes.io/pay and /plan (card t_692944e3b6474469, Jon 12-12): 302 (not 301, so the target can change) to the Commas
+// checkouts, any case, trailing slash OK, the visitor's query string passed on as sent. Logged as an mf_visits 'redirect'
+// row (trackRedirect: path, utm, country; never a visit). Both names are reserved in src/mfwords.js, never a word link.
+export const MF_CHECKOUTS = new Map([['pay', 'https://commas.com/checkout/ggr8DkS3HNcqS'], ['plan', 'https://commas.com/checkout/ZjZwRHjhlZEWEhsY']]);
+export function mfCheckout(path) {
+  const m = /^\/([a-z]{1,10})\/?$/i.exec(String(path || ''));
+  return (m && MF_CHECKOUTS.get(m[1].toLowerCase())) || null;
+}
+const checkoutRedirect = (to, q) => new Response(null, { status: 302, headers: { Location: q.length > 1 ? `${to}${q}` : to, 'Cache-Control': 'no-store', 'X-Robots-Tag': NOINDEX } });
 const MF_OLD = new Map([['/apply', '/'], ['/apply/', '/'], ['/apply/booked', '/booked'], ['/apply/booked/', '/booked'], ['/apply/spec', '/spec'], ['/apply/spec/', '/spec']]);
 // The raw query string as the visitor sent it (URL.search re-encodes some characters), without any #fragment.
 export function rawSearch(href) {
@@ -1248,6 +1257,7 @@ export async function macframesSite(request, env, ctx, url) {
   if (url.hostname !== MF_HOST) return moved(`https://${MF_HOST}${url.pathname}${q}`); // www.macframes.io/*
   const p = url.pathname;
   if (MF_OLD.has(p)) return moved(`https://${MF_HOST}${MF_OLD.get(p)}${q}`);
+  { const to = mfCheckout(p); if (to && (request.method === 'GET' || request.method === 'HEAD')) { trackRedirect(request, env, ctx, url); return checkoutRedirect(to, q); } }
   const page = MF_PAGES.get(p);
   if (page) {
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': NOINDEX } });
