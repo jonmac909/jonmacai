@@ -25,7 +25,7 @@ test('VV_TRACK_JS: playing in the native iOS player counts as the play + unmute 
   const ev = [];
   const f = { contentWindow: {} }; let onMsg = null;
   h.querySelector = (q) => (q === 'iframe' ? f : { addEventListener() {} });
-  const win = { mfOnce: (n, v) => ev.push(`${n}:${v}`), addEventListener: (n, fn) => { if (n === 'message') onMsg = fn; } };
+  const win = { mfOnce: (n, v) => { if (!ev.includes(`${n}:${v}`)) ev.push(`${n}:${v}`); }, /* once per page, like mfOnce */ addEventListener: (n, fn) => { if (n === 'message') onMsg = fn; } };
   new Function('window', 'document', VV_TRACK_JS)(win, { querySelector: () => h });
   l.vvnative[0]({ detail: { t: 0, d: 682 } });
   assert.deepEqual(ev, ['vsl_play:hero', 'vsl_unmute:hero']);
