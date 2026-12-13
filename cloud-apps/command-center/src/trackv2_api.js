@@ -203,19 +203,20 @@ const rangeOut = (rg) => ({ range: rg.range, from: rg.from, to: rg.to, tz: TZ })
 // (linkOwners), else a bio link's; a sale no piece holds keeps its platform (Skool's Joined from or the click) and has
 // an account only through the piece claimLoose puts it on. Pieces and links with no account count under All accounts only.
 const BIO_PIECE_ACCOUNT = { 'link:ig': 'jonmacbiz', 'link:ig2': 'jonmacofficial', 'link:igai': 'jonmac.ai', 'link:igdaily': 'jonmacdaily', 'link:igmore': 'morejonmac', 'link:igdoes': 'jonmacdoesai', 'link:igreels': 'jonmacreels' };
-const BIO_SLUG_ACCOUNT = { ig: 'jonmacbiz', ig2: 'jonmacofficial', igai: 'jonmac.ai', igdaily: 'jonmacdaily', igmore: 'morejonmac', igdoes: 'jonmacdoesai', igreels: 'jonmacreels' };
+const ACCOUNT_RE = /^[a-z0-9._-]{1,80}$/; // the account names the filter offers and takes (track.js ACCT_RE)
 export const pieceAccount = (p) => (p ? String(p.account || (p.platform === 'ig' && BIO_PIECE_ACCOUNT[p.external_id]) || '').toLowerCase() || null : null);
 export const NO_SCOPE = Object.freeze({ platform: null, account: null, on: false });
 export function parseScope(sp) {
   const rawP = String(sp.get('platform') || '').trim(), rawA = String(sp.get('account') || '').trim();
-  let platform = rawP ? platformCode(rawP) : null;
+  const plat = (x) => (/^[a-z]{1,12}$/i.test(x) ? platformCode(x) : null); // a code or a name (youtube), nothing stripped
+  let platform = rawP ? plat(rawP) : null;
   if (rawP && !platform) throw new Bad(400, 'Bad platform');
   let account = null;
   if (rawA) {
     const i = rawA.indexOf(':');
-    const code = i > 0 ? platformCode(rawA.slice(0, i)) : null;
+    const code = i > 0 ? plat(rawA.slice(0, i)) : null;
     account = i > 0 ? rawA.slice(i + 1).trim().toLowerCase() : '';
-    if (!code || !account || account.length > 80) throw new Bad(400, 'Bad account: use <platform>:<account>, e.g. yt:jon-mac');
+    if (!code || !ACCOUNT_RE.test(account)) throw new Bad(400, 'Bad account: use <platform>:<account>, e.g. yt:jon-mac');
     if (platform && platform !== code) throw new Bad(400, 'Bad account: it is on another platform than platform=');
     platform = code;
   }
@@ -224,14 +225,15 @@ export function parseScope(sp) {
 const scopeOut = (sc, na = []) => (sc.on ? { platform: sc.platform, account: sc.account, not_applicable: na } : null);
 const inScope = (sc, code, acct) => !sc.on || (code === sc.platform && (!sc.account || acct === sc.account));
 const pieceIn = (sc, p) => inScope(sc, p?.platform, pieceAccount(p));
-// Short link test for the scope: platform by its /track group code; account by its owner piece or bio link.
+// Short link test for the scope: platform by its /track group code; account by its owner piece (bio links: their link:ig* piece),
+// the same rule as the platform page's rows and claimLoose, so Overview and the platform page agree.
 // pieces = every tr_pieces row (all columns), links = linkStats rows.
 async function linkScope(db, sc, pieces, links) {
   if (!sc.on) return () => true;
   if (!sc.account) return (l) => l.code === sc.platform;
   const byId = new Map(pieces.map((p) => [p.id, p]));
   const own = await linkOwners(db, pieces.filter((p) => p.platform === sc.platform), links.filter((l) => l.code === sc.platform));
-  return (l) => l.code === sc.platform && (pieceAccount(byId.get(own.get(l.slug))) || (sc.platform === 'ig' && BIO_SLUG_ACCOUNT[l.slug]) || null) === sc.account;
+  return (l) => l.code === sc.platform && pieceAccount(byId.get(own.get(l.slug))) === sc.account;
 }
 // A loose sale (looseOf, claimLoose already run) in the scope. byId = pieces by id.
 const looseIn = (sc, byId) => (x) => inScope(sc, x.code, x.piece != null ? pieceAccount(byId.get(x.piece)) : null);
@@ -239,14 +241,14 @@ const looseIn = (sc, byId) => (x) => inScope(sc, x.code, x.piece != null ? piece
 async function filterLists(db) {
   const [plats, rows] = await Promise.all([
     db.prepare('SELECT code, name FROM tr_platforms ORDER BY created_at, code').all().then((r) => r.results || []),
-    db.prepare('SELECT platform, account, external_id, COUNT(*) n FROM tr_pieces GROUP BY platform, account, CASE WHEN account IS NULL THEN external_id END').all().then((r) => r.results || []),
+    db.prepare("SELECT platform, account, external_id, COUNT(*) n FROM tr_pieces GROUP BY platform, account, CASE WHEN account IS NULL AND platform = 'ig' AND external_id LIKE 'link:%' THEN external_id END").all().then((r) => r.results || []),
   ]);
   const platforms = plats.map((p) => ({ code: p.code, name: p.name }));
   for (const r of rows) if (r.platform && !platforms.some((p) => p.code === r.platform)) platforms.push({ code: r.platform, name: PLATFORM_LABEL[r.platform] || r.platform });
   const acc = new Map();
   for (const r of rows) {
     const a = pieceAccount(r);
-    if (!a) continue;
+    if (!a || !ACCOUNT_RE.test(a)) continue; // an account the URL could not carry is left out (counts under All)
     const k = `${r.platform}:${a}`;
     const x = acc.get(k) || acc.set(k, { value: k, platform: r.platform, account: a, pieces: 0 }).get(k);
     x.pieces += r.n;
@@ -720,7 +722,8 @@ async function landingView(db, rg, nowMs = Date.now(), sc = NO_SCOPE) {
     words: words.filter(inLink), pieces: pieceRows.filter((p) => pieceIn(sc, p)).map((p) => ({ ...p, clicks: per.get(p.id) || 0 })),
     leads: leadRows.filter((l) => !hiddenLead(l) && (sc.on ? inWords.has(l.slug) : known.has(l.slug) || LEAD_PAGES.has(l.slug))).map((l) => ({ slug: l.slug })),
     mf: mf && mf.by_word ? { by_word: mf.by_word, totals: mf.totals } : null, mfRedirects: sc.on ? [] : redirects,
-    sales: sales.filter(keepSale).map((s) => ({ kind: s.out.kind, amount: s.out.amount, via: s.via })), clickSlug, clickPiece,
+    // Filters on: the lead form pages are left out, so a sale found through a /free sign-up goes to its piece's link, not /free.
+    sales: sales.filter(keepSale).map((s) => ({ kind: s.out.kind, amount: s.out.amount, via: sc.on && s.via?.lead_page ? { ...s.via, lead_page: null } : s.via })), clickSlug, clickPiece,
   });
   return { ok: true, ...rangeOut(rg), ...out, mf_note: sc.on ? null : mf ? null : 'macframes.io numbers could not be read just now.',
     scope: scopeOut(sc, ['macframes.io word links and redirects', 'lead form pages (/free, /waitlist)']) };

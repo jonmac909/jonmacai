@@ -132,3 +132,25 @@ test('Track page: date pills on the left with Platform and Channel/account; filt
   assert.equal(filterHash('#track/yt', { plat: 'ig', acct: '' }), '#track?plat=ig', 'another platform leaves the YouTube page');
   assert.equal(filterHash('#track/landing?acct=yt:jon-mac', { plat: '', acct: '' }), '#track/landing', 'All clears both');
 });
+
+test('review fixes: Overview filter hash stays on Track; foreign account dropped; links keep filters; lists read once; strict params', async () => {
+  const fs = await import('node:fs');
+  const app = fs.readFileSync(new URL('../public/d3/js/app.js', import.meta.url), 'utf8');
+  const routeSrc = app.match(/const route = \(\) => ([^;]+);/)[1];
+  const route = (hash) => new Function('location', `return ${routeSrc};`)({ hash });
+  assert.equal(route('#track?plat=yt')[0], 'track', '#track?plat=yt is the Track page, not Home');
+  assert.deepEqual(trackRoute('#track/ig?acct=yt:jon-mac'), { view: 'platform', id: 'ig' }, 'an account of another platform is dropped, not shown as selected');
+  const r = trackRoute('#track?plat=yt');
+  const html = renderTrack({ main: { platforms: [{ code: 'yt', name: 'YouTube', pieces: 1, clicks: 1 }], totals: {} }, filters: { platforms: [], accounts: [] } }, r, { tk: tkState({}) });
+  assert.match(html, /data-tkgo="track\/yt\?plat=yt"/, 'a tile keeps the filter');
+  const plat = renderTrack({ main: { pieces: [{ id: 7, title: 'x' }] } }, trackRoute('#track/yt?acct=yt:jon-mac'), { tk: tkState({}) });
+  assert.match(plat, /data-tkgo="track\/piece\/7\?acct=yt%3Ajon-mac"/, 'piece rows keep the filter');
+  assert.match(plat, /href="#track\?acct=yt%3Ajon-mac">All platforms/, 'the crumb keeps the filter');
+  const tk = tkState({}), seen = [];
+  const getJson = async (p) => { seen.push(p); return { body: { ok: true } }; };
+  await T.trackLoad({ view: 'landing' }, tk, getJson); await T.trackLoad({ view: 'landing' }, tk, getJson);
+  assert.equal(seen.filter((p) => p.endsWith('/track2/filters')).length, 1, 'filter lists read once per session');
+  const { env } = await seed();
+  for (const q of ['platform=y1t', 'account=yt:Jon%20Mac', 'account=y1t:jon-mac']) assert.equal((await get(env, `home?range=7d&${q}`)).status, 400, q);
+  assert.equal((await get(env, 'home?range=7d&platform=youtube')).status, 200, 'a platform name still works');
+});

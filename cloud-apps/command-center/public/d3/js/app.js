@@ -68,7 +68,7 @@ document.addEventListener?.('keydown', (e) => { if (e.key === 'Escape' && railEl
 window.addEventListener?.('resize', () => { if (window.innerWidth > 760 && railEl?.classList.contains('open')) setMenu(false); });
 
 // ---- routes ----
-const route = () => (location.hash || '').replace(/^#\/?/, '').split('/');
+const route = () => (location.hash || '').split('?')[0].replace(/^#\/?/, '').split('/'); // ?query: Track filters (track.js trackFilters)
 const page = () => {
   const k = route()[0].toLowerCase();
   return PAGES[k] ? k : 'home'; // Home is the page /dash/ opens on

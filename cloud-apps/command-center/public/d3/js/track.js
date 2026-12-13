@@ -56,7 +56,7 @@ export const codeOf = (p) => {
 // ---- route ----
 // Filters (t_2fc16a7e94424c35) live in the hash query, so a refresh or a shared link keeps them: #track/landing?plat=yt&acct=yt:jon-mac.
 // acct = <platform>:<account> and sets plat to its platform.
-const ACCT_RE = /^[a-z]{1,8}:[a-z0-9._-]{1,80}$/;
+const ACCT_RE = /^[a-z]{1,8}:[a-z0-9._-]{1,80}$/; // same account pattern as the API (src/trackv2_api.js ACCOUNT_RE)
 export function trackFilters(hash) {
   const q = String(hash || '').split('?')[1] || '';
   const sp = new URLSearchParams(q);
@@ -77,6 +77,7 @@ export function trackRoute(hash) {
   if (a === 'insights' || a === 'competitors' || a === 'links' || a === 'leads' || a === 'macframes' || a === 'landing') return { view: a, ...f };
   if (a === 'piece') return /^[\w-]{1,64}$/.test(parts[2] || '') ? { view: 'piece', id: parts[2], ...f } : { view: 'home', ...f };
   const code = codeOf(a);
+  if (code && f.acct && f.acct.split(':')[0] !== code) { delete f.acct; delete f.plat; } // an account of another platform never shows over this page's numbers
   return code ? { view: 'platform', id: code, ...f } : { view: 'home', ...f };
 }
 // Where the filters apply: Overview (home), Landing pages and a platform page (account only, its own platform).
@@ -132,7 +133,7 @@ export const trackKey = (route, tk) => JSON.stringify(trackPaths(route, tk));
 // Reads every path of the view at once. Answers: { key, main, outliers?, collectors? }, { failed } on a failed main read,
 // { signedOut } when the session ended. A failed side read (outliers, collectors) reads as { failed: true } in its slot.
 export async function trackLoad(route, tk, getJson) {
-  const paths = { ...trackPaths(route, tk), filters: API.filters }; // + the filter lists, read on every view (header)
+  const paths = { ...trackPaths(route, tk), ...(tk.filterLists ? {} : { filters: API.filters }) }; // + the filter lists, read once (kept in tk)
   const out = { key: trackKey(route, tk) };
   await Promise.all(Object.entries(paths).map(async ([slot, path]) => {
     try {
@@ -143,6 +144,7 @@ export async function trackLoad(route, tk, getJson) {
       out[slot] = { failed: true, error: err.message };
     }
   }));
+  if (out.filters && !out.filters.failed) tk.filterLists = out.filters;
   if (out.main?.failed) out.failed = true;
   return out;
 }
@@ -372,7 +374,7 @@ function homeView(body, skool, audit, mrr, recent, route = null) {
   const tiles = codes.map((c) => {
     const p = seen.get(c) || {};
     const name = p.name || platformLabel(c);
-    return `<button type="button" class="card tktile" data-tkgo="track/${esc(c)}${route?.acct ? esc(fq) : ''}" aria-label="Open ${esc(name)}">
+    return `<button type="button" class="card tktile" data-tkgo="track/${esc(c)}${esc(fq)}" aria-label="Open ${esc(name)}">
 <span class="hd"><h2>${esc(name)}</h2><span class="sp mut">${p.pieces != null ? `${int(p.pieces)} pieces` : ''}</span></span>
 ${seen.has(c) ? `<span class="tkmini"><span><b>${viewsCell(p)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.leads)}</b> leads</span><span><b>${int(p.joins)}</b> sales</span><span><b>${crPct(p.joins, p.clicks)}</b> sales CR</span><span><b>${upsellsMoney(p.upsells, p.upsell_revenue, body.wired)}</b> upsells</span>${p.renewals > 0 ? `<span><b>${int(p.renewals)}</b> renewals &middot; ${money(p.renewal_revenue)}</span>` : ''}<span><b>${money(p.revenue)}</b> revenue</span></span>
 ${sparkline(p.trend)}` : '<span class="mut">No posts tracked. Why: see Insights.</span>'}</button>`;
@@ -402,7 +404,8 @@ export function unmatchedCard(code, body, filtered) {
   return card(`Not matched to a ${what}`, `${sum}${table}`, `<span class="mut">${int(joins)} joins${other ? ` + ${int(other)} renewals/upsells` : ''}</span>`);
 }
 
-function platformView(code, body, tk, now) {
+function platformView(code, body, tk, now, route = {}) {
+  const fq = filterQs(route);
   const all = arr(body.pieces);
   const yt = code === 'yt';
   const shown = rankPieces(filterPieces(all, tk, now), tk.sort, tk.dir);
@@ -422,7 +425,7 @@ function platformView(code, body, tk, now) {
   }).join('');
   const rows = shown.map((p) => {
     const thumb = safeUrl(p.thumbnail || p.thumb);
-    return `<tr data-tkgo="track/piece/${esc(p.id)}">
+    return `<tr data-tkgo="track/piece/${esc(p.id)}${esc(fq)}">
 <td class="tkpiece">${thumb ? `<img class="tkthumb" src="${esc(thumb)}" alt="" loading="lazy">` : '<span class="tkthumb none"></span>'}<span class="tkt">${esc(p.title || 'Untitled')}</span></td>
 <td class="nowrap">${esc(day(p.posted_at))}</td><td>${tagPills(p.tags)}</td><td class="r">${viewsCell(p)}</td>
 ${yt ? ytCells(p) : ''}
@@ -436,7 +439,7 @@ ${yt ? ytCells(p) : ''}
     ? `<div class="tkwrap"><table class="tktable"><thead><tr>${th}</tr></thead><tbody>${rows}${shRow}</tbody></table></div>`
     : empty(all.length ? 'No pieces match these filters' : 'No data yet');
   const name = body.platform?.name || body.name || platformLabel(code);
-  return `<p class="tkcrumb"><a href="#track">All platforms</a> / ${esc(name)}</p>${card(name, totalsRow(body.kpis || body.totals, body.wired))}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}${unmatchedCard(code, body, !!(tk.ftag || tk.fformat || tk.fposted))}`;
+  return `<p class="tkcrumb"><a href="#track${esc(fq)}">All platforms</a> / ${esc(name)}</p>${card(name, totalsRow(body.kpis || body.totals, body.wired))}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}${unmatchedCard(code, body, !!(tk.ftag || tk.fformat || tk.fposted))}`;
 }
 
 function pieceView(body, tk, skool) {
@@ -842,7 +845,7 @@ export function renderTrack(data, route, ui = {}, now = Date.now()) {
   let body;
   if (!data) body = card('', '<p class="mut">Loading Track</p>');
   else if (data.failed || data.signedOut) body = card('', `<p class="mut">${data.signedOut ? 'You are signed out.' : 'Could not load Track. It tries again when you open this page.'}</p>`);
-  else if (r.view === 'platform') body = platformView(r.id, data.main || {}, tk, now);
+  else if (r.view === 'platform') body = platformView(r.id, data.main || {}, tk, now, r);
   else if (r.view === 'piece') body = pieceView(data.main || {}, tk, data.skool);
   else if (r.view === 'links') body = linksView(data.main || {});
   else if (r.view === 'leads') body = leadsView(data.main || {});
@@ -852,7 +855,7 @@ export function renderTrack(data, route, ui = {}, now = Date.now()) {
   else if (r.view === 'insights') body = insightsView(data);
   else if (r.view === 'competitors') body = competitorsView(data, tk);
   else body = homeView(data.main || {}, data.skool, data.audit, data.mrr, data.recent);
-  return `<div class="tkv2">${header(r, tk, data?.filters)}${body}</div>`;
+  return `<div class="tkv2">${header(r, tk, data?.filters || tk.filterLists)}${body}</div>`;
 }
 
 // ---- events. reload(): re-read the view (after a range, filter or write); render(): redraw only. ----
