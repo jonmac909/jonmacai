@@ -272,7 +272,7 @@ test('Track API /dashboard/api/track2/macframes needs a sign-in', async () => {
 
 test('Track page: #track/macframes route, its read, and the section with plain labels', () => {
   assert.deepEqual(T.trackRoute('#track/macframes'), { view: 'macframes' });
-  const tk = T.tkState({});
+  const tk = { ...T.tkState({}), range: '30d' }; // the page's range (QC 12-13)
   assert.match(T.trackPaths({ view: 'macframes' }, tk).main, /^\/track2\/macframes\?range=30d/);
   const d = M.mfAggregate ? M.mfAggregate(FIX, { from: '2026-12-10', to: '2026-12-11' }) : {};
   const html = T.renderTrack({ main: { ok: true, ...d } }, { view: 'macframes' }, {});
