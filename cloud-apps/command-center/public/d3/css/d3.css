@@ -1552,3 +1552,13 @@ html[data-theme="dark"] body{background:#0b0b0c}
 .d3 .tkv2 .frdrop{margin:12px 0 4px}.d3 .tkv2 .frdrop summary{cursor:pointer;font-weight:600}
 .d3 .tkv2 .mfbars{height:110px}
 .d3 .tkv2 details summary{cursor:pointer;margin-top:8px}
+/* Track Landing pages tab (track.js landingView) */
+.d3 .tkv2 .lpchart{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
+.d3 .tkv2 .lpblock h3{font-size:13px;font-weight:600;margin:0 0 6px;color:var(--muted)}
+.d3 .tkv2 .lpbar{display:grid;grid-template-columns:110px 1fr auto;align-items:center;gap:8px;font-size:12px;margin:4px 0}
+.d3 .tkv2 .lptrack{height:12px;background:var(--card2);border-radius:3px;overflow:hidden}
+.d3 .tkv2 .lpfill{display:block;height:100%;background:var(--fill);border-radius:3px}
+.d3 .tkv2 .lpval{min-width:48px;text-align:right}
+.d3 .tkv2 .lptable .lplink td{background:var(--card2);font-size:12px}
+.d3 .tkv2 .lptable .lplink td:first-child{padding-left:28px}
+.d3 .tkv2 .lpnodata{border-bottom:1px dotted currentColor;cursor:help}

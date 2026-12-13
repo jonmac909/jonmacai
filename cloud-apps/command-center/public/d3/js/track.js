@@ -20,6 +20,7 @@ export const API = {
   audit: '/track2/audit', // GET ?range= : stored clicks, removed by reason, kept
   mrr: '/track2/mrr', // GET Skool and Viral View MRR (src/mrr.js)
   recentSales: '/track2/sales/recent', // GET ?range=&limit= : newest sales, matched or not
+  landing: '/track2/landing', // GET ?range= : clicks, leads and sales per landing page type (src/tracklanding.js)
   macframes: '/track2/macframes', // GET ?range=&source=&bots=1&team=1 : macframes.io visits, sources, funnel (src/mftrack.js)
   macframesReplies: '/track2/macframes/replies', // GET ?range= : the application popup's Form replies (src/mf_replies.js)
   macframesRepliesCsv: '/track2/macframes/replies.csv', // GET ?range=&status=&variant=&test=1 : the same rows as CSV
@@ -57,7 +58,7 @@ export function trackRoute(hash) {
   if (String(parts[0] || '').toLowerCase() !== 'track') return { view: 'home' };
   const a = String(parts[1] || '').toLowerCase();
   if (!a) return { view: 'home' };
-  if (a === 'insights' || a === 'competitors' || a === 'links' || a === 'leads' || a === 'macframes') return { view: a };
+  if (a === 'insights' || a === 'competitors' || a === 'links' || a === 'leads' || a === 'macframes' || a === 'landing') return { view: a };
   if (a === 'piece') return /^[\w-]{1,64}$/.test(parts[2] || '') ? { view: 'piece', id: parts[2] } : { view: 'home' };
   const code = codeOf(a);
   return code ? { view: 'platform', id: code } : { view: 'home' };
@@ -92,6 +93,7 @@ export function trackPaths(route, tk) {
     return { main: `${API.platform(route.id)}?${f}` };
   }
   if (route.view === 'piece') return { main: `${API.piece(route.id)}?${q}`, skool: SKOOL.data };
+  if (route.view === 'landing') return { main: `${API.landing}?${q}` };
   if (route.view === 'macframes') return { main: `${API.macframes}?${mfQuery(tk)}`, replies: `${API.macframesReplies}?${mfRangeQuery(tk)}` };
   if (route.view === 'links') return { main: SKOOL.data };
   if (route.view === 'leads') return { main: SKOOL.leads };
@@ -231,13 +233,13 @@ const textOf = (x) => (typeof x === 'string' ? x : x?.text || x?.issue || x?.sum
 function header(route, tk) {
   const tab = (href, label, on) => `<a class="btn sm${on ? ' on' : ''}" href="${href}"${on ? ' aria-current="page"' : ''}>${esc(label)}</a>`;
   const home = route.view === 'home' || route.view === 'platform' || route.view === 'piece';
-  const usesRange = home;
+  const usesRange = home || route.view === 'landing'; // Landing pages uses Overview's date range
   const ranges = RANGES.map(([k, l]) => `<button type="button" data-tkrange="${k}" aria-pressed="${tk.range === k}">${esc(l)}</button>`).join('');
   const custom = usesRange && tk.range === 'custom'
     ? `<div class="tkcustom"><label>From <input type="date" data-tkfrom value="${esc(tk.from)}"></label><label>To <input type="date" data-tkto value="${esc(tk.to)}"></label><button type="button" class="btn sm" data-tkapply>Apply</button></div>`
     : '';
   return `<div class="tkhead"><h1>Track</h1><p class="mut">Views, clicks, sales, upsells and revenue for every piece, on every platform. <a href="#track-old">Old Track page</a></p></div>
-<div class="tkbarrow"><nav class="tktabs" aria-label="Track">${tab('#track', 'Overview', home)}${tab('#track/links', 'Short links', route.view === 'links')}${tab('#track/leads', 'Leads', route.view === 'leads')}${tab('#track/insights', 'Insights', route.view === 'insights')}${tab('#track/competitors', 'Competitors', route.view === 'competitors')}${tab('#track/macframes', 'macframes.io', route.view === 'macframes')}</nav>${usesRange ? `<div class="seg tkrange" role="group" aria-label="Date range">${ranges}</div>` : ''}</div>${custom}`;
+<div class="tkbarrow"><nav class="tktabs" aria-label="Track">${tab('#track', 'Overview', home)}${tab('#track/landing', 'Landing pages', route.view === 'landing')}${tab('#track/links', 'Short links', route.view === 'links')}${tab('#track/leads', 'Leads', route.view === 'leads')}${tab('#track/insights', 'Insights', route.view === 'insights')}${tab('#track/competitors', 'Competitors', route.view === 'competitors')}${tab('#track/macframes', 'macframes.io', route.view === 'macframes')}</nav>${usesRange ? `<div class="seg tkrange" role="group" aria-label="Date range">${ranges}</div>` : ''}</div>${custom}`;
 }
 
 // ---- views ----
@@ -734,6 +736,50 @@ export function mfView(d = {}, tk = {}, replies = null) {
   return `${head}${frView(replies, tk)}${leadsCard}${mfWordCard(d)}${bookDays}${timeCard}${days}${timeDays}${funnel}<div class="mfgrid">${mfTable('By source', d.by_source, 'Source')}${mfTable('By campaign', d.by_campaign, 'Campaign')}${mfTable('By country', d.by_country, 'Country (top 15)', (k) => esc(countryName(k)))}${mfTable('By device', d.by_device, 'Device')}${hourCard}${wdCard}</div>${recent}`;
 }
 
+// ---- Landing pages (#track/landing, src/tracklanding.js): clicks, leads and sales per landing page type ----
+// "no data" (with the reason on hover) where Track has no source for a number, never 0. A type row opens to its links.
+const LP_COLS = [['clicks', 'Clicks'], ['leads', 'Leads'], ['sales', 'Sales'], ['revenue', 'Sales $'], ['lead_pct', 'Click\u2192lead'], ['sale_pct', 'Click\u2192sale'], ['per_click', '$ per click']];
+const lpNoData = (why) => `<span class="mut lpnodata" title="${esc(why || 'Track has no source for this number')}">no data</span>`;
+export function lpCell(x, k, why = {}) {
+  const v = x[k];
+  if (v == null) {
+    const base = k === 'lead_pct' ? ['leads', 'clicks'] : k === 'sale_pct' || k === 'per_click' ? ['sales', 'clicks'] : [k];
+    const gone = base.find((b) => x[b] == null);
+    if (gone || ['clicks', 'leads', 'sales', 'revenue'].includes(k)) return lpNoData(why[gone || k]);
+    return 'n/a'; // no clicks to divide by
+  }
+  if (k === 'revenue' || k === 'per_click') return money(v);
+  if (k === 'lead_pct' || k === 'sale_pct') return pct(v);
+  return int(v);
+}
+function lpChart(types) {
+  const shown = types.filter((t) => t.type !== 'none');
+  const block = ([k, label]) => {
+    const max = Math.max(...shown.map((t) => n0(t[k])), 1);
+    const bars = shown.map((t) => `<div class="lpbar"><span class="lpname">${esc(t.label)}</span><span class="lptrack">${t[k] == null ? '' : `<span class="lpfill" style="width:${Math.max(1, Math.round((n0(t[k]) / max) * 100))}%"></span>`}</span><span class="lpval">${t[k] == null ? lpNoData(t.no_data?.[k]) : int(t[k])}</span></div>`).join('');
+    return `<div class="lpblock" role="img" aria-label="${esc(label)} by landing page type"><h3>${esc(label)}</h3>${bars}</div>`;
+  };
+  return `<div class="lpchart">${[['clicks', 'Clicks'], ['leads', 'Leads'], ['sales', 'Sales']].map(block).join('')}</div>`;
+}
+export function landingView(d = {}, tk = {}) {
+  const types = arr(d.types);
+  if (!types.length) return card('Landing pages', empty('No clicks, leads or sales in this range'));
+  const open = tk.lpopen || {};
+  const head = `<tr><th>Landing page</th>${LP_COLS.map(([, l]) => `<th class="r">${esc(l)}</th>`).join('')}</tr>`;
+  const rows = types.map((t) => {
+    const on = !!open[t.type];
+    const links = arr(t.links);
+    const top = `<tr class="lptype" data-lptoggle="${esc(t.type)}" aria-expanded="${on}"><td><b>${on ? '\u25BE' : '\u25B8'} ${esc(t.label)}</b> <small class="mut">${int(links.length)} link${links.length === 1 ? '' : 's'}</small>${t.note ? `<br><small class="mut">${esc(t.note)}</small>` : ''}</td>${LP_COLS.map(([k]) => `<td class="r">${lpCell(t, k, t.no_data)}</td>`).join('')}</tr>`;
+    if (!on) return top;
+    const sub = links.map((l) => `<tr class="lplink"><td>${esc(l.label)}${l.title ? `<br><small class="mut">${esc(l.title)}</small>` : ''}${l.in_track === false ? '<br><small class="mut">not in Overview totals</small>' : ''}${l.note ? `<br><small class="mut">${esc(l.note)}</small>` : ''}</td>${LP_COLS.map(([k]) => `<td class="r">${lpCell(l, k, t.no_data)}</td>`).join('')}</tr>`).join('');
+    return top + (sub || `<tr class="lplink"><td colspan="${LP_COLS.length + 1}" class="mut">No links in this range</td></tr>`);
+  }).join('');
+  const t = d.totals || {};
+  const note = `Kept clicks only (team, bots and link checks left out, as on Overview). Sales use Track's attribution (last click, else the email lead or the buyer's own answer). Cancels are not sales. Click a type to see its links.${d.mf_note ? ` ${esc(d.mf_note)}` : ''}`;
+  return `${card('Landing pages compared', lpChart(types))}${card('Landing pages', `<p class="mut">${note}</p><div class="tkwrap"><table class="tktable lptable"><thead>${head}</thead><tbody>${rows}</tbody></table></div>`,
+    `<span class="mut">${int(t.clicks)} clicks &middot; ${int(t.leads)} leads &middot; ${int(t.sales)} sales &middot; ${money(t.revenue)}</span>`)}`;
+}
+
 export function renderTrack(data, route, ui = {}, now = Date.now()) {
   const tk = tkState(ui);
   const r = route || { view: 'home' };
@@ -744,6 +790,7 @@ export function renderTrack(data, route, ui = {}, now = Date.now()) {
   else if (r.view === 'piece') body = pieceView(data.main || {}, tk, data.skool);
   else if (r.view === 'links') body = linksView(data.main || {});
   else if (r.view === 'leads') body = leadsView(data.main || {});
+  else if (r.view === 'landing') body = landingView(data.main || {}, tk);
   else if (r.view === 'macframes') body = mfView(data.main || {}, tk, data.replies || { failed: true });
   else if (r.view === 'insights') body = insightsView(data);
   else if (r.view === 'competitors') body = competitorsView(data, tk);
@@ -759,6 +806,8 @@ export function trackClick(e, ui, { render, reload, send, go, copy }) {
   if (range) { tk.range = range.dataset.tkrange; if (tk.range !== 'custom') reload(); else render(); return true; }
   if (t.closest('[data-tkapply]')) { if (tk.from && tk.to) reload(); return true; }
   if (t.closest('[data-mfapply]')) { const m = mfState(tk); if (m.from && m.to) reload(); return true; }
+  const lpt = t.closest('[data-lptoggle]');
+  if (lpt) { tk.lpopen ||= {}; const k = lpt.dataset.lptoggle; tk.lpopen[k] = !tk.lpopen[k]; render(); return true; }
   const frt = t.closest('[data-frtoggle]');
   if (frt) { const m = mfState(tk); m.open ||= {}; const id = frt.dataset.frtoggle; m.open[id] = !m.open[id]; render(); return true; }
   const sort = t.closest('[data-tksort]');
