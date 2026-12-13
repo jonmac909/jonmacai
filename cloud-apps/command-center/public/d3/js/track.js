@@ -24,6 +24,7 @@ export const API = {
   macframes: '/track2/macframes', // GET ?range=&source=&bots=1&team=1 : macframes.io visits, sources, funnel (src/mftrack.js)
   macframesReplies: '/track2/macframes/replies', // GET ?range= : the application popup's Form replies (src/mf_replies.js)
   macframesRepliesCsv: '/track2/macframes/replies.csv', // GET ?range=&status=&variant=&test=1 : the same rows as CSV
+  filters: '/track2/filters', // GET the Platform and Channel/account filter lists
 };
 // The Skool link tracker (jonmac.ai/track, src/skool.js): the same reads /track draws from, so every count matches it.
 // Absolute paths (no API_BASE). Only the email-step toggle writes here; add a link, reset and the sequence stay on /track.
@@ -53,15 +54,38 @@ export const codeOf = (p) => {
 };
 
 // ---- route ----
+// Filters (t_2fc16a7e94424c35) live in the hash query, so a refresh or a shared link keeps them: #track/landing?plat=yt&acct=yt:jon-mac.
+// acct = <platform>:<account> and sets plat to its platform.
+const ACCT_RE = /^[a-z]{1,8}:[a-z0-9._-]{1,80}$/;
+export function trackFilters(hash) {
+  const q = String(hash || '').split('?')[1] || '';
+  const sp = new URLSearchParams(q);
+  let plat = codeOf(sp.get('plat') || '');
+  const a = String(sp.get('acct') || '').trim().toLowerCase();
+  const acct = ACCT_RE.test(a) ? a : '';
+  if (acct) plat = acct.split(':')[0];
+  return { plat, acct };
+}
+export const filterQs = (f = {}) => { const q = [f.plat && !f.acct ? `plat=${encodeURIComponent(f.plat)}` : '', f.acct ? `acct=${encodeURIComponent(f.acct)}` : ''].filter(Boolean).join('&'); return q ? `?${q}` : ''; };
 export function trackRoute(hash) {
-  const parts = String(hash || '').replace(/^#\/?/, '').split('/').map((p) => { try { return decodeURIComponent(p); } catch { return ''; } });
-  if (String(parts[0] || '').toLowerCase() !== 'track') return { view: 'home' };
+  const [path] = String(hash || '').split('?');
+  const f = Object.fromEntries(Object.entries(trackFilters(hash)).filter(([, v]) => v)); // only the filters that are set
+  const parts = path.replace(/^#\/?/, '').split('/').map((p) => { try { return decodeURIComponent(p); } catch { return ''; } });
+  if (String(parts[0] || '').toLowerCase() !== 'track') return { view: 'home', ...f };
   const a = String(parts[1] || '').toLowerCase();
-  if (!a) return { view: 'home' };
-  if (a === 'insights' || a === 'competitors' || a === 'links' || a === 'leads' || a === 'macframes' || a === 'landing') return { view: a };
-  if (a === 'piece') return /^[\w-]{1,64}$/.test(parts[2] || '') ? { view: 'piece', id: parts[2] } : { view: 'home' };
+  if (!a) return { view: 'home', ...f };
+  if (a === 'insights' || a === 'competitors' || a === 'links' || a === 'leads' || a === 'macframes' || a === 'landing') return { view: a, ...f };
+  if (a === 'piece') return /^[\w-]{1,64}$/.test(parts[2] || '') ? { view: 'piece', id: parts[2], ...f } : { view: 'home', ...f };
   const code = codeOf(a);
-  return code ? { view: 'platform', id: code } : { view: 'home' };
+  return code ? { view: 'platform', id: code, ...f } : { view: 'home', ...f };
+}
+// Where the filters apply: Overview (home), Landing pages and a platform page (account only, its own platform).
+export const FILTER_VIEWS = ['home', 'landing', 'platform'];
+export const filtersOn = (route) => !!(route?.plat || route?.acct);
+export function scopeQuery(route) {
+  if (!filtersOn(route)) return '';
+  if (route.view === 'platform') return route.acct && route.acct.split(':')[0] === route.id ? `&account=${encodeURIComponent(route.acct)}` : '';
+  return route.acct ? `&account=${encodeURIComponent(route.acct)}` : `&platform=${encodeURIComponent(route.plat)}`;
 }
 
 // ---- UI state (kept in S.ui.tk so a redraw keeps it) ----
@@ -88,17 +112,19 @@ export function mfQuery(tk) {
 // What one load reads: the key changes when the view, the range or a server-side filter changes.
 export function trackPaths(route, tk) {
   const q = rangeQuery(tk);
+  const sq = scopeQuery(route);
   if (route.view === 'platform') {
-    const f = [q, tk.ftag ? `tag=${encodeURIComponent(tk.ftag)}` : '', tk.fformat ? `format=${encodeURIComponent(tk.fformat)}` : ''].filter(Boolean).join('&');
+    const f = [q + sq, tk.ftag ? `tag=${encodeURIComponent(tk.ftag)}` : '', tk.fformat ? `format=${encodeURIComponent(tk.fformat)}` : ''].filter(Boolean).join('&');
     return { main: `${API.platform(route.id)}?${f}` };
   }
   if (route.view === 'piece') return { main: `${API.piece(route.id)}?${q}`, skool: SKOOL.data };
-  if (route.view === 'landing') return { main: `${API.landing}?${q}` };
+  if (route.view === 'landing') return { main: `${API.landing}?${q}${sq}` };
   if (route.view === 'macframes') return { main: `${API.macframes}?${mfQuery(tk)}`, replies: `${API.macframesReplies}?${mfRangeQuery(tk)}` };
   if (route.view === 'links') return { main: SKOOL.data };
   if (route.view === 'leads') return { main: SKOOL.leads };
   if (route.view === 'insights') return { main: API.insights, outliers: API.outliers, collectors: API.collectors };
   if (route.view === 'competitors') return { main: API.competitors, outliers: API.outliers };
+  if (sq) return { main: `${API.home}?${q}${sq}`, skool: SKOOL.data, recent: `${API.recentSales}?${q}${sq}` }; // MRR and the click audit have no platform or account split
   return { main: `${API.home}?${q}`, skool: SKOOL.data, audit: `${API.audit}?${q}`, mrr: API.mrr, recent: `${API.recentSales}?${q}` };
 }
 export const trackKey = (route, tk) => JSON.stringify(trackPaths(route, tk));
@@ -106,7 +132,7 @@ export const trackKey = (route, tk) => JSON.stringify(trackPaths(route, tk));
 // Reads every path of the view at once. Answers: { key, main, outliers?, collectors? }, { failed } on a failed main read,
 // { signedOut } when the session ended. A failed side read (outliers, collectors) reads as { failed: true } in its slot.
 export async function trackLoad(route, tk, getJson) {
-  const paths = trackPaths(route, tk);
+  const paths = { ...trackPaths(route, tk), filters: API.filters }; // + the filter lists, read on every view (header)
   const out = { key: trackKey(route, tk) };
   await Promise.all(Object.entries(paths).map(async ([slot, path]) => {
     try {
@@ -230,8 +256,28 @@ const arr = (v) => (Array.isArray(v) ? v : []);
 const textOf = (x) => (typeof x === 'string' ? x : x?.text || x?.issue || x?.summary || x?.note || x?.title || '');
 
 // ---- header: tabs and the date range ----
-function header(route, tk) {
-  const tab = (href, label, on) => `<a class="btn sm${on ? ' on' : ''}" href="${href}"${on ? ' aria-current="page"' : ''}>${esc(label)}</a>`;
+// The filter row under the tabs, left-aligned: the date pills, then Platform and Channel/account (t_2fc16a7e94424c35).
+// lists = GET track2/filters. On a tab with no platform or account split the filters stay set but a short note says so.
+export function filterBar(route, lists) {
+  const L = lists && !lists.failed ? lists : {};
+  const plats = arr(L.platforms).length ? arr(L.platforms) : [...PLATFORMS, ['web', 'Web']].map(([code, name]) => ({ code, name }));
+  const plat = route.view === 'platform' ? route.id : route.plat || '';
+  const accts = arr(L.accounts).filter((a) => !plat || a.platform === plat);
+  const pname = (c) => plats.find((p) => p.code === c)?.name || platformLabel(c);
+  const opt = (v, l, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
+  const acctOpts = accts.map((a) => opt(a.value, `${plat ? '' : `${pname(a.platform)}: `}${a.platform === 'ig' || a.platform === 'tt' || a.platform === 'x' ? '@' : ''}${a.account}`, a.value === route.acct));
+  if (route.acct && !accts.some((a) => a.value === route.acct)) acctOpts.push(opt(route.acct, route.acct, true));
+  const sel = `<label>Platform <select data-tkplat>${opt('', 'All', !plat)}${plats.map((p) => opt(p.code, p.name, p.code === plat)).join('')}</select></label>
+<label>Channel/account <select data-tkacct>${opt('', 'All', !route.acct)}${acctOpts.join('')}</select></label>`;
+  const on = filtersOn(route);
+  const applies = FILTER_VIEWS.includes(route.view);
+  const note = !on ? '' : !applies ? '<span class="mut tkfnote">Platform and account filters do not apply on this tab: it has no platform or account split.</span>'
+    : route.view === 'platform' && !route.acct ? '' : route.acct ? '<span class="mut tkfnote">Pieces and links with no account set count under All accounts only.</span>' : '';
+  return `<div class="tkfilt">${sel}${note}</div>`;
+}
+function header(route, tk, lists) {
+  const fq = filterQs(route);
+  const tab = (href, label, on) => `<a class="btn sm${on ? ' on' : ''}" href="${href}${fq}"${on ? ' aria-current="page"' : ''}>${esc(label)}</a>`;
   const home = route.view === 'home' || route.view === 'platform' || route.view === 'piece';
   const usesRange = home || route.view === 'landing'; // Landing pages uses Overview's date range
   const ranges = RANGES.map(([k, l]) => `<button type="button" data-tkrange="${k}" aria-pressed="${tk.range === k}">${esc(l)}</button>`).join('');
@@ -239,7 +285,8 @@ function header(route, tk) {
     ? `<div class="tkcustom"><label>From <input type="date" data-tkfrom value="${esc(tk.from)}"></label><label>To <input type="date" data-tkto value="${esc(tk.to)}"></label><button type="button" class="btn sm" data-tkapply>Apply</button></div>`
     : '';
   return `<div class="tkhead"><h1>Track</h1><p class="mut">Views, clicks, sales, upsells and revenue for every piece, on every platform. <a href="#track-old">Old Track page</a></p></div>
-<div class="tkbarrow"><nav class="tktabs" aria-label="Track">${tab('#track', 'Overview', home)}${tab('#track/landing', 'Landing pages', route.view === 'landing')}${tab('#track/links', 'Short links', route.view === 'links')}${tab('#track/leads', 'Leads', route.view === 'leads')}${tab('#track/insights', 'Insights', route.view === 'insights')}${tab('#track/competitors', 'Competitors', route.view === 'competitors')}${tab('#track/macframes', 'macframes.io', route.view === 'macframes')}</nav>${usesRange ? `<div class="seg tkrange" role="group" aria-label="Date range">${ranges}</div>` : ''}</div>${custom}`;
+<div class="tkbarrow"><nav class="tktabs" aria-label="Track">${tab('#track', 'Overview', home)}${tab('#track/landing', 'Landing pages', route.view === 'landing')}${tab('#track/links', 'Short links', route.view === 'links')}${tab('#track/leads', 'Leads', route.view === 'leads')}${tab('#track/insights', 'Insights', route.view === 'insights')}${tab('#track/competitors', 'Competitors', route.view === 'competitors')}${tab('#track/macframes', 'macframes.io', route.view === 'macframes')}</nav></div>
+<div class="tkfiltrow">${usesRange ? `<div class="seg tkrange" role="group" aria-label="Date range">${ranges}</div>` : ''}${filterBar(route, lists)}</div>${custom}`;
 }
 
 // ---- views ----
@@ -311,18 +358,26 @@ export function recentSalesCard(d) {
   const rows = arr(d.sales).map((s) => `<tr><td class="nowrap">${esc(s.time || '')}</td><td>${esc(KIND_LABEL[s.kind] || s.kind || '')}</td><td class="r">${s.amount == null ? '' : money(s.amount)}</td><td>${esc([s.source, s.joined_from].filter(Boolean).join(': '))}</td><td>${esc(s.piece?.title || s.unmatched || '')}</td><td>${esc(CONF_LABEL[s.confidence] || s.confidence || '')}${s.match && s.match !== 'no source' ? `<div class="mut" style="font-size: 12px">${esc(s.match)}</div>` : ''}</td></tr>`).join('');
   return card('Recent sales', rows ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>Time (Kelowna)</th><th>Kind</th><th class="r">Amount</th><th>Source</th><th>Piece</th><th>Match</th></tr></thead><tbody>${rows}</tbody></table></div>` : empty('No sales in this range'));
 }
-function homeView(body, skool, audit, mrr, recent) {
+// Filters on: what has no platform or account split (MRR, the scorecard, Skool cash) is named, not shown with business totals.
+export function scopeNote(scope, route = {}) {
+  const what = route.acct ? `the ${route.acct.replace(':', ' account ')}` : `${platformLabel(route.plat)}`;
+  return card('Filtered', `<p class="mut">Numbers below are for ${esc(what)} only. Not applicable with these filters (no platform or account split): MRR, Weekly scorecard, Skool cash${scope?.not_applicable?.includes('audit') ? ', click audit' : ''}. <a href="#track">Clear filters</a></p>`);
+}
+function homeView(body, skool, audit, mrr, recent, route = null) {
   const rows = arr(body.platforms);
   const seen = new Map(rows.map((p) => [codeOf(p.platform || p.code), p]));
-  const codes = [...PLATFORMS.map(([c]) => c), ...[...seen.keys()].filter((c) => c && !LABEL[c])];
+  const scoped = filtersOn(route);
+  const codes = scoped ? [...seen.keys()].filter(Boolean) : [...PLATFORMS.map(([c]) => c), ...[...seen.keys()].filter((c) => c && !LABEL[c])];
+  const fq = filterQs(route || {});
   const tiles = codes.map((c) => {
     const p = seen.get(c) || {};
     const name = p.name || platformLabel(c);
-    return `<button type="button" class="card tktile" data-tkgo="track/${esc(c)}" aria-label="Open ${esc(name)}">
+    return `<button type="button" class="card tktile" data-tkgo="track/${esc(c)}${route?.acct ? esc(fq) : ''}" aria-label="Open ${esc(name)}">
 <span class="hd"><h2>${esc(name)}</h2><span class="sp mut">${p.pieces != null ? `${int(p.pieces)} pieces` : ''}</span></span>
 ${seen.has(c) ? `<span class="tkmini"><span><b>${viewsCell(p)}</b> views</span><span><b>${int(p.clicks)}</b> clicks</span><span><b>${int(p.leads)}</b> leads</span><span><b>${int(p.joins)}</b> sales</span><span><b>${crPct(p.joins, p.clicks)}</b> sales CR</span><span><b>${upsellsMoney(p.upsells, p.upsell_revenue, body.wired)}</b> upsells</span>${p.renewals > 0 ? `<span><b>${int(p.renewals)}</b> renewals &middot; ${money(p.renewal_revenue)}</span>` : ''}<span><b>${money(p.revenue)}</b> revenue</span></span>
 ${sparkline(p.trend)}` : '<span class="mut">No posts tracked. Why: see Insights.</span>'}</button>`;
   }).join('');
+  if (scoped) return `${scopeNote(body.scope, route)}${card(route.acct ? 'This account' : platformLabel(route.plat), `${totalsRow(body.totals, body.wired, false)}`)}${salesCheckCard(body)}${recentSalesCard(recent)}<div class="tktiles">${tiles || empty('No pieces for these filters')}</div>${homeLinks(body, skool)}`;
   return `${mrrRow(mrr)}${scorecardCard(body)}${card('All platforms', `${totalsRow(body.totals, body.wired, false)}`)}${salesCheckCard(body)}${recentSalesCard(recent)}${skoolCashCard(body.skool_cash)}<div class="tktiles">${tiles}</div>${homeLinks(body, skool)}`;
 }
 
@@ -775,7 +830,8 @@ export function landingView(d = {}, tk = {}) {
     return top + (sub || `<tr class="lplink"><td colspan="${LP_COLS.length + 1}" class="mut">No links in this range</td></tr>`);
   }).join('');
   const t = d.totals || {};
-  const note = `Kept clicks only (team, bots and link checks left out, as on Overview). Sales use Track's attribution (last click, else the email lead or the buyer's own answer). Cancels are not sales. Click a type to see its links.${d.mf_note ? ` ${esc(d.mf_note)}` : ''}`;
+  const na = arr(d.scope?.not_applicable);
+  const note = `Kept clicks only (team, bots and link checks left out, as on Overview). Sales use Track's attribution (last click, else the email lead or the buyer's own answer). Cancels are not sales. Click a type to see its links.${d.mf_note ? ` ${esc(d.mf_note)}` : ''}${na.length ? ` Filtered: not applicable here (no platform or account): ${esc(na.join(', '))}; left out.` : ''}`;
   return `${card('Landing pages compared', lpChart(types))}${card('Landing pages', `<p class="mut">${note}</p><div class="tkwrap"><table class="tktable lptable"><thead>${head}</thead><tbody>${rows}</tbody></table></div>`,
     `<span class="mut">${int(t.track_clicks)} clicks as on Overview${n0(t.clicks) > n0(t.track_clicks) ? ` + ${int(n0(t.clicks) - n0(t.track_clicks))} macframes.io` : ''} &middot; ${int(t.leads)} leads &middot; ${int(t.sales)} sales &middot; ${money(t.revenue)}</span>`)}`;
 }
@@ -791,11 +847,12 @@ export function renderTrack(data, route, ui = {}, now = Date.now()) {
   else if (r.view === 'links') body = linksView(data.main || {});
   else if (r.view === 'leads') body = leadsView(data.main || {});
   else if (r.view === 'landing') body = landingView(data.main || {}, tk);
+  else if (r.view === 'home' && filtersOn(r)) body = homeView(data.main || {}, data.skool, null, null, data.recent, r);
   else if (r.view === 'macframes') body = mfView(data.main || {}, tk, data.replies || { failed: true });
   else if (r.view === 'insights') body = insightsView(data);
   else if (r.view === 'competitors') body = competitorsView(data, tk);
   else body = homeView(data.main || {}, data.skool, data.audit, data.mrr, data.recent);
-  return `<div class="tkv2">${header(r, tk)}${body}</div>`;
+  return `<div class="tkv2">${header(r, tk, data?.filters)}${body}</div>`;
 }
 
 // ---- events. reload(): re-read the view (after a range, filter or write); render(): redraw only. ----
@@ -847,9 +904,20 @@ export function trackClick(e, ui, { render, reload, send, go, copy }) {
   return false;
 }
 
-export function trackChange(e, ui, { reload, render }) {
+// The hash after a filter change: same tab, new query. A platform page or a piece opened under another platform goes
+// back to Overview (the tab is one platform); an account opens its platform's page there.
+export function filterHash(hash, next) {
+  const r = trackRoute(hash);
+  const f = { plat: r.plat, acct: r.acct, ...next };
+  if (f.acct) f.plat = f.acct.split(':')[0];
+  let base = String(hash || '').split('?')[0].replace(/^#\/?/, '') || 'track';
+  if (r.view === 'piece' || (r.view === 'platform' && f.plat && f.plat !== r.id) || (r.view === 'platform' && 'plat' in next && !f.plat)) base = 'track';
+  return `#${base}${filterQs(f)}`;
+}
+export function trackChange(e, ui, { reload, render, go }) {
   const tk = tkState(ui);
   const t = e.target;
+  if (t.matches('[data-tkplat]') || t.matches('[data-tkacct]')) { if (go) go(filterHash(globalThis.location?.hash || '#track', t.matches('[data-tkplat]') ? { plat: t.value, acct: '' } : { acct: t.value })); return true; }
   if (t.matches('[data-tkftag]')) { tk.ftag = t.value; reload(); return true; }
   if (t.matches('[data-tkfformat]')) { tk.fformat = t.value; reload(); return true; }
   if (t.matches('[data-tkfposted]')) { tk.fposted = t.value; render(); return true; }

@@ -75,7 +75,7 @@ test('Track reads: one constants block, the range on every metrics read, filters
   assert.equal(API.pieceTags(5), '/track2/pieces/5/tags');
   const seen = [];
   const d = await trackLoad({ view: 'insights' }, tk, fakeGet({ '/track2/insights': INSIGHTS, '/track2/outliers': OUTLIERS }, seen));
-  assert.deepEqual(seen.sort(), ['/dashboard/api/track2/collectors', '/dashboard/api/track2/insights', '/dashboard/api/track2/outliers']);
+  assert.deepEqual(seen.sort(), ['/dashboard/api/track2/collectors', '/dashboard/api/track2/filters', '/dashboard/api/track2/insights', '/dashboard/api/track2/outliers']);
   assert.equal(d.failed, undefined);
   assert.equal(d.collectors.failed, true, 'a failed side read stays in its own slot');
   assert.equal((await trackLoad({ view: 'home' }, tk, fakeGet({}))).failed, true);

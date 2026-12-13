@@ -197,6 +197,64 @@ const pieceTitle = (p) => (p.platform === 'ig' && Object.hasOwn(IG_ACCOUNTS, p.e
 const pieceOut = (origin, p) => ({ id: p.id, platform: p.platform, external_id: p.external_id, title: pieceTitle(p), url: p.url, thumbnail: p.thumbnail, posted_at: p.posted_at, format: p.format, duration_sec: p.duration_sec ?? null, tags: parseTags(p.tags), link: linkOf(origin, p) });
 const rangeOut = (rg) => ({ range: rg.range, from: rg.from, to: rg.to, tz: TZ });
 
+// ---- Track filters (t_2fc16a7e94424c35, Jon 12-13): platform and channel/account, shared by Overview, Landing pages,
+// Recent sales and the platform pages. ?platform=<code> and ?account=<code>:<account> (the account names its platform).
+// A piece's account is tr_pieces.account, else an IG bio-link piece's account; a short link's is its owner piece's
+// (linkOwners), else a bio link's; a sale no piece holds keeps its platform (Skool's Joined from or the click) and has
+// an account only through the piece claimLoose puts it on. Pieces and links with no account count under All accounts only.
+const BIO_PIECE_ACCOUNT = { 'link:ig': 'jonmacbiz', 'link:ig2': 'jonmacofficial', 'link:igai': 'jonmac.ai', 'link:igdaily': 'jonmacdaily', 'link:igmore': 'morejonmac', 'link:igdoes': 'jonmacdoesai', 'link:igreels': 'jonmacreels' };
+const BIO_SLUG_ACCOUNT = { ig: 'jonmacbiz', ig2: 'jonmacofficial', igai: 'jonmac.ai', igdaily: 'jonmacdaily', igmore: 'morejonmac', igdoes: 'jonmacdoesai', igreels: 'jonmacreels' };
+export const pieceAccount = (p) => (p ? String(p.account || (p.platform === 'ig' && BIO_PIECE_ACCOUNT[p.external_id]) || '').toLowerCase() || null : null);
+export const NO_SCOPE = Object.freeze({ platform: null, account: null, on: false });
+export function parseScope(sp) {
+  const rawP = String(sp.get('platform') || '').trim(), rawA = String(sp.get('account') || '').trim();
+  let platform = rawP ? platformCode(rawP) : null;
+  if (rawP && !platform) throw new Bad(400, 'Bad platform');
+  let account = null;
+  if (rawA) {
+    const i = rawA.indexOf(':');
+    const code = i > 0 ? platformCode(rawA.slice(0, i)) : null;
+    account = i > 0 ? rawA.slice(i + 1).trim().toLowerCase() : '';
+    if (!code || !account || account.length > 80) throw new Bad(400, 'Bad account: use <platform>:<account>, e.g. yt:jon-mac');
+    if (platform && platform !== code) throw new Bad(400, 'Bad account: it is on another platform than platform=');
+    platform = code;
+  }
+  return platform ? { platform, account, on: true } : NO_SCOPE;
+}
+const scopeOut = (sc, na = []) => (sc.on ? { platform: sc.platform, account: sc.account, not_applicable: na } : null);
+const inScope = (sc, code, acct) => !sc.on || (code === sc.platform && (!sc.account || acct === sc.account));
+const pieceIn = (sc, p) => inScope(sc, p?.platform, pieceAccount(p));
+// Short link test for the scope: platform by its /track group code; account by its owner piece or bio link.
+// pieces = every tr_pieces row (all columns), links = linkStats rows.
+async function linkScope(db, sc, pieces, links) {
+  if (!sc.on) return () => true;
+  if (!sc.account) return (l) => l.code === sc.platform;
+  const byId = new Map(pieces.map((p) => [p.id, p]));
+  const own = await linkOwners(db, pieces.filter((p) => p.platform === sc.platform), links.filter((l) => l.code === sc.platform));
+  return (l) => l.code === sc.platform && (pieceAccount(byId.get(own.get(l.slug))) || (sc.platform === 'ig' && BIO_SLUG_ACCOUNT[l.slug]) || null) === sc.account;
+}
+// A loose sale (looseOf, claimLoose already run) in the scope. byId = pieces by id.
+const looseIn = (sc, byId) => (x) => inScope(sc, x.code, x.piece != null ? pieceAccount(byId.get(x.piece)) : null);
+// The filter lists: every platform Track knows (tr_platforms, plus any other platform a piece has) and every account.
+async function filterLists(db) {
+  const [plats, rows] = await Promise.all([
+    db.prepare('SELECT code, name FROM tr_platforms ORDER BY created_at, code').all().then((r) => r.results || []),
+    db.prepare('SELECT platform, account, external_id, COUNT(*) n FROM tr_pieces GROUP BY platform, account, CASE WHEN account IS NULL THEN external_id END').all().then((r) => r.results || []),
+  ]);
+  const platforms = plats.map((p) => ({ code: p.code, name: p.name }));
+  for (const r of rows) if (r.platform && !platforms.some((p) => p.code === r.platform)) platforms.push({ code: r.platform, name: PLATFORM_LABEL[r.platform] || r.platform });
+  const acc = new Map();
+  for (const r of rows) {
+    const a = pieceAccount(r);
+    if (!a) continue;
+    const k = `${r.platform}:${a}`;
+    const x = acc.get(k) || acc.set(k, { value: k, platform: r.platform, account: a, pieces: 0 }).get(k);
+    x.pieces += r.n;
+  }
+  const order = new Map(platforms.map((p, i) => [p.code, i]));
+  return { ok: true, platforms, accounts: [...acc.values()].sort((a, b) => (order.get(a.platform) ?? 99) - (order.get(b.platform) ?? 99) || a.account.localeCompare(b.account)) };
+}
+
 // Sales no piece claims (t_ba3f6a651f894329): they still count in the totals, and on the platform Skool's "Joined from"
 // names when it is one (code). known = Skool named any source (YouTube, Skool network, Google, Direct, ...).
 // Click fallback (t_b186ff189c6741d1, 11-30): when Skool names no platform (Direct, Google, Skool discovery, unknown), the
@@ -424,9 +482,18 @@ async function withClick(db, sql, args) {
     return (await run('LEFT JOIN tr_clicks c ON c.id = s.matched_click LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id', 'c.visitor_id', 'v.email')).results || [];
   }
 }
-export async function recentSales(db, rg, limit = 50, nowMs = Date.now()) {
+export async function recentSales(db, rg, limit = 50, nowMs = Date.now(), sc = NO_SCOPE) {
   const n = Math.min(RECENT_MAX, Math.max(1, Number(limit) | 0 || 50));
-  return { ok: true, ...rangeOut(rg), tz: TZ, sales: (await salesAttributed(db, rg, n, nowMs)).map((s) => s.out), limit: n };
+  if (!sc.on) return { ok: true, ...rangeOut(rg), tz: TZ, sales: (await salesAttributed(db, rg, n, nowMs)).map((s) => s.out), limit: n };
+  const keep = await saleScope(db, sc);
+  return { ok: true, ...rangeOut(rg), tz: TZ, sales: (await salesAttributed(db, rg, 50000, nowMs)).filter(keep).slice(0, n).map((s) => s.out), limit: n, scope: scopeOut(sc) };
+}
+// salesAttributed row test for the scope: the sale's platform (its piece's, else Skool's Joined from or the click, as on
+// Overview's tiles) and its piece's account.
+async function saleScope(db, sc) {
+  if (!sc.on) return () => true;
+  const byId = sc.account ? new Map(((await db.prepare('SELECT id, platform, external_id, account FROM tr_pieces').all()).results || []).map((p) => [p.id, p])) : new Map();
+  return (s) => inScope(sc, s.code, s.piece != null ? pieceAccount(byId.get(s.piece)) : null);
 }
 // The Track attribution fields of one sale (Jon 2026-12-10, t_892bb9d754cd4732), the same on the API and in tr_sales:
 // attributed_piece = the piece the sale counts on (last content-piece click; hub/bio/link-only only as fallback),
@@ -485,7 +552,7 @@ async function salesAttributed(db, rg, n, nowMs = Date.now(), only = null) {
       out.piece = { id: r.matched_piece, platform: r.platform, external_id: r.external_id ?? null, title: r.title == null ? null : pieceTitle(r) };
       out.confidence = METHODS[method].confidence;
       out.match = method === 'stored' ? 'tracked click (details gone)' : `tracked click (${method === 'visitor' ? 'same browser' : method === 'email' ? 'same email' : 'same IG handle'})`;
-      return { id: r.id, out, via: { click: r.matched_click ?? null, piece: r.matched_piece } };
+      return { id: r.id, out, via: { click: r.matched_click ?? null, piece: r.matched_piece }, code: r.platform ?? null, piece: r.matched_piece };
     }
     if (p) { // same rule as /sales?platform= (trackv2_match.js)
       out.piece = { id: p.id, platform: p.platform, external_id: p.external_id ?? null, title: pieceTitle(p) };
@@ -494,11 +561,11 @@ async function salesAttributed(db, rg, n, nowMs = Date.now(), only = null) {
       out.method = x.method;
       out.match = x.method === 'email' ? 'tracked click (same email)' : howText(x.method, x.code);
       if (METHODS[x.method].estimated) out.estimated = true;
-      return { id: r.id, out, via: { slug: x.slug || null, lead_page: x.by === 'email' ? x.lead_page || null : null, piece: p.id } }; // via: the link (Landing pages tab)
+      return { id: r.id, out, via: { slug: x.slug || null, lead_page: x.by === 'email' ? x.lead_page || null : null, piece: p.id }, code: x.code ?? null, piece: p.id }; // via: the link (Landing pages tab)
     }
     out.unmatched = unmatchedLabel({ source: r.source, said, kind: r.kind });
     if (r.kind === 'renewal') out.match = NO_SOURCE_RENEWAL.toLowerCase();
-    return { id: r.id, out, via: null };
+    return { id: r.id, out, via: null, code: x?.code ?? null, piece: null };
   });
 }
 
@@ -622,22 +689,27 @@ async function salesView(db, sp, rg, nowMs = Date.now()) {
 // piece (clickFilter), every sale in the range with Track's attribution (salesAttributed), plus the macframes.io card's
 // word-link clicks and leads (mfTrackView) and macframes.io /pay, /plan redirects, which Overview does not count.
 const LEAD_PAGES = new Set(['free', 'waitlist']);
-async function landingView(db, rg, nowMs = Date.now()) {
+async function landingView(db, rg, nowMs = Date.now(), sc = NO_SCOPE) {
   const since = await statsResetAt(db);
   const leadFrom = since && since > rg.fromUtc ? since : rg.fromUtc; // leads count from the reset, as linkStats
   const F = await clickFilter(db, 'tr_clicks');
   const [words, pieceRows, clicks, leadRows, sales, mf, redirects] = await Promise.all([
     linkStats(db, rg.fromUtc, rg.toUtc),
-    db.prepare('SELECT id, platform, external_id, short_code, title, target_url FROM tr_pieces').all().then((r) => r.results || []),
+    db.prepare(`SELECT ${sc.account ? '*' : 'id, platform, external_id, short_code, title, target_url'} FROM tr_pieces`).all().then((r) => r.results || []), // all columns for linkOwners (account filter)
     db.prepare(`SELECT piece_id, COUNT(*) n FROM tr_clicks WHERE at >= ? AND at < ? AND ${F.clause} GROUP BY piece_id`).bind(rg.fromUtc, rg.toUtc, ...F.params).all().then((r) => r.results || []),
     db.prepare('SELECT slug, email, ip, ua FROM skool_leads WHERE at >= ? AND at < ? LIMIT 50000').bind(leadFrom, rg.toUtc).all().then((r) => r.results || [], () => []),
     salesAttributed(db, rg, 50000, nowMs),
-    mfTrackView(db, new URLSearchParams(), rg).catch(() => null),
+    sc.on ? null : mfTrackView(db, new URLSearchParams(), rg).catch(() => null), // macframes.io word links: no platform or account
     db.prepare(`SELECT path, COUNT(*) n FROM mf_visits WHERE kind = 'redirect' AND at >= ? AND at < ? AND COALESCE(is_bot, 0) = 0 AND COALESCE(team, 0) = 0 AND COALESCE(is_test, 0) = 0 GROUP BY path`)
       .bind(rg.fromUtc, rg.toUtc).all().then((r) => r.results || [], () => []),
   ]);
   const per = new Map(clicks.map((c) => [c.piece_id, c.n]));
   const known = new Set(words.map((w) => w.slug));
+  // Filters: the chosen platform / account's links, pieces, sign-ups on those links and sales; macframes.io, its redirects
+  // and the /free, /waitlist sign-up pages have no platform or account, so they are left out and named in scope.not_applicable.
+  const inLink = await linkScope(db, sc, pieceRows, words);
+  const inWords = new Set(words.filter(inLink).map((w) => w.slug));
+  const keepSale = await saleScope(db, sc);
   const ids = (f) => [...new Set(sales.map((s) => s.via?.click).filter((c) => c != null && f(c)).map(Math.abs))];
   const clickSlug = new Map(), clickPiece = new Map();
   const neg = ids((c) => c < 0), pos = ids((c) => c > 0);
@@ -645,11 +717,13 @@ async function landingView(db, rg, nowMs = Date.now()) {
   if (pos.length) for (const r of (await db.prepare('SELECT id, piece_id FROM tr_clicks WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(pos)).all()).results || []) clickPiece.set(r.id, r.piece_id);
   const out = landingTable({
     // Leads as linkStats counts them: Track links and the /free, /waitlist pages only (no test or unknown links), hidden sign-ups out.
-    words, pieces: pieceRows.map((p) => ({ ...p, clicks: per.get(p.id) || 0 })), leads: leadRows.filter((l) => !hiddenLead(l) && (known.has(l.slug) || LEAD_PAGES.has(l.slug))).map((l) => ({ slug: l.slug })),
-    mf: mf && mf.by_word ? { by_word: mf.by_word, totals: mf.totals } : null, mfRedirects: redirects,
-    sales: sales.map((s) => ({ kind: s.out.kind, amount: s.out.amount, via: s.via })), clickSlug, clickPiece,
+    words: words.filter(inLink), pieces: pieceRows.filter((p) => pieceIn(sc, p)).map((p) => ({ ...p, clicks: per.get(p.id) || 0 })),
+    leads: leadRows.filter((l) => !hiddenLead(l) && (sc.on ? inWords.has(l.slug) : known.has(l.slug) || LEAD_PAGES.has(l.slug))).map((l) => ({ slug: l.slug })),
+    mf: mf && mf.by_word ? { by_word: mf.by_word, totals: mf.totals } : null, mfRedirects: sc.on ? [] : redirects,
+    sales: sales.filter(keepSale).map((s) => ({ kind: s.out.kind, amount: s.out.amount, via: s.via })), clickSlug, clickPiece,
   });
-  return { ok: true, ...rangeOut(rg), ...out, mf_note: mf ? null : 'macframes.io numbers could not be read just now.' };
+  return { ok: true, ...rangeOut(rg), ...out, mf_note: sc.on ? null : mf ? null : 'macframes.io numbers could not be read just now.',
+    scope: scopeOut(sc, ['macframes.io word links and redirects', 'lead form pages (/free, /waitlist)']) };
 }
 
 // ---- reads ----
@@ -682,13 +756,15 @@ async function resourceClicks(db, per) {
   }
   return out;
 }
-async function home(db, rg, nowMs) {
+async function home(db, rg, nowMs, sc = NO_SCOPE) {
   const pieces = (await db.prepare('SELECT * FROM tr_pieces').all()).results; // all columns: claimLoose reuses them
+  const byId = new Map(pieces.map((p) => [p.id, p]));
   const platforms = (await db.prepare('SELECT code, name FROM tr_platforms ORDER BY created_at, code').all()).results;
   const per = await pieceMetrics(db, rg, null, nowMs);
   const totals = sum0();
   const byPlat = new Map(platforms.map((p) => [p.code, { code: p.code, name: p.name, pieces: 0, m: sum0() }]));
   for (const p of pieces) {
+    if (!pieceIn(sc, p)) continue; // filters: only the chosen platform / account's pieces
     const t = byPlat.get(p.platform) || byPlat.set(p.platform, { code: p.platform, name: p.platform, pieces: 0, m: sum0() }).get(p.platform);
     t.pieces += 1;
     const m = per.get(p.id);
@@ -696,7 +772,10 @@ async function home(db, rg, nowMs) {
   }
   // Short-link clicks and leads (jonmac.ai/track) by their /track group, and sales no piece claims by Skool's "Joined from".
   const tile = (code) => byPlat.get(code) || byPlat.set(code, { code, name: PLATFORM_LABEL[code] || code, pieces: 0, m: sum0() }).get(code);
-  const [loose, links] = await Promise.all([looseSales(db, rg, nowMs), linkStats(db, rg.fromUtc, rg.toUtc)]);
+  const [allLoose, allLinks] = await Promise.all([looseSales(db, rg, nowMs), linkStats(db, rg.fromUtc, rg.toUtc)]);
+  await claimLoose(db, allLoose, { pieces, links: allLinks }); // a loose sale the platform view puts on a piece is matched, not Unmatched
+  const inLink = await linkScope(db, sc, pieces, allLinks);
+  const loose = allLoose.filter(looseIn(sc, byId)), links = allLinks.filter(inLink);
   // Sales and clicks with no platform code go on one "Other / no source" tile, so the tiles always add up to the totals.
   const tileOf = (code) => { if (code) return tile(code); const t = tile('other'); t.name = 'Other / no source'; return t; };
   const matched = { sales: totals.joins + totals.renewals + totals.upsells, revenue: r2(totals.revenue) };
@@ -708,15 +787,24 @@ async function home(db, rg, nowMs) {
     since: reset && reset > rg.fromUtc ? ymdOf(Date.parse(reset)) : null };
   const today = ymdOf(nowMs);
   const week = days(addDays(today, -6), today);
-  const trend = await series(db, week[0], today, 'platform', null, nowMs);
+  const trend = sc.account ? {} : await series(db, week[0], today, 'platform', null, nowMs);
+  if (sc.account) { // account filter: the account's pieces day by day, on their platform's line
+    const s = await series(db, week[0], today, 'piece', null, nowMs);
+    for (const p of pieces) {
+      if (!pieceIn(sc, p) || !s[p.id]) continue;
+      for (const [day, c] of Object.entries(s[p.id])) { const t = ((trend[p.platform] ??= {})[day] ??= { views: 0, clicks: 0, unique_clicks: 0, joins: 0, upsells: 0, revenue: 0 }); for (const k of Object.keys(t)) t[k] += c[k] || 0; }
+    }
+  }
   // Short-link clicks (skool_clicks) count in the totals, so they count in the trend lines too, on the same tile (no code: Other).
   for (const r of await linkClicksByHour(db, iso(dayStartUtc(week[0])), iso(dayStartUtc(addDays(today, 1))))) {
+    if (!inLink(r)) continue;
     const k = r.code || 'other';
     const day = ymdOf(Date.parse(`${r.h}:00:00Z`));
     trend[k] ??= {};
     (trend[k][day] ??= { views: 0, clicks: 0, unique_clicks: 0, joins: 0, upsells: 0, revenue: 0 }).clicks += r.n;
   }
   for (const l of await linkStats(db, iso(dayStartUtc(week[0])), iso(dayStartUtc(addDays(today, 1))))) { // and their unique clicks
+    if (!inLink(l)) continue;
     const k = l.code || 'other';
     for (const [day, n] of Object.entries(l.unique_by_day || {})) { trend[k] ??= {}; (trend[k][day] ??= { views: 0, clicks: 0, unique_clicks: 0, joins: 0, upsells: 0, revenue: 0 }).unique_clicks += n; }
   }
@@ -728,13 +816,15 @@ async function home(db, rg, nowMs) {
   const skoolCashOut = skoolCashflowFor(flow, rg, today)
     || await skoolMembers(db).then((m) => skoolCash(m, rg.fromUtc ? Date.parse(rg.fromUtc) : null, Date.parse(rg.toUtc), nowMs), (e) => ({ ok: false, error: e.message }));
   const [ig_reel_median, resources] = await Promise.all([igReelMedian(db, nowMs), resourceClicks(db, per)]);
-  await claimLoose(db, loose, { pieces, links }); // a loose sale the platform view puts on a piece is matched, not Unmatched
   for (const x of loose) if (x.piece != null && x.kind !== 'cancel') { matched.sales += 1; matched.revenue = r2(matched.revenue + x.amt); }
   const { unmatched, off } = unmatchedOf(loose);
   const fin = finish(totals);
   const all = { sales: fin.joins + fin.renewals + fin.upsells, revenue: fin.revenue };
   const sales_check = { matched, unmatched: off, total: all, equal: matched.sales + off.sales === all.sales && Math.abs(r2(matched.revenue + off.revenue) - all.revenue) < 0.01 };
-  return { ok: true, ...rangeOut(rg), totals: { ...pick(fin), no_source: noSourceOf(loose) }, unmatched, sales_check, platforms: tiles, wired, links: linkTotals, skool_cash: skoolCashOut, ig_reel_median, resources };
+  // Filters on: the cards with no platform or account split say so (scope.not_applicable), never a whole-business number.
+  const na = sc.on ? { skool_cash: null, ig_reel_median: null, resources: null } : {};
+  return { ok: true, ...rangeOut(rg), totals: { ...pick(fin), no_source: noSourceOf(loose) }, unmatched, sales_check, platforms: tiles, wired, links: linkTotals, skool_cash: skoolCashOut, ig_reel_median, resources, ...na,
+    scope: scopeOut(sc, ['mrr', 'scorecard', 'skool_cash', 'audit']) };
 }
 
 function tagMatch(tags, wants) {
@@ -746,9 +836,11 @@ function tagMatch(tags, wants) {
   });
 }
 
-async function platformView(db, code, sp, rg, origin, nowMs = Date.now()) {
+async function platformView(db, code, sp, rg, origin, nowMs = Date.now(), sc = NO_SCOPE) {
   const plat = await db.prepare('SELECT code, name FROM tr_platforms WHERE code = ?').bind(code).first();
   if (!plat) throw new Bad(404, 'No such platform');
+  if (sc.on && sc.platform !== code) throw new Bad(400, 'Bad filter: platform or account is on another platform than this page');
+  const acct = sc.account; // account filter: that account's pieces only (rows and kpis), like the tag and format filters
   const sort = sp.get('sort') || 'revenue';
   if (!SORTS.includes(sort)) throw new Bad(400, `Bad sort: use ${SORTS.join(', ')}`);
   const dir = sp.get('dir') || (sort === 'title' ? 'asc' : 'desc');
@@ -760,7 +852,7 @@ async function platformView(db, code, sp, rg, origin, nowMs = Date.now()) {
   const pt = sp.get('posted_to');
   if ((pf && !validYmd(pf)) || (pt && !validYmd(pt))) throw new Bad(400, 'Bad posted_from/posted_to: use YYYY-MM-DD');
   const all = (await db.prepare('SELECT * FROM tr_pieces WHERE platform = ? ORDER BY id').bind(code).all()).results;
-  const rows = all.filter((p) => (!format || p.format === format) && (!wants.length || tagMatch(parseTags(p.tags), wants))
+  const rows = all.filter((p) => (!acct || pieceAccount(p) === acct) && (!format || p.format === format) && (!wants.length || tagMatch(parseTags(p.tags), wants))
     && (!pf || (p.posted_at && p.posted_at >= iso(dayStartUtc(pf)))) && (!pt || (p.posted_at && p.posted_at < iso(dayStartUtc(addDays(pt, 1))))));
   const per = await pieceMetrics(db, rg, null, nowMs);
   const [links, loose] = await Promise.all([linkStats(db, rg.fromUtc, rg.toUtc).then((ls) => ls.filter((l) => l.code === code)), looseSales(db, rg, nowMs)]);
@@ -774,7 +866,7 @@ async function platformView(db, code, sp, rg, origin, nowMs = Date.now()) {
     return { ...pieceOut(origin, p), ...finish(m) };
   });
   let shared = null;
-  if (!format && !wants.length && !pf && !pt) { // unfiltered: the platform's other short links and its Joined-from sales count too
+  if (!format && !wants.length && !pf && !pt && !acct) { // unfiltered: the platform's other short links and its Joined-from sales count too
     const m = blank(), free = links.filter((l) => !own.has(l.slug));
     addLinks(m, free);
     for (const x of loose) if (x.code === code && loosePiece(x, own) == null) addSale(m, x);
@@ -791,7 +883,7 @@ async function platformView(db, code, sp, rg, origin, nowMs = Date.now()) {
     if (x !== y) return (x < y ? -1 : 1) * sign;
     return (b.revenue - a.revenue) || (b.clicks - a.clicks) || (b.views - a.views) || (a.id - b.id); // Jon's rank: revenue, clicks, views
   });
-  return { ok: true, ...rangeOut(rg), platform: plat, kpis: finish(kpis), sort, dir, pieces: list, shared, filtered: !!(format || wants.length || pf || pt), unmatched: ex.unmatched, sales_check: ex.totals, wired: await wiredOf(db) };
+  return { ok: true, ...rangeOut(rg), platform: plat, kpis: finish(kpis), sort, dir, pieces: list, shared, filtered: !!(format || wants.length || pf || pt || acct), scope: scopeOut(sc), unmatched: ex.unmatched, sales_check: ex.totals, wired: await wiredOf(db) };
 }
 
 async function pieceView(db, id, rg, origin, nowMs) {
@@ -1182,10 +1274,11 @@ export async function handleTrackApi(request, env, rest) {
     const origin = url.origin;
     const seg = rest.split('/').filter(Boolean);
     const now = Date.now();
-    if (seg[0] === 'home' && seg.length === 1 && m === 'GET') return json(await home(db, parseRange(sp, now), now));
+    if (seg[0] === 'home' && seg.length === 1 && m === 'GET') return json(await home(db, parseRange(sp, now), now, parseScope(sp)));
+    if (seg[0] === 'filters' && seg.length === 1 && m === 'GET') return json(await filterLists(db)); // Track filter lists (platforms, accounts)
     if (seg[0] === 'platforms' && seg.length === 2 && m === 'GET') {
       if (!/^[a-z]{1,8}$/.test(seg[1])) throw new Bad(404, 'No such platform');
-      return json(await platformView(db, seg[1], sp, parseRange(sp, now), origin, now));
+      return json(await platformView(db, seg[1], sp, parseRange(sp, now), origin, now, parseScope(sp)));
     }
     if (seg[0] === 'pieces') {
       if (seg.length === 1 && m === 'POST') return json(await createPiece(db, await readBody(request), origin, env));
@@ -1198,13 +1291,13 @@ export async function handleTrackApi(request, env, rest) {
       if (seg.length === 1 && m === 'POST') return json(await addCompetitor(db, await readBody(request)));
       if (seg.length === 2 && m === 'DELETE') return json(await removeCompetitor(db, idOf(seg[1])));
     }
-    if (seg[0] === 'sales' && seg.length === 2 && seg[1] === 'recent' && m === 'GET') return json(await recentSales(db, parseRange(sp, now), sp.get('limit') || 50, now));
+    if (seg[0] === 'sales' && seg.length === 2 && seg[1] === 'recent' && m === 'GET') return json(await recentSales(db, parseRange(sp, now), sp.get('limit') || 50, now, parseScope(sp)));
     if (seg[0] === 'sales' && seg.length === 1 && m === 'GET') return json(await salesView(db, sp, parseRange(sp, now), now));
     // Recompute and store every sale's Track attribution (attribution columns only; backfill after a rule change).
     if (seg[0] === 'sales' && seg.length === 2 && seg[1] === 'attribution' && m === 'POST') return json({ ok: true, ...await saveAttribution(db, { all: sp.get('all') === '1' }, now) });
     if (seg[0] === 'collectors' && seg.length === 1 && m === 'GET') return json(await collectors(db));
     if (seg[0] === 'audit' && seg.length === 1 && m === 'GET') return json(await audit(db, parseRange(sp, now)));
-    if (seg[0] === 'landing' && seg.length === 1 && m === 'GET') return json(await landingView(db, parseRange(sp, now), now)); // Landing pages tab (src/tracklanding.js)
+    if (seg[0] === 'landing' && seg.length === 1 && m === 'GET') return json(await landingView(db, parseRange(sp, now), now, parseScope(sp))); // Landing pages tab (src/tracklanding.js)
     if (seg[0] === 'macframes' && seg.length === 1 && m === 'GET') return json(await mfTrackView(db, sp, parseRange(sp, now))); // macframes.io visits (src/mftrack.js)
     // macframes.io Form replies (src/mf_replies.js): JSON for the page, CSV download
     if (seg[0] === 'macframes' && seg.length === 2 && seg[1] === 'replies' && m === 'GET') return json(await formReplies(db, parseRange(sp, now)));

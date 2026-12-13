@@ -98,7 +98,7 @@ test('Track reads the tracker on home, links, leads and piece; a piece shows its
   assert.deepEqual(trackPaths({ view: 'leads' }, tk), { main: '/track/api/leads' });
   const seen = [];
   await trackLoad({ view: 'links' }, tk, async (p) => { seen.push(p); return { body: { rows: [] } }; });
-  assert.deepEqual(seen, ['/track/api/data'], 'absolute, not under /dashboard/api');
+  assert.deepEqual(seen, ['/track/api/data', '/dashboard/api/track2/filters'], 'absolute, not under /dashboard/api (+ the Track filter lists)');
   const rows = [{ slug: 'a', title: 'Neon Agents!', youtube_url: null, clicks: {} }, { slug: 'b', title: 'Other', youtube_url: 'https://youtu.be/BBBBBBBBBBB', clicks: {} }, { slug: 'c', title: 'Nope', clicks: {} }];
   assert.deepEqual(linksForPiece({ title: 'neon agents', url: 'https://www.youtube.com/watch?v=BBBBBBBBBBB' }, rows).map((x) => x.slug), ['a', 'b']);
   const piece = renderTrack({ main: { piece: { id: 1, title: 'Neon agents', platform: 'yt' } }, skool: { rows: [{ ...rows[0], clicks: { d7: 1, d30: 4, all: 9 }, emails: 2, sales: 1, estimated: 0, capture: true }] } }, trackRoute('#track/piece/1'), {});
