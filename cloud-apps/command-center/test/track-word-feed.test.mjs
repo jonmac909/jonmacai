@@ -139,3 +139,19 @@ test('a URL-less word that cannot be tied (named by two videos) keeps no budget 
   assert.equal(await url(e, 'qwen'), null, 'ambiguous: not tied');
   assert.ok(n >= 10, `${n} videos read: no reserve kept for a word that cannot be tied`);
 });
+
+test('a description naming two URL-less words keeps no budget back either (the tie skips both)', async () => {
+  const e = env();
+  await register(e, 'qwen', 'Qwen 4 test'); await register(e, 'dots', 'Dots test');
+  const plain = (p) => Array.from({ length: 14 }, (_, i) => [`${p}VIDEO${String(i).padStart(4, '0')}`, `Claude video ${i}`, '2026-12-01T15:00:00+00:00', 'x']);
+  const feeds = { [AI]: [[QWEN[0], QWEN[1], QWEN[2], 'jonmac.ai/qwen and jonmac.ai/dots'], ...plain('AI').slice(1)], [OTHERS[0]]: plain('MN'), [OTHERS[1]]: plain('CR'), [OTHERS[2]]: plain('FU') };
+  const fetchFn = async (u) => new Response(xmlOf(feeds[new URL(u).searchParams.get('channel_id')] || []));
+  const read = async (nowMs) => {
+    await discoverYouTube({ DB: e.DB }, { fetchFn, nowMs, force: true });
+    return (await e.DB.prepare('SELECT COUNT(*) n FROM tr_pieces WHERE updated_at = ?').bind(new Date(nowMs).toISOString()).first()).n;
+  };
+  for (let t = 12; t > 0; t--) await read(NOW - t * 3600e3);
+  const n = await read(NOW);
+  assert.equal(await url(e, 'qwen'), null); assert.equal(await url(e, 'dots'), null);
+  assert.ok(n >= 10, `${n} videos read (about 7 with the reserve kept): no reserve for words that cannot be tied`);
+});
