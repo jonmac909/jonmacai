@@ -44,7 +44,7 @@ function mock() {
   fn.calls = calls;
   return fn;
 }
-const mkenv = (address) => ({ DB: sqliteD1(), SESSION_SECRET: 'test-session-secret-32-bytes-ok!', RESEND_API_KEY_SKOOLSEQ: 're_test_key', SKOOL_ADDRESS: address });
+const mkenv = (address) => ({ DB: sqliteD1(), SESSION_SECRET: 'test-session-secret-32-bytes-ok!', RESEND_API_KEY: 're_test_key', SKOOL_ADDRESS: address });
 
 test('postal footer: the cron path (mock Resend) puts it in /free, /waitlist and video leads\' mail, even with the old var', async () => {
   for (const address of [ADDR, OLD_LIVE]) {
