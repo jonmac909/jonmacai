@@ -142,7 +142,10 @@ export function landingTable(input = {}) {
       for (const r of links) if (r[k] === 0) r[k] = null;
     }
     if (type === 'macframes' && links.some((r) => r.visits) && t.clicks === 0 && !links.some((r) => r.clicks)) { t.clicks = null; t.no_data.clicks = VISITS_WHY; }
-    Object.assign(t, rate(t, links.filter((r) => r.clicks > 0)));
+    { // the type's own leads, sales and $ over its clicks, so the rates agree with the cells next to them
+      const c = links.reduce((n, r) => n + (r.clicks > 0 ? r.clicks : 0), 0);
+      Object.assign(t, { lead_pct: t.leads == null ? null : pct(t.leads, c), sale_pct: t.sales == null ? null : pct(t.sales, c), per_click: t.sales != null && t.revenue != null && c > 0 ? r2(t.revenue / c) : null });
+    }
     for (const r of links) Object.assign(r, rate(r, r.clicks > 0 ? [r] : []), r.clicks > 0 ? {} : { lead_pct: null, sale_pct: null, per_click: null });
     links.sort((a, b) => (b.revenue || 0) - (a.revenue || 0) || (b.sales || 0) - (a.sales || 0) || (b.clicks || 0) - (a.clicks || 0) || (b.leads || 0) - (a.leads || 0) || a.label.localeCompare(b.label));
     return t;
