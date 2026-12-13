@@ -11,6 +11,7 @@ import { lumpedJoinIds, missingSkoolRenewals, skoolCash, skoolCashflowFor } from
 import { clickFilter, clickAudit, hiddenLead, uniqueCols, uniqueClicks, countBy } from './trackfilter.js';
 import { mrrView } from './mrr.js';
 import { mfTrackView } from './mftrack.js';
+import { landingTable } from './tracklanding.js';
 import { formReplies, formRepliesCsv } from './mf_replies.js';
 import { isPlaceholder } from './shortlinks.js';
 import { CHROME_STALE_MS, chromeOwned, STALE_MS, TOPIC_LABELS } from './trackv2_collect.js';
@@ -280,7 +281,7 @@ async function applyLeadMatches(db, candidates) {
         } else if (codeOf.has(r.slug)) {
           slug = r.slug;
         }
-        if (slug) { x.by = 'email'; x.code = codeOf.get(slug); x.slug = slug; break; }
+        if (slug) { x.by = 'email'; x.code = codeOf.get(slug); x.slug = slug; x.lead_page = r.slug; break; } // lead_page: where the email was given (Landing pages tab)
       }
     }
   } catch { /* skool_leads absent in minimal schemas */ }
@@ -445,7 +446,7 @@ function attribFields(r, x, p, rawStored) {
 // Sales in rg, newest first (up to n), each { id, out } with out = the recent-sales row (no buyer detail) incl. attribFields.
 async function salesAttributed(db, rg, n, nowMs = Date.now(), only = null) {
   const lumped = await lumpedJson(db, nowMs);
-  const q = (loc) => withClick(db, `SELECT s.id, s.source, s.kind, ${AMT('s.')} amount, s.currency, s.at, s.visitor_id, s.email, s.ig_handle, s.matched_piece, p.platform, p.external_id, p.title,
+  const q = (loc) => withClick(db, `SELECT s.id, s.source, s.kind, ${AMT('s.')} amount, s.currency, s.at, s.visitor_id, s.email, s.ig_handle, s.matched_piece, s.matched_click, p.platform, p.external_id, p.title,
       {VID} click_vid, {EMAIL} click_email, v.ig_handle click_ig, m.joined_from${loc}
     FROM tr_sales s LEFT JOIN tr_pieces p ON p.id = s.matched_piece {CLICK}
     LEFT JOIN tr_skool_members m ON s.source = 'skool' AND m.member_id = substr(s.id, 7, instr(substr(s.id, 7), ':') - 1)
@@ -484,7 +485,7 @@ async function salesAttributed(db, rg, n, nowMs = Date.now(), only = null) {
       out.piece = { id: r.matched_piece, platform: r.platform, external_id: r.external_id ?? null, title: r.title == null ? null : pieceTitle(r) };
       out.confidence = METHODS[method].confidence;
       out.match = method === 'stored' ? 'tracked click (details gone)' : `tracked click (${method === 'visitor' ? 'same browser' : method === 'email' ? 'same email' : 'same IG handle'})`;
-      return { id: r.id, out };
+      return { id: r.id, out, via: { click: r.matched_click ?? null, piece: r.matched_piece } };
     }
     if (p) { // same rule as /sales?platform= (trackv2_match.js)
       out.piece = { id: p.id, platform: p.platform, external_id: p.external_id ?? null, title: pieceTitle(p) };
@@ -493,11 +494,11 @@ async function salesAttributed(db, rg, n, nowMs = Date.now(), only = null) {
       out.method = x.method;
       out.match = x.method === 'email' ? 'tracked click (same email)' : howText(x.method, x.code);
       if (METHODS[x.method].estimated) out.estimated = true;
-      return { id: r.id, out };
+      return { id: r.id, out, via: { slug: x.slug || null, lead_page: x.by === 'email' ? x.lead_page || null : null, piece: p.id } }; // via: the link (Landing pages tab)
     }
     out.unmatched = unmatchedLabel({ source: r.source, said, kind: r.kind });
     if (r.kind === 'renewal') out.match = NO_SOURCE_RENEWAL.toLowerCase();
-    return { id: r.id, out };
+    return { id: r.id, out, via: null };
   });
 }
 
@@ -614,6 +615,41 @@ async function salesView(db, sp, rg, nowMs = Date.now()) {
   const x = await salesExplained(db, code, rg, {}, nowMs);
   const pieces = x.all.filter((p) => x.byPiece.has(p.id) && (!piece || String(p.id) === piece)).map((p) => ({ id: p.id, title: p.title, sales: x.byPiece.get(p.id) }));
   return { ok: true, ...rangeOut(rg), platform: code, methods: METHODS, confidence: CONFIDENCE, pieces, unmatched: piece ? [] : x.unmatched, totals: x.totals };
+}
+
+// ---- Landing pages tab (t_b66f02fca69d4513): clicks, leads and sales per landing page type (src/tracklanding.js) ----
+// The same reads Overview counts: linkStats (jonmac.ai links, kept clicks, since the /track reset), kept tr_clicks per
+// piece (clickFilter), every sale in the range with Track's attribution (salesAttributed), plus the macframes.io card's
+// word-link clicks and leads (mfTrackView) and macframes.io /pay, /plan redirects, which Overview does not count.
+const LEAD_PAGES = new Set(['free', 'waitlist']);
+async function landingView(db, rg, nowMs = Date.now()) {
+  const since = await statsResetAt(db);
+  const leadFrom = since && since > rg.fromUtc ? since : rg.fromUtc; // leads count from the reset, as linkStats
+  const F = await clickFilter(db, 'tr_clicks');
+  const [words, pieceRows, clicks, leadRows, sales, mf, redirects] = await Promise.all([
+    linkStats(db, rg.fromUtc, rg.toUtc),
+    db.prepare('SELECT id, platform, external_id, short_code, title, target_url FROM tr_pieces').all().then((r) => r.results || []),
+    db.prepare(`SELECT piece_id, COUNT(*) n FROM tr_clicks WHERE at >= ? AND at < ? AND ${F.clause} GROUP BY piece_id`).bind(rg.fromUtc, rg.toUtc, ...F.params).all().then((r) => r.results || []),
+    db.prepare('SELECT slug, email, ip, ua FROM skool_leads WHERE at >= ? AND at < ? LIMIT 50000').bind(leadFrom, rg.toUtc).all().then((r) => r.results || [], () => []),
+    salesAttributed(db, rg, 50000, nowMs),
+    mfTrackView(db, new URLSearchParams(), rg).catch(() => null),
+    db.prepare(`SELECT path, COUNT(*) n FROM mf_visits WHERE kind = 'redirect' AND at >= ? AND at < ? AND COALESCE(is_bot, 0) = 0 AND COALESCE(team, 0) = 0 AND COALESCE(is_test, 0) = 0 GROUP BY path`)
+      .bind(rg.fromUtc, rg.toUtc).all().then((r) => r.results || [], () => []),
+  ]);
+  const per = new Map(clicks.map((c) => [c.piece_id, c.n]));
+  const known = new Set(words.map((w) => w.slug));
+  const ids = (f) => [...new Set(sales.map((s) => s.via?.click).filter((c) => c != null && f(c)).map(Math.abs))];
+  const clickSlug = new Map(), clickPiece = new Map();
+  const neg = ids((c) => c < 0), pos = ids((c) => c > 0);
+  if (neg.length) for (const r of (await db.prepare('SELECT id, slug FROM skool_clicks WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(neg)).all()).results || []) clickSlug.set(r.id, r.slug);
+  if (pos.length) for (const r of (await db.prepare('SELECT id, piece_id FROM tr_clicks WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(pos)).all()).results || []) clickPiece.set(r.id, r.piece_id);
+  const out = landingTable({
+    // Leads as linkStats counts them: Track links and the /free, /waitlist pages only (no test or unknown links), hidden sign-ups out.
+    words, pieces: pieceRows.map((p) => ({ ...p, clicks: per.get(p.id) || 0 })), leads: leadRows.filter((l) => !hiddenLead(l) && (known.has(l.slug) || LEAD_PAGES.has(l.slug))).map((l) => ({ slug: l.slug })),
+    mf: mf && mf.by_word ? { by_word: mf.by_word, totals: mf.totals } : null, mfRedirects: redirects,
+    sales: sales.map((s) => ({ kind: s.out.kind, amount: s.out.amount, via: s.via })), clickSlug, clickPiece,
+  });
+  return { ok: true, ...rangeOut(rg), ...out, mf_note: mf ? null : 'macframes.io numbers could not be read just now.' };
 }
 
 // ---- reads ----
@@ -1168,6 +1204,7 @@ export async function handleTrackApi(request, env, rest) {
     if (seg[0] === 'sales' && seg.length === 2 && seg[1] === 'attribution' && m === 'POST') return json({ ok: true, ...await saveAttribution(db, { all: sp.get('all') === '1' }, now) });
     if (seg[0] === 'collectors' && seg.length === 1 && m === 'GET') return json(await collectors(db));
     if (seg[0] === 'audit' && seg.length === 1 && m === 'GET') return json(await audit(db, parseRange(sp, now)));
+    if (seg[0] === 'landing' && seg.length === 1 && m === 'GET') return json(await landingView(db, parseRange(sp, now), now)); // Landing pages tab (src/tracklanding.js)
     if (seg[0] === 'macframes' && seg.length === 1 && m === 'GET') return json(await mfTrackView(db, sp, parseRange(sp, now))); // macframes.io visits (src/mftrack.js)
     // macframes.io Form replies (src/mf_replies.js): JSON for the page, CSV download
     if (seg[0] === 'macframes' && seg.length === 2 && seg[1] === 'replies' && m === 'GET') return json(await formReplies(db, parseRange(sp, now)));
