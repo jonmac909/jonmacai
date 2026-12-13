@@ -55,7 +55,7 @@ export async function mfWordLink(request, env, ctx, url, word) {
       ip: (request.headers.get('CF-Connecting-IP') || '').slice(0, 64) || null, ua: (request.headers.get('User-Agent') || '').slice(0, 300),
       team: qc || isTeam(request, url) ? 1 : null, visitor_id: null, city: cfCity(request), ...edgeCols(request), dest: 'macframes', is_test: qc ? 1 : 0,
     };
-    const p = insertClick(env.DB, 'skool_clicks', row, ['visitor_id', 'city', 'dest', 'is_test'], /* before migration 0080 the last try drops dest/is_test */ social ? SOCIAL[word] : short ? V[word].platform : 'youtube').catch((err) => countError(env, err));
+    const p = insertClick(env.DB, 'skool_clicks', row, undefined, /* before migration 0080 every try fails (dest kept): dropped and counted, never stored as a jonmac.ai click */ social ? SOCIAL[word] : short ? V[word].platform : 'youtube').catch((err) => countError(env, err));
     if (ctx?.waitUntil) ctx.waitUntil(p);
   } catch (err) { console.error('mf word click', String(err?.message || err).slice(0, 120)); }
   return res;
