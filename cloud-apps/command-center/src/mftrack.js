@@ -9,7 +9,7 @@
 // Bots (src/trackfilter.js UA lists, prefetch, Cloudflare bot management when present) and team visits are stored flagged
 // and left out of Track by default. Logging never slows or breaks a page: ctx.waitUntil, every error swallowed and counted
 // in mf_log_errors.
-import { isBotUA, CRAWLER_UA_RE, isFakeUA, isPrefetch, hasTeamCookie, isTeamIp, TEAM_REFERRER_RE } from './trackfilter.js';
+import { isBotUA, CRAWLER_UA_RE, isFakeUA, isPrefetch, hasTeamCookie, isTeamIp, TEAM_REFERRER_RE, clickFilter } from './trackfilter.js';
 
 export const TZ = 'America/Vancouver';
 export const MF_EVENT_PATH = '/api/mf/e';
@@ -126,13 +126,24 @@ export function visitRow(request, url, ids, kind = 'page', nowMs = Date.now()) {
     visitor_id: ids.vid, session_id: ids.sid, new_visitor: ids.newVisitor ? 1 : 0, new_session: ids.newSession ? 1 : 0,
   };
   row.source = sourceLabel({ ...row, wbraid: sp.get('wbraid'), gbraid: sp.get('gbraid') });
+  row.word = wordOfLanding(row.path, sp);
   const reason = botReason(request);
   row.is_bot = reason ? 1 : 0; row.bot_reason = reason; row.team = isTeam(request, url) ? 1 : 0;
   return row;
 }
+// The video word of a landing: ?v=<word> on the root page (where macframes.io/<word> sends people, src/mfwords.js). On /go
+// ?v= is the headline variant, so only the root counts.
+const WORD_RE = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/;
+export function wordOfLanding(path, sp) {
+  if (path !== '/') return null;
+  const w = String(sp?.get('v') || '').trim().toLowerCase();
+  return WORD_RE.test(w) ? w : null;
+}
 const VISIT_COLS = ['at', 'kind', 'host', 'path', 'query', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid', 'ttclid', 'lead', 'ref',
-  'referrer', 'referrer_host', 'source', 'country', 'region', 'city', 'timezone', 'device', 'browser', 'os', 'ua', 'visitor_id', 'session_id', 'new_visitor', 'new_session', 'is_bot', 'bot_reason', 'team', 'variant'];
-const insertVisit = (db, row) => db.prepare(`INSERT INTO mf_visits (${VISIT_COLS.join(', ')}) VALUES (${VISIT_COLS.map(() => '?').join(', ')})`).bind(...VISIT_COLS.map((k) => row[k] ?? null)).run();
+  'referrer', 'referrer_host', 'source', 'country', 'region', 'city', 'timezone', 'device', 'browser', 'os', 'ua', 'visitor_id', 'session_id', 'new_visitor', 'new_session', 'is_bot', 'bot_reason', 'team', 'variant', 'word'];
+const putVisit = (db, row, cols) => db.prepare(`INSERT INTO mf_visits (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...cols.map((k) => row[k] ?? null)).run();
+// Before migration 0080 (no word column) the row without the word.
+const insertVisit = (db, row) => putVisit(db, row, VISIT_COLS).catch((err) => { if (!/word/.test(String(err?.message || err))) throw err; return putVisit(db, row, VISIT_COLS.filter((k) => k !== 'word')); });
 const insertEvent = (db, e) => db.prepare('INSERT INTO mf_events (at, name, value, path, visitor_id, session_id, is_bot, team) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
   .bind(e.at, e.name, e.value ?? null, e.path ?? null, e.visitor_id ?? null, e.session_id ?? null, e.is_bot ? 1 : 0, e.team ? 1 : 0).run();
 
@@ -314,11 +325,13 @@ export async function mfLeadTouch(env, request, leadId, nowIso, attr = {}) {
   try {
     const db = env?.DB; if (!db) return;
     const vid = idCookie(request, 'mf_vid'); const sid = idCookie(request, 'mf_sid');
-    let first = null; let last = null; let visits = 0;
+    let first = null; let last = null; let visits = 0; let firstWord = null;
     if (vid) {
       first = await db.prepare("SELECT * FROM mf_visits WHERE visitor_id = ? AND kind = 'page' ORDER BY at, id LIMIT 1").bind(vid).first();
       last = await db.prepare("SELECT * FROM mf_visits WHERE visitor_id = ? AND kind = 'page' AND new_session = 1 ORDER BY at DESC, id DESC LIMIT 1").bind(vid).first();
       visits = (await db.prepare("SELECT COUNT(*) AS n FROM mf_visits WHERE visitor_id = ? AND kind = 'page' AND new_session = 1").bind(vid).first())?.n || 0;
+      // The first word: the visitor's earliest page view that came with one (macframes.io/<word>), even after a direct visit.
+      try { firstWord = (await db.prepare("SELECT word FROM mf_visits WHERE visitor_id = ? AND kind = 'page' AND word IS NOT NULL ORDER BY at, id LIMIT 1").bind(vid).first())?.word || null; } catch { /* before migration 0080 */ }
     }
     // No stored visit (cookies blocked, logging failed): the form's own attribution, as the lead row has it.
     const landing = clip(attr.landing, 300); let lq = null;
@@ -326,10 +339,13 @@ export async function mfLeadTouch(env, request, leadId, nowIso, attr = {}) {
     const fallback = { at: nowIso, utm_source: attr.utm_source, utm_medium: attr.utm_medium, utm_campaign: attr.utm_campaign, utm_content: attr.utm_content, utm_term: attr.utm_term,
       fbclid: clip(lq?.get('fbclid'), 300), gclid: clip(lq?.get('gclid'), 300), ttclid: clip(lq?.get('ttclid'), 300), landing, referrer_host: attr.referrer ? hostOf(attr.referrer) : null };
     fallback.source = sourceLabel(fallback);
+    fallback.word = lq ? wordOfLanding(new URL(landing, ORIGIN).pathname, lq) : null;
     const f = touchOf(first) || fallback; const l = touchOf(last) || touchOf(first) || fallback;
     const cols = ['lead_id', 'created_at', 'visitor_id', 'session_id', 'country', 'region', 'city', 'visits', ...TOUCH.map((k) => `first_${k}`), ...TOUCH.map((k) => `last_${k}`)];
     const vals = [leadId, nowIso, vid, sid, cfStr(request, 'country', 8), cfStr(request, 'region'), cfStr(request, 'city'), visits, ...TOUCH.map((k) => f[k] ?? null), ...TOUCH.map((k) => l[k] ?? null)];
-    await db.prepare(`INSERT OR IGNORE INTO mf_lead_touch (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...vals).run();
+    const wcols = ['first_word', 'last_word']; const wvals = [firstWord || fallback.word || null, l.word ?? null];
+    const put = (c, v) => db.prepare(`INSERT OR IGNORE INTO mf_lead_touch (${c.join(', ')}) VALUES (${c.map(() => '?').join(', ')})`).bind(...v).run();
+    await put([...cols, ...wcols], [...vals, ...wvals]).catch((err) => { if (!/_word/.test(String(err?.message || err))) throw err; return put(cols, vals); }); // before migration 0080
     if (vid) await insertEvent(db, { at: nowIso, name: 'lead', value: leadId, path: '/', visitor_id: vid, session_id: sid, is_bot: botReason(request) ? 1 : 0, team: isTeam(request, null) ? 1 : 0 });
   } catch (err) { await countError(env, err); }
 }
@@ -488,8 +504,11 @@ export function mfAggregate(data = {}, opts = {}) {
   const leadsList = [...leads].sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0)).slice(0, 50).map((l) => {
     const e = l.session?.entry || {};
     return { lead_id: l.lead_id, at: l.created_at, time: kelowna(l.created_at).time, source: e.source || 'direct', campaign: e.utm_campaign || null, country: e.country || null, city: e.city || null,
-      booked: l.bk, booked_at: l.bk_at, booked_time: l.bk_at ? kelowna(l.bk_at).time : null };
+      booked: l.bk, booked_at: l.bk_at, booked_time: l.bk_at ? kelowna(l.bk_at).time : null, word: leadWord(l) };
   });
+  // Per video word (macframes.io/<word>, src/mfwords.js): word-link clicks by destination (skool_clicks: dest 'macframes'
+  // vs jonmac.ai), visits that landed with the word, leads and booked calls by the lead's first-touch word.
+  const by_word = wordGroups(data.word_clicks, list, leads, opts);
   const pageviews = list.reduce((a, s) => a + s.pages.length, 0);
   const all = timed(list);
   const leadList = list.filter((s) => leadVisitors.has(s.entry.visitor_id)); const nonList = list.filter((s) => !leadVisitors.has(s.entry.visitor_id));
@@ -505,12 +524,60 @@ export function mfAggregate(data = {}, opts = {}) {
     tz: TZ, sources, excluded, filters: { source: opts.source || '', bots: !!opts.bots, team: !!opts.team },
     totals: { visits: list.length, visitors: visitors.size, pageviews, new_visitors: list.filter((s) => Number(s.entry.new_visitor)).length, leads: leads.length, booked: bookedLeads.length, cancelled: leads.filter((l) => l.bk === 'cancelled').length },
     rates: { lead_pct: pctOf(leads.length, list.length), booked_pct: pctOf(bookedLeads.length, leads.length) }, leads_list: leadsList, booked_outside,
-    time, daily, by_source: group((e) => e.source || 'direct'), by_campaign: group((e) => e.utm_campaign || '(no campaign)'),
+    time, daily, by_word, by_source: group((e) => e.source || 'direct'), by_campaign: group((e) => e.utm_campaign || '(no campaign)'),
     by_country: group((e) => e.country || '??', 15), by_device: group((e) => e.device || 'unknown'), by_hour: byHour, by_weekday: byWd, funnel, recent,
   };
 }
 
+// A lead's word: its first-touch word (mf_lead_touch.first_word), else the word its session landed with.
+const leadWord = (l) => l.first_word || l.session?.entry?.word || null;
+export const WORD_TOP = 50;
+// clickRows: [{ slug, d: 'mf' | 'jm', ok (Track's click filter passed), tm (team or test), bot, n }] grouped in SQL.
+// Counted like Track: ok rows; the Team switch adds team and test clicks, the Bots switch the other filtered ones.
+// A word is listed once it has a macframes.io click, visit or lead in the range; its jonmac.ai clicks are shown next to it.
+function wordGroups(clickRows = [], list = [], leads = [], opts = {}) {
+  const m = new Map();
+  const g = (w) => { if (!m.has(w)) m.set(w, { word: w, mf_clicks: 0, jm_clicks: 0, visits: 0, leads: 0, booked: 0 }); return m.get(w); };
+  const jm = new Map();
+  for (const c of clickRows || []) {
+    const keep = Number(c.ok) ? true : Number(c.tm) ? !!opts.team : !!opts.bots;
+    if (!keep || !c.slug) continue;
+    const w = String(c.slug).toLowerCase(); const n = Number(c.n) || 0;
+    if (c.d === 'mf') g(w).mf_clicks += n; else jm.set(w, (jm.get(w) || 0) + n);
+  }
+  for (const s of list) if (s.entry.word) g(s.entry.word).visits++;
+  for (const l of leads) { const w = leadWord(l); if (!w) continue; g(w).leads++; if (l.bk === 'booked') g(w).booked++; }
+  for (const x of m.values()) x.jm_clicks = jm.get(x.word) || 0;
+  return [...m.values()].sort((a, b) => b.mf_clicks - a.mf_clicks || b.visits - a.visits || b.leads - a.leads || (a.word < b.word ? -1 : 1)).slice(0, WORD_TOP);
+}
+// Word-link clicks in range, grouped (src/trackfilter.js clickFilter decides ok, as on Track). Null when not readable.
+async function wordClicks(db, lo, hi) {
+  try {
+    const F = await clickFilter(db, 'skool_clicks', 'k');
+    return (await db.prepare(`SELECT k.slug, CASE WHEN k.dest = 'macframes' THEN 'mf' ELSE 'jm' END AS d, CASE WHEN ${F.clause} THEN 1 ELSE 0 END AS ok,
+      CASE WHEN COALESCE(k.team, 0) = 1 OR COALESCE(k.is_test, 0) = 1 THEN 1 ELSE 0 END AS tm, COALESCE(k.is_bot, 0) AS bot, COUNT(*) AS n
+      FROM skool_clicks k WHERE k.at >= ? AND k.at < ? GROUP BY 1, 2, 3, 4, 5`).bind(...F.params, lo, hi).all()).results || [];
+  } catch (err) { console.error('mf word clicks', String(err?.message || err).slice(0, 160)); return null; }
+}
+// The video title of each word: its skool_words row (the title it was made with), else skool_links, else its Track piece
+// (tr_slug_pieces; a "jonmac.ai/<word>" placeholder piece is no title).
+async function wordTitles(db, words) {
+  const out = new Map();
+  if (!words.length) return out;
+  const j = JSON.stringify(words);
+  const q = (sql) => db.prepare(sql).bind(j).all().then((r) => r.results || [], () => []);
+  const [p, w, k] = await Promise.all([
+    q('SELECT s.slug AS w, p.title, p.url FROM tr_slug_pieces s JOIN tr_pieces p ON p.id = s.piece_id WHERE s.slug IN (SELECT value FROM json_each(?))'),
+    q('SELECT word AS w, title, youtube_url AS url FROM skool_words WHERE word IN (SELECT value FROM json_each(?))'),
+    q('SELECT slug AS w, title, youtube_url AS url FROM skool_links WHERE slug IN (SELECT value FROM json_each(?))'),
+  ]);
+  for (const r of [...w, ...k, ...p]) if (r.title && !/^jonmac\.ai\//i.test(r.title) && !out.has(r.w)) out.set(r.w, { title: r.title, url: r.url || null });
+  return out;
+}
+
 const ROW_CAP = 50000;
+// A read with the migration 0080 word columns, else (older database) the same read without them.
+const withWord = (fn) => fn(true).catch((err) => { if (!/word/.test(String(err?.message || err))) throw err; return fn(false); });
 // range: src/trackv2_api.js parseRange ({ from, to, fromUtc, toUtc }); sp: source, bots=1, team=1.
 export async function mfTrackView(db, sp, range) {
   const opts = { from: range.from, to: range.to, source: clip(sp.get('source'), 40) || '', bots: sp.get('bots') === '1', team: sp.get('team') === '1' };
@@ -518,12 +585,12 @@ export async function mfTrackView(db, sp, range) {
   // Newest first, so a range over the row cap drops the oldest rows (and says so: capped), never the latest.
   try {
     // Leads: not the half-finished applications (stage Started, popup card 4164a222).
-    const [v, e, l, err, tm, ts, bk] = await Promise.all([
-      db.prepare(`SELECT id, at, kind, path, source, utm_campaign, country, city, device, browser, os, visitor_id, session_id, new_visitor, new_session, is_bot, team, is_test
-        FROM mf_visits WHERE at >= ? AND at < ? ORDER BY at DESC LIMIT ${ROW_CAP}`).bind(lo, hi).all(),
+    const [v, e, l, err, tm, ts, bk, wc] = await Promise.all([
+      withWord((w) => db.prepare(`SELECT id, at, kind, path, source, utm_campaign, country, city, device, browser, os, visitor_id, session_id, new_visitor, new_session, is_bot, team, is_test${w ? ', word' : ''}
+        FROM mf_visits WHERE at >= ? AND at < ? ORDER BY at DESC LIMIT ${ROW_CAP}`).bind(lo, hi).all()),
       db.prepare(`SELECT id, at, name, value, visitor_id, session_id, is_bot, team, is_test FROM mf_events WHERE at >= ? AND at < ? ORDER BY at DESC LIMIT ${ROW_CAP * 2}`).bind(lo, hi).all(),
-      db.prepare(`SELECT t.lead_id, t.visitor_id, t.created_at, COALESCE(l.is_test, 0) AS is_test FROM mf_lead_touch t LEFT JOIN b2b_leads l ON l.id = t.lead_id
-        WHERE t.created_at >= ? AND t.created_at < ? AND COALESCE(l.stage, '') <> 'Started'`).bind(lo, hi).all(),
+      withWord((w) => db.prepare(`SELECT t.lead_id, t.visitor_id, t.created_at, COALESCE(l.is_test, 0) AS is_test${w ? ', t.first_word' : ''} FROM mf_lead_touch t LEFT JOIN b2b_leads l ON l.id = t.lead_id
+        WHERE t.created_at >= ? AND t.created_at < ? AND COALESCE(l.stage, '') <> 'Started'`).bind(lo, hi).all()),
       db.prepare('SELECT COALESCE(SUM(n), 0) AS n FROM mf_log_errors WHERE day >= ? AND day <= ?').bind(lo.slice(0, 10), hi.slice(0, 10)).first().catch(() => null),
       // Time rows of the visits in range (a long visit's later page views can start hours after its first one).
       db.prepare(`SELECT session_id, active_ms FROM mf_time WHERE started_at >= ? AND started_at < ? ORDER BY started_at DESC LIMIT ${ROW_CAP * 2}`).bind(lo, Number.isFinite(Date.parse(hi)) ? iso(Date.parse(hi) + VISITOR_TTL_MS) : hi).all().catch(() => null),
@@ -531,9 +598,13 @@ export async function mfTrackView(db, sp, range) {
       // Cal.com bookings (signed webhook) of the leads in range.
       db.prepare(`SELECT b.lead_id, b.uid, b.chain_uid, b.status, b.booked_at, COALESCE(b.is_test, 0) AS is_test FROM b2b_bookings b
         WHERE b.lead_id IN (SELECT lead_id FROM mf_lead_touch WHERE created_at >= ? AND created_at < ?)`).bind(lo, hi).all().catch((err) => { console.error('mf bookings', String(err?.message || err).slice(0, 160)); return { failed: true }; }),
+      wordClicks(db, lo, hi),
     ]);
-    const out = mfAggregate({ visits: v.results || [], events: e.results || [], leads: l.results || [], bookings: bk?.results || [], times: tm?.results || [], time_since: ts?.t || null }, opts);
-    if (bk?.failed) out.note = 'Bookings could not be read just now: Booked shows 0. Reload to try again.';
+    const out = mfAggregate({ visits: v.results || [], events: e.results || [], leads: l.results || [], bookings: bk?.results || [], times: tm?.results || [], time_since: ts?.t || null, word_clicks: wc || [] }, opts);
+    const titles = await wordTitles(db, out.by_word.map((x) => x.word));
+    for (const x of out.by_word) { const t = titles.get(x.word); x.title = t?.title || null; x.url = t?.url || null; }
+    if (wc == null) out.note = [out.note, 'Word-link clicks could not be read just now: the clicks columns show 0.'].filter(Boolean).join(' ');
+    if (bk?.failed) out.note = [out.note, 'Bookings could not be read just now: Booked shows 0. Reload to try again.'].filter(Boolean).join(' ');
     return { ok: true, range: { range: range.range, from: range.from, to: range.to }, ...out, log_errors: err?.n || 0, capped: (v.results || []).length >= ROW_CAP };
   } catch (err) {
     console.error('mf track view', String(err?.message || err).slice(0, 160));

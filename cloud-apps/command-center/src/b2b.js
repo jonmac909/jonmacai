@@ -16,6 +16,7 @@ import { smsOnCancelled, smsForCrm, smsSimulate } from './sms_flow.js';
 import { bookingFromCal, recordBooking, queueFollowups, followupCancelled, otherLiveBooking, isQuiet, runNow, followupRoute, followupForCrm, retryFollowup } from './b2b_followup.js';
 import { botOf } from './bots.js';
 import { mfMail } from './mfmail.js';
+import { mfWordOf, mfWordLink } from './mfwords.js';
 import { trackPage, trackRedirect, mfEventApi, mfLeadTouch, MF_EVENT_PATH, GO_VARIANT_RE, cookieVal, isTeam, botReason } from './mftrack.js';
 export { retryFailedCancels };
 
@@ -1277,6 +1278,8 @@ export async function macframesSite(request, env, ctx, url) {
   if (p === '/api/b2b/precall') {
     try { return await precallApi(request, env); } catch (err) { console.error('b2b api /precall (macframes.io)', String(err?.message || err).slice(0, 120)); return json({ ok: false, error: 'server_error' }, 500); }
   }
+  // macframes.io/<word> (src/mfwords.js): the jonmac.ai video words, logged and sent to the VSL page. Last, so a site path never is one.
+  if (request.method === 'GET' || request.method === 'HEAD') { const w = mfWordOf(p); if (w) return mfWordLink(request, env, ctx, url, w); }
   return html(notFoundPage(MF_PATHS), 404);
 }
 

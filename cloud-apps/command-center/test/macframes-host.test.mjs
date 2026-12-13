@@ -111,7 +111,7 @@ test('www.macframes.io/* 301s to https://macframes.io/* keeping path and query',
 test('nothing else opens on macframes.io: dashboard, private pages and other routes are a 404, never the main site', async () => {
   apexCalls = 0;
   for (const p of ['/dashboard', '/dashboard/', '/dash', '/dash/', '/dash/b2b', '/dash/version', '/jacq', '/scripts/', '/monitor', '/track',
-    '/mf/', '/hq', '/call', '/neon', '/macframes', '/demo/sample-preview', '/api/b2b/crm', '/api/b2b/webhooks/calcom', '/dashboard/api/cards',
+    '/mf/', '/hq', '/call', '/demo/sample-preview', '/api/b2b/crm', '/api/b2b/webhooks/calcom', '/dashboard/api/cards',
     '/review/', '/x', '/apply/nope', '/robots.txt']) {
     const r = await call(`https://macframes.io${p}`);
     assert.equal(r.status, 404, p);
@@ -120,6 +120,9 @@ test('nothing else opens on macframes.io: dashboard, private pages and other rou
     assert.match(t, /Page not found/, p);
     assert.match(t, /<a class="btn" href="\/">Go to MacFrames<\/a>/, p);
   }
+  assert.equal(apexCalls, 0, 'never passed through to the jonmac.ai main site');
+  // A video word (/neon, /macframes) is a macframes.io/<word> link now (src/mfwords.js, test/mf-wordlinks.test.mjs): the VSL page, never the main site.
+  for (const p of ['/neon', '/macframes']) { const r = await call(`https://macframes.io${p}`); assert.equal(r.status, 302, p); assert.match(r.headers.get('Location'), /^https:\/\/macframes\.io\/\?v=/, p); }
   assert.equal(apexCalls, 0, 'never passed through to the jonmac.ai main site');
   assert.equal((await call('https://macframes.io/', { method: 'POST', body: 'x' })).status, 405);
 });

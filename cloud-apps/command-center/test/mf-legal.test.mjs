@@ -48,9 +48,9 @@ test('/terms: 200, SMS section #sms with every carrier item, guarantee #guarante
 });
 
 test('footer with Privacy Policy, Terms, SMS Terms and © 2026 MacFrames on every macframes.io page, the 404 too', async () => {
-  for (const p of ['/', '/booked', '/spec', '/privacy', '/terms', '/nope']) {
+  for (const p of ['/', '/booked', '/spec', '/privacy', '/terms', '/nope/page']) { // one segment (/nope) is a macframes.io/<word> link now
     const { status, text } = await get(p);
-    assert.equal(status, p === '/nope' ? 404 : 200, p);
+    assert.equal(status, p === '/nope/page' ? 404 : 200, p);
     assert.match(text, FOOT, `${p}: legal footer`);
   }
 });
