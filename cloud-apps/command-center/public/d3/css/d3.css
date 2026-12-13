@@ -1566,4 +1566,6 @@ html[data-theme="dark"] body{background:#0b0b0c}
 .d3 .tkv2 .lpval{min-width:48px;text-align:right}
 .d3 .tkv2 .lptable .lplink td{background:var(--card2);font-size:12px}
 .d3 .tkv2 .lptable .lplink td:first-child{padding-left:28px}
+.d3 .tkv2 .lptable .lpnone td{border-top:2px solid var(--line,#888)}
+.d3 .tkv2 .lpsplit{white-space:normal}
 .d3 .tkv2 .lpnodata{border-bottom:1px dotted currentColor;cursor:help}
