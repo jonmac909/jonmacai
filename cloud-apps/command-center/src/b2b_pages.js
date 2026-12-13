@@ -620,7 +620,7 @@ function ev(name,v){if(n>=80)return;n++;try{var b=JSON.stringify({n:name,v:v?Str
 function once(name,v){var k=name+'|'+(v||'');if(sent[k])return;sent[k]=1;ev(name,v)}
 window.mfEv=ev;window.mfOnce=once;
 try{
-[].forEach.call(document.querySelectorAll('video'),function(vd){var w=/^\\/booked\\/?$/.test(P)?'booked':vd.closest&&vd.closest('.vsl')?'hero':'other',m=[25,50,75,95],mu=vd.muted||vd.volume===0;
+[].forEach.call(document.querySelectorAll('video'),function(vd){var w=/^\\/booked\\/?$/.test(P)?'booked':/^\\/prep\\/?$/.test(P)?'prep':vd.closest&&vd.closest('.vsl')?'hero':'other',m=[25,50,75,95],mu=vd.muted||vd.volume===0;
  vd.addEventListener('play',function(){once('vsl_play',w)});
  vd.addEventListener('timeupdate',function(){var d=vd.duration;if(!(d>0)||!isFinite(d))return;var p=vd.currentTime/d*100;m.forEach(function(x){if(p>=x)once('vsl_'+x,w)})});
  vd.addEventListener('volumechange',function(){var now=vd.muted||vd.volume===0;if(mu&&!now)once('vsl_unmute',w);mu=now})});
@@ -1400,16 +1400,18 @@ legend{font-weight:700;font-size:15px;padding:0;margin:0 0 10px}
 const PRECALL_LINKS_MAX_UI = 10; // = PRECALL_LINKS_MAX in b2b.js
 // wrangler bundles with esbuild keepNames, which adds __name(fn, "name") calls inside bookedCal; the shim keeps its
 // .toString() copy runnable in the browser (review 2026-12-10).
-const BOOKED_JS = `
-var __name=window.__name||function(f){return f};
-window.mfCal=(${bookedCal.toString()})();
-(function(){
-var vb=document.querySelector('.vsnd');
+// The call prep player (/booked Step 1 and /prep): muted preview, then "Click for sound" restarts it with sound.
+const VSL_SOUND_JS = `var vb=document.querySelector('.vsnd');
 if(vb){var vv=vb.parentNode.querySelector('video'),RM=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches,SD=navigator.connection&&navigator.connection.saveData;
  function pl(){var p=vv.play();if(p&&p.catch)p.catch(function(){})}
  if(!RM&&!SD){vv.muted=true;vv.loop=true;pl()}
  vb.addEventListener('click',function(){vv.loop=false;vv.muted=false;try{vv.currentTime=0}catch(e){}vv.controls=true;pl();vb.remove();vv.focus()});
-}
+}`;
+const BOOKED_JS = `
+var __name=window.__name||function(f){return f};
+window.mfCal=(${bookedCal.toString()})();
+(function(){
+${VSL_SOUND_JS}
 var q=new URLSearchParams(location.search);
 var bt=window.mfCal.parse(q.get('start'),q.get('end'),q.get('meet'));
 if(bt){var hh=document.getElementById('bkh');if(hh)hh.textContent=window.mfCal.headline(bt.start);
@@ -1512,6 +1514,24 @@ ${ARROW}
 </main>
 ${footer('by Jon Mac', mfLinks(paths, `<a href="https://macframes.io/">macframes.io</a> &middot; <a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`), 'bkf', mfNote(paths))}`;
   return shell('Your call is booked · MacFrames', body, { extraCss: BOOKED_CSS, script: BOOKED_JS + MEDIA_JS + (isMf(paths) ? TRACK_JS : '') });
+}
+
+// macframes.io/prep (Jon 2026-12-13): the call prep video on its own page, linked from Emily's "YES" text. One line, the
+// same 82-second video as /booked Step 1 (THANKS_VSL_URL), the /booked footer and disclaimer; noindex like every funnel page.
+export const PREP_LINE = 'Watch this before our call: the agenda, how MacFrames works, and what to have ready.';
+const PREP_CSS = `
+.prep{max-width:calc(900px + 2 * var(--pad));padding-bottom:24px}
+.prep h1{font-size:clamp(21px,3.6vw,28px);line-height:1.3;margin:clamp(16px,3vw,24px) auto clamp(18px,3vw,26px);max-width:760px}
+`;
+export function prepPage(cfg, paths = APPLY_PATHS) {
+  const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
+  const body = `<main class="wrap bk prep">
+<div class="bk-top">${logoImg(30)}</div>
+<h1>${esc(PREP_LINE)}</h1>
+${thanksVsl(cfg.THANKS_VSL_URL)}
+</main>
+${footer('by Jon Mac', mfLinks(paths, `<a href="https://macframes.io/">macframes.io</a> &middot; <a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`), 'bkf', mfNote(paths))}`;
+  return shell('Before our call · MacFrames', body, { extraCss: BOOKED_CSS + PREP_CSS, script: `(function(){${VSL_SOUND_JS}})();\n` + (isMf(paths) ? TRACK_JS : '') });
 }
 
 const SPEC_CSS = `
