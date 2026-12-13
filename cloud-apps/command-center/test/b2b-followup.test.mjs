@@ -774,14 +774,14 @@ test('old reminder sender and the setter "booked" email use the MacFrames accoun
   }
 });
 
-test('Skool and Viral View mail stay on RESEND_API_KEY even when the MacFrames key exists', async () => {
+test('Skool sequence mail uses only RESEND_API_KEY_SKOOLSEQ: never the shared or the MacFrames key (Jon 2026-12-12)', async () => {
   const { resendSend } = await import('../src/skoolseq.js');
   const seen = [];
-  const r = await resendSend({ RESEND_API_KEY: 'shared_k', RESEND_API_KEY_MACFRAMES: 'mf_k' }, { from: 'Jon Mac <support@viralview.io>', to: ['a@b.test'], subject: 's', text: 't' }, async (url, init) => { seen.push(init); return Response.json({ id: 're_1' }); });
+  const r = await resendSend({ RESEND_API_KEY: 'shared_k', RESEND_API_KEY_MACFRAMES: 'mf_k', RESEND_API_KEY_SKOOLSEQ: 'seq_k' }, { from: 'Jon Mac <jon@thejonmac.com>', to: ['a@b.test'], subject: 's', text: 't' }, async (url, init) => { seen.push(init); return Response.json({ id: 're_1' }); });
   assert.equal(r.ok, true);
-  assert.equal(seen[0].headers.Authorization, 'Bearer shared_k');
-  assert.equal(JSON.parse(seen[0].body).from, 'Jon Mac <support@viralview.io>');
-  assert.deepEqual(await resendSend({ RESEND_API_KEY_MACFRAMES: 'mf_k' }, {}, async () => { throw new Error('must not send'); }), { ok: false, error: 'no-key' });
+  assert.equal(seen[0].headers.Authorization, 'Bearer seq_k');
+  assert.equal(JSON.parse(seen[0].body).from, 'Jon Mac <jon@thejonmac.com>');
+  assert.deepEqual(await resendSend({ RESEND_API_KEY: 'shared_k', RESEND_API_KEY_MACFRAMES: 'mf_k' }, {}, async () => { throw new Error('must not send'); }), { ok: false, error: 'no-key' });
 });
 
 // ---------------- the Google Meet link in every booking email (Jon 2026-12-12) ----------------

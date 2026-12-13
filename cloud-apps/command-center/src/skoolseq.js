@@ -1,7 +1,8 @@
 // The 7-day Skool email sequence: master switch, cron sender, unsubscribe, Resend webhook, test send. Copy is in skoolmail.js.
 // Safety, all enforced here and covered by test/skool-seq.test.mjs:
 //  - OFF by default: nothing is sent unless skool_settings.skool_sequence_on = '1'. Only Jon's signed-in click turns it on.
-//  - Needs RESEND_API_KEY (Worker secret). Never printed or stored. Without it nothing is claimed or sent.
+//  - Needs RESEND_API_KEY_SKOOLSEQ (Worker secret: the partners@thejonmac.com Resend account, Jon 2026-12-12). Never printed or
+//    stored. Without it nothing is claimed or sent; it never falls back to RESEND_API_KEY (Viral View and the rest keep that one).
 //  - Real sends wait until the mailing address is real (env.SKOOL_ADDRESS, not the [ADDRESS] placeholder).
 //  - One row per email + day (skool_seq_sends primary key) is claimed before sending: no double sends, even with overlapping crons.
 //  - A lead stops getting mail the moment they buy (their email is in skool_sales), unsubscribe, bounce or complain.
@@ -15,7 +16,9 @@ import { renderEmail, SEQUENCE_DAYS } from './skoolmail.js';
 import { loadWords, variantsOf } from './skoolroutes.js';
 
 export const TEST_TO = 'jon@thejonmac.com';
-export const DEFAULT_FROM = 'Jon Mac <support@viralview.io>'; // the sender domain the clone app already uses on Resend; override with SKOOL_FROM
+export const DEFAULT_FROM = 'Jon Mac <jon@thejonmac.com>'; // thejonmac.com on the partners@ Resend account (Jon 2026-12-12); override with SKOOL_FROM
+export const SEQ_KEY_NAME = 'RESEND_API_KEY_SKOOLSEQ'; // this sequence's own Resend key; no fallback to RESEND_API_KEY
+export const seqKey = (env) => env?.[SEQ_KEY_NAME] || '';
 export const DEFAULT_REPLY_TO = 'jon@thejonmac.com';
 export const DEFAULT_BUSINESS = 'Ecomm House Inc.'; // from rules/facts/people.md; override with SKOOL_BUSINESS
 export const ADDRESS_PLACEHOLDER = '[ADDRESS]'; // real sends stay paused while the SKOOL_ADDRESS var is unset or this; the footer itself prints POSTAL_ADDRESS (skoolmail.js)
@@ -71,11 +74,12 @@ export async function handleUnsub(request, env, nowMs = Date.now()) {
 
 // ---- Resend ----
 export async function resendSend(env, msg, fetchImpl = fetch, idempotencyKey = '') {
-  if (!env.RESEND_API_KEY) return { ok: false, error: 'no-key' };
+  const key = seqKey(env);
+  if (!key) return { ok: false, error: 'no-key' };
   try {
     const r = await fetchImpl('https://api.resend.com/emails', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
       body: JSON.stringify(msg),
     });
     const j = await r.json().catch(() => ({}));
@@ -102,7 +106,7 @@ export async function runSequence(env, nowMs = Date.now(), fetchImpl = fetch) {
   const out = { sent: 0, failed: 0, skipped: '' };
   try {
     if (!env?.DB || !(await seqOn(env.DB))) { out.skipped = 'off'; return out; }
-    if (!env.RESEND_API_KEY) { out.skipped = 'no-key'; return out; }
+    if (!seqKey(env)) { out.skipped = 'no-key'; return out; }
     if (addressIsPlaceholder(env)) { out.skipped = 'no-address'; return out; }
     if (vanHour(nowMs) !== SEND_HOUR) { out.skipped = 'not-7am'; return out; }
     const today = vanDate(nowMs);
@@ -158,7 +162,7 @@ export async function runSequence(env, nowMs = Date.now(), fetchImpl = fetch) {
 
 // ---- test send: all seven, to TEST_TO only ----
 export async function sendTest(env, nowMs = Date.now(), fetchImpl = fetch, pauseMs = 700) {
-  if (!env.RESEND_API_KEY) return { status: 503, body: { error: 'Blocked: Resend key. The Worker has no RESEND_API_KEY secret yet.' } };
+  if (!seqKey(env)) return { status: 503, body: { error: `Blocked: Resend key. The Worker has no ${SEQ_KEY_NAME} secret yet.` } };
   const last = await env.DB.prepare("SELECT value FROM skool_settings WHERE key = 'skool_seq_test_at'").first();
   if (last && nowMs - Date.parse(last.value) < 120e3) return { status: 429, body: { error: 'A test went out less than 2 minutes ago. Check your inbox.' } };
   await env.DB.prepare("INSERT INTO skool_settings (key, value, updated_at) VALUES ('skool_seq_test_at', ?1, ?1) ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?1").bind(iso(nowMs)).run();
