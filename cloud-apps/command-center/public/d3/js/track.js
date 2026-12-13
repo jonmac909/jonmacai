@@ -111,8 +111,9 @@ export function trackRoute(hash) {
   if (code && f.acct && f.acct.split(':')[0] !== code) { delete f.acct; delete f.plat; } // an account of another platform never shows over this page's numbers
   return code ? { view: 'platform', id: code, ...f } : { view: 'home', ...f };
 }
-// Where the filters apply: Overview (home), Landing pages and a platform page (account only, its own platform).
-export const FILTER_VIEWS = ['home', 'landing', 'platform'];
+// Where the filters apply: every tab (Overview, Landing pages, Short links, Leads, Insights, Competitors, macframes.io;
+// QC 12-13) and a platform page (account only, its own platform). Not the piece page (one piece).
+export const FILTER_VIEWS = ['home', 'landing', 'platform', 'links', 'leads', 'insights', 'competitors', 'macframes'];
 export const filtersOn = (route) => !!(route?.plat || route?.acct);
 export function scopeQuery(route) {
   if (!filtersOn(route)) return '';
@@ -151,11 +152,12 @@ export function trackPaths(route, tk) {
   }
   if (route.view === 'piece') return { main: `${API.piece(route.id)}?${q}`, skool: SKOOL.data };
   if (route.view === 'landing') return { main: `${API.landing}?${q}${sq}` };
-  if (route.view === 'macframes') return { main: `${API.macframes}?${mfQuery(tk)}`, replies: `${API.macframesReplies}?${mfRangeQuery(tk)}` };
-  if (route.view === 'links') return { main: SKOOL.data };
-  if (route.view === 'leads') return { main: SKOOL.leads };
-  if (route.view === 'insights') return { main: API.insights, outliers: API.outliers, collectors: API.collectors };
-  if (route.view === 'competitors') return { main: API.competitors, outliers: API.outliers };
+  const qs = sq ? `?${sq.slice(1)}` : ''; // the filters alone (these reads take no Track range)
+  if (route.view === 'macframes') return { main: `${API.macframes}?${mfQuery(tk)}${sq}`, replies: `${API.macframesReplies}?${mfRangeQuery(tk)}${sq}` };
+  if (route.view === 'links') return { main: `${SKOOL.data}${qs}` };
+  if (route.view === 'leads') return { main: `${SKOOL.leads}${qs}` };
+  if (route.view === 'insights') return { main: `${API.insights}${qs}`, outliers: `${API.outliers}${qs}`, collectors: `${API.collectors}${qs}` };
+  if (route.view === 'competitors') return { main: `${API.competitors}${qs}`, outliers: `${API.outliers}${qs}` };
   if (sq) return { main: `${API.home}?${q}${sq}`, skool: SKOOL.data, recent: `${API.recentSales}?${q}${sq}` }; // MRR and the click audit have no platform or account split
   return { main: `${API.home}?${q}`, skool: SKOOL.data, audit: `${API.audit}?${q}`, mrr: API.mrr, recent: `${API.recentSales}?${q}` };
 }
@@ -291,6 +293,20 @@ const textOf = (x) => (typeof x === 'string' ? x : x?.text || x?.issue || x?.sum
 // ---- header: tabs and the date range ----
 // The filter row under the tabs, left-aligned: the date pills, then Platform and Channel/account (t_2fc16a7e94424c35).
 // lists = GET track2/filters. On a tab with no platform or account split the filters stay set but a short note says so.
+// The one line each tab shows with a filter on: what counts under All only, and what has no split there (QC 12-13).
+export const TAB_NOTE = {
+  links: 'Links no piece owns count under All only; a sale with no link counts under the platform Skool names.',
+  leads: 'A lead counts under the link it first came from (a /free or /waitlist lead: its v= word); leads with no such link count under All only.',
+  insights: 'Notes, health lines and collectors with no platform count under All only. Not split by platform or account: the daily insights doc, the Skool reconcile and the lead capture line.',
+  competitors: 'Competitors are filtered by the platform they are watched on.',
+  macframes: 'A visit counts under its video word\'s piece, else under the platform its source names; visits with neither count under All only.',
+};
+// With an account on: what the data cannot split by account (named, never shown as the account's own numbers).
+export const TAB_ACCT_NOTE = {
+  competitors: 'Track does not store which of our accounts a competitor is watched for, so these are every competitor on that platform.',
+  insights: 'Collectors and trend notes have no account: they count under All accounts only.',
+  macframes: 'Under an account only visits from its video words count.',
+};
 export function filterBar(route, lists) {
   const L = lists && !lists.failed ? lists : {};
   const plats = arr(L.platforms).length ? arr(L.platforms) : [...PLATFORMS, ['web', 'Web']].map(([code, name]) => ({ code, name }));
@@ -305,6 +321,7 @@ export function filterBar(route, lists) {
   const on = filtersOn(route);
   const applies = FILTER_VIEWS.includes(route.view);
   const note = !on ? '' : !applies ? '<span class="mut tkfnote">Platform and account filters do not apply on this tab: it has no platform or account split.</span>'
+    : TAB_NOTE[route.view] ? `<span class="mut tkfnote">${esc(TAB_NOTE[route.view])}${route.acct && TAB_ACCT_NOTE[route.view] ? ` ${esc(TAB_ACCT_NOTE[route.view])}` : ''}</span>`
     : route.view === 'platform' && !route.acct ? '' : route.acct ? '<span class="mut tkfnote">Pieces and links with no account set count under All accounts only.</span>' : '';
   return `<div class="tkfilt">${sel}${note}</div>`;
 }
@@ -550,12 +567,14 @@ export function mdLite(md) {
   return out.join('');
 }
 
-function insightsView(d) {
+function insightsView(d, route = {}) {
   const body = d.main || {};
-  const doc = body.doc && typeof body.doc.text === 'string' ? body.doc : null;
+  const scoped = filtersOn(route);
+  // Filtered: the doc and the whole-business health lines (Skool reconcile, lead capture) have no split, so they are left out.
+  const doc = !scoped && body.doc && typeof body.doc.text === 'string' ? body.doc : null;
   const ins = arr(body.insights).filter((x) => !['health', 'trend', 'outlier'].includes(x?.kind)).map((x) => ({ text: textOf(x), kind: x?.kind || '' })).filter((x) => x.text);
   const insHtml = ins.length ? `<ul class="tklist">${ins.map((x) => `<li>${x.kind ? `<span class="pill ${isBad(x.kind) ? 'bad' : 'ok'}">${isBad(x.kind) ? 'Not working' : 'Works'}</span> ` : ''}${esc(x.text)}</li>`).join('')}</ul>` : empty('No insights yet');
-  const health = [...healthList(body.health), ...arr(body.insights).filter((x) => x?.kind === 'health')].map((x) => ({ text: textOf(x), sev: x?.severity || '' })).filter((x) => x.text);
+  const health = [...healthList(scoped && body.health && !Array.isArray(body.health) ? { ...body.health, sales_reconcile: null, lead_capture: null } : body.health), ...arr(body.insights).filter((x) => x?.kind === 'health')].map((x) => ({ text: textOf(x), sev: x?.severity || '' })).filter((x) => x.text);
   const hard = (s) => s === 'high' || s === 'bad';
   const pill = (s) => (s === 'ok' ? ['ok', 'OK'] : hard(s) ? ['bad', 'Fix'] : ['warn', 'Check']);
   const healthHtml = health.length ? `<ul class="tklist">${health.map((x) => `<li><span class="pill ${pill(x.sev)[0]}">${pill(x.sev)[1]}</span> ${esc(x.text)}</li>`).join('')}</ul>` : empty('No tracking issues');
@@ -564,8 +583,8 @@ function insightsView(d) {
   const colHtml = col.failed ? empty('Could not read the collectors') : cols.length
     ? `<ul class="tklist">${cols.map((c) => `<li><span class="pill ${isLive(c) ? 'ok' : 'bad'}">${isLive(c) ? 'Live' : 'Blocked'}</span> <b>${esc(c.name || platformLabel(codeOf(c.platform)) || 'Collector')}</b>${!isLive(c) && c.reason ? ` <span class="mut">${esc(c.reason)}</span>` : ''}${c.last_run ? ` <span class="mut">Last run ${esc(day(c.last_run))}</span>` : ''}</li>`).join('')}</ul>`
     : empty('No collectors yet');
-  const docHtml = doc ? card('Daily insights', `<div class="tkmd">${mdLite(doc.text)}</div>`, `<span class="mut">${esc(doc.date)}</span>`) : '';
-  const notes = !doc || ins.length ? card(doc ? 'More notes' : 'Daily insights', insHtml, body.date ? `<span class="mut">${esc(body.date)}</span>` : '') : '';
+  const docHtml = scoped ? card('Daily insights', '<p class="mut">The daily insights doc covers every platform: clear the filters to read it.</p>') : doc ? card('Daily insights', `<div class="tkmd">${mdLite(doc.text)}</div>`, `<span class="mut">${esc(doc.date)}</span>`) : '';
+  const notes = !doc || ins.length ? card(doc ? 'More notes' : scoped ? 'Notes' : 'Daily insights', insHtml, body.date ? `<span class="mut">${esc(body.date)}</span>` : '') : '';
   return `${docHtml}${notes}${card('Tracking health', healthHtml)}${outlierCards(d.outliers)}${card('Collectors', colHtml)}`;
 }
 
@@ -584,7 +603,7 @@ function outlierCards(o = {}) {
   return `${card('Competitor outliers', html)}${card('Trend notes', tHtml)}`;
 }
 
-function competitorsView(d, tk) {
+function competitorsView(d, tk, route = {}) {
   const body = d.main || {};
   const rows = arr(body.competitors);
   const names = new Set(rows.map((c) => String(c.name || '').toLowerCase()));
@@ -599,7 +618,7 @@ function competitorsView(d, tk) {
 <label>Platform <select data-tkcomp="platform">${PLATFORMS.map(([k, l]) => `<option value="${k}"${k === c.platform ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
 <label>Channel link <input data-tkcomp="channel_url" value="${esc(c.channel_url)}" type="url" placeholder="https://" maxlength="300"></label>
 <button type="submit" class="btn sm pri">Add</button>${tk.msg ? `<span class="mut tkmsg">${esc(tk.msg)}</span>` : ''}</form>
-${missing.length ? `<p class="mut tkseeds">Starting list, not added yet: ${missing.map((s) => `<button type="button" class="btn sm" data-tkseed="${esc(s)}">${esc(s)}</button>`).join(' ')}</p>` : ''}`;
+${missing.length && !filtersOn(route) ? `<p class="mut tkseeds">Starting list, not added yet: ${missing.map((s) => `<button type="button" class="btn sm" data-tkseed="${esc(s)}">${esc(s)}</button>`).join(' ')}</p>` : ''}`;
   return `${card('Watch list', `${watch}${form}`, `<span class="mut">${int(rows.length)} creators</span>`)}${outlierCards(d.outliers)}`;
 }
 
@@ -649,14 +668,14 @@ function salesTable(list) {
   if (!list.length) return empty('No sales yet');
   return `<div class="tkwrap"><table class="tktable tkstatic"><thead><tr><th>When</th><th>Member</th><th>Video</th><th>How we know</th><th>Amount</th><th>Their answer</th></tr></thead><tbody>${list.slice(0, 50).map((s) => `<tr><td class="nowrap">${esc(whenUtc(s.at))}</td><td>${esc(s.name || '')}</td><td>${esc(s.slug || 'Not tied')}</td><td>${esc(HOW[s.how] || s.how || '')}${s.how === 'source' && s.source ? ` ${esc(s.source)}` : ''}</td><td>${isNum(s.amount) ? money(s.amount) : ''}</td><td>${esc(s.answer || '')}</td></tr>`).join('')}</tbody></table></div>`;
 }
-function linksView(d) {
+function linksView(d, route = {}) {
   const rows = arr(d.rows);
   const groups = (arr(d.groups).length ? arr(d.groups) : [['youtube', 'YouTube'], ['instagram', 'Instagram'], ['tiktok', 'TikTok'], ['x', 'X'], ['linkedin', 'LinkedIn'], ['facebook', 'Facebook'], ['other', 'Other']])
     .map(([k, name]) => [name, rows.filter((r) => (r.group || 'other') === k)]).filter(([, rs]) => rs.length);
   const seq = d.seq || {};
   const tools = `<p class="mut">${sinceNote(d)} Every short link forwards to skool.com/jonmac. Sales come from Zapier. Exact means the buyer's email was captured on the link, or they named the video in their answer; est. means neither, so the sale goes to the last link clicked in the 24 hours before it.</p>
 <p class="mut">Add a link, reset stats or undo a reset on <a href="${SKOOL.page}">the Skool tracker (/track)</a>. Nothing here changes a count.</p>`;
-  return `<p class="tkcrumb"><a href="#track">All platforms</a> / Short links</p>
+  return `<p class="tkcrumb"><a href="#track${esc(filterQs(route))}">All platforms</a> / Short links</p>
 ${card('Skool short links', `${skoolStats(skoolTotals(d))}${tools}`, `<a href="${SKOOL.page}">Open /track</a>`)}
 ${groups.length ? groups.map(([name, rs]) => card(`${name} (${rs.length})`, linkTable(rs))).join('') : card('Links', empty('No links yet'))}
 ${card('Email sequence', `<p><span class="pill ${seq.on ? 'ok' : 'warn'}">${seq.on ? 'On' : 'Off'}</span> ${seq.on ? 'Leads get the 7-day emails as they come due.' : 'Nothing is sent to anyone.'}${seq.on && seq.key === false ? ' Blocked: Resend key is missing.' : ''} <a href="${SKOOL.emails}">Read the 7 emails</a>. Switch it on <a href="${SKOOL.page}">/track</a>.</p>
@@ -664,12 +683,12 @@ ${card('Email sequence', `<p><span class="pill ${seq.on ? 'ok' : 'warn'}">${seq.
 ${card('Sales not tied to any video', `<p><b>${int(d.unattributed)}</b></p>`)}
 ${card('Latest sales', salesTable(arr(d.sales)))}`;
 }
-function leadsView(d) {
+function leadsView(d, route = {}) {
   const rows = arr(d.rows);
   const table = rows.length
     ? `<div class="tkwrap"><table class="tktable tkstatic"><thead><tr><th>Email</th><th>First video</th><th>Videos</th><th>First seen</th><th>Last seen</th><th>Bought</th><th>Emails</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.email)}</td><td>${esc(r.first_title || r.first_slug)}</td><td>${esc(arr(r.videos).join(', '))}</td><td class="nowrap">${esc(dayOf(r.first_seen))}</td><td class="nowrap">${esc(dayOf(r.last_seen))}</td><td>${r.bought ? `Yes${isNum(r.amount) ? ` (${money(r.amount)})` : ''}` : 'No'}</td><td>${esc(r.seq || '')}</td></tr>`).join('')}</tbody></table></div>`
     : empty('No leads yet');
-  return `<p class="tkcrumb"><a href="#track">All platforms</a> / Leads</p>
+  return `<p class="tkcrumb"><a href="#track${esc(filterQs(route))}">All platforms</a> / Leads</p>
 ${card(`Leads (${int(n0(d.total) || rows.length)})`, table, `<a href="${SKOOL.leadsPage}">Search on /track/leads</a> <a href="${SKOOL.leadsCsv}">CSV</a>`)}`;
 }
 // The /track links for the same video as a piece: same YouTube video id, or the same title.
@@ -768,7 +787,7 @@ function frRow(r, fields, open) {
   const dl = arr(fields).map(([k, label]) => `<dt>${esc(label)}</dt><dd>${r.answers && r.answers[k] != null && r.answers[k] !== '' ? esc(r.answers[k]) : DASH}</dd>`).join('');
   return `${main}<tr class="frmore"><td></td><td colspan="8"><dl class="frdl">${dl}</dl><p class="mut">${r.not_fit_reason ? `Ended: ${esc(r.not_fit_reason)} &middot; ` : ''}Last question answered: ${esc(r.last_step || DASH)}${r.lead_id ? ` &middot; lead ${esc(r.lead_id)}` : ''}</p></td></tr>`;
 }
-export function frView(d, tk = {}) {
+export function frView(d, tk = {}, route = {}) {
   if (!d) return card('Form replies', '<p class="mut">Loading form replies</p>');
   if (d.failed) return card('Form replies', '<p class="mut">Could not load the form replies. They load again when you open this page.</p>');
   const m = mfState(tk);
@@ -779,7 +798,7 @@ export function frView(d, tk = {}) {
   const statuses = [...new Set([...FR_STATUS.filter((x) => all.some((r) => r.status === x)), ...all.map((r) => r.status).filter((x) => x && !FR_STATUS.includes(x)), m.frstatus].filter(Boolean))];
   const variants = [...new Set([...all.map((r) => r.variant || 'none'), m.frvariant].filter(Boolean))].sort();
   const tests = all.filter((r) => r.test).length;
-  const csvQ = [mfRangeQuery(tk), m.frstatus ? `status=${encodeURIComponent(m.frstatus)}` : '', m.frvariant ? `variant=${encodeURIComponent(m.frvariant)}` : '', m.frtest ? 'test=1' : ''].filter(Boolean).join('&');
+  const csvQ = [mfRangeQuery(tk), scopeQuery(route).slice(1), m.frstatus ? `status=${encodeURIComponent(m.frstatus)}` : '', m.frvariant ? `variant=${encodeURIComponent(m.frvariant)}` : '', m.frtest ? 'test=1' : ''].filter(Boolean).join('&');
   const filters = `<div class="mffilters"><label>Dates <select data-mfrange>${MF_RANGES.filter(([k]) => k !== 'custom' || m.range === 'custom').map(([k, l]) => opt(k, l, m.range === k)).join('')}</select></label>
 <label>Status <select data-frstatus>${opt('', 'All statuses', !m.frstatus)}${statuses.map((x) => opt(x, x, m.frstatus === x)).join('')}</select></label>
 <label>Variant <select data-frvariant>${opt('', 'All variants', !m.frvariant)}${variants.map((x) => opt(x, x === 'none' ? 'None (/home)' : x.toUpperCase(), m.frvariant === x)).join('')}</select></label>
@@ -792,7 +811,7 @@ export function frView(d, tk = {}) {
   return card('Form replies', `${filters}${stats}${table}${dropCard}<p class="mut">Every answer from the application popup, newest first. Times are Kelowna time. Click + to see every answer; a question a reply never had (old form or new) shows a dash. Test replies (test leads and Jon's own browsers) are hidden unless Show test is on.${d.capped ? ' This range has more replies than one read holds: pick a shorter range.' : ''}</p>`, `${int(rows.length)} of ${int(all.length)}`);
 }
 
-export function mfView(d = {}, tk = {}, replies = null) {
+export function mfView(d = {}, tk = {}, replies = null, route = {}) {
   const t = d.totals || {};
   const ex = d.excluded || {};
   const left = [!d.filters?.bots && n0(ex.bots) ? `${int(ex.bots)} bot visits` : '', !d.filters?.team && n0(ex.team) ? `${int(ex.team)} team visits` : ''].filter(Boolean);
@@ -823,7 +842,7 @@ export function mfView(d = {}, tk = {}, replies = null) {
   const recent = card('Recent visits', recentRows ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>Time (Kelowna)</th><th>Source</th><th>Campaign</th><th>Where</th><th>Device</th><th>Pages</th><th class="r">Time on site</th><th>What they did</th><th>Lead</th><th>Booked</th></tr></thead><tbody>${recentRows}</tbody></table></div><p class="mut">Newest 50 visits.</p>` : '<p class="mut tkempty">No visits yet</p>');
   const leadRows = arr(d.leads_list).map((l) => `<tr><td>${esc(l.time)}</td><td>${mfBookedTxt(l)}</td><td>${esc(l.source)}</td><td>${esc(l.campaign || '')}</td><td>${l.word ? `macframes.io/${esc(l.word)}` : ''}</td><td>${esc([l.city, l.country].filter(Boolean).join(', ') || 'Unknown')}</td></tr>`).join('');
   const leadsCard = card('Leads', leadRows ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>Sent the form (Kelowna)</th><th>Booked</th><th>Source</th><th>Campaign</th><th>Video link</th><th>Where</th></tr></thead><tbody>${leadRows}</tbody></table></div><p class="mut">Newest 50 leads in the range. Names and emails are in the CRM.</p>` : '<p class="mut tkempty">No leads yet</p>');
-  return `${head}${frView(replies, tk)}${leadsCard}${mfWordCard(d)}${bookDays}${timeCard}${days}${timeDays}${funnel}<div class="mfgrid">${mfTable('By source', d.by_source, 'Source')}${mfTable('By campaign', d.by_campaign, 'Campaign')}${mfTable('By country', d.by_country, 'Country (top 15)', (k) => esc(countryName(k)))}${mfTable('By device', d.by_device, 'Device')}${hourCard}${wdCard}</div>${recent}`;
+  return `${head}${frView(replies, tk, route)}${leadsCard}${mfWordCard(d)}${bookDays}${timeCard}${days}${timeDays}${funnel}<div class="mfgrid">${mfTable('By source', d.by_source, 'Source')}${mfTable('By campaign', d.by_campaign, 'Campaign')}${mfTable('By country', d.by_country, 'Country (top 15)', (k) => esc(countryName(k)))}${mfTable('By device', d.by_device, 'Device')}${hourCard}${wdCard}</div>${recent}`;
 }
 
 // ---- Landing pages (#track/landing, src/tracklanding.js): clicks, leads and sales per landing page type ----
@@ -881,13 +900,13 @@ export function renderTrack(data, route, ui = {}, now = Date.now()) {
   else if (data.failed || data.signedOut) body = card('', `<p class="mut">${data.signedOut ? 'You are signed out.' : 'Could not load Track. It tries again when you open this page.'}</p>`);
   else if (r.view === 'platform') body = platformView(r.id, data.main || {}, tk, now, r);
   else if (r.view === 'piece') body = pieceView(data.main || {}, tk, data.skool, rg);
-  else if (r.view === 'links') body = linksView(data.main || {});
-  else if (r.view === 'leads') body = leadsView(data.main || {});
+  else if (r.view === 'links') body = linksView(data.main || {}, r);
+  else if (r.view === 'leads') body = leadsView(data.main || {}, r);
   else if (r.view === 'landing') body = landingView(data.main || {}, tk);
   else if (r.view === 'home' && filtersOn(r)) body = homeView(data.main || {}, data.skool, null, null, data.recent, r);
-  else if (r.view === 'macframes') body = mfView(data.main || {}, tk, data.replies || { failed: true });
-  else if (r.view === 'insights') body = insightsView(data);
-  else if (r.view === 'competitors') body = competitorsView(data, tk);
+  else if (r.view === 'macframes') body = mfView(data.main || {}, tk, data.replies || { failed: true }, r);
+  else if (r.view === 'insights') body = insightsView(data, r);
+  else if (r.view === 'competitors') body = competitorsView(data, tk, r);
   else body = homeView(data.main || {}, data.skool, data.audit, data.mrr, data.recent, r);
   return `<div class="tkv2">${header(r, tk, data?.filters || tk.filterLists)}${body}</div>`;
 }

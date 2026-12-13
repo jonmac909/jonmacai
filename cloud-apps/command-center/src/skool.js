@@ -13,7 +13,7 @@ import { wordsApi } from './skoolwords.js';
 import { SORT_CSS, SORT_JS } from './tablesort.js';
 import { isBotUA, isTestEmail, hiddenLead, clickFilter, isTestLink, hasTeamCookie, isPrefetch, edgeCols, uniqueCols, uniqueClicks, countBy } from './trackfilter.js';
 import { joinedFrom, GROUP_CODE } from './skoolsource.js';
-import { ymdOf, addDays, dayStartUtc, contentSlugs } from './trackv2_api.js';
+import { ymdOf, addDays, dayStartUtc, contentSlugs, parseScope, scopeTracker, slugScopes, slugIn } from './trackv2_api.js';
 import { pieceForward, visitorCookie, cfCity, insertClick, saveIg } from './trackv2.js';
 import { ensureTracked } from './shortlinks.js';
 import { fuzzyAnswer, answerNorm, surveyVideoAnswer, videoKeys } from './trackv2_match.js';
@@ -265,7 +265,7 @@ export async function statsResetAt(db) {
 }
 
 // Every link /track lists: skool_links rows (test links dropped), the bio links and the one-word variants.
-async function trackerLinks(db) {
+export async function trackerLinks(db) {
   const all = (await db.prepare('SELECT slug, title, youtube_url, created_at, capture FROM skool_links ORDER BY created_at DESC').all()).results || [];
   const testSlugs = new Set(all.filter(isTestLink).map((l) => l.slug)); // test links: hidden with their clicks, leads and sales
   const L = all.filter((l) => !testSlugs.has(l.slug));
@@ -723,14 +723,20 @@ export async function handleTracker(request, env, ctx) {
   }
   // Read-only JSON for the /dash Track page (#track/links, #track/leads): the same trackerData and leadsData /track and
   // /track/leads draw, so every count matches; each row also names its /track group.
-  if (p === '/track/api/data' && request.method === 'GET') {
-    const data = await trackerData(env.DB, nowMs);
-    data.rows = data.rows.map((r) => ({ ...r, group: platformOf(r) }));
-    return json({ ...data, groups: [...PLATFORMS, ['other', 'Other']], seq: await seqStatus(env) });
-  }
-  if (p === '/track/api/leads' && request.method === 'GET') {
+  // ?platform= / ?account=<code>:<name>: the Track page's filters (src/trackv2_api.js parseScope, t_2fc16a7e94424c35); none = every row.
+  if ((p === '/track/api/data' || p === '/track/api/leads') && request.method === 'GET') {
+    let sc;
+    try { sc = parseScope(url.searchParams); } catch (err) { return json({ error: err.message || 'Bad filter' }, err.status || 400); }
+    if (p === '/track/api/data') {
+      const data = await scopeTracker(env.DB, await trackerData(env.DB, nowMs), sc);
+      data.rows = data.rows.map((r) => ({ ...r, group: platformOf(r) }));
+      return json({ ...data, groups: [...PLATFORMS, ['other', 'Other']], seq: await seqStatus(env) });
+    }
     const q = (url.searchParams.get('q') || '').slice(0, 100), f = FILTERS.some(([k]) => k === url.searchParams.get('f')) ? url.searchParams.get('f') : 'all';
-    return json(await leadsData(env.DB, { q, f }));
+    // A lead by its first link: a /free or /waitlist lead by the word it came with (v=), the same rule as the link's lead count.
+    const isIn = sc.on ? slugIn(sc, await slugScopes(env.DB)) : null;
+    const out = await leadsData(env.DB, { q, f, keep: isIn && ((r) => isIn(r.first_word || r.first_slug)) });
+    return json(sc.on ? { ...out, scope: { platform: sc.platform, account: sc.account, not_applicable: [] } } : out);
   }
   return json({ error: 'Not found' }, 404);
 }
