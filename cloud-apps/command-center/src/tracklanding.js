@@ -128,7 +128,8 @@ export function landingTable(input = {}) {
     return { lead_pct: x.leads == null ? null : pct(l, c), sale_pct: salesKnown ? pct(sl, c) : null, per_click: salesKnown && c > 0 ? r2(rv / c) : null };
   };
   const types = TYPES.map(([type, label]) => {
-    const links = [...rows.values()].filter((r) => r.type === type);
+    // A link with no click, lead or sale in the range is left out (Track has ~700 word links); the lead form pages always show.
+    const links = [...rows.values()].filter((r) => r.type === type && (r.clicks || r.leads || r.sales || r.visits || (r.key.startsWith('w:') && GENERIC.has(r.key.slice(2)))));
     const t = { type, label, note: NOTES[type], no_data: {}, clicks: 0, leads: 0, sales: 0, revenue: 0, overview_clicks: 0, links };
     for (const r of links) {
       for (const k of ['clicks', 'leads', 'sales', 'revenue']) t[k] += num(r[k]);

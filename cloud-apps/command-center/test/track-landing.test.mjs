@@ -77,6 +77,7 @@ async function seed({ mfSale = false } = {}) {
   await sale('commas:o1', 'commas', 'upsell', 97, NOW - 3 * D, 'buyer.three@gmail.com', P.hq, hqClick);
   await sale('skool:m2:join:1', 'skool', 'join', 39, NOW - 1 * D, 'buyer.two@gmail.com');
   await sale('skool:m3:renewal:1', 'skool', 'renewal', 9, NOW - 1 * D, 'old@gmail.com');
+  await run("INSERT INTO skool_links (slug, title, youtube_url, created_at, capture) VALUES ('quiet', 'No clicks', '', '2026-12-01T00:00:00Z', 0)"); // no activity: not listed
   await sale('skool:m4:cancel:1', 'skool', 'cancel', null, NOW - 1 * D, 'gone@gmail.com');
   // A sign-up on a link that is not a Track link (a test page): never a lead, as linkStats.
   await lead('popover-test', 'tester@gmail.com', NOW - 4 * D);
@@ -105,6 +106,7 @@ test('landing endpoint: per-type clicks, leads and sales; team and bot clicks le
   assert.ok(T.lead_form.no_data.clicks && T.macframes.no_data.sales && T.commas.no_data.leads, 'every no-data cell says why');
   assert.deepEqual(r.body.totals, { clicks: 8, leads: 3, sales: 4, revenue: 184, track_clicks: 6 });
   // Links inside a type
+  assert.equal(T.skool.links.some((l) => l.label === 'jonmac.ai/quiet'), false, 'links with no click, lead or sale are not listed');
   const sk = T.skool.links.find((l) => l.label === 'jonmac.ai/vidlink');
   assert.deepEqual([sk.clicks, sk.sales, sk.revenue], [3, 1, 39]);
   assert.deepEqual(T.commas.links.map((l) => [l.label, l.clicks, l.sales]), [['jonmac.ai/hq', 2, 1]]);
