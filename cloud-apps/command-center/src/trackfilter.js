@@ -454,14 +454,19 @@ export function reasonSql(table = 'skool_clicks', alias = '', hasFlag = true) {
 
 // clause: `WHERE ... AND ${clause}` with .bind(..., ...params). The team IPs and bot user agents already stored are
 // found here in JS (CIDR is not SQL) and passed as two JSON lists.
-export async function clickFilter(db, table = 'skool_clicks', alias = '') {
-  const [ips, uas, nets, hasFlag] = await Promise.all([
+// skool_clicks rows of macframes.io/<word> (dest 'macframes', migration 0080, src/mfwords.js) went to the VSL page, not
+// Skool: never a jonmac.ai click, so left out of every count and sale match here (notMf). { macframes: true } keeps them
+// (the macframes.io Track card, src/mftrack.js, which splits them by dest itself).
+export async function clickFilter(db, table = 'skool_clicks', alias = '', { macframes = false } = {}) {
+  const [ips, uas, nets, hasFlag, hasDest] = await Promise.all([
     db.prepare(`SELECT DISTINCT ip FROM ${table} WHERE ip IS NOT NULL`).all(),
     db.prepare(`SELECT DISTINCT ua FROM ${table} WHERE ua IS NOT NULL`).all(),
     db.prepare(`SELECT DISTINCT asn, as_org FROM ${table} WHERE asn IS NOT NULL OR as_org IS NOT NULL`).all().catch(() => ({ results: [] })), // before migration 0060: no datacenter rows, every other count still works
     db.prepare(`SELECT is_bot, bot_reason FROM ${table} LIMIT 1`).all().then(() => true, () => false),
+    table === 'skool_clicks' ? db.prepare('SELECT dest FROM skool_clicks LIMIT 1').all().then(() => true, () => false) : false, // before migration 0080: no dest
   ]);
   const R = reasonSql(table, alias, hasFlag);
+  const notMf = hasDest && !macframes ? ` AND COALESCE(${alias ? `${alias}.` : ''}dest, '') <> 'macframes'` : '';
   const ipList = (ips.results || []).map((r) => r.ip);
   const netList = nets.results || [];
   const params = [JSON.stringify(ipList.filter(isTeamIp)), JSON.stringify((uas.results || []).map((r) => r.ua).filter((u) => isBotUA(u) || isFakeUA(u))),
@@ -470,7 +475,8 @@ export async function clickFilter(db, table = 'skool_clicks', alias = '') {
     JSON.stringify([...new Set(netList.map((r) => r.asn).filter((n) => n != null && isDatacenter(n, null) && !VPN_ASNS.includes(Number(n))))]),
     JSON.stringify([...new Set(netList.map((r) => r.as_org).filter((s) => s != null && isDatacenter(null, s) && !VPN_ORG_RE.test(s)))])];
   return {
-    clause: `NOT (${REASONS.map((k) => R[k]).join(' OR ')})`,
+    clause: `NOT (${REASONS.map((k) => R[k]).join(' OR ')})${notMf}`,
+    notMf,
     reason: `CASE ${REASONS.map((k) => `WHEN ${R[k]} THEN '${k}'`).join(' ')} ELSE 'kept' END`,
     params,
     hasFlag,
@@ -481,7 +487,7 @@ export async function clickFilter(db, table = 'skool_clicks', alias = '') {
 // total = kept + the sum of removed, always. flagged_by: the removed.flagged rows by stored bot_reason.
 export async function clickAudit(db, table, fromUtc = '', toUtc = '9999') {
   const F = await clickFilter(db, table);
-  const rows = (await db.prepare(`SELECT ${F.reason} AS r, ${F.hasFlag ? 'bot_reason' : 'NULL'} AS b, COUNT(*) AS n FROM ${table} WHERE at >= ? AND at < ? GROUP BY 1, 2`)
+  const rows = (await db.prepare(`SELECT ${F.reason} AS r, ${F.hasFlag ? 'bot_reason' : 'NULL'} AS b, COUNT(*) AS n FROM ${table} WHERE at >= ? AND at < ?${F.notMf || ''} GROUP BY 1, 2`)
     .bind(...F.params, fromUtc, toUtc).all()).results || [];
   const removed = Object.fromEntries(REASONS.map((k) => [k, 0]));
   const flaggedBy = {};
