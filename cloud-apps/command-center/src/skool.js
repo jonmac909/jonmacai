@@ -562,7 +562,7 @@ export async function linkClicksByHour(db, fromUtc = '', toUtc = '9999') {
     db.prepare(`SELECT slug, substr(at, 1, 13) AS h, COUNT(*) AS n FROM skool_clicks WHERE at >= ? AND at < ? AND ${F.clause} GROUP BY 1, 2`).bind(from, toUtc, ...F.params).all(),
   ]);
   const code = new Map(L.map((l) => [l.slug, GROUP_CODE[platformOf(l)] || null]));
-  return (rows.results || []).filter((r) => code.has(r.slug)).map((r) => ({ code: code.get(r.slug), h: r.h, n: r.n }));
+  return (rows.results || []).filter((r) => code.has(r.slug)).map((r) => ({ code: code.get(r.slug), slug: r.slug, h: r.h, n: r.n }));
 }
 
 async function addLink(request, env, nowMs) {
