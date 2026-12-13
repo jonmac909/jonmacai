@@ -21,7 +21,7 @@ import { dealDrag, dealDragging } from './dealdrag.js';
 import { renderPersonal, mnavHtml, moneyBizHtml, personalClick, personalChange, personalInput, personalSubmit, personalPaste, personalKey, personalPopOpen, personalDrag, personalAfter, nowParts } from './personal.js';
 import { renderFactory, syncFactory } from './factory.js';
 import { renderTrack as renderOldTrack, trackSub as oldTrackSub } from './track-legacy.js';
-import { renderTrack, trackRoute, trackKey, trackLoad, trackClick, trackChange, trackInput, trackSubmit, tkState } from './track.js';
+import { renderTrack, trackRoute, trackKey, trackLoad, trackClick, trackChange, trackInput, trackSubmit, tkState, hashRange } from './track.js';
 import { renderEos, eosKeep, eosAfter } from './eos.js';
 import { renderMockup, mockLoad, mockState, mockClick, mockSubmit } from './track-mockup.js';
 import { renderGemini, feedStamp } from './gemini.js';
@@ -99,6 +99,7 @@ function render() {
     ? '<section class="card"><p>You are signed out. <a href="/dash/">Sign in</a></p></section>'
     : S.error ? `<section class="card"><p class="mut">${esc(S.error)}</p></section>` : '';
   // Track v2 (track.js): each open, and each new view, range or filter, reads its /dashboard/api/track2/* paths afresh.
+  if (p === 'track') hashRange(tkState(S.ui), trackRoute(location.hash)); // a range in the link (?range=30d) wins
   if (p === 'track' && !S.signedOut && (S.ui.lastPage !== 'track' || S.trackKey !== trackKey(trackRoute(location.hash), tkState(S.ui)))) loadTrack();
   if (p === 'track-mockup' && S.ui.lastPage !== 'track-mockup' && !S.signedOut) loadMockup();
   if (p === 'track-old' && S.ui.lastPage !== 'track-old') { S.oldTrack = null; loadOldTrack().then(() => { if (page() === 'track-old') render(); }); }

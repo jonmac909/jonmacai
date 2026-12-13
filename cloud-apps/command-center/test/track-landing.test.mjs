@@ -143,7 +143,7 @@ test('Track page: a Landing pages tab with the date range, no-data cells with a 
     { type: 'lead_form', label: 'Lead form', note: 'n', no_data: { clicks: 'Page views are not logged' }, clicks: null, leads: 2, sales: 0, revenue: 0, lead_pct: null, sale_pct: null, per_click: null, links: [] },
   ] };
   let html = renderTrack({ main }, route, ui);
-  assert.match(html, /href="#track\/landing"[^>]*aria-current="page"[^>]*>Landing pages</);
+  assert.match(html, /href="#track\/landing\?range=30d"[^>]*aria-current="page"[^>]*>Landing pages</); // tabs keep the range (t_2fc16a7e94424c35)
   assert.match(html, /data-tkrange="30d" aria-pressed="true"/, 'same date range control as Overview');
   assert.match(html, /title="Page views are not logged">no data</);
   assert.match(html, /lpchart/);
