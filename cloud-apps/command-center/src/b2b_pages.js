@@ -570,10 +570,12 @@ export const VV_JS = `
         nv=d0.createElement('video');nv.className='vv-native';nv.preload='none';
         nv.setAttribute('playsinline','');nv.setAttribute('aria-hidden','true');nv.tabIndex=-1;nv.src=src;
         h.insertBefore(nv,f);
-        t.addEventListener('click',function(){ // watching now: learn the YouTube time, have the player's metadata ready
+        // Watching now (Watch tap, or back from the native player): learn the YouTube time and progress, have metadata ready.
+        var hear=function(){
           if(heard)return;heard=true;nv.preload='metadata';
           try{f.contentWindow.postMessage(JSON.stringify({event:'listening',id:'vvfs',channel:'widget'}),'*');}catch(e){}
-        });
+        };
+        t.addEventListener('click',hear);
         window.addEventListener('message',function(e){
           if(e.source!==f.contentWindow)return;
           var d;try{d=typeof e.data==='string'?JSON.parse(e.data):e.data;}catch(x){return;}
@@ -597,7 +599,7 @@ export const VV_JS = `
           nv.pause();
           cmd(f,'unMute');cmd(f,'seekTo',[t,true]);
           if(on){cmd(f,'playVideo');set('playing','Pause');}else{cmd(f,'pauseVideo');set('paused','Play');}
-          yt.t=t;yt.at=Date.now();yt.p=on;flash();noCC();setTimeout(noCC,600);
+          yt.t=t;yt.at=Date.now();yt.p=on;hear();flash();noCC();setTimeout(noCC,600);
           setTimeout(function(){if(!nat)h.vvNat=false;},1500);
         };
         var fail=function(){nat=true;back();enterFallback();};
