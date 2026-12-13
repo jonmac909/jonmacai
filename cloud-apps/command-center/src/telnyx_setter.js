@@ -17,10 +17,10 @@
 // calendar tools find, book and move times on the MacFrames Demo event (8270130) only. US texts wait for 10DLC
 // (FOLLOWUP_SMS_US); calls do not need it.
 import { timingSafeEqualString } from './auth.js';
-import { readConfig, bookingUrl, paymentLinks, httpsUrl, newLeadId } from './b2b.js';
+import { readConfig, bookingUrl, bookingBase, paymentLinks, httpsUrl, newLeadId } from './b2b.js';
 import { CONSENT_VERSION } from './b2b_pages.js';
 import { smsInbound } from './sms_flow.js';
-import { smsDeliveryEvent, demoCallResult, resendInvite, isCanadian } from './b2b_followup.js';
+import { smsDeliveryEvent, demoCallResult, demoCallEnded, resendInvite, isCanadian } from './b2b_followup.js';
 import { mfMail } from './mfmail.js';
 
 export const TELNYX_API = 'https://api.telnyx.com/v2';
@@ -39,11 +39,10 @@ const SIG_TOLERANCE_S = 300;
 const SMS_LINK_MAX_PER_DAY = 3;
 const RETRY_GAP_MS = 2 * 60 * 60 * 1000; // no answer / voicemail: one retry 2 hours later
 export const CALL_DELAY_MS = 2 * 60 * 1000; // the call goes about 2 minutes after booking
-// Cal.com "30 min meeting" (slug jonmac). Hard-locked (Jon 2026-12-10: "I only want the 30min connected not the 15"):
-// every Cal.com request uses this id; a b2b_config CALCOM_EVENT_TYPE_ID with any other value refuses all calendar tools.
+// Cal.com "30 min meeting" (slug jonmac): no longer offered anywhere (every macframes.io booking is on the Demo event,
+// 2026-12-13). Kept only so the booking webhook still resolves, reschedules and cancels older bookings made on it.
 export const CALCOM_EVENT_TYPE_30 = '8246369';
-// The popup's own event (batch 2, 2026-12-12): "MacFrames Demo", a copy of the 30 min event with a 3-day window. Bookings on
-// it are the same call (webhook, follow-ups, texts, the setter); the setter's own calendar tools still only use the 30 min one.
+// "MacFrames Demo": the only event the popup, /apply and Emily book on.
 export const CALCOM_EVENT_TYPE_DEMO = '8270130';
 export const CALCOM_BOOKING_TYPES = new Set([CALCOM_EVENT_TYPE_30, CALCOM_EVENT_TYPE_DEMO]);
 // Emily's calendar lock (Jon 2026-12-13): her tools find, book and move times on the MacFrames Demo event only, and
@@ -91,7 +90,29 @@ export function setterStatus(env, s) {
   };
 }
 // Status plus Emily's script exactly as the Telnyx assistant gets it (the /dash/b2b setter template).
-export const setterWithScript = async (env, s) => ({ ...setterStatus(env, s), script: await setterScript(s.SETTER_PERSONA) });
+// voice: the one on the live Telnyx assistant (read at most every 10 minutes); our stored TELNYX_VOICE only when Telnyx is
+// not set up or does not answer (voice_source says which).
+export const setterWithScript = async (env, s) => {
+  const live = await liveVoice(env, s);
+  return { ...setterStatus(env, s), voice: live || s.TELNYX_VOICE, voice_source: live ? 'telnyx' : 'config', script: await setterScript(s.SETTER_PERSONA) };
+};
+let voiceCache = { at: 0, id: null, voice: null };
+export function resetVoiceCache() { voiceCache = { at: 0, id: null, voice: null }; }
+export async function liveVoice(env, s, nowMs = Date.now()) {
+  const id = s?.TELNYX_ASSISTANT_ID;
+  if (!env?.TELNYX_API_KEY || !id) return null;
+  if (voiceCache.id === id && nowMs - voiceCache.at < 10 * 60 * 1000) return voiceCache.voice;
+  let voice = null;
+  try {
+    const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 2500);
+    const res = await fetch(`${TELNYX_API}/ai/assistants/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${env.TELNYX_API_KEY}`, Accept: 'application/json' }, signal: ac.signal }).finally(() => clearTimeout(t));
+    const j = res.ok ? await res.json().catch(() => null) : null;
+    const v = String((j?.data ?? j)?.voice_settings?.voice || '').trim();
+    voice = v && v.length <= 120 ? v : null;
+  } catch { voice = null; }
+  voiceCache = { at: nowMs, id, voice };
+  return voice;
+}
 
 // ---- phone numbers, time zones, the 9am-7pm window ----
 export function e164(p) {
@@ -244,7 +265,7 @@ export async function verifyCallToken(env, v) {
 export async function setterScript(persona = 'Emily') {
   const instructions = buildInstructions(persona);
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(instructions));
-  return { instructions, greeting: buildGreeting(persona), inbound_greeting: inboundGreeting(persona), outbound_greeting: outboundGreeting(persona), sha256: [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join('') };
+  return { instructions, greeting: buildGreeting(persona), inbound_greeting: inboundGreeting(persona), outbound_greeting: outboundGreeting(persona), demo_opening: demoOpening('{{lead_first_name}}'), sha256: [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join('') };
 }
 export function buildTools(origin = 'https://jonmac.ai') {
   const headers = [
@@ -357,9 +378,10 @@ export function smsText(kind, lead, booking, persona, tz, origin = 'https://jonm
   if (kind === 'sms_1h') return `Hi ${name}, your MacFrames strategy call starts in about 1 hour (${when}). Talk soon!${tail}`;
   return '';
 }
+// is_test comes from the lead (a test lead's calls never count in stats).
 async function insertJob(db, j, leadId, bookingUid, status, eventId, error, nowIso, seq = 0) {
-  const r = await db.prepare(`INSERT INTO b2b_setter_jobs (lead_id, booking_uid, kind, attempt, channel, due_at, status, telnyx_event_id, error, created_at, updated_at, cancel_seq)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(leadId, bookingUid, j.kind, j.attempt || 1, j.channel, iso(j.due), status, eventId, error, nowIso, nowIso, seq).run();
+  const r = await db.prepare(`INSERT INTO b2b_setter_jobs (lead_id, booking_uid, kind, attempt, channel, due_at, status, telnyx_event_id, error, created_at, updated_at, cancel_seq, is_test)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT CASE WHEN is_test THEN 1 ELSE 0 END FROM b2b_leads WHERE id = ?), 0))`).bind(leadId, bookingUid, j.kind, j.attempt || 1, j.channel, iso(j.due), status, eventId, error, nowIso, nowIso, seq, leadId).run();
   return r?.meta?.last_row_id;
 }
 async function runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs, seq = 0) {
@@ -487,18 +509,22 @@ export async function setterMissed(env, jobId, leadId, nowMs = Date.now(), outco
   // claim the job once: a repeated insight or hangup event for the same call stops here
   const claim = await db.prepare("UPDATE b2b_setter_jobs SET status = 'missed', outcome = ?, updated_at = ? WHERE id = ? AND status = 'scheduled'").bind(outcome === 'Voicemail' ? 'Voicemail' : 'No Answer', nowIso, j.id).run();
   if (!claim?.meta?.changes) return { retried: false, reason: 'already_handled' };
-  if (j.attempt >= MAX_CALL_ATTEMPTS) return { retried: false, reason: 'max_attempts' };
+  // no demo_call_result on this try: the call row says "Not confirmed (call ended)"; Jon's alert only when no retry follows
+  const ended = (alert) => demoCallEnded(env, j.id, leadId, outcome === 'Voicemail' ? 'voicemail' : 'no answer', { alert, nowMs }).catch((err) => console.error('call ended', String(err?.message || err).slice(0, 120)));
+  const last = async (reason, alert = true) => { await ended(alert); return { retried: false, reason }; };
+  if (j.attempt >= MAX_CALL_ATTEMPTS) return last('max_attempts');
   const lead = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(j.lead_id).first();
   const s = await readSetter(db);
   const why = contactable(s, lead);
-  if (why) return { retried: false, reason: why };
-  if (lead.voice_opt_out_at) return { retried: false, reason: 'voice_opted_out' };
+  if (why) return last(why, false);
+  if (lead.voice_opt_out_at) return last('voice_opted_out', false);
   const tz = validTz(lead.tz) || DEFAULT_TZ;
   const at = nextInWindow(nowMs + RETRY_GAP_MS, tz);
   const startMs = Date.parse(lead.call_at || '');
-  if (Number.isFinite(startMs) && at >= startMs - 15 * 60 * 1000) return { retried: false, reason: 'too_close_to_call' };
+  if (Number.isFinite(startMs) && at >= startMs - 15 * 60 * 1000) return last('too_close_to_call');
   // a cancel since this call was scheduled (seq stored on the job) means no retry
-  if (Number(lead.setter_cancel_seq || 0) !== Number(j.cancel_seq || 0)) return { retried: false, reason: 'cancelled' };
+  if (Number(lead.setter_cancel_seq || 0) !== Number(j.cancel_seq || 0)) return last('cancelled', false);
+  await ended(false);
   const cfg = await readConfig(db);
   let et = null; try { et = j.booking_uid ? (await db.prepare('SELECT event_type_id FROM b2b_bookings WHERE uid = ?').bind(j.booking_uid).first())?.event_type_id : null; } catch { et = null; } // before 0080
   await runJob(env, db, s, cfg, lead, { uid: j.booking_uid, start: lead.call_at, eventTypeId: et }, { kind: 'ai_call', channel: 'phone', due: at, attempt: j.attempt + 1 }, tz, 'https://jonmac.ai', nowMs, Number(j.cancel_seq || 0));
@@ -610,7 +636,7 @@ async function toolRoute(request, env, name) {
     if (why) { await log(db, 'sms_link_refused', lead?.id, why); return say(why === 'toggle_off' ? 'Texting is switched off right now. Tell them Jon\'s team will follow up by email.' : 'I can\'t text this number. Tell them Jon\'s team will follow up by email.', { reason: why }); }
     if (!telnyxReady(env, s)) return say('Texting is not set up yet. Tell them Jon\'s team will follow up by email.', { reason: 'not_set_up' });
     const cfg = await readConfig(db);
-    const url = kind === 'booking' ? bookingUrl(cfg.BOOKING_URL, lead) : (paymentLinks(cfg)[0]?.url || null);
+    const url = kind === 'booking' ? bookingUrl(bookingBase(cfg), lead) : (paymentLinks(cfg)[0]?.url || null);
     if (!url || !httpsUrl(url)) return say('That link is not set up yet. Tell them Jon\'s team will follow up by email.', { reason: 'no_link' });
     const day = await db.prepare("SELECT COUNT(*) AS n FROM b2b_setter_log WHERE kind = 'sms_link' AND lead_id = ? AND at >= ?").bind(lead.id, iso(Date.now() - 24 * 3600e3)).first();
     if ((day?.n || 0) >= SMS_LINK_MAX_PER_DAY) return say('The link was already texted a few times today. Ask them to check their messages.', { reason: 'rate_limited' });
@@ -798,7 +824,12 @@ async function signedRoute(request, env, kind, ctx) {
       // voicemail: Emily left the demo voicemail (it is in the transcript), or the insight says so: retry once like a no answer
       const vm = outcome === 'Voicemail' || (outcome !== 'Confirmed' && /just calling to confirm your demo/i.test(JSON.stringify(p.transcript || p.messages || '')));
       if (outcome === 'No Answer' || vm) await setterMissed(env, jobId, lead.id, Date.now(), vm ? 'Voicemail' : 'No Answer');
-      else await db.prepare("UPDATE b2b_setter_jobs SET status = 'done', outcome = ?, updated_at = ? WHERE id = ? AND lead_id = ? AND status = 'scheduled'").bind(outcome, nowIso, jobId, lead.id).run();
+      else {
+        await db.prepare("UPDATE b2b_setter_jobs SET status = 'done', outcome = ?, updated_at = ? WHERE id = ? AND lead_id = ? AND status = 'scheduled'").bind(outcome, nowIso, jobId, lead.id).run();
+        // the call ended (hang-up, early end, an AI on the line) with no demo_call_result: "Not confirmed (call ended)" + Jon's
+        // not-confirmed alert, once per call; a result Emily already saved wins (src/b2b_followup.js demoCallEnded)
+        if (!md.test && outcome !== 'Confirmed') await demoCallEnded(env, jobId, lead.id, outcome === 'Other' ? 'call ended' : `call ended (${outcome})`).catch((err) => console.error('call ended', String(err?.message || err).slice(0, 120)));
+      }
     }
     return json({ ok: true, lead_id: lead.id, outcome, captured });
   }

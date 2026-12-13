@@ -181,6 +181,7 @@ export function liveBlock(cfg, env, s, row, lead, booking) {
     if (!cfg.email) return 'email funnel off';
     if (!mfMail(env, cfg).key) return 'no Resend key';
     if (!row.to_addr) return 'no address';
+    if (row.is_test && row.kind === 'jon_notify') return 'test lead: no alert to Jon'; // even when Jon's inbox is a test contact
     if (row.is_test && !cfg.contacts.includes(String(row.to_addr).toLowerCase())) return 'test row';
     if (row.kind === 'email1' && !cfg.email1 && !row.is_test) return 'Cal.com sends the confirmation';
     if (!['email1', 'email_resend', 'jon_notify', 'forward'].includes(row.kind) && (booking?.email_opt_out_at || lead?.email_opt_out_at)) return 'unsubscribed';
@@ -630,7 +631,9 @@ export async function jonInbox(env) {
 }
 async function notifyJon(env, ctx, lead, bk, subject, text, idem, extra = {}) {
   const to = await jonInbox(env); if (!to) return 0;
-  const n = await addRow(env.DB, bk || { chain_uid: 'jon', uid: 'jon', is_test: 0 }, null, extra.kind || 'jon_notify', 'email', Date.now(), idem, iso(), { to, subject, body: text });
+  const base = bk || { chain_uid: 'jon', uid: 'jon', is_test: 0 };
+  // a test lead (or test booking) marks the row is_test: liveBlock never sends Jon a jon_notify for it
+  const n = await addRow(env.DB, { ...base, is_test: base.is_test || lead?.is_test ? 1 : 0 }, null, extra.kind || 'jon_notify', 'email', Date.now(), idem, iso(), { to, subject, body: text });
   if (n && extra.html) await env.DB.prepare('UPDATE b2b_followup SET html = ? WHERE idem_key = ?').bind(extra.html, idem).run();
   if (n) runNow(env, ctx, bk?.chain_uid || 'jon');
   return n;
@@ -749,7 +752,7 @@ export async function demoCallResult(env, lead, tok, body, nowMs = Date.now()) {
   const job = tok?.jobId && tok.leadId === lead.id ? { id: tok.jobId } : await db.prepare("SELECT id FROM b2b_setter_jobs WHERE lead_id = ? AND kind = 'ai_call' AND status IN ('scheduled', 'done', 'missed') AND due_at <= ? ORDER BY due_at DESC LIMIT 1").bind(lead.id, nowIso).first().catch(() => null);
   if (job) { // a repeat with nothing new keeps the notes already saved (only the Confirmed line follows the latest answer)
     const old = (await db.prepare('SELECT notes FROM b2b_setter_jobs WHERE id = ? AND lead_id = ?').bind(job.id, lead.id).first().catch(() => null))?.notes;
-    const merged = old && !notes.includes('\n') ? [notes, ...String(old).split('\n').filter((x) => !/^Confirmed:/.test(x))].join('\n') : notes;
+    const merged = old && !notes.includes('\n') ? [notes, ...String(old).split('\n').filter((x) => !/^Confirmed:/.test(x) && !x.startsWith(CALL_ENDED))].join('\n') : notes;
     await db.prepare("UPDATE b2b_setter_jobs SET notes = ?, outcome = CASE WHEN ? = 1 THEN 'Confirmed' ELSE outcome END, updated_at = ? WHERE id = ? AND lead_id = ?").bind(merged, confirmed ? 1 : 0, nowIso, job.id, lead.id).run().catch(() => {});
   }
   const bk = await liveBookingOf(db, lead.id, nowMs).catch(() => null);
@@ -758,17 +761,41 @@ export async function demoCallResult(env, lead, tok, body, nowMs = Date.now()) {
     newly = await confirmLead(db, lead.id, bk?.uid || null, 'phone', nowMs);
     if (bk) await db.prepare("UPDATE b2b_followup SET status = 'cancelled', error = 'confirmed by phone', updated_at = ? WHERE chain_uid = ? AND kind = 'sms_nudge' AND status IN ('queued', 'retry')").bind(nowIso, bk.chain_uid).run();
   }
-  if (newly || (!confirmed && job)) {
-    const who = String(lead.name || bk?.attendee_name || 'A lead').trim();
-    const tz = bk?.tz || DEFAULT_TZ; const st = Date.parse(bk?.start_at || '');
-    const when = Number.isFinite(st) ? `${longDayYear(st, tz)} at ${clock(st, tz)} ${zoneShort(st, tz)}` : 'the booked time';
-    const W = callWords(bk);
-    const subject = confirmed ? `${W.Name} confirmed by phone: ${who}` : `${W.Name}: Emily's call with ${who} (not confirmed)`;
-    const text = `${confirmed ? 'Confirmed by phone.' : 'Not confirmed on the call.'} Emily spoke with ${who}.\n\n${W.Noun}: ${when}\n\n${notes}\n\nCRM: https://jonmac.ai/dash/b2b`;
-    await notifyJon(env, null, lead, bk, subject, text, `jon:call:${job?.id || lead.id}:${confirmed ? 'c' : 'n'}`);
-    await runFollowups(env, timing.now(), { chain: bk?.chain_uid || 'jon', horizonMs: 0 }).catch(() => {});
-  }
+  if (newly || (!confirmed && job)) await callAlert(env, lead, bk, job?.id, confirmed, notes, `${confirmed ? 'Confirmed by phone.' : 'Not confirmed on the call.'} Emily spoke with`);
   return [confirmed ? 'Saved: confirmed. Finish the call as planned.' : 'Saved. Finish the call as planned.', { ok: true, confirmed }];
+}
+// Jon's alert after Emily's demo call: "<Name> confirmed by phone: <who>" or "<Name>: Emily's call with <who> (not
+// confirmed)". One per call and answer (idem key jon:call:<job>:c|n), so demo_call_result "no" and demoCallEnded never both send.
+async function callAlert(env, lead, bk, jobId, confirmed, notes, opening) {
+  const who = String(lead.name || bk?.attendee_name || 'A lead').trim();
+  const tz = bk?.tz || DEFAULT_TZ; const st = Date.parse(bk?.start_at || '');
+  const when = Number.isFinite(st) ? `${longDayYear(st, tz)} at ${clock(st, tz)} ${zoneShort(st, tz)}` : 'the booked time';
+  const W = callWords(bk);
+  const subject = confirmed ? `${W.Name} confirmed by phone: ${who}` : `${W.Name}: Emily's call with ${who} (not confirmed)`;
+  const text = `${opening} ${who}.\n\n${W.Noun}: ${when}\n\n${notes}\n\nCRM: https://jonmac.ai/dash/b2b`;
+  await notifyJon(env, null, lead, bk, subject, text, `jon:call:${jobId || lead.id}:${confirmed ? 'c' : 'n'}`);
+  await runFollowups(env, timing.now(), { chain: bk?.chain_uid || 'jon', horizonMs: 0 }).catch(() => {});
+}
+// Emily's demo call ended with no demo_call_result (hang-up, early end, an AI on the line, voicemail or no answer): the call
+// row reads "Not confirmed (call ended): <why>" on /dash/b2b and, with alert (no retry still to come), Jon gets the same
+// not-confirmed alert as demo_call_result sends. Exactly once per call: the row is claimed only while it has no notes, so a
+// result Emily already saved wins and a repeated or late webhook does nothing. Reminders are left alone. Demo calls only.
+export const CALL_ENDED = 'Not confirmed (call ended)';
+export async function demoCallEnded(env, jobId, leadId, why = 'call ended', { alert = true, nowMs = Date.now() } = {}) {
+  const db = env.DB;
+  const job = await db.prepare("SELECT j.id, j.status, b.event_type_id FROM b2b_setter_jobs j LEFT JOIN b2b_bookings b ON b.uid = j.booking_uid WHERE j.id = ? AND j.lead_id = ? AND j.kind = 'ai_call'").bind(jobId, leadId).first();
+  if (!job) return { logged: false, reason: 'no_job' };
+  if (!isDemo(job)) return { logged: false, reason: 'not_demo' };
+  const note = `${CALL_ENDED}: ${clip(why, 60)}`;
+  const claim = await db.prepare("UPDATE b2b_setter_jobs SET notes = ?, updated_at = ? WHERE id = ? AND notes IS NULL AND status IN ('done', 'missed')").bind(note, iso(nowMs), job.id).run();
+  if (!claim?.meta?.changes) return { logged: false, reason: 'result_already_logged' };
+  if (!alert) return { logged: true, alerted: false };
+  const lead = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(leadId).first();
+  if (!lead || isQuiet(lead)) return { logged: true, alerted: false, reason: 'quiet_lead' };
+  const bk = await liveBookingOf(db, leadId, nowMs).catch(() => null);
+  if (!bk) return { logged: true, alerted: false, reason: 'no_live_booking' };
+  await callAlert(env, lead, bk, job.id, false, `Confirmed: no\n${note}`, `${CALL_ENDED}. Emily's call ended without a result:`);
+  return { logged: true, alerted: true };
 }
 // resend_invite: Email 1 (the Google Meet link + add to calendar) again, only to the address on file (max 2 a day). A
 // different address the lead gives is passed to Jon, never emailed.

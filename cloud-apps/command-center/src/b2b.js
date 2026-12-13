@@ -61,7 +61,7 @@ export const CONFIG_KEYS = [
   { key: 'PRECALL_VIDEO_URL', label: '2-min pre-call video', help: 'YouTube, Loom or .mp4 link for /apply/booked.', kind: 'url' },
   { key: 'THANKS_VSL_URL', label: 'macframes.io/booked Step 1 video', help: 'YouTube, Loom, Vimeo or https .mp4 link. Empty: a "coming right up" placeholder.', kind: 'url' },
   { key: 'BOOKED_VIDEO_URLS', label: 'macframes.io/booked Step 4 videos', help: 'Up to 12 links, one per line (YouTube, Loom, Vimeo or .mp4). Empty: Jon\'s 4 MacFrames showcase videos.', kind: 'lines' },
-  { key: 'BOOKING_URL', label: 'Booking link (Cal.com or Calendly)', help: 'Shown inline on macframes.io after the form (Cal.com embed). Empty: the 30 min calendar https://cal.com/jon-mac-7tvk9z/jonmac.', kind: 'url' },
+  { key: 'BOOKING_URL', label: 'Booking link (Cal.com or Calendly)', help: 'Demo pages and the booking link Emily texts. The macframes.io popup and form always use the MacFrames Demo calendar https://cal.com/jon-mac-7tvk9z/macframes-demo; the old 30 min calendar is never offered (it is replaced by the Demo).', kind: 'url' },
   { key: 'STRIPE_PAYMENT_LINKS', label: 'Stripe payment links', help: 'One per line: label | https://buy.stripe.com/...', kind: 'lines' },
   { key: 'SKOOL_URL', label: 'AI Video Lab (Skool) link', help: 'Where not-fit applicants are sent.', kind: 'url' },
   { key: 'EXAMPLE_URLS', label: 'Proof clips on /apply', help: 'Up to 4 links, one per line: 1 Long clip, 2 Shorts, 1 packaging grid (YouTube, Loom, .mp4 or image).', kind: 'lines' },
@@ -367,8 +367,8 @@ async function applyFinish(db, body, cfg, nowIso) {
     .bind(f.video_spend, f.bottleneck || null, f.readiness || null, f.phone, nowIso, id).run();
   await saveConsent(db, id, body, nowIso);
   const lead = { ...row, ...f };
-  // A qualified lead always gets a calendar (Jon 2026-12-10): blank or broken BOOKING_URL falls back to the 30 min event.
-  const url = bookingUrl(cfg.BOOKING_URL, lead) || bookingUrl(DEFAULT_BOOKING_URL, lead);
+  // A qualified lead always gets a calendar (Jon 2026-12-10), the MacFrames Demo (8270130, Jon 2026-12-13).
+  const url = bookingUrl(DEMO_BOOKING_URL, lead);
   return json({ ok: true, lead_id: id, booking_url: url, screen: 'booking' });
 }
 
@@ -418,32 +418,36 @@ function appLabelled(a, lead, phone) {
   return JSON.stringify(Object.fromEntries(Object.entries(out).filter(([, v]) => v != null && v !== '')));
 }
 
-// ---- the calendar the popup shows: the MacFrames Demo event (3-day rolling window), or the 30 min event when the
-// demo has fewer than DEMO_MIN_SLOTS open times (or Cal.com does not answer in time). Checked at most once a minute. ----
-export const DEMO_MIN_SLOTS = 3;
+// ---- the calendar the popup shows: always the MacFrames Demo event (8270130; no fallback to the 30 min event, Jon
+// 2026-12-13). Its open times over the next 7 days are counted (at most once a minute): 0 = the popup says "No times left
+// this week" instead of an empty calendar; null = unknown (no Cal.com key, an error or a timeout): the calendar shows. ----
+export const DEMO_SLOT_DAYS = 7;
 const DEMO_CHECK_MS = 60 * 1000;
-let demoSlotsCache = { at: 0, n: null };
-export function resetDemoSlotsCache() { demoSlotsCache = { at: 0, n: null }; }
+let demoSlotsCache = { at: 0, n: null, ok: false };
+export function resetDemoSlotsCache() { demoSlotsCache = { at: 0, n: null, ok: false }; }
+// Every booking link we hand out is the Demo: BOOKING_URL (demo pages, Emily's texted link) is used only when it is another
+// calendar, and the old 30 min link (8246369) is replaced by the Demo.
+const OLD_30_MIN_URL = /^https:\/\/(www\.)?cal\.com\/jon-mac-7tvk9z\/jonmac\/?([?#]|$)/i;
+export const bookingBase = (cfg) => { const u = String(cfg?.BOOKING_URL || '').trim(); return u && OLD_30_MIN_URL.test(u) ? DEMO_BOOKING_URL : u; };
 export async function demoSlotCount(env, nowMs = Date.now()) {
-  if (!env.CALCOM_API_KEY) return 0; // Cal.com not connected (and never from tests): the 30 min event
-  if (demoSlotsCache.n != null && nowMs - demoSlotsCache.at < DEMO_CHECK_MS) return demoSlotsCache.n;
-  let n = 0;
+  if (!env.CALCOM_API_KEY) return null; // Cal.com not connected (and never from tests): unknown, the calendar shows
+  if (demoSlotsCache.ok && nowMs - demoSlotsCache.at < DEMO_CHECK_MS) return demoSlotsCache.n;
+  let n = null;
   try {
     const u = new URL('https://api.cal.com/v2/slots');
-    u.searchParams.set('eventTypeId', CALCOM_EVENT_TYPE_DEMO); u.searchParams.set('start', iso(nowMs)); u.searchParams.set('end', iso(nowMs + 14 * 864e5));
+    u.searchParams.set('eventTypeId', CALCOM_EVENT_TYPE_DEMO); u.searchParams.set('start', iso(nowMs)); u.searchParams.set('end', iso(nowMs + DEMO_SLOT_DAYS * 864e5));
     const headers = { 'cal-api-version': '2024-09-04', Authorization: `Bearer ${env.CALCOM_API_KEY}` };
     const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 2500);
     const res = await fetch(u.toString(), { headers, signal: ac.signal }).finally(() => clearTimeout(t));
     const j = res.ok ? await res.json().catch(() => null) : null;
-    if (j && j.data && typeof j.data === 'object') for (const v of Object.values(j.data)) if (Array.isArray(v)) n += v.length;
-  } catch { n = 0; }
-  demoSlotsCache = { at: nowMs, n };
+    if (j && j.data && typeof j.data === 'object') { n = 0; for (const v of Object.values(j.data)) if (Array.isArray(v)) n += v.length; }
+  } catch { n = null; }
+  demoSlotsCache = { at: nowMs, n, ok: n != null };
   return n;
 }
-async function popupBookingUrl(env, cfg, row) {
-  const n = await demoSlotCount(env);
-  if (n >= DEMO_MIN_SLOTS) { const u = bookingUrl(cfg.DEMO_BOOKING_URL || DEMO_BOOKING_URL, row); if (u) return u; }
-  return bookingUrl(cfg.BOOKING_URL, row) || bookingUrl(DEFAULT_BOOKING_URL, row);
+// The popup's booking: the Demo calendar link (prefilled) and how many open times it has (0 = "No times left this week").
+async function popupBooking(env, row) {
+  return { booking_url: bookingUrl(DEMO_BOOKING_URL, row), demo_slots: await demoSlotCount(env) };
 }
 // Popup rate limits per IP (10-minute window). Loose: at most APP_SESSION_RATE_MAX new popup sessions and
 // APP_START_RATE_MAX new leads (Started rows); partial saves of an existing session or lead are never limited (only
@@ -543,7 +547,7 @@ async function applyApp(request, env, ctx, body, cfg, now) {
   const linkLead = (leadId) => db.prepare('UPDATE mf_app_sessions SET lead_id = ? WHERE id = ?').bind(leadId, sess.id).run();
   const done = async (id, editKey, row) => {
     const out = { ok: true, lead_id: id, edit_key: editKey, app_id: sess.id, app_key: sess.key, tier, stage, next };
-    if (tier === 'qualified') out.booking_url = await popupBookingUrl(env, cfg, row || await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(id).first());
+    if (tier === 'qualified') Object.assign(out, await popupBooking(env, row || await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(id).first()));
     return json(out);
   };
   // 2. no lead yet (screens 1-3, or not a fit on screen 1): the session row is all there is
@@ -558,7 +562,7 @@ async function applyApp(request, env, ctx, body, cfg, now) {
     if (row.app_done_at) { // finished: answer as before, change nothing
       const t = row.tier === 'qualified' ? 'qualified' : 'downsell';
       const out = { ok: true, lead_id: row.id, edit_key: key0, app_id: sess.id, app_key: sess.key, tier: t, stage: row.stage, next: t === 'downsell' ? nextFor('downsell', cfg) : { screen: 'booking' } };
-      if (t === 'qualified') out.booking_url = await popupBookingUrl(env, cfg, row);
+      if (t === 'qualified') Object.assign(out, await popupBooking(env, row));
       return json(out);
     }
     const keys = Object.keys(cols);
@@ -852,7 +856,7 @@ async function demoRoute(request, env, ctx, path) {
   if (!page) return html(notFoundPage(), 404);
   const cfg = await readConfig(env.DB);
   const lead = page.lead_id ? await env.DB.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(page.lead_id).first() : null;
-  const cta = bookingUrl(cfg.BOOKING_URL, { ...(lead || {}), id: page.lead_id, utm_source: lead?.utm_source || 'demo', utm_medium: lead?.utm_medium || 'demo-page', utm_campaign: lead?.utm_campaign || page.slug })
+  const cta = bookingUrl(bookingBase(cfg), { ...(lead || {}), id: page.lead_id, utm_source: lead?.utm_source || 'demo', utm_medium: lead?.utm_medium || 'demo-page', utm_campaign: lead?.utm_campaign || page.slug })
     || `${MF_SITE}/?lead=${encodeURIComponent(page.lead_id || '')}&utm_source=demo&utm_campaign=${encodeURIComponent(page.slug)}#apply`;
   if (request.method === 'GET' && isHumanView(request, !!page.is_test)) {
     const p = logView(env, page, request).catch((err) => console.error('b2b view', err.message));
