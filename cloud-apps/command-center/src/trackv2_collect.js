@@ -13,7 +13,7 @@ import { pacific } from './channels.js';
 import { addDays, dayStartUtc, matchSale, saveAttribution } from './trackv2_api.js';
 import { accessToken, getJson } from './youtube.js';
 import { discoverSocial } from './trackv2_social.js';
-import { repointWords } from './skoolwords.js';
+import { repointWords, tieWordsFromFeed } from './skoolwords.js';
 
 export const BACKFILL_DAYS = 90;
 export const DAILY_DAYS = 3; // YouTube Analytics lags 1 to 3 days: the last 3 days are rewritten each run
@@ -854,7 +854,8 @@ export function parseYtFeed(xml) {
   return [...String(xml).matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map(([, e]) => {
     const g = (re) => re.exec(e)?.[1] ?? null;
     return { id: g(/<yt:videoId>([\w-]{11})<\/yt:videoId>/), title: unxml(g(/<title>([\s\S]*?)<\/title>/))?.slice(0, 200) || null, posted_at: g(/<published>([^<]+)<\/published>/),
-      views: num(g(/<media:statistics views="(\d+)"/)), likes: num(g(/<media:starRating count="(\d+)"/)), thumbnail: g(/<media:thumbnail url="([^"]+)"/) };
+      views: num(g(/<media:statistics views="(\d+)"/)), likes: num(g(/<media:starRating count="(\d+)"/)), thumbnail: g(/<media:thumbnail url="([^"]+)"/),
+      description: unxml(g(/<media:description>([\s\S]*?)<\/media:description>/)) || '' };
   }).filter((v) => v.id);
 }
 export const YT_PUBLIC_NOTE = 'public counts from the YouTube feed (newest 15 videos per channel); older videos come from the GPU1 import';
@@ -989,7 +990,16 @@ async function feedRun(db, fetchFn, nowMs) {
     : errors.length ? `feed not read: ${errors.join('; ')}` : `every feed video is in Track (${ids.length} checked)`;
   await setCollector(db, YT_FEED, { status: missing.length || errors.length ? 'blocked' : 'live', reason, error: errors.join('; ') || null, ok: !missing.length && !errors.length,
     items: ids.length, cursor: { checked: ids.length, missing, added, checked_at: now } }, nowMs);
-  return { counts, checked: ids.length, added, missing, error: errors.join('; ') || null };
+  // Link words named in a video's description, registered with no URL: tie them to that video (t_f0f941d1f5f348f7).
+  // Only when every channel's feed was read (a missing feed could hide a second video naming the same word).
+  let words = null;
+  if (!errors.length && left(db) > 20) {
+    try {
+      words = await tieWordsFromFeed(db, videos, nowMs, { canRun: () => left(db) > 20 }); // one tie costs about 11 queries
+      if (words.attached.length) console.log('feed words tied to videos', words.attached.join(' '));
+    } catch (err) { console.error('feed words', err?.message || err); }
+  }
+  return { counts, checked: ids.length, added, missing, error: errors.join('; ') || null, words };
 }
 
 // One tick of the existing cron: new posts on every platform, then the daily collectors. A feed failure never stops them.
