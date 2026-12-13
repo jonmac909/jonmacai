@@ -516,6 +516,8 @@ test('config: follow-up switches and test contacts validate', () => {
   assert.deepEqual(checkConfig('FOLLOWUP_EMAIL', '1'), [true, '1']);
   assert.deepEqual(checkConfig('FOLLOWUP_TEST_CONTACTS', 'Jon@Inbox.test\n+17785551234\n'), [true, 'jon@inbox.test\n+17785551234']);
   assert.equal(checkConfig('FOLLOWUP_TEST_CONTACTS', 'not a contact')[0], false);
+  assert.deepEqual(checkConfig('SETTER_TEST_PHONES', '+15559791770\n'), [true, '+15559791770']);
+  assert.equal(checkConfig('SETTER_TEST_PHONES', 'qa@x.test')[0], false, 'phones only');
   assert.equal(checkConfig('FOLLOWUP_FROM', 'Jon Mac <jon@replies.jonmac.ai>')[0], true);
   assert.equal(checkConfig('FOLLOWUP_FROM', 'jon@replies.jonmac.ai')[0], false);
   assert.equal(checkConfig('FOLLOWUP_REPLY_TO', 'jon@macframes.io')[0], true);
