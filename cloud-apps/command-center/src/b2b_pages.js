@@ -560,49 +560,63 @@ export const VV_JS = `
       }
       // iPhone: no element full screen, so the button opens the native iOS player on a hidden video element with the same
       // video (data-src), started at the YouTube position; closing it hands the position and play state back to YouTube.
+      // WebKit only (webkitPresentationMode): Chromium also has webkitEnterFullscreen, and Android in-app browsers report
+      // fullscreenEnabled=false. Nothing is loaded or listened to until the first Watch tap.
       var nv=null,src=fs.getAttribute&&fs.getAttribute('data-src'),d0=document;
       var elFs=(h.requestFullscreen||h.webkitRequestFullscreen)&&(d0.fullscreenEnabled||d0.webkitFullscreenEnabled);
-      if(src&&!elFs&&typeof HTMLVideoElement!=='undefined'&&'webkitEnterFullscreen' in HTMLVideoElement.prototype){
-        var yt={t:0,at:0,p:false},nat=false,pz=0;
-        nv=d0.createElement('video');nv.className='vv-native';nv.preload='metadata';
+      var VP=typeof HTMLVideoElement!=='undefined'&&HTMLVideoElement.prototype;
+      if(src&&!elFs&&VP&&'webkitEnterFullscreen' in VP&&'webkitPresentationMode' in VP){
+        var yt={t:0,at:0,p:false},nat=false,pz=0,pip=false,pend=null,heard=false;
+        nv=d0.createElement('video');nv.className='vv-native';nv.preload='none';
         nv.setAttribute('playsinline','');nv.setAttribute('aria-hidden','true');nv.tabIndex=-1;nv.src=src;
         h.insertBefore(nv,f);
-        var listen=function(){try{f.contentWindow.postMessage(JSON.stringify({event:'listening',id:'vvfs',channel:'widget'}),'*');}catch(e){}};
-        f.addEventListener('load',function(){[0,1000,3000].forEach(function(d){setTimeout(listen,d)});});listen();
+        t.addEventListener('click',function(){ // watching now: learn the YouTube time, have the player's metadata ready
+          if(heard)return;heard=true;nv.preload='metadata';
+          try{f.contentWindow.postMessage(JSON.stringify({event:'listening',id:'vvfs',channel:'widget'}),'*');}catch(e){}
+        });
         window.addEventListener('message',function(e){
           if(e.source!==f.contentWindow)return;
           var d;try{d=typeof e.data==='string'?JSON.parse(e.data):e.data;}catch(x){return;}
-          var i=d&&d.info;if(!i)return;
+          var i=d&&d.info;if(!i||h.vvNat)return;
           if(typeof i.currentTime==='number'){yt.t=i.currentTime;yt.at=Date.now();}
           if(typeof i.playerState==='number')yt.p=i.playerState===1;
         });
         var ytNow=function(){return yt.t+(yt.p&&yt.at?(Date.now()-yt.at)/1000:0);};
-        var tell=function(){try{h.dispatchEvent(new CustomEvent('vvnative',{detail:{t:nv.currentTime,d:nv.duration}}));}catch(e){}};
-        nv.addEventListener('play',tell);nv.addEventListener('timeupdate',function(){if(nat)tell();});
+        // h.vvNat: the native player has the video (VV_TRACK_JS ignores YouTube's stale times until 1.5 s after it closes).
+        var tell=function(){if(nat)try{h.dispatchEvent(new CustomEvent('vvnative',{detail:{t:nv.currentTime,d:nv.duration}}));}catch(e){}};
+        nv.addEventListener('play',tell);nv.addEventListener('timeupdate',tell);
         nv.addEventListener('pause',function(){pz=Date.now();});
         var back=function(){
           if(!nat||nv.webkitDisplayingFullscreen)return;
-          if(nv.webkitPresentationMode&&nv.webkitPresentationMode!=='inline')return; // picture in picture: wait for it to close
-          nat=false;
-          // iOS may pause the video as the player closes: a pause in the last moment still counts as playing.
-          var t=nv.currentTime||0,on=!nv.ended&&(!nv.paused||(pz&&Date.now()-pz<700));
+          if(nv.webkitPresentationMode==='picture-in-picture'){pip=true;return;} // wait for picture in picture to close
+          if(nv.webkitPresentationMode==='fullscreen')return;
+          nat=false;pend=null;nv.setAttribute('playsinline','');
+          // iOS may pause the video as its full screen player closes: a pause in that last moment still counts as playing.
+          // Not after picture in picture, whose close button pauses on purpose.
+          var t=nv.currentTime||0,on=!nv.ended&&(!nv.paused||(!pip&&pz&&Date.now()-pz<700));
           nv.pause();
           cmd(f,'unMute');cmd(f,'seekTo',[t,true]);
           if(on){cmd(f,'playVideo');set('playing','Pause');}else{cmd(f,'pauseVideo');set('paused','Play');}
           yt.t=t;yt.at=Date.now();yt.p=on;flash();noCC();setTimeout(noCC,600);
+          setTimeout(function(){if(!nat)h.vvNat=false;},1500);
         };
+        var fail=function(){nat=true;back();enterFallback();};
+        nv.addEventListener('webkitbeginfullscreen',function(){nv.setAttribute('playsinline','');});
         nv.addEventListener('webkitendfullscreen',function(){setTimeout(back,0);});
         nv.addEventListener('webkitpresentationmodechanged',function(){setTimeout(back,0);});
+        nv.addEventListener('loadedmetadata',function(){
+          if(pend===null)return;try{nv.currentTime=pend;}catch(e){}pend=null;
+          if(nat&&!nv.webkitDisplayingFullscreen&&nv.webkitPresentationMode==='inline'){try{nv.webkitEnterFullscreen();}catch(e){fail();}}
+        });
         var iosEnter=function(){
           var t0=h.dataset.state==='muted'?0:ytNow(); // Watch not tapped yet: start from 0:00 with sound, like Watch
-          cmd(f,'pauseVideo');nat=true;nv.muted=false;
-          if(nv.readyState>=1){try{nv.currentTime=t0;}catch(e){}}
-          else nv.addEventListener('loadedmetadata',function(){try{nv.currentTime=t0;}catch(e){}},{once:true});
-          var p=nv.play();if(p&&p.catch)p.catch(function(){});
-          try{nv.webkitEnterFullscreen();}
-          catch(err){ // metadata not loaded yet: open the player as soon as it is (the tap already started playback)
-            nv.addEventListener('loadedmetadata',function(){try{nv.webkitEnterFullscreen();}catch(e){nat=true;back();}},{once:true});
-          }
+          if(h.dataset.state==='muted')cmd(f,'seekTo',[0,true]);
+          cmd(f,'pauseVideo');nat=true;pip=false;h.vvNat=true;nv.muted=false;
+          var ready=nv.readyState>=1;
+          if(ready){try{nv.currentTime=t0;}catch(e){}}
+          else{pend=t0;nv.removeAttribute('playsinline');} // not loaded yet: without playsinline iOS opens its player on play()
+          var p=nv.play();if(p&&p.catch)p.catch(function(){if(nat&&!nv.webkitDisplayingFullscreen)fail();});
+          if(ready){try{nv.webkitEnterFullscreen();}catch(err){fail();}}
         };
       }
       fs.addEventListener('click',function(e){
@@ -631,7 +645,7 @@ var h=document.querySelector('.vsl .vv-hero');if(!h)return;var f=h.querySelector
 function once(n){if(window.mfOnce)window.mfOnce(n,'hero')}
 t.addEventListener('click',function(){if(on)return;on=true;once('vsl_play');once('vsl_unmute');
  try{f.contentWindow.postMessage(JSON.stringify({event:'listening',id:'mfvsl',channel:'widget'}),'*')}catch(e){}});
-window.addEventListener('message',function(e){if(!on||e.source!==f.contentWindow||!/^https:\\/\\/www\\.youtube(-nocookie)?\\.com$/.test(e.origin))return;
+window.addEventListener('message',function(e){if(!on||h.vvNat||e.source!==f.contentWindow||!/^https:\\/\\/www\\.youtube(-nocookie)?\\.com$/.test(e.origin))return;
  var d;try{d=typeof e.data==='string'?JSON.parse(e.data):e.data}catch(x){return}var i=d&&d.info;if(!i||!(i.duration>0)||typeof i.currentTime!=='number')return;
  mark(i.currentTime/i.duration*100)});
 function mark(p){m.forEach(function(x){if(p>=(x===100?99.5:x))once('vsl_'+x)})}

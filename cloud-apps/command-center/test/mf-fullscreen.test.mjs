@@ -14,7 +14,7 @@ test('the reel carries its self-hosted mp4 on the full screen button; the fallba
 });
 
 test('VV_JS: iPhone opens the native player only without element full screen; desktop keeps requestFullscreen', () => {
-  for (const s of ['webkitEnterFullscreen', 'webkitendfullscreen', 'fullscreenEnabled', "getAttribute('data-src')", 'requestFullscreen', "lock('landscape')", 'vvnative', 'playsinline'])
+  for (const s of ['webkitEnterFullscreen', 'webkitendfullscreen', 'fullscreenEnabled', "getAttribute('data-src')", 'requestFullscreen', "lock('landscape')", 'vvnative', 'playsinline', 'webkitPresentationMode', 'h.vvNat'])
     assert.ok(VV_JS.includes(s), s);
   assert.match(VV_CSS, /\.vv-hero \.vv-native\{[^}]*opacity:0;pointer-events:none/);
 });
@@ -23,10 +23,16 @@ test('VV_TRACK_JS: playing in the native iOS player counts as the play + unmute 
   const l = {}, on = (o) => { o.addEventListener = (n, fn) => { (l[n] ||= []).push(fn); }; return o; };
   const h = on({ querySelector: (q) => (q === 'iframe' ? { contentWindow: {} } : { addEventListener() {} }) });
   const ev = [];
-  const win = { mfOnce: (n, v) => ev.push(`${n}:${v}`), addEventListener() {} };
+  const f = { contentWindow: {} }; let onMsg = null;
+  h.querySelector = (q) => (q === 'iframe' ? f : { addEventListener() {} });
+  const win = { mfOnce: (n, v) => ev.push(`${n}:${v}`), addEventListener: (n, fn) => { if (n === 'message') onMsg = fn; } };
   new Function('window', 'document', VV_TRACK_JS)(win, { querySelector: () => h });
   l.vvnative[0]({ detail: { t: 0, d: 682 } });
   assert.deepEqual(ev, ['vsl_play:hero', 'vsl_unmute:hero']);
   l.vvnative[0]({ detail: { t: 400, d: 682 } });
   assert.deepEqual(ev.slice(2), ['vsl_25:hero', 'vsl_50:hero']);
+  // While the native player has the video, YouTube's own (stale, muted-loop) times never count.
+  const yt = (t) => onMsg({ source: f.contentWindow, origin: 'https://www.youtube-nocookie.com', data: JSON.stringify({ event: 'infoDelivery', info: { currentTime: t, duration: 682 } }) });
+  h.vvNat = true; yt(600); assert.equal(ev.length, 4, 'ignored during native playback');
+  h.vvNat = false; yt(600); assert.deepEqual(ev.slice(4), ['vsl_75:hero'], 'counted again once YouTube has the video back');
 });
