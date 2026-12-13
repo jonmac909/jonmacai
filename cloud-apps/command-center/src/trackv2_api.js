@@ -4,8 +4,8 @@ import { readSession } from './auth.js';
 import { explainSales, matchedBy, loosePiece, looseMethod, howText, METHODS, CONFIDENCE, surveyVideoAnswer } from './trackv2_match.js';
 import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, RESOURCE_LINKS, attributeSale, isContentPiece, RULE_CONTENT, RULE_FALLBACK, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
-import { linkStats, linkClicksByHour, lastClicks, matchAnswer, parseLocation, statsResetAt, OLD_SOCIAL, SOCIAL, ESTIMATE_HOURS } from './skool.js';
-import { joinedFrom } from './skoolsource.js';
+import { linkStats, trackerLinks, platformOf, linkClicksByHour, lastClicks, matchAnswer, parseLocation, statsResetAt, OLD_SOCIAL, SOCIAL, ESTIMATE_HOURS } from './skool.js';
+import { joinedFrom, GROUP_CODE } from './skoolsource.js';
 import { skoolMembers } from './mrr.js';
 import { lumpedJoinIds, missingSkoolRenewals, skoolCash, skoolCashflowFor } from './skoolcash.js';
 import { clickFilter, clickAudit, hiddenLead, uniqueCols, uniqueClicks, countBy } from './trackfilter.js';
@@ -241,9 +241,10 @@ const looseIn = (sc, byId) => (x) => inScope(sc, x.code, x.piece != null ? piece
 // and macframes.io): slug -> { platform, account }. A /track link: its group code, and the account of the piece that owns
 // it (linkOwners, the same rule as linkScope); a word only Track pieces hold (tr_slug_pieces, e.g. macframes.io/<word>):
 // its piece's platform and account. A link no piece owns has no account (counts under All accounts only).
+// Light: the /track links (no click or lead counts) and tr_slug_pieces read once.
 export async function slugScopes(db) {
   const [links, pieces, held] = await Promise.all([
-    linkStats(db),
+    trackerLinks(db).then(({ L }) => L.map((l) => ({ slug: l.slug, title: l.title, youtube_url: l.youtube_url, code: GROUP_CODE[platformOf(l)] || null }))),
     db.prepare('SELECT * FROM tr_pieces').all().then((r) => r.results || []),
     db.prepare('SELECT slug, piece_id FROM tr_slug_pieces').all().then((r) => r.results || [], () => []), // before migration 0045
   ]);
@@ -251,7 +252,7 @@ export async function slugScopes(db) {
   const out = new Map();
   for (const code of new Set(links.map((l) => l.code).filter(Boolean))) {
     const mine = links.filter((l) => l.code === code);
-    const own = await linkOwners(db, pieces.filter((p) => p.platform === code), mine);
+    const own = await linkOwners(db, pieces.filter((p) => p.platform === code), mine, held);
     for (const l of mine) out.set(String(l.slug).toLowerCase(), { platform: code, account: pieceAccount(byId.get(own.get(l.slug))) });
   }
   for (const l of links) if (!out.has(String(l.slug).toLowerCase())) out.set(String(l.slug).toLowerCase(), { platform: null, account: null });
@@ -680,9 +681,9 @@ const addLinks = (m, ls) => { for (const l of ls) { m.clicks += l.clicks; m.uniq
 // slug -> piece id over one platform's pieces (all of them, so filters never move a link): a tr_slug_pieces row
 // (migration 0045) wins, else the first piece linksOfPiece matches, else a tie to a piece named after the link
 // (src/shortlinks.js, migration 0050), so a real post that names the link later still takes it. links = that platform's linkStats rows.
-async function linkOwners(db, pieces, links) {
-  let rows = [];
-  try { rows = (await db.prepare('SELECT slug, piece_id FROM tr_slug_pieces').all()).results; } catch { /* before migration 0045 */ }
+async function linkOwners(db, pieces, links, held = null) {
+  let rows = held || [];
+  if (!held) try { rows = (await db.prepare('SELECT slug, piece_id FROM tr_slug_pieces').all()).results; } catch { /* before migration 0045 */ }
   const byId = new Map(pieces.map((p) => [p.id, p]));
   const own = new Map();
   const tie = (named) => { for (const r of rows) if (byId.has(r.piece_id) && isPlaceholder(byId.get(r.piece_id)) === named && !own.has(r.slug) && links.some((l) => l.slug === r.slug)) own.set(r.slug, r.piece_id); };
@@ -1032,7 +1033,7 @@ async function insights(db, rg, date, nowMs = Date.now(), sc = NO_SCOPE) {
   const noLink = sc.on ? pieces.filter((p) => p.short_code == null && pieceIn(sc, p)).length : (await db.prepare('SELECT COUNT(*) n FROM tr_pieces WHERE short_code IS NULL').first()).n;
   let untracked = null, untrackedCheck = null; // a failed check is its own health line, never a failed insights read
   try { untracked = await untrackedLinks(db); } catch (err) { untrackedCheck = `Short link tracking check failed: ${String(err?.message || err).slice(0, 120)}`; }
-  if (sc.on && untracked) { const map = await slugScopes(db); untracked = untracked.filter((s) => inScope(sc, map.get(s)?.platform || (PIECE_LINKS.includes(s) ? 'web' : null), null)); }
+  if (sc.on && untracked) { const map = await slugScopes(db); untracked = untracked.filter((s) => inScope(sc, map.get(String(s).toLowerCase())?.platform || (PIECE_LINKS.includes(s) ? 'web' : null), null)); }
   // The daily Skool vs Track reconcile (trackv2_collect.js reconcileSkool), its latest result whether or not it found a gap.
   const rec = await db.prepare("SELECT status, reason, last_run_at, cursor FROM tr_collectors WHERE name = 'skool_reconcile'").first().catch(() => null);
   let cur = null;
@@ -1388,7 +1389,7 @@ export async function handleTrackApi(request, env, rest) {
     if (seg[0] === 'macframes' && seg.length === 1 && m === 'GET') return json(await mfTrackView(db, sp, parseRange(sp, now), await mfScope(db, parseScope(sp)))); // macframes.io visits (src/mftrack.js)
     // macframes.io Form replies (src/mf_replies.js): JSON for the page, CSV download
     if (seg[0] === 'macframes' && seg.length === 2 && seg[1] === 'replies' && m === 'GET') return json(await scopeReplies(db, await formReplies(db, parseRange(sp, now)), parseScope(sp)));
-    if (seg[0] === 'macframes' && seg.length === 2 && seg[1] === 'replies.csv' && m === 'GET') return await formRepliesCsv(db, parseRange(sp, now), sp);
+    if (seg[0] === 'macframes' && seg.length === 2 && seg[1] === 'replies.csv' && m === 'GET') { const sc = parseScope(sp); return await formRepliesCsv(db, parseRange(sp, now), sp, sc.on ? (d) => scopeReplies(db, d, sc) : null); }
     if (seg[0] === 'mrr' && seg.length === 1 && m === 'GET') return json(await mrrView(env, now)); // Overview MRR cards (src/mrr.js)
     if (seg[0] === 'outliers' && seg.length === 1 && m === 'GET') return json(await outliers(db, parseRange(sp, now), parseScope(sp)));
     if (seg[0] === 'insights' && seg.length === 1 && m === 'GET') return json(await insights(db, parseRange(sp, now), sp.get('date'), now, parseScope(sp)));

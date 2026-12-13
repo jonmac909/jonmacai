@@ -426,6 +426,7 @@ export function mfAggregate(data = {}, opts = {}) {
   let list = [...sessions.values()].filter((s) => keep(s.entry));
   const sources = [...new Set(list.map((s) => s.entry.source || 'direct'))].sort();
   if (opts.source) list = list.filter((s) => (s.entry.source || 'direct') === opts.source);
+  const pre = list; // before Track's filter: a lead's own visit is looked up here
   if (opts.visitIn) list = list.filter((s) => opts.visitIn(s.entry)); // Track's Platform / Account filter (src/trackv2_api.js mfScope)
   const sids = new Set(list.map((s) => s.id));
   const visitors = new Set(list.map((s) => s.entry.visitor_id).filter(Boolean));
@@ -440,7 +441,11 @@ export function mfAggregate(data = {}, opts = {}) {
   // pulled the average to 0). A stored 0 ms beat is data.
   for (const s of list) s.ms = timeBy.has(s.id) ? timeBy.get(s.id) : null;
   const timed = (ss) => ss.map((s) => s.ms).filter((x) => x != null);
-  const leads = (data.leads || []).filter((l) => !Number(l.is_test) && visitors.has(l.visitor_id)).map((l) => ({ ...l }));
+  // With Track's filter a lead is in it by its own visit (the latest started before it) and its first word, so it counts
+  // under one channel only and channels never add up to more than their platform.
+  const ownVisit = (l, ss) => { const mine = ss.filter((s) => s.entry.visitor_id === l.visitor_id); return mine.filter((s) => s.entry.at <= l.created_at).pop() || mine[0]; };
+  const leadIn = (l) => { if (!opts.visitIn) return visitors.has(l.visitor_id); const s = ownVisit(l, pre); return !!s && opts.visitIn({ ...s.entry, word: l.first_word || s.entry.word || null }); };
+  const leads = (data.leads || []).filter((l) => !Number(l.is_test) && leadIn(l)).map((l) => ({ ...l }));
   const leadVisitors = new Set(leads.map((l) => l.visitor_id));
   // A lead counts for the source/campaign/country/device of the visitor's session it came in (latest one started before it).
   const leadSession = (l) => {

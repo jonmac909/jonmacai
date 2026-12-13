@@ -265,7 +265,7 @@ export async function statsResetAt(db) {
 }
 
 // Every link /track lists: skool_links rows (test links dropped), the bio links and the one-word variants.
-async function trackerLinks(db) {
+export async function trackerLinks(db) {
   const all = (await db.prepare('SELECT slug, title, youtube_url, created_at, capture FROM skool_links ORDER BY created_at DESC').all()).results || [];
   const testSlugs = new Set(all.filter(isTestLink).map((l) => l.slug)); // test links: hidden with their clicks, leads and sales
   const L = all.filter((l) => !testSlugs.has(l.slug));

@@ -96,8 +96,9 @@ export function repliesCsv(rows) {
   }
   return `${lines.join('\r\n')}\r\n`;
 }
-export async function formRepliesCsv(db, range, sp) {
-  const d = await formReplies(db, range);
+// scope(data): Track's Platform / Account filter on the replies (src/trackv2_api.js scopeReplies), or null.
+export async function formRepliesCsv(db, range, sp, scope = null) {
+  const d = scope ? await scope(await formReplies(db, range)) : await formReplies(db, range);
   const rows = filterReplies(d.rows, { status: sp.get('status') || '', variant: sp.get('variant') || '', test: sp.get('test') === '1' });
   const name = `macframes-form-replies-${range.from || 'all'}-to-${range.to}.csv`.replace(/[^\w.-]/g, '');
   return new Response(repliesCsv(rows), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });

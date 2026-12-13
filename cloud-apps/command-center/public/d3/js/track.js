@@ -584,7 +584,7 @@ function insightsView(d, route = {}) {
     ? `<ul class="tklist">${cols.map((c) => `<li><span class="pill ${isLive(c) ? 'ok' : 'bad'}">${isLive(c) ? 'Live' : 'Blocked'}</span> <b>${esc(c.name || platformLabel(codeOf(c.platform)) || 'Collector')}</b>${!isLive(c) && c.reason ? ` <span class="mut">${esc(c.reason)}</span>` : ''}${c.last_run ? ` <span class="mut">Last run ${esc(day(c.last_run))}</span>` : ''}</li>`).join('')}</ul>`
     : empty('No collectors yet');
   const docHtml = scoped ? card('Daily insights', '<p class="mut">The daily insights doc covers every platform: clear the filters to read it.</p>') : doc ? card('Daily insights', `<div class="tkmd">${mdLite(doc.text)}</div>`, `<span class="mut">${esc(doc.date)}</span>`) : '';
-  const notes = !doc || ins.length ? card(doc || scoped ? 'More notes' : 'Daily insights', insHtml, body.date ? `<span class="mut">${esc(body.date)}</span>` : '') : '';
+  const notes = !doc || ins.length ? card(doc ? 'More notes' : 'Daily insights', insHtml, body.date ? `<span class="mut">${esc(body.date)}</span>` : '') : '';
   return `${docHtml}${notes}${card('Tracking health', healthHtml)}${outlierCards(d.outliers)}${card('Collectors', colHtml)}`;
 }
 
@@ -787,7 +787,7 @@ function frRow(r, fields, open) {
   const dl = arr(fields).map(([k, label]) => `<dt>${esc(label)}</dt><dd>${r.answers && r.answers[k] != null && r.answers[k] !== '' ? esc(r.answers[k]) : DASH}</dd>`).join('');
   return `${main}<tr class="frmore"><td></td><td colspan="8"><dl class="frdl">${dl}</dl><p class="mut">${r.not_fit_reason ? `Ended: ${esc(r.not_fit_reason)} &middot; ` : ''}Last question answered: ${esc(r.last_step || DASH)}${r.lead_id ? ` &middot; lead ${esc(r.lead_id)}` : ''}</p></td></tr>`;
 }
-export function frView(d, tk = {}) {
+export function frView(d, tk = {}, route = {}) {
   if (!d) return card('Form replies', '<p class="mut">Loading form replies</p>');
   if (d.failed) return card('Form replies', '<p class="mut">Could not load the form replies. They load again when you open this page.</p>');
   const m = mfState(tk);
@@ -798,7 +798,7 @@ export function frView(d, tk = {}) {
   const statuses = [...new Set([...FR_STATUS.filter((x) => all.some((r) => r.status === x)), ...all.map((r) => r.status).filter((x) => x && !FR_STATUS.includes(x)), m.frstatus].filter(Boolean))];
   const variants = [...new Set([...all.map((r) => r.variant || 'none'), m.frvariant].filter(Boolean))].sort();
   const tests = all.filter((r) => r.test).length;
-  const csvQ = [mfRangeQuery(tk), m.frstatus ? `status=${encodeURIComponent(m.frstatus)}` : '', m.frvariant ? `variant=${encodeURIComponent(m.frvariant)}` : '', m.frtest ? 'test=1' : ''].filter(Boolean).join('&');
+  const csvQ = [mfRangeQuery(tk), scopeQuery(route).slice(1), m.frstatus ? `status=${encodeURIComponent(m.frstatus)}` : '', m.frvariant ? `variant=${encodeURIComponent(m.frvariant)}` : '', m.frtest ? 'test=1' : ''].filter(Boolean).join('&');
   const filters = `<div class="mffilters"><label>Dates <select data-mfrange>${MF_RANGES.filter(([k]) => k !== 'custom' || m.range === 'custom').map(([k, l]) => opt(k, l, m.range === k)).join('')}</select></label>
 <label>Status <select data-frstatus>${opt('', 'All statuses', !m.frstatus)}${statuses.map((x) => opt(x, x, m.frstatus === x)).join('')}</select></label>
 <label>Variant <select data-frvariant>${opt('', 'All variants', !m.frvariant)}${variants.map((x) => opt(x, x === 'none' ? 'None (/home)' : x.toUpperCase(), m.frvariant === x)).join('')}</select></label>
@@ -811,7 +811,7 @@ export function frView(d, tk = {}) {
   return card('Form replies', `${filters}${stats}${table}${dropCard}<p class="mut">Every answer from the application popup, newest first. Times are Kelowna time. Click + to see every answer; a question a reply never had (old form or new) shows a dash. Test replies (test leads and Jon's own browsers) are hidden unless Show test is on.${d.capped ? ' This range has more replies than one read holds: pick a shorter range.' : ''}</p>`, `${int(rows.length)} of ${int(all.length)}`);
 }
 
-export function mfView(d = {}, tk = {}, replies = null) {
+export function mfView(d = {}, tk = {}, replies = null, route = {}) {
   const t = d.totals || {};
   const ex = d.excluded || {};
   const left = [!d.filters?.bots && n0(ex.bots) ? `${int(ex.bots)} bot visits` : '', !d.filters?.team && n0(ex.team) ? `${int(ex.team)} team visits` : ''].filter(Boolean);
@@ -842,7 +842,7 @@ export function mfView(d = {}, tk = {}, replies = null) {
   const recent = card('Recent visits', recentRows ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>Time (Kelowna)</th><th>Source</th><th>Campaign</th><th>Where</th><th>Device</th><th>Pages</th><th class="r">Time on site</th><th>What they did</th><th>Lead</th><th>Booked</th></tr></thead><tbody>${recentRows}</tbody></table></div><p class="mut">Newest 50 visits.</p>` : '<p class="mut tkempty">No visits yet</p>');
   const leadRows = arr(d.leads_list).map((l) => `<tr><td>${esc(l.time)}</td><td>${mfBookedTxt(l)}</td><td>${esc(l.source)}</td><td>${esc(l.campaign || '')}</td><td>${l.word ? `macframes.io/${esc(l.word)}` : ''}</td><td>${esc([l.city, l.country].filter(Boolean).join(', ') || 'Unknown')}</td></tr>`).join('');
   const leadsCard = card('Leads', leadRows ? `<div class="tkwrap"><table class="tktable"><thead><tr><th>Sent the form (Kelowna)</th><th>Booked</th><th>Source</th><th>Campaign</th><th>Video link</th><th>Where</th></tr></thead><tbody>${leadRows}</tbody></table></div><p class="mut">Newest 50 leads in the range. Names and emails are in the CRM.</p>` : '<p class="mut tkempty">No leads yet</p>');
-  return `${head}${frView(replies, tk)}${leadsCard}${mfWordCard(d)}${bookDays}${timeCard}${days}${timeDays}${funnel}<div class="mfgrid">${mfTable('By source', d.by_source, 'Source')}${mfTable('By campaign', d.by_campaign, 'Campaign')}${mfTable('By country', d.by_country, 'Country (top 15)', (k) => esc(countryName(k)))}${mfTable('By device', d.by_device, 'Device')}${hourCard}${wdCard}</div>${recent}`;
+  return `${head}${frView(replies, tk, route)}${leadsCard}${mfWordCard(d)}${bookDays}${timeCard}${days}${timeDays}${funnel}<div class="mfgrid">${mfTable('By source', d.by_source, 'Source')}${mfTable('By campaign', d.by_campaign, 'Campaign')}${mfTable('By country', d.by_country, 'Country (top 15)', (k) => esc(countryName(k)))}${mfTable('By device', d.by_device, 'Device')}${hourCard}${wdCard}</div>${recent}`;
 }
 
 // ---- Landing pages (#track/landing, src/tracklanding.js): clicks, leads and sales per landing page type ----
@@ -904,7 +904,7 @@ export function renderTrack(data, route, ui = {}, now = Date.now()) {
   else if (r.view === 'leads') body = leadsView(data.main || {}, r);
   else if (r.view === 'landing') body = landingView(data.main || {}, tk);
   else if (r.view === 'home' && filtersOn(r)) body = homeView(data.main || {}, data.skool, null, null, data.recent, r);
-  else if (r.view === 'macframes') body = mfView(data.main || {}, tk, data.replies || { failed: true });
+  else if (r.view === 'macframes') body = mfView(data.main || {}, tk, data.replies || { failed: true }, r);
   else if (r.view === 'insights') body = insightsView(data, r);
   else if (r.view === 'competitors') body = competitorsView(data, tk, r);
   else body = homeView(data.main || {}, data.skool, data.audit, data.mrr, data.recent, r);

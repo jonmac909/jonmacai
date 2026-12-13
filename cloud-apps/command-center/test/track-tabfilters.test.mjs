@@ -114,6 +114,15 @@ test('macframes.io: visits, leads and word rows by word -> piece, else by source
   assert.deepEqual(M[3].body.by_word.map((w) => w.word), ['blink'], 'word rows by their piece');
   assert.equal(M[0].body.scope, null);
   assert.equal((await get(env, 'macframes?range=30d&account=ig:jonmacbiz')).body.totals.visits, 0, 'an account with no video word: no visits');
+  // Review fix: one visitor lands on /alink, later on /blink, then sends the form: the lead counts under one channel only.
+  const run = (sql, ...b) => env.DB.prepare(sql).bind(...b).run();
+  for (const [s, word, t] of [['s5', 'alink', 10000], ['s6', 'blink', 20000]]) await run("INSERT INTO mf_visits (at, kind, path, source, visitor_id, session_id, new_visitor, new_session, is_bot, team, is_test, word) VALUES (?, 'page', '/', 'youtube', 'v5', ?, 0, 1, 0, 0, 0, ?)", iso(NOW - 2 * D + t), s, word);
+  await run('INSERT INTO mf_lead_touch (lead_id, created_at, visitor_id, session_id) VALUES (?, ?, ?, ?)', 'L2', iso(NOW - 2 * D + 30000), 'v5', 's6');
+  const [, yt, jm, ai] = (await each(env, 'macframes?range=30d')).map((r) => r.body.totals.leads);
+  assert.deepEqual([yt, jm, ai], [2, 1, 1], 'the second lead counts under /blink (its own visit) only; channels add up to YouTube');
+  const h = new Headers({ 'User-Agent': 'node-test', Cookie: `${COOKIE}=${await signSession(SECRET, Math.floor(NOW / 1000) + 3600)}` });
+  const csv = await worker.fetch(new Request('https://jonmac.ai/dashboard/api/track2/macframes/replies.csv?range=30d&account=ig:jonmacbiz', { headers: h }), env, { waitUntil() {} });
+  assert.equal(csv.status, 200, 'the replies CSV takes the filter too');
 });
 
 test('Track page: every tab reads with the filters and says what counts under All only', () => {
