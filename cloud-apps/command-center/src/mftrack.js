@@ -191,7 +191,8 @@ export function trackPage(request, env, ctx, url, res, page, extra = {}) {
   }
 }
 
-// The jonmac.ai/apply* 301 hop (no cookies can be set for macframes.io here): one kind 'redirect' row, never a visit.
+// The jonmac.ai/apply* 301 hop (no cookies can be set for macframes.io here) and the macframes.io/pay|plan 302 to Commas
+// (src/b2b.js MF_CHECKOUTS, host macframes.io, path /pay or /plan): one kind 'redirect' row, never a visit.
 export function trackRedirect(request, env, ctx, url) {
   if (request.method !== 'GET') return;
   later(ctx, env, async () => {

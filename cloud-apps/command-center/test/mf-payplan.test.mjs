@@ -52,7 +52,7 @@ test('a click is logged as an mf_visits redirect row (path, utm, country), never
   const v = rows(db, "SELECT kind, host, path, utm_source, utm_campaign, country FROM mf_visits ORDER BY id");
   assert.equal(v.length, 2);
   assert.deepEqual(v[0], { kind: 'redirect', host: 'macframes.io', path: '/pay', utm_source: 'test', utm_campaign: 'dec', country: 'US' });
-  assert.equal(v[1].kind, 'redirect'); assert.equal(v[1].path, '/Plan/');
+  assert.equal(v[1].kind, 'redirect'); assert.equal(v[1].path, '/plan', 'path logged lower case, no slash');
   assert.equal(rows(db, 'SELECT COUNT(*) AS n FROM skool_clicks')[0].n, 0, 'no word click row');
 });
 

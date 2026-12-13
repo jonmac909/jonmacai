@@ -1202,6 +1202,7 @@ export function mfCheckout(path) {
   const m = /^\/([a-z]{1,10})\/?$/i.exec(String(path || ''));
   return (m && MF_CHECKOUTS.get(m[1].toLowerCase())) || null;
 }
+// The Commas URLs carry no query of their own, so the visitor's ?... is appended as sent.
 const checkoutRedirect = (to, q) => new Response(null, { status: 302, headers: { Location: q.length > 1 ? `${to}${q}` : to, 'Cache-Control': 'no-store', 'X-Robots-Tag': NOINDEX } });
 const MF_OLD = new Map([['/apply', '/'], ['/apply/', '/'], ['/apply/booked', '/booked'], ['/apply/booked/', '/booked'], ['/apply/spec', '/spec'], ['/apply/spec/', '/spec']]);
 // The raw query string as the visitor sent it (URL.search re-encodes some characters), without any #fragment.
@@ -1257,7 +1258,10 @@ export async function macframesSite(request, env, ctx, url) {
   if (url.hostname !== MF_HOST) return moved(`https://${MF_HOST}${url.pathname}${q}`); // www.macframes.io/*
   const p = url.pathname;
   if (MF_OLD.has(p)) return moved(`https://${MF_HOST}${MF_OLD.get(p)}${q}`);
-  { const to = mfCheckout(p); if (to && (request.method === 'GET' || request.method === 'HEAD')) { trackRedirect(request, env, ctx, url); return checkoutRedirect(to, q); } }
+  { const to = mfCheckout(p); if (to && (request.method === 'GET' || request.method === 'HEAD')) {
+    const u = new URL(url); u.pathname = p.replace(/\/$/, '').toLowerCase(); // logged as /pay or /plan, whatever the case
+    trackRedirect(request, env, ctx, u); return checkoutRedirect(to, q);
+  } }
   const page = MF_PAGES.get(p);
   if (page) {
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': NOINDEX } });
