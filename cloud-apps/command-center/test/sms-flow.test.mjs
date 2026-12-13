@@ -149,23 +149,23 @@ test('idempotency: a second booking event, a webhook retry and two runners at on
   assert.equal((await rows(env2, "SELECT * FROM b2b_setter_jobs WHERE kind = 'confirm_sms'")).length, 0, 'the setter keeps only the AI call');
 });
 
-test('quiet hours: outside 9:00-19:00 lead time the burst waits for the next 9:00 and the cron sends it then', async () => {
+test('quiet hours: outside 8:00-21:00 lead time (the setter WINDOW, Jon 2026-12-13) the burst waits for the next 8:00 and the cron sends it then', async () => {
   const env = makeEnv(); stubFetch(); resetClock();
   await setCfg(env, { ...READY, CONVERSATIONAL_SMS: '1' });
   const lead = await addLead(env, { tz: 'America/Toronto' });
   const night = localAt(1, 22, 'America/Toronto'); // 22:00 Toronto
   const r = await smsOnBooked(env, null, lead, { uid: 'b1', tz: 'America/Toronto' }, night);
   assert.equal(r.queued, 4);
-  const nine = localAt(2, 9, 'America/Toronto');
-  assert.equal(Date.parse(r.start), nine, 'next 9:00 local');
+  const nine = localAt(2, 8, 'America/Toronto');
+  assert.equal(Date.parse(r.start), nine, 'next 8:00 local');
   assert.equal(burstStart(night, 'America/Toronto'), nine);
   const early = localAt(2, 6, 'America/Toronto');
-  assert.equal(burstStart(early, 'America/Toronto'), nine, '6am waits for 9am the same day');
+  assert.equal(burstStart(early, 'America/Toronto'), nine, '6am waits for 8am the same day');
   const at10 = localAt(2, 10, 'America/Toronto');
   assert.equal(burstStart(at10, 'America/Toronto'), at10, 'inside the window: now');
-  assert.equal((await sendDueSms(env, night + 60 * 60e3)).sent, 0, 'nothing before 9:00');
+  assert.equal((await sendDueSms(env, night + 60 * 60e3)).sent, 0, 'nothing before 8:00');
   assert.equal(sends().length, 0);
-  virt = nine + 5 * 60e3 - Date.now(); // the 9:05 cron
+  virt = nine + 5 * 60e3 - Date.now(); // the 8:05 cron
   assert.equal((await sendDueSms(env, timing.now())).sent, 4);
   assert.equal(sends().length, 4);
   const s = sends(); for (let i = 1; i < 4; i++) assert.ok(s[i].at - s[i - 1].at >= 2000 && s[i].at - s[i - 1].at <= 4000);

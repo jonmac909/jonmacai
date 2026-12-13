@@ -19,24 +19,30 @@ let ipN = 0;
 const pc = (env, body, ip) => mf(env, '/api/b2b/precall', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip || `198.51.100.${(ipN++ % 200) + 1}` }, body: typeof body === 'string' ? body : JSON.stringify(body) });
 const ANS = { kind: 'answers', questions: ['How fast can we launch?', 'Who runs it after month 3?', ''], grades: { publishing: 'ok', hours: 'needs_work', calls: 'needs_work', topics: 'good' } };
 
-test('page: noindex, urgent bar, H1 and the 4 steps in order with the exact brief copy', async () => {
+test('page: noindex, urgent bar, demo H1, the 3 steps in order, then the optional section (Jon 2026-12-13 brief copy)', async () => {
   const h = await page();
   const t = txt(h);
   assert.match(h, /<meta name="robots" content="noindex, nofollow">/);
-  assert.ok(t.includes('<div class="urgent" role="status">Important: your call is booked, but not confirmed yet. Complete the 4 steps below.</div>'));
+  assert.match(h, /<title>Your demo is booked · MacFrames<\/title>/);
+  assert.ok(t.includes('<div class="urgent" role="status">Important: your demo is booked, but not confirmed yet. Complete the 3 steps below.</div>'));
   assert.ok(t.indexOf('class="urgent"') < t.indexOf('class="bk-top"'), 'bar on top');
-  assert.ok(t.includes('<h1 id="bkh">Your strategy call with Jon is booked</h1>'));
+  assert.ok(t.includes('<h1 id="bkh">Your MacFrames demo is booked</h1>'));
+  assert.ok(t.includes('<p class="bkg" id="bkGen">Your demo time and Google Meet link are in your confirmation email.</p>'), 'generic line without a time');
   const steps = [...t.matchAll(/<h2 class="sh" id="s\dh"><span class="sn">(Step \d)<\/span> ([^<]+)<\/h2>/g)].map((m) => `${m[1]}: ${m[2]}`);
-  assert.deepEqual(steps, ['Step 1: Watch this video', 'Step 2: Add the call to your calendar and invite anyone who decides with you',
-    'Step 3: Send us 3 questions and grade your business', 'Step 4: Watch these videos so you show up prepared']);
+  assert.deepEqual(steps, ['Step 1: Check your email for your confirmation', 'Step 2: Add the demo to your calendar', 'Step 3: Watch the prep video']);
+  assert.doesNotMatch(h, /id="step-4"|data-yt=/, 'no Step 4 videos');
+  assert.ok(t.indexOf('id="step-3"') < t.indexOf('id="optional"') && t.indexOf('id="optional"') < t.indexOf('id="pf"'), 'questions + grade are optional, after the 3 steps');
   for (const s of [
+    "Your confirmation with the Google Meet link is on its way. Can't find it? Check your spam and promotions folders.",
     "Google may send the invite as 'Invitation from an unknown sender'. Open it, click Add to calendar, then Yes.",
-    'To invite someone, open the event in your calendar and add their email under Add guests.',
-    '<p class="note"><b>Before your call:</b> Join from a computer, somewhere quiet, with your camera on, not while driving. Plan for 30 minutes. If someone decides with you, like a partner, add them to the invite.</p>',
-    "Add 3 questions you want answered on our call, then rate 4 areas of your content system so Jon starts the call with what matters most to you.",
+    '<p class="note"><b>Before your demo:</b> Join from a computer, somewhere quiet, with your camera on, not while driving. Plan for 30 minutes. If someone decides with you, like a partner, add them to the invite.</p>',
+    'The agenda, how MacFrames works, and what to have ready. Also at <a href="/prep">macframes.io/prep</a>.',
+    '<h2 id="oph">Optional: help Jon prepare</h2>',
+    'Not required. If you have a few minutes, this helps Jon make the demo as useful as possible.',
+    "Add 3 questions you want answered on the demo, then rate 4 areas of your content system so Jon starts with what matters most to you.",
     '<legend>3 questions you want answered on our call</legend>', 'Grade 4 areas of your content system today',
     '>Send my answers</button>', '<p>Thanks. Jon will review these before your call.</p>', '>Change my answers</button>',
-    '<h2 id="lh">Share your channels / content</h2>',
+    '<h3 class="sh" id="lh">Share your channels / content</h3>',
     "If you haven't shared your links yet, send them at least 24 hours before our call so we can review your channel before we meet.",
     '>+ Add another link</button>', '>Send links</button>', "<p>Got it. We'll review these before your call.</p>", '>Add more links</button>',
   ]) assert.ok(t.includes(s), s);
@@ -45,6 +51,11 @@ test('page: noindex, urgent bar, H1 and the 4 steps in order with the exact brie
   assert.match(h, /href="\/apply\/brand\/macframes-icon-32\.png"/, 'favicon');
   assert.deepEqual(priceProblems(h), []);
   assert.doesNotThrow(() => new Function(h.match(/<script>([\s\S]*?)<\/script>/)[1]));
+  // a lead who gets Emily's texts: Step 1 is "Confirm by text"
+  const s = txt(pages.bookedPage({}, undefined, { sms: true }));
+  assert.ok(s.includes('<span class="sn">Step 1</span> Confirm by text</h2>'));
+  assert.ok(s.includes("Emily from Jon's team just texted you. Reply YES to confirm your demo."));
+  assert.doesNotMatch(s, /Check your email for your confirmation/);
 });
 
 test('Step 3 grades: 4 areas x Good / OK / Needs work with the exact descriptions', async () => {
@@ -58,10 +69,10 @@ test('Step 3 grades: 4 areas x Good / OK / Needs work with the exact description
   ]);
 });
 
-test('Step 1: blank THANKS_VSL_URL = dark placeholder; the setting is read per request; YouTube/Vimeo/mp4/Loom players, no speed buttons', async () => {
+test('Step 3 prep video: blank THANKS_VSL_URL = dark placeholder; the setting is read per request; YouTube/Vimeo/mp4/Loom players, no speed buttons', async () => {
   const db = sqliteD1(); const env = { DB: db };
   let h = await page(env);
-  const s1 = (x) => x.match(/<section class="bs" id="step-1"[\s\S]*?<\/section>/)[0];
+  const s1 = (x) => x.match(/<section class="bs" id="step-3"[\s\S]*?<\/section>/)[0];
   assert.match(s1(h), /data-vsl="placeholder"/); assert.ok(s1(h).includes('Watch your 2-minute call prep video — coming right up'));
   assert.doesNotMatch(s1(h), /class="speed"/);
   await db.prepare("INSERT INTO b2b_config (key, value, updated_at) VALUES ('THANKS_VSL_URL', 'https://youtu.be/abcdefghijk', 'x')").run();
@@ -77,12 +88,9 @@ test('Step 1: blank THANKS_VSL_URL = dark placeholder; the setting is read per r
   assert.match(dash.renderSettings({ config: {}, config_keys: b2b.CONFIG_KEYS }), /data-key="THANKS_VSL_URL"/);
 });
 
-test('Step 4: Jon\'s 4 showcase videos as playable click-to-play cards in a 2-column grid; list is data-driven', async () => {
+test('no Step 4 on /booked (the prep video replaced it); prepVideos stays data-driven for other pages', async () => {
   const h = await page();
-  const s4 = h.match(/<section class="bs" id="step-4"[\s\S]*?<\/section>/)[0];
-  assert.deepEqual([...s4.matchAll(/data-yt="([\w-]+)"/g)].map((m) => m[1]), pages.PROOF_VIDEOS.map((v) => v.id));
-  assert.match(h, /@media\(min-width:760px\)\{\.vgrid\{grid-template-columns:repeat\(2/);
-  assert.match(h, /var b=e\.target\.closest&&e\.target\.closest\('\.vplay'\)/, 'same click-to-play player script');
+  assert.doesNotMatch(h, /id="step-4"|Watch these videos so you show up prepared/);
   const custom = pages.prepVideos({ BOOKED_VIDEO_URLS: 'https://youtu.be/zzzzzzzzzzz\nhttps://example.com/clip.mp4\njavascript:x' });
   assert.equal((custom.match(/data-yt="zzzzzzzzzzz"/g) || []).length, 1); assert.match(custom, /<video src="https:\/\/example\.com\/clip\.mp4"/);
   assert.doesNotMatch(custom, /javascript/);

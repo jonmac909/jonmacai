@@ -1,4 +1,4 @@
-// Booking follow-up funnel (src/b2b_followup.js, Jon 2026-12-12): Email 1 / Email 2 / moved email, SMS 1, 2a, 2b, 3, 4,
+// Booking follow-up funnel (src/b2b_followup.js, Jon 2026-12-13): Email 1 / Email 2 / moved email, SMS 1, 2, the nudge, 4,
 // day-before, moved; Emily's text replies; the jon@macframes.io reply inbox. Isolated simulation: no real network (fetch is
 // a stub that records every request and refuses unknown hosts), no real waiting (timing.sleep advances a virtual clock).
 import test from 'node:test';
@@ -7,7 +7,7 @@ import { createHmac, generateKeyPairSync, sign as edSign } from 'node:crypto';
 import { sqliteD1 } from './sqlited1.mjs';
 import { routeB2B, checkConfig } from '../src/b2b.js';
 import {
-  timing, planNew, email2At, sms3At, sms4At, dayBeforeAt, firstContactAt, localAt, relDay, zoneShort, cityOf, clock, longDay,
+  timing, planNew, email2At, sms3At, nudgeAt, SMS2_GAP_MS, sms4At, dayBeforeAt, firstContactAt, localAt, relDay, zoneShort, cityOf, clock, longDay,
   email1, email2, emailMoved, smsBody, links, icsFor, classifySms, isConfirm, replyPart, mimeText, isCanadian, runFollowups,
   handleInboundEmail, bookingFromCal,
 } from '../src/b2b_followup.js';
@@ -102,7 +102,7 @@ test('Email 2: 9:00 on the call day, 7:00 when the call is before 11:00; same-da
   assert.equal(new Date(email2At(now, T('2026-12-14T15:00:00Z'), 'America/New_York')).toISOString(), '2026-12-14T12:00:00.000Z', '10:00 ET -> 7:00 ET');
 });
 
-test('SMS timing: first contact 8 AM-9 PM else 9 AM; SMS 3 +3 h in 9-7 else next 9 AM; SMS 4 2 h before; day-before 11 AM', () => {
+test('SMS timing: first contact 8 AM-9 PM else 9 AM; SMS 2 seconds later; one nudge +2 h in 8-9 else next 8 AM; SMS 4 2 h before; day-before 11 AM', () => {
   assert.equal(firstContactAt(T('2026-12-12T16:30:00Z'), VAN), T('2026-12-12T16:30:00Z'), '8:30 now');
   assert.equal(firstContactAt(T('2026-12-13T04:30:00Z'), VAN), T('2026-12-13T04:30:00Z'), '20:30 now');
   assert.equal(new Date(firstContactAt(T('2026-12-13T05:30:00Z'), VAN)).toISOString(), '2026-12-13T17:00:00.000Z', '21:30 -> 9:00 next day');
@@ -116,14 +116,19 @@ test('SMS timing: first contact 8 AM-9 PM else 9 AM; SMS 3 +3 h in 9-7 else next
   assert.equal(sms4At(T('2026-12-12T20:00:00Z'), T('2026-12-15T17:20:00Z'), VAN), null, 'call 9:20: within 30 min of 9 AM, skipped');
   assert.equal(new Date(dayBeforeAt(T('2026-12-12T20:00:00Z'), start, VAN)).toISOString(), '2026-12-14T19:00:00.000Z', '11:00 the day before');
   assert.equal(dayBeforeAt(T('2026-12-12T20:00:00Z'), T('2026-12-14T22:00:00Z'), VAN), null, 'under 3 days out: none');
+  // the nudge: 2 h after SMS 2; after 9 PM it waits for 8 AM; skipped when the call comes first
+  assert.equal(new Date(nudgeAt(T('2026-12-12T20:00:00Z'), start, VAN)).toISOString(), '2026-12-12T22:00:00.000Z', '12:00 + 2 h');
+  assert.equal(new Date(nudgeAt(T('2026-12-13T03:30:00Z'), start, VAN)).toISOString(), '2026-12-13T16:00:00.000Z', '19:30 + 2 h = 21:30 -> 8:00 next day');
+  assert.equal(nudgeAt(T('2026-12-12T20:00:00Z'), T('2026-12-12T22:20:00Z'), VAN), null, 'call at 14:20: comes first, skipped');
   const plan = planNew(T('2026-12-12T20:00:00Z'), start, VAN, { email: true, sms: true }).map(([k]) => k);
-  assert.deepEqual(plan, ['email1', 'email2', 'sms1', 'sms2a', 'sms2b', 'sms3', 'sms4', 'daybefore']);
+  assert.deepEqual(plan, ['email1', 'email2', 'sms1', 'sms2', 'sms_nudge', 'sms4', 'daybefore']);
   assert.deepEqual(planNew(T('2026-12-12T20:00:00Z'), start, VAN, { email: true, sms: false }).map(([k]) => k), ['email1', 'email2'], 'no consent: emails only');
   const p2 = Object.fromEntries(planNew(T('2026-12-12T20:00:00Z'), start, VAN, { email: true, sms: true }).map(([k, , t]) => [k, t]));
-  assert.equal(p2.sms2a - p2.sms1, 60e3); assert.ok(p2.sms2b - p2.sms2a >= 3000 && p2.sms2b - p2.sms2a <= 10000);
-  // short notice: booked 40 min ahead: Email 1 + SMS 1/2a/2b, no Email 2, no SMS 3/4
+  assert.equal(p2.sms2 - p2.sms1, SMS2_GAP_MS); assert.ok(SMS2_GAP_MS > 0 && SMS2_GAP_MS <= 60e3, 'SMS 2 within a minute');
+  assert.equal(p2.sms_nudge - p2.sms2, 2 * 3600e3, 'nudge 2 h after SMS 2');
+  // short notice: booked 40 min ahead: Email 1 + SMS 1/2, no Email 2, no nudge, no SMS 4
   const short = planNew(T('2026-12-12T20:00:00Z'), T('2026-12-12T20:40:00Z'), VAN, { email: true, sms: true }).map(([k]) => k);
-  assert.deepEqual(short, ['email1', 'sms1', 'sms2a', 'sms2b']);
+  assert.deepEqual(short, ['email1', 'sms1', 'sms2']);
   assert.equal(localAt(T('2026-03-08T20:00:00Z'), VAN, 9), T('2026-03-08T16:00:00Z'), 'DST day: 9:00 PDT');
 });
 
@@ -151,15 +156,15 @@ test('wording: Email 1 subject/body, Email 2 plain text, the texts; attendee tz,
   assert.equal(email2(ny).subject, 'Today at 12:30 PM ET: our MacFrames call');
   assert.match(email1(ny).text, /at 12:30pm \(New York Time\) on Monday, December 14, 2026/);
   const sendAt = T('2026-12-13T20:00:00Z'); // Sunday noon: the call is tomorrow
-  assert.equal(smsBody('sms1', bk, sendAt), 'MacFrames: your call with Jon is booked for Mon Dec 14 at 9:30am PT. Emily from Jon\'s team will text you here in a minute. Reply STOP to opt out.');
-  assert.equal(smsBody('sms2a', bk, sendAt), "Hey Sarah, I'm Emily from Jon's team at MacFrames! Just saw you booked your call with Jon tomorrow at 9:30am PT, wanted you to have this number before then in case anything comes up.");
-  assert.equal(smsBody('sms2b', bk, sendAt), "By the way Sarah, what's the 1 thing you'd want your AI content machine to handle first? Just so Jon knows where to start when you talk.");
-  assert.equal(smsBody('sms3', bk, sendAt), 'Hey did my last text come through okay?');
+  assert.equal(smsBody('sms1', bk, sendAt), "Hey Sarah, this is Emily from Jon Mac's team at MacFrames. I saw you booked your demo with Jon for Monday, December 14 at 9:30am PT! Reply STOP to opt out.");
+  assert.equal(smsBody('sms2', bk, sendAt), "Can you do me a quick favor? Reply YES if you're 100% confirmed for that time. If it doesn't work, just tell me and I'll help you find a better one.");
+  assert.equal(smsBody('sms_nudge', bk, sendAt), 'Hey Sarah, just checking you saw my last text. Are you still good for Monday, December 14 at 9:30am PT? Just reply YES.');
+  for (const k of ['sms2a', 'sms2b', 'sms3']) assert.equal(smsBody(k, bk, sendAt), null, `${k} is gone`);
   assert.equal(smsBody('sms4', bk, T('2026-12-14T17:00:00Z')), 'Hi Sarah, this is Jon with MacFrames. We have a call today at 9:30am PT, just wanted to confirm you have the link?');
   { const s4 = smsBody('sms4', bk, T('2026-12-14T17:00:00Z')); assert.match(s4, /^[A-Za-z0-9 @$\n\r!"#%&'()*+,\-./:;<=>?]*$/, 'SMS 4 is GSM-7 (no emoji)'); assert.ok(s4.length <= 160, 'SMS 4 is 1 segment'); }
   assert.equal(smsBody('daybefore', bk, T('2026-12-13T19:00:00Z')), 'Hey Sarah, Emily again from Jon\'s team. Still good for your call with Jon tomorrow at 9:30am PT?');
-  assert.equal(smsBody('sms2a', bk, T('2026-12-10T20:00:00Z')).includes('on Monday at 9:30am PT'), true, 'relative day');
-  for (const k of ['sms1', 'sms2a', 'sms2b', 'sms3', 'sms4', 'daybefore', 'sms_moved']) assert.match(smsBody(k, bk, sendAt), /^[A-Za-z0-9 @$\n\r!"#%&'()*+,\-./:;<=>?]*$/, `${k} is GSM-7`);
+  assert.equal(smsBody('sms4', bk, T('2026-12-10T20:00:00Z')).includes('on Monday at 9:30am PT'), true, 'relative day');
+  for (const k of ['sms1', 'sms2', 'sms_nudge', 'sms4', 'daybefore', 'sms_moved']) assert.match(smsBody(k, bk, sendAt), /^[A-Za-z0-9 @$\n\r!"#%&'()*+,\-./:;<=>?]*$/, `${k} is GSM-7`);
   assert.equal(relDay(T('2026-12-21T17:30:00Z'), sendAt, VAN), 'on Mon Dec 21');
   assert.equal(zoneShort(T('2026-07-01T17:00:00Z'), VAN), 'PT'); assert.equal(zoneShort(T('2026-12-01T17:00:00Z'), 'America/Chicago'), 'CT');
   assert.equal(cityOf('America/Los_Angeles'), 'Los Angeles'); assert.equal(clock(T('2026-12-14T17:30:00Z'), VAN, { pad: true }), '09:30am'); assert.equal(longDay(T('2026-12-14T17:30:00Z'), VAN), 'Monday, December 14');
@@ -202,7 +207,7 @@ test('booking: Email 1 within the webhook, before anything else; duplicates harm
   assert.equal(lead2.stage, 'Call Booked'); assert.ok(lead2.call_at);
 });
 
-test('booking with consent (Canada): SMS 1 at once, 2a +60 s, 2b a few s later, from our number; SMS 3/4/day-before queued; Emily call queued', async () => {
+test('booking with consent (Canada): SMS 1 at once, SMS 2 seconds later, from our number; nudge/SMS 4/day-before queued; Emily call queued', async () => {
   stubFetch(); virt = 0;
   const env = makeEnv();
   await setCfg(env, { ...LIVE, SETTER_ENABLED: '1', TELNYX_ASSISTANT_ID: 'assistant-1' });
@@ -210,30 +215,32 @@ test('booking with consent (Canada): SMS 1 at once, 2a +60 s, 2b a few s later, 
   const lead = await addLead(env, { tz });
   await hook(env, 'BOOKING_CREATED', lead, { start: days(5), tz });
   let f = await byKind(env, lead.id);
-  assert.deepEqual(Object.keys(f).sort(), ['daybefore', 'email1', 'email2', 'sms1', 'sms2a', 'sms2b', 'sms3', 'sms4'].sort());
+  assert.deepEqual(Object.keys(f).sort(), ['daybefore', 'email1', 'email2', 'sms1', 'sms2', 'sms4', 'sms_nudge'].sort());
   assert.equal(f.email1.status, 'sent'); assert.equal(f.sms1.status, 'sent');
   const t1 = texts();
   assert.equal(t1.length, 1); assert.equal(t1[0].body.from, OUR); assert.equal(t1[0].body.to, lead.phone);
+  assert.match(t1[0].body.text, /^Hey Sarah, this is Emily from Jon Mac's team at MacFrames\. I saw you booked your demo with Jon for \w+day, \w+ \d+ at .+! Reply STOP to opt out\.$/);
   assert.ok(emails()[0].at <= t1[0].at, 'Email 1 goes before SMS 1');
   assert.deepEqual((await rows(env, 'SELECT kind, status FROM b2b_setter_jobs')).map((x) => x.kind), ['ai_call']);
-  // the minute cron: 2a and 2b
+  // the minute cron: SMS 2
   virt = 50e3;
   await runFollowups(env);
   f = await byKind(env, lead.id);
-  assert.equal(f.sms2a.status, 'sent'); assert.equal(f.sms2b.status, 'sent');
+  assert.equal(f.sms2.status, 'sent');
   const t = texts();
-  assert.equal(t.length, 3);
-  assert.ok(t[1].at - t[0].at >= 59e3, '2a about 60 s after SMS 1'); assert.ok(t[2].at - t[1].at >= 3e3 && t[2].at - t[1].at <= 10e3, '2b a few s after 2a');
-  assert.match(t[2].body.text, /^By the way Sarah, what's the 1 thing/);
+  assert.equal(t.length, 2);
+  assert.ok(t[1].at - t[0].at >= SMS2_GAP_MS - 1e3 && t[1].at - t[0].at <= 60e3, 'SMS 2 within a minute of SMS 1');
+  assert.match(t[1].body.text, /^Can you do me a quick favor\? Reply YES if you're 100% confirmed/);
   // running again sends nothing twice
   await runFollowups(env); await runFollowups(env);
-  assert.equal(texts().length, 3); assert.equal(emails().length, 1);
+  assert.equal(texts().length, 2); assert.equal(emails().length, 1);
   // delivery status from Telnyx (message.finalized, signed)
   const raw = JSON.stringify({ data: { id: 'evt-fin', event_type: 'message.finalized', payload: { id: f.sms1.provider_id, to: [{ phone_number: lead.phone, status: 'delivered' }] } } });
   const ts = Math.floor(Date.now() / 1000);
   await call(env, '/api/b2b/telnyx/events', post(raw, { 'telnyx-timestamp': String(ts), 'telnyx-signature-ed25519': edSign(null, Buffer.from(`${ts}|${raw}`), privateKey).toString('base64') }));
   assert.equal((await byKind(env, lead.id)).sms1.delivery, 'delivered');
-  for (const k of ['sms3', 'sms4', 'daybefore', 'email2']) assert.equal(f[k].status, 'queued', k);
+  for (const k of ['sms_nudge', 'sms4', 'daybefore', 'email2']) assert.equal(f[k].status, 'queued', k);
+  assert.ok(Date.parse(f.sms_nudge.due_at) - Date.parse(f.sms2.due_at) >= 2 * 3600e3 - 1e3, 'nudge 2 h after SMS 2');
 });
 
 test('US numbers wait for 10DLC; test rows only reach listed test contacts; Started / Not a fit leads get nothing at all', async () => {
@@ -284,7 +291,7 @@ test('US numbers wait for 10DLC; test rows only reach listed test contacts; Star
   assert.equal((await fu(env, other.id)).length, 0);
 });
 
-test('reschedule: Email 1 never again, one "moved" email and text, Email 2 / SMS 3 / SMS 4 / day-before requeued for the new time', async () => {
+test('reschedule: Email 1 never again, one "moved" email and text, Email 2 / nudge / SMS 4 / day-before requeued for the new time', async () => {
   stubFetch(); virt = 0;
   const env = makeEnv();
   await setCfg(env, LIVE);
@@ -298,7 +305,8 @@ test('reschedule: Email 1 never again, one "moved" email and text, Email 2 / SMS
   const all = await fu(env, lead.id);
   assert.equal(all.filter((r) => r.kind === 'email1').length, 1, 'one Email 1 per chain');
   assert.equal(all.filter((r) => r.kind === 'sms1').length, 1);
-  for (const k of ['email2', 'sms3', 'sms4', 'daybefore']) {
+  assert.equal(all.filter((r) => r.kind === 'sms2').length, 1);
+  for (const k of ['email2', 'sms_nudge', 'sms4', 'daybefore']) {
     assert.equal(all.find((r) => r.id === oldRows[k].id).status, 'cancelled', `old ${k} cancelled`);
     const nu = all.filter((r) => r.kind === k && r.booking_uid === 'r2');
     assert.equal(nu.length, 1, `new ${k}`); assert.equal(nu[0].status, 'queued');
@@ -352,7 +360,7 @@ test('cancel: everything pending is cancelled; CREATED after CANCELLED and an ol
   assert.ok(live.some((r) => r.uid === 'c'), 'the newest booking stays live');
 });
 
-test('Emily (text replies): 2b answer to notes + thanks, "no" after SMS 4 gets the Meet link, "yes" confirms once, reschedule link + Jon, AI question honest, STOP stops texts and calls', async () => {
+test('Emily (text replies): YES confirms once and gets the prep video, the nudge is cancelled, "no" after SMS 4 gets the Meet link, reschedule link + Jon, AI question honest, STOP stops texts and calls', async () => {
   stubFetch(); virt = 0;
   const env = makeEnv();
   await setCfg(env, { ...LIVE, SETTER_ENABLED: '1', TELNYX_ASSISTANT_ID: 'assistant-1' });
@@ -361,13 +369,20 @@ test('Emily (text replies): 2b answer to notes + thanks, "no" after SMS 4 gets t
   await hook(env, 'BOOKING_CREATED', lead, { uid: 'e1', start: days(5), tz });
   virt = 50e3; await runFollowups(env);
   const say = async (text) => (await call(env, '/api/b2b/telnyx/events', (() => { const raw = JSON.stringify({ data: { id: `in-${Math.random()}`, event_type: 'message.received', payload: { direction: 'inbound', from: { phone_number: lead.phone }, to: [{ phone_number: OUR }], text } } }); const ts = Math.floor(Date.now() / 1000); return post(raw, { 'telnyx-timestamp': String(ts), 'telnyx-signature-ed25519': edSign(null, Buffer.from(`${ts}|${raw}`), privateKey).toString('base64') }); })())).json();
-  const a = await say('Turning my long videos into shorts every week');
-  assert.equal(a.intent, 'answer');
-  const l = (await rows(env, 'SELECT notes FROM b2b_leads WHERE id = ?', lead.id))[0];
-  assert.match(l.notes, /First thing for the AI content machine: Turning my long videos into shorts every week/);
-  assert.match(texts().at(-1).body.text, /^Love that, thanks Sarah!/);
-  assert.doesNotMatch(texts().at(-1).body.text, /\$|price|book|offer/i, 'no pitch');
-  assert.equal((await byKind(env, lead.id)).sms3.status, 'cancelled', 'a reply cancels SMS 3');
+  assert.equal((await byKind(env, lead.id)).sms2.status, 'sent');
+  const yes = await say('YES');
+  assert.equal(yes.intent, 'confirm'); assert.equal(yes.confirmed, true);
+  assert.equal(texts().at(-1).body.text, "Awesome, Jon's looking forward to it! Will you watch this short video before the call? macframes.io/prep It shows the agenda and how MacFrames works, so we can hit the ground running. Any questions, just text me here.");
+  assert.doesNotMatch(texts().at(-1).body.text, /\$|price|offer/i, 'no pitch');
+  const nu = (await byKind(env, lead.id)).sms_nudge;
+  assert.equal(nu.status, 'cancelled', 'a reply cancels the nudge'); assert.equal(nu.error, 'lead replied');
+  const c = (await rows(env, 'SELECT stage, confirmed_at, confirmed_via FROM b2b_leads WHERE id = ?', lead.id))[0];
+  assert.equal(c.stage, 'Confirmed'); assert.equal(c.confirmed_via, 'sms');
+  const cb = (await rows(env, "SELECT confirmed_at, confirmed_via FROM b2b_bookings WHERE uid = 'e1'"))[0];
+  assert.ok(cb.confirmed_at); assert.equal(cb.confirmed_via, 'sms');
+  const nText = texts().length;
+  assert.equal((await say('yes')).confirmed, false, 'no double confirm');
+  assert.equal(texts().length, nText, 'no second prep text');
   // SMS 4 then "no"
   await env.DB.prepare("UPDATE b2b_followup SET status = 'sent', sent_at = ? WHERE lead_id = ? AND kind = 'sms4'").bind(new Date(timing.now()).toISOString(), lead.id).run();
   const no = await say('no');
@@ -375,14 +390,6 @@ test('Emily (text replies): 2b answer to notes + thanks, "no" after SMS 4 gets t
   const odd = await say('my dog ate my laptop lol');
   assert.equal(odd.intent, 'other'); assert.match(texts().at(-1).body.text, /^Thanks Sarah! Jon will cover it with you on the call\.$/);
   assert.ok(emails().some((e) => e.body.to[0] === JON_INBOX && /did not understand/.test(e.body.subject)), 'unknown text flagged to Jon');
-  const yes = await say('Yes got it, thanks!');
-  assert.equal(yes.intent, 'confirm'); assert.equal(yes.confirmed, true);
-  assert.match(texts().at(-1).body.text, /^Perfect, thanks Sarah! You're all set (today|tomorrow|on \w+day) at /);
-  const c = (await rows(env, 'SELECT stage, confirmed_at, confirmed_via FROM b2b_leads WHERE id = ?', lead.id))[0];
-  assert.equal(c.stage, 'Confirmed'); assert.equal(c.confirmed_via, 'sms');
-  const nText = texts().length;
-  assert.equal((await say('yes')).confirmed, false, 'no double confirm');
-  assert.equal(texts().length, nText, 'no second "all set" text');
   const ai = await say('wait are you a bot?');
   assert.equal(ai.intent, 'ai_question'); assert.match(texts().at(-1).body.text, /^Yes, I'm Jon's AI assistant/);
   const price = await say('how much does it cost?');
@@ -406,6 +413,9 @@ test('Emily (text replies): 2b answer to notes + thanks, "no" after SMS 4 gets t
   assert.equal(classifySms('can you send the link?', null), 'send_link');
   assert.equal(classifySms('I need to cancel', null), 'cancel');
   assert.equal(classifySms('yes', 'daybefore'), 'confirm');
+  assert.equal(classifySms('YES', 'sms2'), 'confirm'); assert.equal(classifySms('Yes!', 'sms_nudge'), 'confirm');
+  assert.equal(classifySms('no', 'sms2'), 'reschedule', '"no" to SMS 2: that time does not work');
+  assert.equal(classifySms('nope', 'sms_nudge'), 'reschedule');
   assert.equal(isConfirm("Yes but I can't make it"), false);
   assert.equal(classifySms('Thanks so much!', 'daybefore'), 'ack');
   assert.equal(classifySms('thank you', null), 'ack');

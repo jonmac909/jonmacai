@@ -92,6 +92,8 @@ function leadCard(l, nowMs, selectedId) {
   else if (l.app_page === '/go') chips.push(`<span class="chip" title="/go headline variant">/go ${esc(String(l.app_variant || '?').toUpperCase())}</span>`);
   if (l.not_fit_reason && l.not_fit_reason !== 'Not a fit') chips.push(`<span class="chip" title="why the application ended">${esc(l.not_fit_reason)}</span>`);
   if (l.call_outcome) chips.push(`<span class="chip" title="AI call outcome">call: ${esc(l.call_outcome)}</span>`);
+  else if (Array.isArray(l.calls) && l.calls.length) chips.push(`<span class="chip" title="Emily's call">call: ${esc(callState(l.calls[l.calls.length - 1]))}</span>`);
+  if (l.confirmed_at) chips.push(`<span class="chip" title="Confirmed by ${esc(l.confirmed_via || '?')}">confirmed${l.confirmed_via ? ' (' + esc(l.confirmed_via) + ')' : ''}</span>`);
   if (l.is_test) chips.push('<span class="chip test">test</span>');
   const sm = l.sms || null;
   if (sm && sm.needs_jon_at) chips.push('<span class="chip warn" title="SMS needs Jon">SMS: needs Jon</span>');
@@ -219,7 +221,28 @@ function fmtBooking(b, tz) {
   try { return new Date(t).toLocaleString('en-US', { timeZone: tz || undefined, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }); } catch { return new Date(t).toISOString(); }
 }
 // Booking follow-ups (src/b2b_followup.js): every email and text with its status and real delivery status.
-const FU_LABEL = { email1: 'Email 1 (booked)', email2: 'Email 2 (day of call)', email2_test: 'Email 2 (test copy)', email_moved: 'Email (call moved)', sms1: 'SMS 1', sms2a: 'SMS 2a', sms2b: 'SMS 2b', sms3: 'SMS 3', sms4: 'SMS 4', daybefore: 'SMS day before', sms_moved: 'SMS (call moved)', jon_notify: 'Note to Jon', forward: 'Reply forwarded to Jon' };
+const FU_LABEL = { email1: 'Email 1 (booked)', email_resend: 'Email 1 again (asked on the call)', email2: 'Email 2 (day of call)', email2_test: 'Email 2 (test copy)', email_moved: 'Email (call moved)', sms1: 'SMS 1', sms2: 'SMS 2 (reply YES)', sms_nudge: 'SMS nudge (no reply)', sms2a: 'SMS 2a', sms2b: 'SMS 2b', sms3: 'SMS 3', sms4: 'SMS 4', daybefore: 'SMS day before', sms_moved: 'SMS (call moved)', jon_notify: 'Note to Jon', forward: 'Reply forwarded to Jon' };
+// Emily's calls (src/telnyx_setter.js b2b_setter_jobs, kind ai_call): call 1 / the retry, status, outcome and her notes.
+export function callState(r) {
+  if (r.status === 'queued' || (r.status === 'scheduled' && Date.parse(r.due_at) > Date.now())) return 'scheduled';
+  if (r.outcome === 'Voicemail') return 'voicemail';
+  if (r.status === 'missed' || r.outcome === 'No Answer') return 'no answer';
+  if (r.status === 'done' || r.notes) return 'answered';
+  if (r.status === 'scheduled') return 'calling';
+  return r.status; // cancelled / skipped / failed / expired
+}
+export function renderCalls(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) return '';
+  const item = (r) => {
+    const st = callState(r);
+    const conf = /^Confirmed: yes/m.test(r.notes || '') || r.outcome === 'Confirmed' ? 'yes' : st === 'answered' ? 'no' : null;
+    const notes = String(r.notes || '').split('\n').filter((x) => !/^Confirmed:/.test(x));
+    return `<li class="${r.status === 'failed' ? 'warn' : ''}"><b>Call ${esc(r.attempt || 1)}</b> · ${esc(st)} · ${esc(fmtDate(r.due_at))}${conf ? ` · Confirmed: ${esc(conf)}` : ''}${r.error ? ` <span class="muted">(${esc(r.error)})</span>` : ''}` +
+      (notes.length ? `<div class="muted">${notes.map(esc).join('<br>')}</div>` : '') + '</li>';
+  };
+  return `<div class="blk"><h3>Emily's calls</h3><ul class="fu">${list.map(item).join('')}</ul></div>`;
+}
 export function renderFollowups(rows) {
   const list = Array.isArray(rows) ? rows : [];
   if (!list.length) return '';
@@ -352,6 +375,7 @@ export function renderLead(lead, data, opts = {}) {
     `<div class="blk"><h3>Timeline</h3>${dl(tl)}</div>` +
     (Array.isArray(l.precall) && l.precall.length ? `<div class="blk"><h3>Pre-call prep (macframes.io/booked)</h3>${l.precall.map(renderPrecall).join('')}</div>` : '') +
     renderSmsThread(l.sms, l) +
+    renderCalls(l.calls) +
     renderFollowups(l.followup) +
     `<div class="blk"><h3><label for="lp-notes">Notes</label></h3><textarea id="lp-notes">${esc(l.notes || '')}</textarea>` +
     `<div class="row"><button type="button" class="btn" data-act="notes">Save notes</button></div></div>` +

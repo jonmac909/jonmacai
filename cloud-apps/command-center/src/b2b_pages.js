@@ -1188,22 +1188,41 @@ ${appModal(cfg, paths)}`;
 // Step 3 + links post to /api/b2b/precall, Step 4 videos = BOOKED_VIDEO_URLS or Jon's 4 showcase videos. The booking time
 // comes only from ?start= (ISO, sent by the Cal.com bookingSuccessful handler in BOOK_JS) and is used for display and the
 // calendar buttons only; nothing about it is trusted or stored.
+// v3 (Jon 2026-12-13): the MacFrames Demo. 3 steps: 1 confirm by text (SMS on for this lead) or check the confirmation
+// email, 2 add to calendar (Google unknown-sender tip kept), 3 the prep video (same as macframes.io/prep). The real day/time
+// and the Meet link replace the mock calendar card (the Meet link only when it rode along from Cal.com or the stored booking
+// has the same start). The 3 questions + grade and the links form are an optional section. No testimonials (none approved
+// as stand-alone clips).
 export const BOOKED_COPY = {
-  urgent: 'Important: your call is booked, but not confirmed yet. Complete the 4 steps below.',
-  h1: 'Your strategy call with Jon is booked',
-  h1Time: 'Your call with Jon is ',
+  urgent: 'Important: your demo is booked, but not confirmed yet. Complete the 3 steps below.',
+  h1: 'Your MacFrames demo is booked',
+  h1Time: 'Your MacFrames demo with Jon is ',
+  when: 'When',
+  meet: 'Google Meet',
+  meetJoin: 'Join on Google Meet',
+  meetNone: 'The Google Meet link is in your confirmation email.',
+  whenNone: 'Your demo time and Google Meet link are in your confirmation email.',
+  s1sms: 'Confirm by text',
+  s1smsSub: 'Emily from Jon\'s team just texted you. Reply YES to confirm your demo.',
+  s1email: 'Check your email for your confirmation',
+  s1emailSub: 'Your confirmation with the Google Meet link is on its way. Can\'t find it? Check your spam and promotions folders.',
+  s3prep: 'Watch the prep video',
+  s3prepSub: 'The agenda, how MacFrames works, and what to have ready. Also at',
+  optional: 'Optional: help Jon prepare',
+  optionalSub: 'Not required. If you have a few minutes, this helps Jon make the demo as useful as possible.',
   s1: 'Watch this video',
   vslPlaceholder: 'Watch your 2-minute call prep video — coming right up',
   sound: 'Click for sound',
-  s2: 'Add the call to your calendar and invite anyone who decides with you',
+  s2: 'Add the demo to your calendar',
   s2google: 'Add to Google Calendar',
   s2ics: 'Add to iCal / Outlook',
   s2none: 'Your calendar invite is in your email from Cal.com.',
   s2a: 'Google may send the invite as \'Invitation from an unknown sender\'. Open it, click Add to calendar, then Yes.',
   s2b: 'To invite someone, open the event in your calendar and add their email under Add guests.',
   s2check: 'Join from a computer, somewhere quiet, with your camera on, not while driving. Plan for 30 minutes. If someone decides with you, like a partner, add them to the invite.',
+  s2checkLead: 'Before your demo:',
   s3: 'Send us 3 questions and grade your business',
-  s3sub: 'Add 3 questions you want answered on our call, then rate 4 areas of your content system so Jon starts the call with what matters most to you.',
+  s3sub: 'Add 3 questions you want answered on the demo, then rate 4 areas of your content system so Jon starts with what matters most to you.',
   s3q: '3 questions you want answered on our call',
   s3grade: 'Grade 4 areas of your content system today',
   s3send: 'Send my answers',
@@ -1235,7 +1254,7 @@ const GRADE_LEVELS = [['good', 'Good'], ['ok', 'OK'], ['needs_work', 'Needs work
 // Booking time helpers, shipped to the browser as window.mfCal (bookedCal.toString()) and imported by the tests as-is.
 // parse(): ISO start only (Cal.com startTime), year 2024-2100; the event is always 30 minutes; meet: https link or ''.
 export function bookedCal() {
-  var TITLE = 'Strategy call with Jon (MacFrames)', MIN = 30;
+  var TITLE = 'MacFrames Demo with Jon', MIN = 30;
   var ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})$/;
   // meeting link: https, ASCII only, on a known video host (a crafted /booked link can't brand someone else's link as ours)
   var MEET = /^https:\/\/([A-Za-z0-9-]+\.)*(cal\.com|meet\.google\.com|zoom\.us|teams\.microsoft\.com|daily\.co|whereby\.com)(\/[!#-;=?-~]*)?$/;
@@ -1245,14 +1264,16 @@ export function bookedCal() {
     var y = new Date(a).getUTCFullYear(); if (y < 2024 || y > 2100) return null;
     return { start: new Date(a), end: new Date(a + MIN * 60000), meet: typeof meet === 'string' && meet.length <= 300 && MEET.test(meet) ? meet : '' };
   }
-  function headline(d, tz) {
+  function headline(d, tz) { return 'Your MacFrames demo with Jon is ' + when(d, tz); }
+  // "Thursday, December 17 at 2:00 PM PST" in the visitor's time zone (or tz)
+  function when(d, tz) {
     var o = { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true, timeZoneName: 'short' }, p = {};
     if (tz) o.timeZone = tz;
     new Intl.DateTimeFormat('en-US', o).formatToParts(d).forEach(function (x) { p[x.type] = x.value; });
-    return ('Your call with Jon is ' + p.weekday + ', ' + p.month + ' ' + p.day + ' at ' + p.hour + ':' + p.minute + ' ' + (p.dayPeriod || '') + ' ' + (p.timeZoneName || '')).replace(/\s+/g, ' ').trim();
+    return (p.weekday + ', ' + p.month + ' ' + p.day + ' at ' + p.hour + ':' + p.minute + ' ' + (p.dayPeriod || '') + ' ' + (p.timeZoneName || '')).replace(/\s+/g, ' ').trim();
   }
   function z(d) { return d.toISOString().replace(/\.\d{3}/, '').replace(/[-:]/g, ''); }
-  function details(r) { return 'Your strategy call with Jon from MacFrames (30 minutes).\n' + (r.meet ? 'Join: ' + r.meet : 'The join link is in your Cal.com confirmation email.'); }
+  function details(r) { return 'Your MacFrames demo with Jon (30 minutes).\n' + (r.meet ? 'Join: ' + r.meet : 'The Google Meet link is in your confirmation email.'); }
   function google(r) {
     return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(TITLE) + '&dates=' + z(r.start) + '/' + z(r.end) +
       '&details=' + encodeURIComponent(details(r)) + (r.meet ? '&location=' + encodeURIComponent(r.meet) : '');
@@ -1267,7 +1288,7 @@ export function bookedCal() {
     L.push('END:VEVENT', 'END:VCALENDAR');
     return L.map(fold).join('\r\n') + '\r\n';
   }
-  return { parse: parse, headline: headline, google: google, ics: ics, title: TITLE, minutes: MIN };
+  return { parse: parse, headline: headline, when: when, google: google, ics: ics, title: TITLE, minutes: MIN };
 }
 
 const SND = '<svg width="14" height="14" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg>';
@@ -1312,7 +1333,6 @@ export function prepVideos(cfg) {
 // style addresses only; no screenshots, no Google logos. role="img" + aria-label so screen readers get one sentence.
 const HIT = (t) => `<span class="mk-hit">${t}</span>`;
 const MOCK_MAIL = `<div class="mock" role="img" aria-label="Example Gmail invite: click Add to calendar, then Yes."><div class="mk-ban"><b>This event isn't in your calendar yet</b><span>You haven't interacted with invites@example.com before. Do you want to automatically add this and future invitations from them to your calendar?</span>${HIT('Add to calendar')}</div><div class="mk-body"><p class="mk-l">When</p><p>Thursday, Dec 17 · 2pm – 2:30pm (your time zone)</p><p class="mk-l">Guests</p><p>MacFrames · <span class="mk-m">organizer</span></p><p>you@yourbusiness.com</p><p class="mk-a">View all guest info</p><p class="mk-l">Reply <span class="mk-m">for you@yourbusiness.com</span></p><div class="mk-rsvp">${HIT('Yes')}<span>No</span><span>Maybe</span><span>More options</span></div></div></div>`;
-const MOCK_CAL = `<div class="mock" role="img" aria-label="Example Google Calendar event: add their email under Add guests."><div class="mk-cal"><p class="mk-t">Strategy call with Jon (MacFrames)</p><p class="mk-m">Thursday, December 17 · 2:00pm – 2:30pm</p><div class="mk-cols"><div class="mk-left"><div class="mk-tabs"><span class="on">Event details</span><span>Find a time</span></div><p class="mk-in">Video call link</p><p class="mk-in">Add description</p></div><div class="mk-right"><div class="mk-tabs"><span class="on">Guests</span><span>Rooms</span></div><p class="mk-add">${HIT('Add guests')}</p><p class="mk-m">3 guests</p><p class="mk-g"><i style="background:#2563EB">M</i>MacFrames <span class="mk-m">· organizer</span></p><p class="mk-g"><i style="background:#0B7A43">Y</i>you@yourbusiness.com</p><p class="mk-g"><i style="background:#8E24AA">P</i>partner@yourbusiness.com</p><span class="mk-save">Save</span></div></div></div></div>`;
 
 const ARROW = '<div class="arw" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg></div>';
 const stepH = (n, id, text) => `<h2 class="sh" id="${id}"><span class="sn">Step ${n}</span> ${esc(text)}</h2>`;
@@ -1395,6 +1415,11 @@ legend{font-weight:700;font-size:15px;padding:0;margin:0 0 10px}
 .lsec h2{font-size:clamp(24px,4.4vw,34px);margin-bottom:8px}
 .lsub{text-align:center;color:var(--muted);max-width:600px;margin:0 auto 20px}
 .bkf .wrap{flex-direction:column;align-items:center;text-align:center;gap:14px}
+.bkd{max-width:560px;margin:clamp(14px,3vw,20px) auto 0;background:var(--el);border:1px solid var(--el-line);border-radius:14px;padding:14px 18px;box-shadow:var(--el-shadow);text-align:center}.bkd[hidden],.bkg[hidden]{display:none}
+.bkd p{margin:0}.bkd .bkl{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.04em;margin-top:8px}.bkd .bkl:first-child{margin-top:0}
+.bkd .bkw{font-weight:700;font-size:clamp(16px,2.6vw,18px)}.bkd a{color:var(--blue-text);font-weight:700}
+.bkg{text-align:center;color:var(--muted);margin:clamp(12px,3vw,16px) auto 0;max-width:640px}
+.s1c{max-width:640px;margin:0 auto;text-align:center;color:var(--ink);font-size:clamp(15px,2.4vw,17px)}
 `;
 
 const PRECALL_LINKS_MAX_UI = 10; // = PRECALL_LINKS_MAX in b2b.js
@@ -1412,11 +1437,12 @@ var __name=window.__name||function(f){return f};
 window.mfCal=(${bookedCal.toString()})();
 (function(){
 ${VSL_SOUND_JS}
-var q=new URLSearchParams(location.search);
-var bt=window.mfCal.parse(q.get('start'),q.get('end'),q.get('meet'));
-if(bt){var hh=document.getElementById('bkh');if(hh)hh.textContent=window.mfCal.headline(bt.start);
+var q=new URLSearchParams(location.search),bd=document.getElementById('bkd');
+var bt=window.mfCal.parse(q.get('start'),q.get('end'),q.get('meet')||(bd&&bd.getAttribute('data-meet'))||'');
+if(bt){bd.hidden=false;document.getElementById('bkGen').hidden=true;document.getElementById('bkWhen').textContent=window.mfCal.when(bt.start)+' (30 minutes)';
+ var mm=document.getElementById('bkMeet');if(bt.meet){mm.textContent='';var ma=document.createElement('a');ma.href=bt.meet;ma.target='_blank';ma.rel='noopener';ma.textContent=${JSON.stringify(BOOKED_COPY.meetJoin)};mm.appendChild(ma)}
  document.getElementById('calNone').hidden=true;document.getElementById('calBtns').hidden=false;document.getElementById('calG').href=window.mfCal.google(bt);
- document.getElementById('calI').addEventListener('click',function(){var u=URL.createObjectURL(new Blob([window.mfCal.ics(bt)],{type:'text/calendar;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='macframes-strategy-call.ics';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},5000)});
+ document.getElementById('calI').addEventListener('click',function(){var u=URL.createObjectURL(new Blob([window.mfCal.ics(bt)],{type:'text/calendar;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='macframes-demo.ics';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},5000)});
 }
 function pick(){for(var i=0;i<arguments.length;i++){var v=q.get(arguments[i]);if(v)return v.slice(0,254)}return ''}
 var cx={lead:pick('lead','lead_id','metadata[lead_id]'),email:pick('email','attendee_email','attendeeEmail'),ref:pick('uid','bookingUid','booking_uid','bookingId')};
@@ -1458,16 +1484,22 @@ document.getElementById('lfMore').addEventListener('click',function(){setRows(st
 })();
 `;
 
-export function bookedPage(cfg, paths = APPLY_PATHS) {
+// view (src/b2b_followup.js bookedView): { sms: the lead gets Emily's texts, meet: the stored Meet link of the booking that
+// starts at ?start= }. Nothing else from the database reaches the page.
+export function bookedPage(cfg, paths = APPLY_PATHS, view = {}) {
   const c = BOOKED_COPY;
+  const sms = !!view?.sms;
+  const meet = typeof view?.meet === 'string' && /^https:\/\/meet\.google\.com\/[a-z0-9-]+$/i.test(view.meet) ? view.meet : '';
   const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
   const grades = GRADES.map(([k, label, desc]) => `<fieldset class="grade"><legend>${esc(label)}</legend><div class="gt">${GRADE_LEVELS.map(([v, lab], i) => `<label class="gopt"><input type="radio" name="${k}" value="${v}"><span class="gl"><span class="dot d-${v}" aria-hidden="true"></span>${lab}</span><span class="gd">${esc(desc[i])}</span></label>`).join('')}</div></fieldset>`).join('\n');
   const body = `<div class="urgent" role="status">${esc(c.urgent)}</div>
 <main class="wrap bk">
 <div class="bk-top">${logoImg(30)}</div>
 <h1 id="bkh">${esc(c.h1)}</h1>
-<section class="bs" id="step-1" aria-labelledby="s1h">${stepH(1, 's1h', c.s1)}
-${thanksVsl(cfg.THANKS_VSL_URL)}
+<div class="bkd" id="bkd" hidden${meet ? ` data-meet="${esc(meet)}"` : ''}><p class="bkl">${esc(c.when)}</p><p class="bkw" id="bkWhen"></p><p class="bkl">${esc(c.meet)}</p><p id="bkMeet">${esc(c.meetNone)}</p></div>
+<p class="bkg" id="bkGen">${esc(c.whenNone)}</p>
+<section class="bs" id="step-1" aria-labelledby="s1h">${stepH(1, 's1h', sms ? c.s1sms : c.s1email)}
+<p class="s1c">${esc(sms ? c.s1smsSub : c.s1emailSub)}</p>
 </section>
 ${ARROW}
 <section class="bs" id="step-2" aria-labelledby="s2h">${stepH(2, 's2h', c.s2)}
@@ -1475,12 +1507,16 @@ ${ARROW}
 <p class="calnone" id="calNone">${esc(c.s2none)}</p>
 <p class="cap">${esc(c.s2a)}</p>
 ${MOCK_MAIL}
-<p class="cap">${esc(c.s2b)}</p>
-${MOCK_CAL}
-<p class="note"><b>Before your call:</b> ${esc(c.s2check)}</p>
+<p class="note"><b>${esc(c.s2checkLead)}</b> ${esc(c.s2check)}</p>
 </section>
 ${ARROW}
-<section class="bs" id="step-3" aria-labelledby="s3h">${stepH(3, 's3h', c.s3)}
+<section class="bs" id="step-3" aria-labelledby="s3h">${stepH(3, 's3h', c.s3prep)}
+<p class="cap">${esc(c.s3prepSub)} <a href="/prep">macframes.io/prep</a>.</p>
+${thanksVsl(cfg.THANKS_VSL_URL)}
+</section>
+<section class="bs lsec" id="optional" aria-labelledby="oph"><h2 id="oph">${esc(c.optional)}</h2>
+<p class="lsub">${esc(c.optionalSub)}</p>
+<h3 class="sh" id="s3h-q">${esc(c.s3)}</h3>
 <p class="sub3">${esc(c.s3sub)}</p>
 <div class="ecard">
 <form id="pf" novalidate>
@@ -1495,11 +1531,7 @@ ${grades}
 <div class="okbox" id="pfDone" hidden><p>${esc(c.s3done)}</p><button type="button" class="btn ghost" id="pfEdit">${esc(c.s3change)}</button></div>
 </div>
 </section>
-${ARROW}
-<section class="bs" id="step-4" aria-labelledby="s4h">${stepH(4, 's4h', c.s4)}
-<div class="vgrid">${prepVideos(cfg)}</div>
-</section>
-<section class="bs lsec" id="links" aria-labelledby="lh"><h2 id="lh">${esc(c.links)}</h2>
+<section class="bs" id="links" aria-labelledby="lh"><h3 class="sh" id="lh">${esc(c.links)}</h3>
 <p class="lsub">${esc(c.linksSub)}</p>
 <div class="ecard">
 <form id="lf" novalidate>
@@ -1513,7 +1545,7 @@ ${ARROW}
 </section>
 </main>
 ${footer('by Jon Mac', mfLinks(paths, `<a href="https://macframes.io/">macframes.io</a> &middot; <a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`), 'bkf', mfNote(paths))}`;
-  return shell('Your call is booked · MacFrames', body, { extraCss: BOOKED_CSS, script: BOOKED_JS + MEDIA_JS + (isMf(paths) ? TRACK_JS : '') });
+  return shell('Your demo is booked · MacFrames', body, { extraCss: BOOKED_CSS, script: BOOKED_JS + MEDIA_JS + (isMf(paths) ? TRACK_JS : '') });
 }
 
 // macframes.io/prep (Jon 2026-12-13): the call prep video on its own page, linked from Emily's "YES" text. One line, the

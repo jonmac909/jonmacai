@@ -131,7 +131,7 @@ test('send_sms_link: refuses model numbers/URLs/extra fields, toggle OFF, no con
   assert.equal(calls[0].url, 'https://api.telnyx.com/v2/messages');
   assert.equal(calls[0].body.to, LEAD_PHONE);
   assert.equal(calls[0].body.from, READY.TELNYX_FROM);
-  assert.match(calls[0].body.text, /^Here is the link to book your MacFrames strategy call with Jon's team: https:\/\/cal\.com\/jonmac\/strategy\?/);
+  assert.match(calls[0].body.text, /^Here is the link to book your MacFrames demo with Jon: https:\/\/cal\.com\/jonmac\/strategy\?/);
   assert.match(calls[0].body.text, /Reply STOP to opt out\.$/);
   assert.doesNotMatch(calls[0].body.text, /\$|price|cost/i);
   // daily cap
@@ -163,7 +163,7 @@ test('toggle ON but no consent / opted out / test row: nothing queued, nothing s
   assert.equal(calls.length, 0);
 });
 
-test('toggle ON + consent: only Emily\'s AI call at +20 min (9am-7pm lead time, event id stored); emails and texts are the follow-up funnel\'s', async () => {
+test('toggle ON + consent: only Emily\'s AI call at +2 min (8am-9pm lead time, event id stored); emails and texts are the follow-up funnel\'s', async () => {
   const env = makeEnv();
   await setCfg(env, READY);
   const lead = await addLead(env);
@@ -174,13 +174,13 @@ test('toggle ON + consent: only Emily\'s AI call at +20 min (9am-7pm lead time, 
   const jobs = await rows(env, 'SELECT * FROM b2b_setter_jobs ORDER BY id');
   assert.deepEqual(jobs.map((x) => x.kind), ['ai_call']);
   for (const x of jobs) {
-    assert.ok(inWindow(Date.parse(x.due_at), 'America/Toronto'), `${x.kind} ${x.due_at} inside 9am-7pm Toronto`);
+    assert.ok(inWindow(Date.parse(x.due_at), 'America/Toronto'), `${x.kind} ${x.due_at} inside 8am-9pm Toronto`);
     assert.equal(x.status, 'scheduled');
     assert.ok(x.telnyx_event_id, `${x.kind} has a Telnyx id`);
   }
   assert.ok(!calls.some((c) => c.url.endsWith('/messages')), 'no setter text');
   const ai = jobs.find((x) => x.kind === 'ai_call');
-  assert.ok(Date.parse(ai.due_at) >= Date.now() + 19 * 60e3);
+  assert.ok(Date.parse(ai.due_at) >= Date.now() + 100e3, 'about 2 minutes after the booking (or the next 8 AM)');
   for (const c of calls) assert.ok(c.url.startsWith('https://api.telnyx.com/v2/'));
   const ev = calls.filter((c) => c.url.endsWith('/scheduled_events'));
   assert.ok(ev.every((c) => c.body.telnyx_end_user_target === LEAD_PHONE && c.body.telnyx_agent_target === READY.TELNYX_FROM));
@@ -188,38 +188,43 @@ test('toggle ON + consent: only Emily\'s AI call at +20 min (9am-7pm lead time, 
   assert.equal((await rows(env, 'SELECT * FROM b2b_reminders')).length, 0, 'setter replaces the old reminder rows');
 });
 
-test('daytime window: 9am-7pm in the lead time zone', () => {
+test('daytime window: 8am-9pm in the lead time zone (Jon 2026-12-13)', () => {
   const tz = 'America/Toronto'; // EST (UTC-5) in December
   const at = (s) => Date.parse(s);
-  assert.equal(new Date(nextInWindow(at('2026-12-11T06:00:00Z'), tz)).toISOString(), '2026-12-11T14:00:00.000Z', '01:00 -> 09:00');
+  assert.equal(new Date(nextInWindow(at('2026-12-11T06:00:00Z'), tz)).toISOString(), '2026-12-11T13:00:00.000Z', '01:00 -> 08:00');
   assert.equal(new Date(nextInWindow(at('2026-12-11T17:00:00Z'), tz)).toISOString(), '2026-12-11T17:00:00.000Z', 'noon stays');
-  assert.equal(new Date(nextInWindow(at('2026-12-12T00:30:00Z'), tz)).toISOString(), '2026-12-12T14:00:00.000Z', '19:30 -> 09:00 next day');
-  assert.equal(new Date(lastInWindow(at('2026-12-11T12:30:00Z'), tz)).toISOString(), '2026-12-10T23:59:00.000Z', '07:30 -> 18:59 the day before');
-  assert.equal(new Date(lastInWindow(at('2026-12-12T01:00:00Z'), tz)).toISOString(), '2026-12-11T23:59:00.000Z', '20:00 -> 18:59 same day');
-  assert.ok(inWindow(at('2026-12-11T14:00:00Z'), tz) && !inWindow(at('2026-12-12T00:00:00Z'), tz), '19:00 itself is outside');
+  assert.equal(new Date(nextInWindow(at('2026-12-12T00:30:00Z'), tz)).toISOString(), '2026-12-12T00:30:00.000Z', '19:30 stays');
+  assert.equal(new Date(nextInWindow(at('2026-12-12T02:30:00Z'), tz)).toISOString(), '2026-12-12T13:00:00.000Z', '21:30 -> 08:00 next day');
+  assert.equal(new Date(lastInWindow(at('2026-12-11T12:30:00Z'), tz)).toISOString(), '2026-12-11T01:59:00.000Z', '07:30 -> 20:59 the day before');
+  assert.equal(new Date(lastInWindow(at('2026-12-12T03:00:00Z'), tz)).toISOString(), '2026-12-12T01:59:00.000Z', '22:00 -> 20:59 same day');
+  assert.ok(inWindow(at('2026-12-11T13:00:00Z'), tz) && inWindow(at('2026-12-12T01:59:00Z'), tz) && !inWindow(at('2026-12-12T02:00:00Z'), tz) && !inWindow(at('2026-12-11T12:59:00Z'), tz), '08:00 in, 21:00 itself out');
   assert.equal(validTz('Not/AZone'), null); assert.equal(validTz('Europe/London'), 'Europe/London');
   const now = at('2026-12-11T03:00:00Z'); // 22:00 Toronto
   const plan = planJobs({ email: 'a@b.c' }, { start: '2026-12-11T14:30:00Z' }, now, tz); // meeting 09:30 next day
   assert.ok(plan.filter((p) => p.channel !== 'email').every((p) => inWindow(p.due, tz)));
-  assert.equal(new Date(plan.find((p) => p.kind === 'confirm_sms').due).toISOString(), '2026-12-11T14:00:00.000Z', 'late-night booking: text waits for 09:00');
-  assert.equal(new Date(plan.find((p) => p.kind === 'ai_call').due).toISOString(), '2026-12-11T14:00:00.000Z', 'call moved to 09:00');
-  assert.ok(!plan.some((p) => p.kind === 'sms_1h' || p.kind === 'sms_24h'), '08:30 reminder would move before now: dropped');
-  const late = planJobs({}, { start: '2026-12-11T14:10:00Z' }, now, tz);
-  assert.ok(!late.some((p) => p.kind === 'ai_call'), 'no confirmation call within 15 min of the meeting');
+  assert.equal(new Date(plan.find((p) => p.kind === 'confirm_sms').due).toISOString(), '2026-12-11T13:00:00.000Z', 'late-night booking: text waits for 08:00');
+  assert.equal(new Date(plan.find((p) => p.kind === 'ai_call').due).toISOString(), '2026-12-11T13:00:00.000Z', 'call moved to 08:00');
+  assert.ok(!plan.some((p) => p.kind === 'sms_24h'), 'the 24 h reminder would be before now: dropped');
+  const day = planJobs({}, { start: '2026-12-11T20:00:00Z' }, at('2026-12-11T17:00:00Z'), tz); // booked at noon for 15:00
+  assert.equal(new Date(day.find((p) => p.kind === 'ai_call').due).toISOString(), '2026-12-11T17:02:00.000Z', 'daytime: the call goes 2 minutes after booking');
+  const late = planJobs({}, { start: '2026-12-11T13:10:00Z' }, now, tz); // demo at 08:10, the first call time is 08:00
+  assert.ok(!late.some((p) => p.kind === 'ai_call'), 'skipped: the demo starts within 15 min of the first possible call');
 });
-test('missed AI call: retries max 3 attempts in total, then stops', async () => {
+test('missed AI call: one retry 2 h later (2 attempts in total), then stops', async () => {
   const env = makeEnv();
   await setCfg(env, READY);
   const lead = await addLead(env, { call_at: daysAhead(6) });
   stubFetch();
   await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', lead.id, daysAhead(6)));
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 3; i++) {
     const job = (await rows(env, "SELECT * FROM b2b_setter_jobs WHERE kind = 'ai_call' ORDER BY id DESC LIMIT 1"))[0];
     const raw = JSON.stringify({ data: { id: `ins-${i}`, event_type: 'conversation_insight_result', payload: { conversation_id: `c${i}`, results: [{ insight_id: 'o', result: 'No Answer' }, { insight_id: 's', result: 'Nobody picked up.' }], metadata: { lead_id: lead.id, job_id: String(job.id) } } } });
     assert.equal((await call(env, '/api/b2b/telnyx/insights', post(raw, signed(raw)))).status, 200);
   }
   const ai = await rows(env, "SELECT attempt, status FROM b2b_setter_jobs WHERE kind = 'ai_call' ORDER BY id");
-  assert.deepEqual(ai.map((x) => x.attempt), [1, 2, 3]);
+  assert.deepEqual(ai.map((x) => x.attempt), [1, 2]);
+  const [a1, a2] = await rows(env, "SELECT due_at FROM b2b_setter_jobs WHERE kind = 'ai_call' ORDER BY id");
+  assert.ok(Date.parse(a2.due_at) - Date.now() >= 2 * 3600e3 - 60e3, `retry about 2 h later (${a1.due_at} -> ${a2.due_at})`);
   assert.equal(Math.max(...ai.map((x) => x.attempt)), MAX_CALL_ATTEMPTS);
   assert.ok(ai.every((x) => x.status === 'missed'));
   const l = (await rows(env, 'SELECT * FROM b2b_leads WHERE id = ?', lead.id))[0];
@@ -345,7 +350,7 @@ test('assistant: Telnyx model + Ultra voice, says it is an AI, no money words, t
   assert.match(a.instructions, /say so any time someone asks if you are a real person, a bot or an AI/);
   assert.ok(a.instructions.includes(PRICE_ANSWER));
   const all = [a.instructions, a.greeting, JSON.stringify(a.dynamic_variables), JSON.stringify(a.tools)].join('\n');
-  assert.doesNotMatch(all, /\$|dollar|\bprice is|\bpricing|\bfee\b|\busd\b/i);
+  assert.doesNotMatch(all.split(PRICE_ANSWER).join(''), /\$|dollar|\bprice is|\bpricing|\bfee\b|\busd\b/i, 'only the exact pricing line');
   assert.ok(a.tools.filter((t) => t.type === 'webhook').every((t) => t.webhook.url.startsWith('https://jonmac.ai/api/b2b/telnyx/tools/') && t.webhook.headers.some((h) => h.value.includes('{{#integration_secret}}'))));
   assert.equal(buildGreeting('Zoe'), '{{opening}}'); assert.ok(a.dynamic_variables.opening.includes('Emily')); assert.ok(buildInstructions('Zoe').startsWith('You are Zoe'));
   assert.equal(e164('604 555 0142'), '+16045550142'); assert.equal(e164('12'), null);

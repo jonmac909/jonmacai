@@ -21,10 +21,13 @@ const START = '2026-12-12T02:00:00.000Z'; // Friday Dec 11, 6:00 PM PST
 function runPage(html, search) {
   const els = {};
   const mk = (id) => ({ id, hidden: id === 'calBtns', textContent: '', href: '', on: {}, elements: { q1: { value: '', focus() {} }, q2: { value: '' }, q3: { value: '' } },
-    addEventListener(n, f) { this.on[n] = f; }, querySelector: () => mk('_'), querySelectorAll: () => [], setAttribute() {}, removeAttribute() {}, appendChild() {}, focus() {} });
+    addEventListener(n, f) { this.on[n] = f; }, querySelector: () => mk('_'), querySelectorAll: () => [], getAttribute(n) { return (this.attrs || {})[n] ?? null; }, setAttribute() {}, removeAttribute() {}, appendChild(c) { (this.kids ||= []).push(c); }, focus() {} });
   const get = (id) => (els[id] ||= mk(id));
   const blobs = [];
   const document = { documentElement: { getAttribute: () => 'dark', setAttribute() {} }, getElementById: get, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, createElement: () => ({ click() { blobs.push(this.download); }, remove() {} }), body: { appendChild() {} } };
+  // data-meet on #bkd (the stored Meet link the server put on the page)
+  const dm = html.match(/<div class="bkd" id="bkd" hidden data-meet="([^"]+)"/);
+  if (dm) get('bkd').attrs = { 'data-meet': dm[1].replace(/&amp;/g, '&') };
   const ctx = { document, location: { search }, URLSearchParams, URL: Object.assign(function () {}, { createObjectURL: (b) => { blobs.push(b); return 'blob:x'; }, revokeObjectURL() {} }),
     Blob: class { constructor(p, o) { this.text = p.join(''); this.type = o.type; } }, localStorage: { getItem: () => null, setItem() {} }, navigator: {}, setTimeout() {}, Intl, Date, fetch() {}, addEventListener() {}, matchMedia: () => ({ matches: false }) };
   ctx.window = ctx;
@@ -34,18 +37,31 @@ function runPage(html, search) {
 
 test('planted: headline from ?start= in the visitor time zone; fallback without (or with bad) params', async () => {
   const C = pages.bookedCal();
-  assert.equal(C.headline(C.parse(START).start, 'America/Los_Angeles'), 'Your call with Jon is Friday, December 11 at 6:00 PM PST');
-  assert.equal(C.headline(C.parse(START).start, 'America/New_York'), 'Your call with Jon is Friday, December 11 at 9:00 PM EST');
+  assert.equal(C.headline(C.parse(START).start, 'America/Los_Angeles'), 'Your MacFrames demo with Jon is Friday, December 11 at 6:00 PM PST');
+  assert.equal(C.headline(C.parse(START).start, 'America/New_York'), 'Your MacFrames demo with Jon is Friday, December 11 at 9:00 PM EST');
+  assert.equal(C.when(C.parse(START).start, 'America/Los_Angeles'), 'Friday, December 11 at 6:00 PM PST');
   for (const bad of [null, '', 'tomorrow', '2026-13-45T99:00:00Z', '<script>', '1999-01-01T00:00:00Z', '2026-12-12', `${START}${'0'.repeat(40)}`]) assert.equal(C.parse(bad), null, String(bad));
   const html = await (await mf({ DB: sqliteD1() }, '/booked')).text();
-  assert.ok(html.includes('<h1 id="bkh">Your strategy call with Jon is booked</h1>'), 'server fallback headline');
-  // page script: with a valid start it rewrites the H1 (textContent, never HTML) and shows the calendar buttons
+  assert.ok(html.includes('<h1 id="bkh">Your MacFrames demo is booked</h1>'), 'server headline');
+  // page script: with a valid start it fills the When box (textContent, never HTML), hides the generic line and shows the
+  // calendar buttons; the H1 stays as served
   const on = runPage(html, `?lead=l_0123456789abcdef&start=${encodeURIComponent(START)}&end=x`);
-  assert.match(on.get('bkh').textContent, /^Your call with Jon is \w+day, December 1[12] at \d{1,2}:00 (AM|PM) \S+$/);
+  assert.match(on.get('bkWhen').textContent, /^\w+day, December 1[12] at \d{1,2}:00 (AM|PM) \S+ \(30 minutes\)$/);
+  assert.equal(on.get('bkd').hidden, false); assert.equal(on.get('bkGen').hidden, true);
+  assert.equal(on.get('bkh').textContent, '', 'H1 untouched');
   assert.equal(on.get('calBtns').hidden, false); assert.equal(on.get('calNone').hidden, true);
+  assert.equal(on.get('bkMeet').kids, undefined, 'no Meet link: the "in your email" line stays');
   const off = runPage(html, '?start=%3Cimg%20src%3Dx%3E');
-  assert.equal(off.get('bkh').textContent, '', 'bad start: H1 untouched (server fallback stays)');
+  assert.equal(off.get('bkWhen').textContent, '', 'bad start: no time shown');
+  assert.notEqual(off.get('bkGen').hidden, true, 'bad start: the generic line stays');
   assert.equal(off.get('calBtns').hidden, true, 'no time: buttons hidden');
+  // the stored Meet link (server side, only when the booking matches ?start=) becomes the Join link and the calendar location
+  const withMeet = pages.bookedPage({}, undefined, { meet: 'https://meet.google.com/abc-defg-hij' });
+  assert.match(withMeet, /<div class="bkd" id="bkd" hidden data-meet="https:\/\/meet\.google\.com\/abc-defg-hij">/);
+  const m = runPage(withMeet, `?start=${encodeURIComponent(START)}`);
+  assert.equal(m.get('bkMeet').kids[0].href, 'https://meet.google.com/abc-defg-hij'); assert.equal(m.get('bkMeet').kids[0].textContent, 'Join on Google Meet');
+  assert.match(new URL(m.get('calG').href).searchParams.get('details'), /Join: https:\/\/meet\.google\.com\/abc-defg-hij/);
+  for (const bad of ['https://evil.example/x', 'javascript:alert(1)', 'https://meet.google.com/x"><script>']) assert.doesNotMatch(pages.bookedPage({}, undefined, { meet: bad }), /id="bkd" hidden data-meet/, bad);
   assert.ok(html.includes('<p class="calnone" id="calNone">Your calendar invite is in your email from Cal.com.</p>'));
 });
 
@@ -55,17 +71,17 @@ test('planted: Google Calendar link and .ics are a correct 30-minute event, meet
   const g = new URL(C.google(r));
   assert.equal(`${g.origin}${g.pathname}`, 'https://calendar.google.com/calendar/render');
   assert.equal(g.searchParams.get('action'), 'TEMPLATE');
-  assert.equal(g.searchParams.get('text'), 'Strategy call with Jon (MacFrames)');
+  assert.equal(g.searchParams.get('text'), 'MacFrames Demo with Jon');
   assert.equal(g.searchParams.get('dates'), '20261212T020000Z/20261212T023000Z', '30 minutes, not the end param');
   assert.match(g.searchParams.get('details'), /Join: https:\/\/app\.cal\.com\/video\/abc123/);
   const ics = C.ics(r, new Date('2026-12-10T00:00:00Z'));
   assert.ok(ics.startsWith('BEGIN:VCALENDAR\r\nVERSION:2.0\r\n') && ics.endsWith('END:VCALENDAR\r\n'));
-  for (const l of ['DTSTART:20261212T020000Z', 'DTEND:20261212T023000Z', 'SUMMARY:Strategy call with Jon (MacFrames)', 'LOCATION:https://app.cal.com/video/abc123']) assert.ok(ics.includes(`\r\n${l}\r\n`), l);
+  for (const l of ['DTSTART:20261212T020000Z', 'DTEND:20261212T023000Z', 'SUMMARY:MacFrames Demo with Jon', 'LOCATION:https://app.cal.com/video/abc123']) assert.ok(ics.includes(`\r\n${l}\r\n`), l);
   assert.ok(ics.split('\r\n').every((l) => l.length <= 75), 'lines folded at 75');
   for (const bad of ['javascript:alert(1)', 'http://x.test/a', 'https://x.test/"><script>', 'https://no-tld', 'https://evil.example/join', 'https://cal.com.evil.example/x', 'https://zoom.us/j/1 2', 'https://meet.google.com/ä']) assert.equal(C.parse(START, '', bad).meet, '', bad);
   for (const ok of ['https://app.cal.com/video/abc', 'https://meet.google.com/abc-defg-hij', 'https://us02web.zoom.us/j/123?pwd=x']) assert.equal(C.parse(START, '', ok).meet, ok, ok);
   const noMeet = C.ics(C.parse(START), new Date(0));
-  assert.doesNotMatch(noMeet, /LOCATION/); assert.match(noMeet, /Cal\.com confirmation email/);
+  assert.doesNotMatch(noMeet, /LOCATION/); assert.match(noMeet.replace(/\r\n /g, ''), /Google Meet link is in your confirmation email/);
   // page wiring: the Google button gets the link; iCal/Outlook downloads a text/calendar Blob
   const html = await (await mf({ DB: sqliteD1() }, '/booked')).text();
   assert.match(html, /<a class="btn" id="calG" [^>]*target="_blank" rel="noopener">Add to Google Calendar<\/a><button type="button" class="btn" id="calI">Add to iCal \/ Outlook<\/button>/);
@@ -73,7 +89,7 @@ test('planted: Google Calendar link and .ics are a correct 30-minute event, meet
   assert.equal(new URL(p.get('calG').href).searchParams.get('dates'), '20261212T020000Z/20261212T023000Z');
   p.get('calI').on.click();
   assert.equal(p.blobs[0].type, 'text/calendar;charset=utf-8'); assert.match(p.blobs[0].text, /DTEND:20261212T023000Z/);
-  assert.equal(p.blobs[1], 'macframes-strategy-call.ics');
+  assert.equal(p.blobs[1], 'macframes-demo.ics');
 });
 
 test('planted: the Cal.com bookingSuccessful handler sends start/end/meet to /booked (validated)', () => {
@@ -138,12 +154,12 @@ test('planted: rate limit still applies (11th post from one IP in an hour = 429)
 
 test('v2 layout: reference order, arrows between steps, white walkthrough cards, no prices, noindex, no Google images', async () => {
   const h = await (await mf({ DB: sqliteD1() }, '/booked')).text();
-  const order = ['class="urgent"', 'class="bk-top"', 'id="bkh"', 'id="step-1"', 'class="arw"', 'id="step-2"', 'id="calBtns"', 'class="mock"', 'class="note"', 'id="step-3"', 'id="pf"', 'id="step-4"', 'id="links"', 'class="foot bkf"'];
+  const order = ['class="urgent"', 'class="bk-top"', 'id="bkh"', 'id="bkd"', 'id="bkGen"', 'id="step-1"', 'class="arw"', 'id="step-2"', 'id="calBtns"', 'class="mock"', 'class="note"', 'id="step-3"', 'id="optional"', 'id="pf"', 'id="links"', 'class="foot bkf"'];
   const at = order.map((s) => h.indexOf(s));
   assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), JSON.stringify(at));
-  assert.equal((h.match(/<div class="arw" aria-hidden="true">/g) || []).length, 3, '3 connectors for 4 steps');
+  assert.equal((h.match(/<div class="arw" aria-hidden="true">/g) || []).length, 2, '2 connectors for 3 steps');
   assert.match(h, /\.mock\{[^}]*background:#fff/, 'walkthrough cards are white in both themes');
-  assert.equal((h.match(/class="mk-hit"/g) || []).length, 3, 'Add to calendar, Yes, Add guests boxed');
+  assert.equal((h.match(/class="mk-hit"/g) || []).length, 2, 'Add to calendar, Yes boxed (the mock calendar is replaced by the real time)');
   assert.doesNotMatch(h, /google\.com\/[^"]*\.(png|svg|jpg)|gstatic/i);
   assert.doesNotMatch(h, /Plan for 45|\$\s?\d/);
   assert.match(h, /<meta name="robots" content="noindex, nofollow">/);
@@ -185,6 +201,6 @@ test('planted: the page script survives the bundler (esbuild keepNames adds __na
   const bundled = html.replace('function parse(start, end, meet) {', '__name(parse, "parse");\n  function parse(start, end, meet) {');
   assert.notEqual(bundled, html, 'injection point found');
   const p = runPage(bundled, `?start=${encodeURIComponent(START)}`);
-  assert.match(p.get('bkh').textContent, /^Your call with Jon is /, 'script ran past mfCal');
+  assert.match(p.get('bkWhen').textContent, /\(30 minutes\)$/, 'script ran past mfCal');
   assert.equal(typeof p.get('pf').on.submit, 'function', 'Step 3 form handler attached (no GET fallback)');
 });

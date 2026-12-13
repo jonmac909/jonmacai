@@ -56,21 +56,21 @@ test('dark is locked: a stored light preference still renders dark, no light CSS
   assert.doesNotMatch(pages.BOOK_JS, /theme:t\b|"light"|mf-theme|data-theme/, 'Cal.com calendar never follows a light theme');
 });
 
-test('/booked Step 1: no speed buttons in the HTML or JS for mp4, YouTube and Vimeo; the player, play button and sound badge stay', async () => {
+test('/booked Step 3 (the prep video): no speed buttons in the HTML or JS for mp4, YouTube and Vimeo; the player, play button and sound badge stay', async () => {
   for (const vsl of ['https://jonmac.ai/review/media/macframes-thanks-v1/video.mp4?v=x', 'https://youtu.be/abcdefghijk', 'https://vimeo.com/123456789']) {
     const d = await docs(vsl);
     for (const k of ['macframes.io/booked', 'jonmac.ai/apply/booked']) {
       const h = d[k];
-      const s1 = h.match(/<section class="bs" id="step-1"[\s\S]*?<\/section>/)[0];
+      const s1 = h.match(/<section class="bs" id="step-3"[\s\S]*?<\/section>/)[0];
       assert.match(s1, /<div class="vsl"[^>]*><(video|iframe) src=/, `${k} ${vsl}: player`);
       assert.doesNotMatch(h, /class="speed"|data-rate=|aria-label="Playback speed"/, `${k} ${vsl}: no speed selector`);
       assert.doesNotMatch(h, />\s*(1|1\.25|1\.5|2)x\s*</, `${k} ${vsl}: no 1x / 1.25x / 1.5x / 2x button text`);
       assert.doesNotMatch(scripts(h).join('\n'), /playbackRate|setPlaybackRate|data-rate|\.speed/, `${k} ${vsl}: no speed code`);
-      assert.match(h, /<\/section>\n<div class="arw" aria-hidden="true">/, `${k}: Step 2 arrow follows the player directly`);
+      assert.match(h, /<\/section>\n<div class="arw" aria-hidden="true">/, `${k}: the step arrows follow the sections directly`);
       for (const s of scripts(h)) assert.doesNotThrow(() => new Function(s), `${k}: script parses`);
     }
     if (vsl.endsWith('?v=x')) {
-      const s1 = d['macframes.io/booked'].match(/<section class="bs" id="step-1"[\s\S]*?<\/section>/)[0];
+      const s1 = d['macframes.io/booked'].match(/<section class="bs" id="step-3"[\s\S]*?<\/section>/)[0];
       assert.match(s1, /class="vsnd"[\s\S]*class="snd"[\s\S]*Click for sound[\s\S]*class="vsl-play"/, 'center play button + Click for sound badge kept');
     }
   }

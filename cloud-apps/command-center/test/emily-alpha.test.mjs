@@ -13,10 +13,10 @@ const BASE = 'https://jonmac.ai';
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const PUB = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64');
 const PHONE = '+16045550142';
-const RULE1 = 'Jon walks through investment and options live on the 30-minute strategy call once he sees what you need.';
-const TECH = "I don't get into the tools behind our calls. I'm Emily, an AI assistant on Jon's team. Is there anything else about your strategy call I can help with?";
+const RULE1 = 'Jon covers pricing on the call, since it depends on your setup.'; // Jon 2026-12-13 demo call script
+const TECH = "I don't get into the tools behind our calls. I'm Emily, an AI assistant on Jon's team. Is there anything else about your demo I can help with?";
 const OUT_GREET = "Hey {{lead_first_name}}, it's Emily from MacFrames. I'm calling about your strategy call with Jon. I have a couple of quick questions so he comes ready. Do you have about three minutes?";
-const IN_GREET = "Hey, this is Emily from MacFrames, Jon's AI assistant. How can I help you today? If you're calling to book or confirm your 30-minute strategy call with Jon, I can get that set up right now.";
+const IN_GREET = "Hey, this is Emily from MacFrames, Jon's AI assistant. How can I help you today? If you're calling to book or confirm your MacFrames demo with Jon, I can get that set up right now.";
 const sha = (t) => createHash('sha256').update(t).digest('hex');
 
 let calls = [];

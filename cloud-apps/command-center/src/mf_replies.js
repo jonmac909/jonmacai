@@ -41,7 +41,7 @@ function fromSession(s) {
     name: (hasLead && s.l_name) || s.name || null, email: (hasLead && s.l_email) || s.email || null, phone: (hasLead && s.l_phone) || s.phone || null,
     status, score: hasLead && s.l_app_score != null ? s.l_app_score : s.score ?? null, variant: s.variant || null, path: s.page || null,
     utm_source: s.utm_source || (hasLead ? s.l_utm_source : null) || null, utm_campaign: s.utm_campaign || (hasLead ? s.l_utm_campaign : null) || null,
-    booked: !!(hasLead && s.l_booked_at), booked_at: hasLead ? s.l_booked_at || null : null, call_at: hasLead ? s.l_call_at || null : null, call_time: hasLead ? kTime(s.l_call_at) : null,
+    booked: !!(hasLead && s.l_booked_at), confirmed: hasLead && s.l_booked_at ? !!s.l_confirmed_at : null, booked_at: hasLead ? s.l_booked_at || null : null, call_at: hasLead ? s.l_call_at || null : null, call_time: hasLead ? kTime(s.l_call_at) : null,
     qualified: s.outcome === 'qualified' || (hasLead && QUALIFIED_STAGES.has(s.l_stage)), not_fit: status === 'Not a fit',
     not_fit_reason: notFitLabel(s.outcome) || (status === 'Not a fit' ? 'Not a fit' : null),
     contact: !!((hasLead && s.l_phone) || s.phone), lead_id: s.l_id || null, max_q: Number(s.max_q) || 0, last_step: s.last_step || null, done: !!s.done_at,
@@ -55,7 +55,7 @@ function fromLead(l) {
   return {
     id: l.id, kind: 'lead', at: l.created_at, time: kTime(l.created_at), updated_at: l.updated_at, name: l.name || null, email: l.email || null, phone: l.phone || null,
     status: l.stage, score: l.app_score ?? null, variant: l.app_variant || null, path: l.app_page || null, utm_source: l.utm_source || null, utm_campaign: l.utm_campaign || null,
-    booked: !!l.booked_at, booked_at: l.booked_at || null, call_at: l.call_at || null, call_time: kTime(l.call_at),
+    booked: !!l.booked_at, confirmed: l.booked_at ? !!l.confirmed_at : null, booked_at: l.booked_at || null, call_at: l.call_at || null, call_time: kTime(l.call_at),
     qualified: l.tier === 'qualified' || QUALIFIED_STAGES.has(l.stage), not_fit: l.stage === 'Not a fit', not_fit_reason: l.stage === 'Not a fit' ? 'Not a fit' : null, contact: !!l.phone, lead_id: l.id,
     max_q: null, last_step: l.app_step || null, done: !!l.app_done_at, test: !!Number(l.is_test), answers,
   };
@@ -64,7 +64,7 @@ function fromLead(l) {
 // range: src/trackv2_api.js parseRange ({ fromUtc, toUtc }).
 export async function formReplies(db, range) {
   const lo = range.fromUtc || ''; const hi = range.toUtc;
-  const L = ['id', 'stage', 'name', 'email', 'phone', 'app_score', 'booked_at', 'call_at', 'is_test', 'social_url', 'sms_consent_at', 'utm_source', 'utm_campaign'];
+  const L = ['id', 'stage', 'name', 'email', 'phone', 'app_score', 'booked_at', 'call_at', 'confirmed_at', 'is_test', 'social_url', 'sms_consent_at', 'utm_source', 'utm_campaign'];
   const [s, l] = await Promise.all([
     db.prepare(`SELECT s.*, ${L.map((k) => `l.${k} AS l_${k}`).join(', ')} FROM mf_app_sessions s LEFT JOIN b2b_leads l ON l.id = s.lead_id
       WHERE s.created_at >= ? AND s.created_at < ? ORDER BY s.created_at DESC LIMIT ${ROW_CAP}`).bind(lo, hi).all().catch(() => ({ results: [] })),
