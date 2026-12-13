@@ -121,8 +121,21 @@ test('macframes.io: visits, leads and word rows by word -> piece, else by source
   const [, yt, jm, ai] = (await each(env, 'macframes?range=30d')).map((r) => r.body.totals.leads);
   assert.deepEqual([yt, jm, ai], [2, 1, 1], 'the second lead counts under /blink (its own visit) only; channels add up to YouTube');
   const h = new Headers({ 'User-Agent': 'node-test', Cookie: `${COOKIE}=${await signSession(SECRET, Math.floor(NOW / 1000) + 3600)}` });
-  const csv = await worker.fetch(new Request('https://jonmac.ai/dashboard/api/track2/macframes/replies.csv?range=30d&account=ig:jonmacbiz', { headers: h }), env, { waitUntil() {} });
-  assert.equal(csv.status, 200, 'the replies CSV takes the filter too');
+  // Form replies: L1 by its first word (/alink, jon-mac), B2 by its utm_source (Instagram, platform only).
+  for (const [id, src] of [['L1', 'youtube'], ['B2', 'instagram']]) await run("INSERT INTO b2b_leads (id, created_at, updated_at, stage, email, app_page, utm_source) VALUES (?, ?, ?, 'Applied', ?, '/', ?)", id, iso(NOW - D), iso(NOW - D), `${id}@gmail.com`, src);
+  const R = await each(env, 'macframes/replies?range=30d');
+  assert.deepEqual(R.map((r) => r.body.rows.map((x) => x.lead_id).sort().join(',')), ['B2,L1', 'L1', 'L1', '', 'B2'], 'replies: All / YouTube / jon-mac / jonmacai / Instagram');
+  const csv = async (q) => (await (await worker.fetch(new Request(`https://jonmac.ai/dashboard/api/track2/macframes/replies.csv?range=30d${q}`, { headers: h }), env, { waitUntil() {} })).text()).trim().split('\n').length - 1;
+  assert.deepEqual([await csv(''), await csv('&platform=ig'), await csv('&account=yt:jonmacai')], [2, 1, 0], 'the replies CSV takes the filter too');
+});
+
+test('Short links and Leads counts for bot-token checks (track2/links/totals) match the tabs', async () => {
+  const { env } = await seed();
+  const [all, yt, jm, ai, ig] = (await each(env, 'links/totals')).map((r) => r.body);
+  assert.deepEqual([all.sales, yt.sales, jm.sales, ai.sales, ig.sales], [3, 2, 1, 1, 0]);
+  assert.deepEqual([all.lead_people, yt.lead_people, jm.lead_people, ai.lead_people, ig.lead_people], [3, 2, 1, 1, 0]);
+  assert.ok(jm.links === 1 && ai.links === 1 && yt.links < all.links, 'links per channel');
+  assert.ok(!JSON.stringify(all).includes('@'), 'counts only, no emails');
 });
 
 test('Track page: every tab reads with the filters and says what counts under All only', () => {

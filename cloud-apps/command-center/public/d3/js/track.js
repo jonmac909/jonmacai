@@ -584,7 +584,7 @@ function insightsView(d, route = {}) {
     ? `<ul class="tklist">${cols.map((c) => `<li><span class="pill ${isLive(c) ? 'ok' : 'bad'}">${isLive(c) ? 'Live' : 'Blocked'}</span> <b>${esc(c.name || platformLabel(codeOf(c.platform)) || 'Collector')}</b>${!isLive(c) && c.reason ? ` <span class="mut">${esc(c.reason)}</span>` : ''}${c.last_run ? ` <span class="mut">Last run ${esc(day(c.last_run))}</span>` : ''}</li>`).join('')}</ul>`
     : empty('No collectors yet');
   const docHtml = scoped ? card('Daily insights', '<p class="mut">The daily insights doc covers every platform: clear the filters to read it.</p>') : doc ? card('Daily insights', `<div class="tkmd">${mdLite(doc.text)}</div>`, `<span class="mut">${esc(doc.date)}</span>`) : '';
-  const notes = !doc || ins.length ? card(doc ? 'More notes' : 'Daily insights', insHtml, body.date ? `<span class="mut">${esc(body.date)}</span>` : '') : '';
+  const notes = !doc || ins.length ? card(doc ? 'More notes' : scoped ? 'Notes' : 'Daily insights', insHtml, body.date ? `<span class="mut">${esc(body.date)}</span>` : '') : '';
   return `${docHtml}${notes}${card('Tracking health', healthHtml)}${outlierCards(d.outliers)}${card('Collectors', colHtml)}`;
 }
 

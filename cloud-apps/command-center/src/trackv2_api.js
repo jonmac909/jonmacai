@@ -4,8 +4,9 @@ import { readSession } from './auth.js';
 import { explainSales, matchedBy, loosePiece, looseMethod, howText, METHODS, CONFIDENCE, surveyVideoAnswer } from './trackv2_match.js';
 import { botOf } from './bots.js';
 import { TZ, WINDOW_DAYS, PLATFORM_LABEL, RESOURCE_LINKS, attributeSale, isContentPiece, RULE_CONTENT, RULE_FALLBACK, createLink, platformCode, safeTarget, upsertPiece } from './trackv2.js';
-import { linkStats, trackerLinks, platformOf, linkClicksByHour, lastClicks, matchAnswer, parseLocation, statsResetAt, OLD_SOCIAL, SOCIAL, ESTIMATE_HOURS } from './skool.js';
+import { linkStats, trackerLinks, trackerData, platformOf, linkClicksByHour, lastClicks, matchAnswer, parseLocation, statsResetAt, OLD_SOCIAL, SOCIAL, ESTIMATE_HOURS } from './skool.js';
 import { joinedFrom, GROUP_CODE } from './skoolsource.js';
+import { leadsData } from './skoolcrm.js';
 import { skoolMembers } from './mrr.js';
 import { lumpedJoinIds, missingSkoolRenewals, skoolCash, skoolCashflowFor } from './skoolcash.js';
 import { clickFilter, clickAudit, hiddenLead, uniqueCols, uniqueClicks, countBy } from './trackfilter.js';
@@ -297,6 +298,16 @@ export async function scopeTracker(db, data, sc) {
   const sales = (data.sales || []).filter((s) => (s.slug ? isIn(s.slug) : !sc.account && s.platform === sc.platform));
   const sum = (k) => Math.round(sales.reduce((t, x) => t + (Number(x[k]) || 0), 0) * 100) / 100;
   return { ...data, rows: (data.rows || []).filter((r) => isIn(r.slug)), sales, unattributed: sales.filter((x) => !x.slug).length, revenue: sum('amount'), revenue_est: sum('amount_est'), scope: scopeOut(sc) };
+}
+// The Short links and Leads tabs' numbers in a scope, counts only (no emails): the same trackerData + scopeTracker and
+// leadsData + slugIn the tabs read through /track/api/data and /track/api/leads (session only), for bot-token checks.
+async function linkTotals(db, sc, nowMs) {
+  const d = await scopeTracker(db, await trackerData(db, nowMs), sc);
+  const isIn = sc.on ? slugIn(sc, await slugScopes(db)) : null;
+  const L = await leadsData(db, { keep: isIn && ((r) => isIn(r.first_word || r.first_slug)) });
+  const sum = (f) => d.rows.reduce((s, r) => s + (Number(f(r)) || 0), 0);
+  return { ok: true, scope: scopeOut(sc), links: d.rows.length, clicks_7d: sum((r) => r.clicks?.d7), clicks_30d: sum((r) => r.clicks?.d30), clicks_all: sum((r) => r.clicks?.all),
+    leads_captured: sum((r) => r.emails), sales: d.sales.length, revenue: d.revenue, unattributed: d.unattributed, lead_people: L.total };
 }
 // The filter lists: every platform Track knows (tr_platforms, plus any other platform a piece has) and every account.
 async function filterLists(db) {
@@ -1363,6 +1374,7 @@ export async function handleTrackApi(request, env, rest) {
     const seg = rest.split('/').filter(Boolean);
     const now = Date.now();
     if (seg[0] === 'home' && seg.length === 1 && m === 'GET') return json(await home(db, parseRange(sp, now), now, parseScope(sp)));
+    if (seg[0] === 'links' && seg.length === 2 && seg[1] === 'totals' && m === 'GET') return json(await linkTotals(db, parseScope(sp), now)); // Short links + Leads counts
     if (seg[0] === 'filters' && seg.length === 1 && m === 'GET') return json(await filterLists(db)); // Track filter lists (platforms, accounts)
     if (seg[0] === 'platforms' && seg.length === 2 && m === 'GET') {
       if (!/^[a-z]{1,8}$/.test(seg[1])) throw new Bad(404, 'No such platform');
