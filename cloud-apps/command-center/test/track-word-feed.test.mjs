@@ -102,3 +102,23 @@ test('descriptionWords reads jonmac.ai/<word> links, lowercased, once each', () 
   assert.deepEqual(descriptionWords('https://jonmac.ai/Qwen?x=1 jonmac.ai/gpt. (jonmac.ai/qwen) jonmac.ai/go/yt-7257 example.com/dots notjonmac.ai/evil'), ['qwen', 'gpt', 'go']);
   assert.deepEqual(descriptionWords(null), []);
 });
+
+// Live on 2026-12-13 the feeds held 39 videos, more than one run reads: the video loop spent the budget to ~10 and the
+// word step (needs > 20 left) never ran, so openbot and gemini kept no URL. The loop now leaves room when a word waits.
+test('planted: with more feed videos than one run reads, a URL-less word named in the feed is still tied in the first run', async () => {
+  const e = env();
+  await register(e, 'qwen', 'Qwen 4 test');
+  const many = Array.from({ length: 14 }, (_, i) => [`AIVIDEO${String(i).padStart(4, '0')}`, `Claude video ${i}`, '2026-12-01T15:00:00+00:00', 'Join: jonmac.ai/free']);
+  const list = [QWEN, ...many];
+  const all = async (fn) => { const ch = (u) => new URL(u).searchParams.get('channel_id'); return async (u) => (ch(u) === AI ? new Response(xmlOf(list))
+    : new Response(xmlOf(many.map(([id, ...r]) => [`${id.slice(0, 2)}${OTHERS.indexOf(ch(u))}${id.slice(3)}`, ...r])))); };
+  // Every video known already (earlier runs), so this run reads known videos only and stops at its budget.
+  for (let t = 0; t < 12; t++) await discoverYouTube({ DB: e.DB }, { fetchFn: await all(), nowMs: NOW - (12 - t) * 3600e3, force: true });
+  await e.DB.prepare("UPDATE skool_words SET youtube_url = NULL WHERE word = 'qwen'").run();
+  await e.DB.prepare("UPDATE tr_slug_pieces SET piece_id = (SELECT id FROM tr_pieces WHERE external_id = 'link:qwen') WHERE slug = 'qwen' AND EXISTS (SELECT 1 FROM tr_pieces WHERE external_id = 'link:qwen')").run();
+  const r = await discoverYouTube({ DB: e.DB }, { fetchFn: await all(), nowMs: NOW, force: true });
+  assert.ok(r.checked >= 50, `${r.checked} feed videos`);
+  assert.ok(r.words, 'the word step ran'); // old code: null (budget spent by the video loop)
+  assert.equal(await url(e, 'qwen'), 'https://www.youtube.com/watch?v=AUOa1twiVDE');
+  assert.equal(await tie(e, 'qwen'), 'AUOa1twiVDE');
+});
