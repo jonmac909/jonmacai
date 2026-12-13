@@ -540,6 +540,7 @@ export async function runFollowups(env, nowMs = timing.now(), opts = {}) {
     await db.prepare("UPDATE b2b_followup SET status = 'retry', error = 'send interrupted', updated_at = ? WHERE status = 'sending' AND channel = 'email' AND updated_at < ?").bind(nowIso, iso(nowMs - 10 * 60000)).run();
     await db.prepare("UPDATE b2b_followup SET status = 'unknown', error = 'send interrupted: check Telnyx before resending', updated_at = ? WHERE status = 'sending' AND channel = 'sms' AND updated_at < ?").bind(nowIso, iso(nowMs - 10 * 60000)).run();
     await db.prepare(`UPDATE b2b_followup SET status = 'queued', updated_at = ? WHERE status = 'retry' AND updated_at < ?`).bind(nowIso, iso(nowMs - 2 * 60000)).run();
+    // (Since card t_9a7a472fe4bb43bf all mail is on the one jon@ account, so this only re-sends old shared-429 rows once.)
     // the shared Resend account's daily cap (429) is not the MacFrames account's: once RESEND_API_KEY_MACFRAMES exists, an
     // email (forwards and notes to Jon too) that failed or waits on a shared-account 429 in the last 3 days goes again on
     // the MacFrames account with fresh attempts. Once per row: a MacFrames-account error reads 'resend mf ...'.
@@ -557,6 +558,7 @@ export async function runFollowups(env, nowMs = timing.now(), opts = {}) {
   if (!opts.chain) await refreshEmailDelivery(env).catch(() => {});
   return { sent, rows: out };
 }
+// (Since card t_9a7a472fe4bb43bf 'mf:' rows are also on the jon@ account and could be polled; not done yet.)
 // Real delivery for sent emails (Resend last_event), a few per run. Shared-account emails only: the MacFrames key is
 // sending-only (GET /emails/{id} answers 401), so 'mf:' rows are never polled and simply stay 'sent'.
 export async function refreshEmailDelivery(env) {

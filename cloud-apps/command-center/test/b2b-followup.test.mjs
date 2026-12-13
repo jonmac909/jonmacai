@@ -597,7 +597,7 @@ test('no MacFrames key: Email 1 exactly as before (shared key, jon@replies.jonma
   assert.equal((await byKind(env, lead.id)).email1.delivery, 'delivered');
 });
 
-test('a forward that failed on the shared account\'s 429 goes again on the MacFrames account once its key exists; a MacFrames 429 never loops', async () => {
+test('a forward that failed on the shared account\'s 429 goes again with the MacFrames senders (jon@ key) once the switch is on; a MacFrames 429 never loops', async () => {
   stubFetch(); virt = 0;
   const env = makeEnv();
   await setCfg(env, LIVE);
