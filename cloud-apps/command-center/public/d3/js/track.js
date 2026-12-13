@@ -129,14 +129,11 @@ export function rangeQuery(tk) {
   return `range=${tk.range === 'custom' ? '7d' : encodeURIComponent(tk.range || '7d')}`;
 }
 
-// macframes.io section (#track/macframes, src/mftrack.js): its own range (30 days by default), source and bots/team filters.
-export const MF_RANGES = [['today', 'Today'], ['yesterday', 'Yesterday'], ['7d', '7 days'], ['30d', '30 days'], ['90d', '90 days'], ['this_month', 'This month'], ['last_month', 'Last month'], ['all', 'All time'], ['custom', 'Custom']];
+// macframes.io section (#track/macframes, src/mftrack.js): the page's date pills and range= (QC 12-13: one date control),
+// plus its own source and bots/team filters.
 // fr*: the Form replies filters (status, variant, test rows) and the rows opened to show every answer (page-side only).
-export const mfState = (tk) => (tk.mf ||= { range: '30d', from: '', to: '', source: '', bots: false, team: false, frstatus: '', frvariant: '', frtest: false, open: {} });
-export function mfRangeQuery(tk) {
-  const m = mfState(tk);
-  return m.range === 'custom' && /^\d{4}-\d{2}-\d{2}$/.test(m.from) && /^\d{4}-\d{2}-\d{2}$/.test(m.to) ? `range=custom&from=${m.from}&to=${m.to}` : `range=${m.range === 'custom' ? '30d' : encodeURIComponent(m.range || '30d')}`;
-}
+export const mfState = (tk) => (tk.mf ||= { source: '', bots: false, team: false, frstatus: '', frvariant: '', frtest: false, open: {} });
+export const mfRangeQuery = (tk) => rangeQuery(tk);
 export function mfQuery(tk) {
   const m = mfState(tk);
   return [mfRangeQuery(tk), m.source ? `source=${encodeURIComponent(m.source)}` : '', m.bots ? 'bots=1' : '', m.team ? 'team=1' : ''].filter(Boolean).join('&');
@@ -329,7 +326,7 @@ function header(route, tk, lists) {
   const fq = filterQs(route);
   const tab = (href, label, on) => `<a class="btn sm${on ? ' on' : ''}" href="${href}${fq}"${on ? ' aria-current="page"' : ''}>${esc(label)}</a>`;
   const home = route.view === 'home' || route.view === 'platform' || route.view === 'piece';
-  const usesRange = home || route.view === 'landing'; // Landing pages uses Overview's date range
+  const usesRange = home || route.view === 'landing' || route.view === 'macframes'; // Landing pages and macframes.io use Overview's date range
   const ranges = RANGES.map(([k, l]) => `<button type="button" data-tkrange="${k}" aria-pressed="${tk.range === k}">${esc(l)}</button>`).join('');
   const custom = usesRange && tk.range === 'custom'
     ? `<div class="tkcustom"><label>From <input type="date" data-tkfrom value="${esc(tk.from)}"></label><label>To <input type="date" data-tkto value="${esc(tk.to)}"></label><button type="button" class="btn sm" data-tkapply>Apply</button></div>`
@@ -668,6 +665,14 @@ function salesTable(list) {
   if (!list.length) return empty('No sales yet');
   return `<div class="tkwrap"><table class="tktable tkstatic"><thead><tr><th>When</th><th>Member</th><th>Video</th><th>How we know</th><th>Amount</th><th>Their answer</th></tr></thead><tbody>${list.slice(0, 50).map((s) => `<tr><td class="nowrap">${esc(whenUtc(s.at))}</td><td>${esc(s.name || '')}</td><td>${esc(s.slug || 'Not tied')}</td><td>${esc(HOW[s.how] || s.how || '')}${s.how === 'source' && s.source ? ` ${esc(s.source)}` : ''}</td><td>${isNum(s.amount) ? money(s.amount) : ''}</td><td>${esc(s.answer || '')}</td></tr>`).join('')}</tbody></table></div>`;
 }
+// The crumb on a tab (QC 12-13): All platforms / <picked platform> / <picked account> / tab, like the platform page's.
+export function tabCrumb(route = {}, label = '') {
+  const rq = filterQs(route); // All platforms keeps the filters, as before (#550)
+  const plat = route.acct ? route.acct.split(':')[0] : route.plat || '';
+  const acct = route.acct ? route.acct.split(':').slice(1).join(':') : '';
+  const at = plat === 'ig' || plat === 'tt' || plat === 'x' ? '@' : '';
+  return `<p class="tkcrumb"><a href="#track${esc(rq)}">All platforms</a>${plat ? ` / <a href="#track/${esc(plat)}${esc(filterQs({ ...rangeOf(route), acct: route.acct }))}">${esc(platformLabel(plat))}</a>` : ''}${acct ? ` / ${esc(at + acct)}` : ''} / ${esc(label)}</p>`;
+}
 function linksView(d, route = {}) {
   const rows = arr(d.rows);
   const groups = (arr(d.groups).length ? arr(d.groups) : [['youtube', 'YouTube'], ['instagram', 'Instagram'], ['tiktok', 'TikTok'], ['x', 'X'], ['linkedin', 'LinkedIn'], ['facebook', 'Facebook'], ['other', 'Other']])
@@ -675,7 +680,7 @@ function linksView(d, route = {}) {
   const seq = d.seq || {};
   const tools = `<p class="mut">${sinceNote(d)} Every short link forwards to skool.com/jonmac. Sales come from Zapier. Exact means the buyer's email was captured on the link, or they named the video in their answer; est. means neither, so the sale goes to the last link clicked in the 24 hours before it.</p>
 <p class="mut">Add a link, reset stats or undo a reset on <a href="${SKOOL.page}">the Skool tracker (/track)</a>. Nothing here changes a count.</p>`;
-  return `<p class="tkcrumb"><a href="#track${esc(filterQs(route))}">All platforms</a> / Short links</p>
+  return `${tabCrumb(route, 'Short links')}
 ${card('Skool short links', `${skoolStats(skoolTotals(d))}${tools}`, `<a href="${SKOOL.page}">Open /track</a>`)}
 ${groups.length ? groups.map(([name, rs]) => card(`${name} (${rs.length})`, linkTable(rs))).join('') : card('Links', empty('No links yet'))}
 ${card('Email sequence', `<p><span class="pill ${seq.on ? 'ok' : 'warn'}">${seq.on ? 'On' : 'Off'}</span> ${seq.on ? 'Leads get the 7-day emails as they come due.' : 'Nothing is sent to anyone.'}${seq.on && seq.key === false ? ' Blocked: Resend key is missing.' : ''} <a href="${SKOOL.emails}">Read the 7 emails</a>. Switch it on <a href="${SKOOL.page}">/track</a>.</p>
@@ -688,7 +693,7 @@ function leadsView(d, route = {}) {
   const table = rows.length
     ? `<div class="tkwrap"><table class="tktable tkstatic"><thead><tr><th>Email</th><th>First video</th><th>Videos</th><th>First seen</th><th>Last seen</th><th>Bought</th><th>Emails</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.email)}</td><td>${esc(r.first_title || r.first_slug)}</td><td>${esc(arr(r.videos).join(', '))}</td><td class="nowrap">${esc(dayOf(r.first_seen))}</td><td class="nowrap">${esc(dayOf(r.last_seen))}</td><td>${r.bought ? `Yes${isNum(r.amount) ? ` (${money(r.amount)})` : ''}` : 'No'}</td><td>${esc(r.seq || '')}</td></tr>`).join('')}</tbody></table></div>`
     : empty('No leads yet');
-  return `<p class="tkcrumb"><a href="#track${esc(filterQs(route))}">All platforms</a> / Leads</p>
+  return `${tabCrumb(route, 'Leads')}
 ${card(`Leads (${int(n0(d.total) || rows.length)})`, table, `<a href="${SKOOL.leadsPage}">Search on /track/leads</a> <a href="${SKOOL.leadsCsv}">CSV</a>`)}`;
 }
 // The /track links for the same video as a piece: same YouTube video id, or the same title.
@@ -738,10 +743,8 @@ function mfFilters(d, tk) {
   const m = mfState(tk);
   const opt = (v, l, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
   const sources = [...new Set([...arr(d.sources), m.source].filter(Boolean))];
-  const custom = m.range === 'custom' ? `<label>From <input type="date" data-mffrom value="${esc(m.from)}"></label><label>To <input type="date" data-mfto value="${esc(m.to)}"></label><button type="button" class="btn sm" data-mfapply>Apply</button>` : '';
-  return `<div class="mffilters"><label>Dates <select data-mfrange>${MF_RANGES.map(([k, l]) => opt(k, l, m.range === k)).join('')}</select></label>
-<label>Source <select data-mfsource>${opt('', 'All sources', !m.source)}${sources.map((x) => opt(x, x, m.source === x)).join('')}</select></label>
-<label><input type="checkbox" data-mfbots${m.bots ? ' checked' : ''}> Include bots</label><label><input type="checkbox" data-mfteam${m.team ? ' checked' : ''}> Include team</label>${custom}</div>`;
+  return `<div class="mffilters"><label>Source <select data-mfsource>${opt('', 'All sources', !m.source)}${sources.map((x) => opt(x, x, m.source === x)).join('')}</select></label>
+<label><input type="checkbox" data-mfbots${m.bots ? ' checked' : ''}> Include bots</label><label><input type="checkbox" data-mfteam${m.team ? ' checked' : ''}> Include team</label></div>`;
 }
 // Top card row of macframes.io: CR = part / base as a percent with 1 decimal, "-" when the base is 0.
 const mfCr = (n, base) => (n0(base) > 0 ? `${((n0(n) / n0(base)) * 100).toFixed(1)}%` : '-');
@@ -799,8 +802,7 @@ export function frView(d, tk = {}, route = {}) {
   const variants = [...new Set([...all.map((r) => r.variant || 'none'), m.frvariant].filter(Boolean))].sort();
   const tests = all.filter((r) => r.test).length;
   const csvQ = [mfRangeQuery(tk), scopeQuery(route).slice(1), m.frstatus ? `status=${encodeURIComponent(m.frstatus)}` : '', m.frvariant ? `variant=${encodeURIComponent(m.frvariant)}` : '', m.frtest ? 'test=1' : ''].filter(Boolean).join('&');
-  const filters = `<div class="mffilters"><label>Dates <select data-mfrange>${MF_RANGES.filter(([k]) => k !== 'custom' || m.range === 'custom').map(([k, l]) => opt(k, l, m.range === k)).join('')}</select></label>
-<label>Status <select data-frstatus>${opt('', 'All statuses', !m.frstatus)}${statuses.map((x) => opt(x, x, m.frstatus === x)).join('')}</select></label>
+  const filters = `<div class="mffilters"><label>Status <select data-frstatus>${opt('', 'All statuses', !m.frstatus)}${statuses.map((x) => opt(x, x, m.frstatus === x)).join('')}</select></label>
 <label>Variant <select data-frvariant>${opt('', 'All variants', !m.frvariant)}${variants.map((x) => opt(x, x === 'none' ? 'None (/home)' : x.toUpperCase(), m.frvariant === x)).join('')}</select></label>
 <label><input type="checkbox" data-frtest${m.frtest ? ' checked' : ''}> Show test${tests ? ` (${int(tests)})` : ''}</label>
 <a class="btn sm" href="${esc(`${API_BASE}${API.macframesRepliesCsv}?${csvQ}`)}" download>Download CSV</a></div>`;
@@ -916,9 +918,9 @@ export function renderTrack(data, route, ui = {}, now = Date.now()) {
   else if (r.view === 'leads') body = leadsView(data.main || {}, r);
   else if (r.view === 'landing') body = landingView(data.main || {}, tk);
   else if (r.view === 'home' && filtersOn(r)) body = homeView(data.main || {}, data.skool, null, null, data.recent, r);
-  else if (r.view === 'macframes') body = mfView(data.main || {}, tk, data.replies || { failed: true }, r);
-  else if (r.view === 'insights') body = insightsView(data, r);
-  else if (r.view === 'competitors') body = competitorsView(data, tk, r);
+  else if (r.view === 'macframes') body = `${filtersOn(r) ? tabCrumb(r, 'macframes.io') : ''}${mfView(data.main || {}, tk, data.replies || { failed: true }, r)}`;
+  else if (r.view === 'insights') body = `${filtersOn(r) ? tabCrumb(r, 'Insights') : ''}${insightsView(data, r)}`;
+  else if (r.view === 'competitors') body = `${filtersOn(r) ? tabCrumb(r, 'Competitors') : ''}${competitorsView(data, tk, r)}`;
   else body = homeView(data.main || {}, data.skool, data.audit, data.mrr, data.recent, r);
   return `<div class="tkv2">${header(r, tk, data?.filters || tk.filterLists)}${body}</div>`;
 }
@@ -931,7 +933,6 @@ export function trackClick(e, ui, { render, reload, send, go, copy }) {
   const toHash = (next) => { const h = filterHash(globalThis.location?.hash || '#track', next); if (go && h !== globalThis.location?.hash) go(h); else reload(); }; // the range goes in the link
   if (range) { tk.range = range.dataset.tkrange; if (tk.range !== 'custom') toHash({ range: tk.range, from: '', to: '' }); else render(); return true; }
   if (t.closest('[data-tkapply]')) { if (tk.from && tk.to) toHash({ range: 'custom', from: tk.from, to: tk.to }); return true; }
-  if (t.closest('[data-mfapply]')) { const m = mfState(tk); if (m.from && m.to) reload(); return true; }
   const lpt = t.closest('[data-lptoggle]');
   if (lpt) { tk.lpopen ||= {}; const k = lpt.dataset.lptoggle; tk.lpopen[k] = !tk.lpopen[k]; render(); return true; }
   const frt = t.closest('[data-frtoggle]');
@@ -990,7 +991,6 @@ export function trackChange(e, ui, { reload, render, go }) {
   if (t.matches('[data-tkftag]')) { tk.ftag = t.value; reload(); return true; }
   if (t.matches('[data-tkfformat]')) { tk.fformat = t.value; reload(); return true; }
   if (t.matches('[data-tkfposted]')) { tk.fposted = t.value; render(); return true; }
-  if (t.matches('[data-mfrange]')) { const m = mfState(tk); m.range = t.value; if (m.range !== 'custom') reload(); else render(); return true; }
   if (t.matches('[data-mfsource]')) { mfState(tk).source = t.value; reload(); return true; }
   if (t.matches('[data-mfbots]')) { mfState(tk).bots = !!t.checked; reload(); return true; }
   if (t.matches('[data-mfteam]')) { mfState(tk).team = !!t.checked; reload(); return true; }
@@ -1012,8 +1012,6 @@ export function trackInput(e, ui, piece) {
   if (t.matches('[data-tkcomp]')) { tk.comp[t.dataset.tkcomp] = t.value; return true; }
   if (t.matches('[data-tkfrom]')) { tk.from = t.value; return true; }
   if (t.matches('[data-tkto]')) { tk.to = t.value; return true; }
-  if (t.matches('[data-mffrom]')) { mfState(tk).from = t.value; return true; }
-  if (t.matches('[data-mfto]')) { mfState(tk).to = t.value; return true; }
   return false;
 }
 

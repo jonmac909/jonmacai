@@ -239,8 +239,8 @@ test('Track page: Form replies in the macframes section, filters, + to see every
   const fields = [['role', 'What best describes you?'], ['offer', 'What they sell, and at what price'], ['platforms', 'Where they post (old form)']];
   const questions = Array.from({ length: 10 }, (_, i) => ({ n: i + 1, step: `q${i + 1}`, label: `Question ${i + 1}` }));
   const data = { ok: true, rows, fields, questions };
-  assert.match(T.trackPaths({ view: 'macframes' }, T.tkState({})).replies, /^\/track2\/macframes\/replies\?range=30d$/);
-  const ui = {};
+  assert.match(T.trackPaths({ view: 'macframes' }, { ...T.tkState({}), range: '30d' }).replies, /^\/track2\/macframes\/replies\?range=30d$/); // the page's range (QC 12-13)
+  const ui = { tk: { ...T.tkState({}), range: '30d' } }; // the page range drives the section and its CSV (QC 12-13)
   let html = T.renderTrack({ main: { ok: true }, replies: data }, { view: 'macframes' }, ui);
   assert.match(html, /<h2[^>]*>Form replies<\/h2>/);
   assert.match(html, /data-frstatus/); assert.match(html, /data-frvariant/); assert.match(html, /data-frtest/); assert.match(html, /Download CSV/);
