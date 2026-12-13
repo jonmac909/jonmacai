@@ -888,7 +888,7 @@ export const YT_FEED = 'youtube_feed';
 export const FEED_EVERY_MS = 55 * 60e3; // the 10-minute tick runs it at most once an hour
 const FEED_BUDGET = 100; // its own query cap; feed 100 + social 100 + daily 400 keeps a tick far under D1 1000
 const FEED_TIMEOUT_MS = 8000;
-const WORDS_KEEP = 32; // the word step needs more than 20 left, and one tie costs about 11 queries
+const WORDS_KEEP = 32; // left at the word step: ~31 after its read, > 20 for canRun, then one tie (about 11 queries) fits
 const HOOKS = [
   [/^how (to|i)\b/i, 'How-to'],
   [/\b(tested|tried|got access)\b/i, 'I tested it'],
@@ -964,11 +964,14 @@ async function feedRun(db, fetchFn, nowMs) {
   videos.sort((a, b) => known.indexOf(a.id) - known.indexOf(b.id));
   // The word step at the end runs only above 20 queries left, and the video loop spends the budget down to ~10 once the
   // feeds hold more videos than one run reads (39 on 2026-12-13): so a URL-less word named in the feed never got tied
-  // live. When the feed names one, the loop leaves WORDS_KEEP for it (one query to know; t_f0f941d1f5f348f7).
-  const namedWords = errors.length ? [] : [...new Set(videos.filter((v) => !v.short).flatMap((v) => descriptionWords(v.description)))].slice(0, 90);
-  const openNamed = namedWords.length ? (await db.prepare(`SELECT COUNT(*) AS n FROM skool_words WHERE (youtube_url IS NULL OR youtube_url = '') AND word IN (${marks(namedWords.length)})`)
-    .bind(...namedWords).first().catch(() => null))?.n || 0 : 0;
-  const keep = openNamed ? WORDS_KEEP : 0;
+  // live. When the feed names one it can tie (one video names it, alone among open words, as tieWordsFromFeed asks), the
+  // loop leaves WORDS_KEEP for it; a word that can never be tied keeps nothing back (one query to know; t_f0f941d1f5f348f7).
+  const descs = errors.length ? [] : videos.filter((v) => !v.short).map((v) => descriptionWords(v.description));
+  const namedWords = [...new Set(descs.flat())].slice(0, 90);
+  const open = new Set(namedWords.length ? ((await db.prepare(`SELECT word FROM skool_words WHERE (youtube_url IS NULL OR youtube_url = '') AND word IN (${marks(namedWords.length)})`)
+    .bind(...namedWords).all().catch(() => null))?.results || []).map((r) => r.word) : []);
+  const mine = descs.map((ws) => ws.filter((w) => open.has(w)));
+  const keep = [...open].some((w) => mine.filter((m) => m.includes(w)).length === 1 && !mine.some((m) => m.length > 1 && m.includes(w))) ? WORDS_KEEP : 0;
   const counts = { pieces: 0, links: 0, rows: 0, tagged: 0 };
   const now = iso(nowMs);
   for (let i = 0, n; i < videos.length; i += n) {
