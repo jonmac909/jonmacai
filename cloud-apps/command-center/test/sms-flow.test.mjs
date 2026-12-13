@@ -429,10 +429,12 @@ test('dry-run simulator: dashboard session or developer/qc bot token, test leads
   assert.equal((await sim({ action: 'lead' }, {})).status, 401);
   const real = await addLead(env);
   assert.equal((await sim({ action: 'inbound', lead_id: real.id, text: 'hi' })).status, 403, 'real leads cannot be simulated');
-  const { lead_id } = await (await sim({ action: 'lead', tz: tzInWindow() })).json();
+  const tz = tzInWindow(); assert.ok(tz, 'a zone is in its text window'); // whichever zone is in its window now; Vancouver only from 15:00 to 05:00 UTC
+  const { lead_id } = await (await sim({ action: 'lead', tz })).json();
   const b = await (await sim({ action: 'booked', lead_id })).json();
   assert.equal(b.thread.filter((x) => x.status === 'dry_run').length, 4);
-  const d = await (await sim({ action: 'inbound', lead_id, text: "that's it, youtube.com/@qc", fake_bookings: [new Date(localAt(2, 16, 'America/Vancouver')).toISOString(), new Date(localAt(2, 17, 'America/Vancouver')).toISOString()] })).json();
+  const d = await (await sim({ action: 'inbound', lead_id, text: "that's it, youtube.com/@qc", fake_bookings: [new Date(localAt(2, 16, tz)).toISOString(), new Date(localAt(2, 17, tz)).toISOString()] })).json();
+  // The lead picks in their own time zone (pickBooking reads the hour in lead.tz), so the bookings are at 4pm/5pm there.
   assert.equal(d.conv.state, 'await_pick');
   const e = await (await sim({ action: 'inbound', lead_id, text: '5pm' })).json();
   assert.equal(e.conv.state, 'closed');

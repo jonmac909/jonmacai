@@ -65,6 +65,9 @@ function calcom(type, leadId, startIso, uid = 'bk1') {
   return post(raw, { 'X-Cal-Signature-256': calSig(raw) });
 }
 const daysAhead = (d) => new Date(Date.now() + d * 24 * 3600e3).toISOString();
+// d days ahead at 19:00 UTC (11:00 in Vancouver, 14:00 in Toronto): a call time inside the text window whatever the clock
+// says, so the plan always has SMS 4 (2 h before, 9:00-19:00 lead time) and the day-before text.
+const middayAhead = (d) => { const t = new Date(Date.now() + d * 24 * 3600e3); t.setUTCHours(19, 0, 0, 0); return t.toISOString(); };
 const cookie = async () => `${COOKIE}=${await signSession('sess', Math.floor(Date.now() / 1000) + 3600)}`;
 
 test('signed Telnyx webhooks: unset key 503, unsigned / bad / stale signature 401, good 200', async () => {
@@ -415,7 +418,7 @@ test('review fixes: booking texts need consent and no STOP, at queue time and at
   assert.deepEqual([...new Set((await rows(env, 'SELECT channel FROM b2b_followup WHERE lead_id = ?', l1.id)).map((x) => x.channel))], ['email'], 'no consent: no text queued');
   assert.equal((await rows(env, 'SELECT * FROM b2b_reminders')).length, 0);
   const l2 = await addLead(env, { phone: '+16045550999' });
-  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', l2.id, daysAhead(5), 'a2'));
+  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', l2.id, middayAhead(5), 'a2')); // daysAhead(5) at 13-15 UTC was 5-7 am for this lead: no SMS 4, so only 2 rows said 'opted out'
   assert.ok((await rows(env, "SELECT * FROM b2b_followup WHERE lead_id = ? AND channel = 'sms'", l2.id)).length >= 3);
   await env.DB.prepare("UPDATE b2b_leads SET sms_opt_out_at = 'x' WHERE id = ?").bind(l2.id).run();
   await env.DB.prepare("UPDATE b2b_followup SET due_at = ? WHERE lead_id = ? AND status = 'queued'").bind(new Date(Date.now() - 1000).toISOString(), l2.id).run();
