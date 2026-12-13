@@ -347,3 +347,17 @@ test('r19/r21 DMs (t_dd396d6a8e9e4c1e): upgradeigdaily and capcutigreels 302 to 
     assert.equal((await go(e, `/${word}ig`, { auth: null })).status, 302, word + 'ig still works');
   }
 });
+
+test('Dec 14-17 reel DMs (igdm-dec14-1213): 12 <word>ig<account> links 302 to Skool with their own campaign', async () => {
+  const e = env({ APEX: apex([]) });
+  for (const [word, sfx] of [['explainer', 'igreels'], ['falcon', 'igai'], ['colab', 'igdaily'], ['capture', 'igreels'], ['headshot', 'igai'], ['layers', 'igdaily'], ['reels', 'igreels'], ['mcpclone', 'igai'], ['offline', 'igdaily'], ['gamedev', 'igreels'], ['distill', 'igai'], ['human', 'igdaily']]) {
+    assert.equal((await reg(e, { word, title: `${word} reel` })).status, 201, word);
+    const r = await go(e, `/${word}${sfx}`, { auth: null });
+    assert.equal(r.status, 302, word + sfx);
+    const u = new URL(r.headers.get('Location'));
+    assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/about', word + sfx);
+    assert.deepEqual(Object.fromEntries(u.searchParams), { utm_source: 'instagram', utm_medium: 'video', utm_campaign: word }, word + sfx);
+    assert.equal(await clicks(e, word + sfx), 1, word + sfx);
+    assert.equal((await go(e, `/${word}ig`, { auth: null })).status, 302, word + 'ig still works');
+  }
+});
