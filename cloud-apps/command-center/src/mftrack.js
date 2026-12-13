@@ -426,6 +426,7 @@ export function mfAggregate(data = {}, opts = {}) {
   let list = [...sessions.values()].filter((s) => keep(s.entry));
   const sources = [...new Set(list.map((s) => s.entry.source || 'direct'))].sort();
   if (opts.source) list = list.filter((s) => (s.entry.source || 'direct') === opts.source);
+  if (opts.visitIn) list = list.filter((s) => opts.visitIn(s.entry)); // Track's Platform / Account filter (src/trackv2_api.js mfScope)
   const sids = new Set(list.map((s) => s.id));
   const visitors = new Set(list.map((s) => s.entry.visitor_id).filter(Boolean));
   const events = (data.events || []).filter((e) => sids.has(e.session_id) && !Number(e.is_test)).sort(byAt);
@@ -544,12 +545,13 @@ function wordGroups(clickRows = [], list = [], leads = [], opts = {}) {
     const keep = Number(c.ok) ? true : Number(c.tm) ? !!opts.team : !!opts.bots;
     if (!keep || !c.slug) continue;
     const w = String(c.slug).toLowerCase(); const n = Number(c.n) || 0;
+    if (opts.wordIn && !opts.wordIn(w)) continue;
     if (c.d === 'mf') g(w).mf_clicks += n; else jm.set(w, (jm.get(w) || 0) + n);
   }
   for (const s of list) if (s.entry.word) g(s.entry.word).visits++;
   for (const l of leads) { const w = leadWord(l); if (!w) continue; g(w).leads++; if (l.bk === 'booked') g(w).booked++; }
   for (const x of m.values()) x.jm_clicks = jm.get(x.word) || 0;
-  return [...m.values()].sort(wordOrder);
+  return [...m.values()].filter((x) => !opts.wordIn || opts.wordIn(x.word)).sort(wordOrder);
 }
 const wordOrder = (a, b) => b.mf_clicks - a.mf_clicks || b.visits - a.visits || b.leads - a.leads || (a.word < b.word ? -1 : 1);
 // Titles on the word rows (titles: Map word -> { title, url }); a word with no video and no lead (a typo, a scanner's
@@ -594,8 +596,9 @@ const ROW_CAP = 50000;
 const NO_WORD_COL = /no such column: \S*word|has no column named \S*word/i;
 const withWord = (fn) => fn(true).catch((err) => { if (!NO_WORD_COL.test(String(err?.message || err))) throw err; return fn(false); });
 // range: src/trackv2_api.js parseRange ({ from, to, fromUtc, toUtc }); sp: source, bots=1, team=1.
-export async function mfTrackView(db, sp, range) {
-  const opts = { from: range.from, to: range.to, source: clip(sp.get('source'), 40) || '', bots: sp.get('bots') === '1', team: sp.get('team') === '1' };
+// scope: Track's Platform / Account filter ({ visitIn(entry), wordIn(word), out }, src/trackv2_api.js mfScope), or null.
+export async function mfTrackView(db, sp, range, scope = null) {
+  const opts = { from: range.from, to: range.to, source: clip(sp.get('source'), 40) || '', bots: sp.get('bots') === '1', team: sp.get('team') === '1', ...(scope ? { visitIn: scope.visitIn, wordIn: scope.wordIn } : {}) };
   const lo = range.fromUtc || ''; const hi = range.toUtc;
   // Newest first, so a range over the row cap drops the oldest rows (and says so: capped), never the latest.
   try {
@@ -619,9 +622,9 @@ export async function mfTrackView(db, sp, range) {
     out.by_word = finishWords(out.by_word, await wordTitles(db, out.by_word.map((x) => x.word)));
     if (wc == null) out.note = [out.note, 'Word-link clicks could not be read just now: the clicks columns show 0.'].filter(Boolean).join(' ');
     if (bk?.failed) out.note = [out.note, 'Bookings could not be read just now: Booked shows 0. Reload to try again.'].filter(Boolean).join(' ');
-    return { ok: true, range: { range: range.range, from: range.from, to: range.to }, ...out, log_errors: err?.n || 0, capped: (v.results || []).length >= ROW_CAP };
+    return { ok: true, range: { range: range.range, from: range.from, to: range.to }, scope: scope?.out || null, ...out, log_errors: err?.n || 0, capped: (v.results || []).length >= ROW_CAP };
   } catch (err) {
     console.error('mf track view', String(err?.message || err).slice(0, 160));
-    return { ok: true, range: { range: range.range, from: range.from, to: range.to }, ...mfAggregate({}, opts), note: 'No macframes.io visit data yet (the tracking tables are not in this database).' };
+    return { ok: true, range: { range: range.range, from: range.from, to: range.to }, scope: scope?.out || null, ...mfAggregate({}, opts), note: 'No macframes.io visit data yet (the tracking tables are not in this database).' };
   }
 }

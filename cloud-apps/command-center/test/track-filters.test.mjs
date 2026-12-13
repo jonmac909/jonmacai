@@ -126,8 +126,8 @@ test('Track page: date pills on the left with Platform and Channel/account; filt
   assert.match(html, /<option value="yt:jon-mac" selected>jon-mac<\/option>/);
   assert.ok(!html.includes('ig:jonmacbiz'), 'accounts listed for the chosen platform only');
   assert.match(html, /href="#track\/links\?acct=yt%3Ajon-mac"/, 'tabs keep the filters');
-  const links = renderTrack({ main: {}, filters: lists }, trackRoute('#track/links?plat=yt'), { tk });
-  assert.match(links, /do not apply on this tab/, 'a tab with no platform split says so');
+  const piece = renderTrack({ main: {}, filters: lists }, trackRoute('#track/piece/7?plat=yt'), { tk });
+  assert.match(piece, /do not apply on this tab/, 'the piece page (one piece, no split) says so; every tab filters (test/track-tabfilters.test.mjs)');
   assert.equal(filterHash('#track/landing?plat=yt', { acct: 'yt:jon-mac' }), '#track/landing?acct=yt%3Ajon-mac');
   assert.equal(filterHash('#track/yt', { plat: 'ig', acct: '' }), '#track?plat=ig', 'another platform leaves the YouTube page');
   assert.equal(filterHash('#track/landing?acct=yt:jon-mac', { plat: '', acct: '' }), '#track/landing', 'All clears both');

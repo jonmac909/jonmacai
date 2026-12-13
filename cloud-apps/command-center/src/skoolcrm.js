@@ -29,9 +29,13 @@ const shell = (title, active, body, script = '') => `<!doctype html><html lang="
 const iso = (ms) => new Date(ms).toISOString();
 export const FILTERS = [['all', 'All'], ['bought', 'Bought'], ['notbought', 'Not bought'], ['unsub', 'Unsubscribed'], ['bounced', 'Bounced or complained']];
 
-export async function leadsData(db, { q = '', f = 'all' } = {}) {
+// keep(row): the Track page's Platform / Account filter (src/skool.js), applied before the total; row.first_word = the
+// word a /free or /waitlist first lead came with (skool_leads.v), the link the filter reads for it.
+const GENERIC_FIRST = new Set(['free', 'waitlist']);
+export async function leadsData(db, { q = '', f = 'all', keep = null } = {}) {
   const [leads, links, sales, sends, stops] = await Promise.all([
-    db.prepare('SELECT slug, email, at, last_at, email_check, ip, ua FROM skool_leads ORDER BY at LIMIT 50000').all(),
+    db.prepare('SELECT slug, email, at, last_at, email_check, ip, ua, v FROM skool_leads ORDER BY at LIMIT 50000').all()
+      .catch(() => db.prepare('SELECT slug, email, at, last_at, email_check, ip, ua FROM skool_leads ORDER BY at LIMIT 50000').all()), // v: migration 0058
     db.prepare('SELECT slug, title FROM skool_links').all(),
     db.prepare("SELECT email, at, amount FROM skool_sales WHERE email IS NOT NULL AND email != '' ORDER BY at").all(),
     db.prepare('SELECT email, day, status, sent_at, opened_at, error FROM skool_seq_sends').all(),
@@ -62,12 +66,13 @@ export async function leadsData(db, { q = '', f = 'all' } = {}) {
     else if (day >= 0) label = `day ${day} sent`;
     else label = 'not started';
     return {
-      email, first_slug: first.slug, first_title: title.get(first.slug) || '', videos: [...new Set(ls.map((x) => x.slug))],
+      email, first_slug: first.slug, first_word: GENERIC_FIRST.has(first.slug) && first.v ? String(first.v).trim().toLowerCase() || null : null, first_title: title.get(first.slug) || '', videos: [...new Set(ls.map((x) => x.slug))],
       first_seen: first.at, last_seen: ls.reduce((m, x) => ((x.last_at || x.at) > m ? (x.last_at || x.at) : m), first.at), check,
       bought: !!sale, amount: sale?.amount ?? null, sale_at: sale?.at || null,
       seq: label, day, opened, stop: stop?.reason || '',
     };
   });
+  if (keep) rows = rows.filter(keep);
   const total = rows.length;
   const needle = q.trim().toLowerCase();
   if (needle) rows = rows.filter((r) => r.email.includes(needle) || r.videos.some((v) => v.includes(needle) || (title.get(v) || '').toLowerCase().includes(needle)));
