@@ -58,6 +58,9 @@ export const SETTER_DEFAULTS = {
   SETTER_ENABLED: '0', SETTER_PERSONA: 'Emily', TELNYX_ASSISTANT_ID: '', TELNYX_FROM: '', TELNYX_MESSAGING_PROFILE_ID: '',
   TELNYX_VOICE: DEFAULT_VOICE, CALCOM_EVENT_TYPE_ID: '',
   FOLLOWUP_TEST_CONTACTS: '', FOLLOWUP_SMS_US: '', // shared with src/b2b_followup.js: test allowlist, US texts after 10DLC
+  // Emily's own test allowlist (calls and her texts to test leads). Separate from FOLLOWUP_TEST_CONTACTS (the booking emails and
+  // texts) so a phone listed there for test texts is never called by Emily unless it is listed here too. Empty = none.
+  SETTER_TEST_PHONES: '',
 };
 
 const NOINDEX = 'noindex, nofollow';
@@ -305,10 +308,10 @@ const telnyxReady = (env, s) => !!(env.TELNYX_API_KEY && s.TELNYX_ASSISTANT_ID &
 
 // ---- booking flow ----
 // Who may be contacted automatically: toggle ON, consent ticked, not opted out, a real phone, not a test row.
-// Started / Not a fit / Cancelled leads are never called; a test row only at a number listed in FOLLOWUP_TEST_CONTACTS
+// Started / Not a fit / Cancelled leads are never called; a test row only at a number listed in SETTER_TEST_PHONES
 // (a narrow allowlist, never a general bypass).
 export const QUIET_SETTER_STAGES = ['started', 'not a fit', 'cancelled'];
-export const testContacts = (s) => String(s?.FOLLOWUP_TEST_CONTACTS || '').split(/[\r\n,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+export const testContacts = (s) => String(s?.SETTER_TEST_PHONES || '').split(/[\r\n,]+/).map((x) => e164(x.trim())).filter(Boolean);
 export function contactable(s, lead) {
   if (s.SETTER_ENABLED !== '1') return 'toggle_off';
   if (!lead) return 'no_lead';

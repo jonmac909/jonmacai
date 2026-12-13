@@ -91,14 +91,17 @@ test('call token: signed with the tool secret, names job + lead, tampering or an
   assert.equal(await setter.callToken({}, 1, 'l_0123456789abcdef'), null, 'no secret: no token');
 });
 
-test('contactable: Started / Not a fit / Cancelled never called; a test row only at a listed test number; US texts held, calls not', () => {
-  const s = { SETTER_ENABLED: '1', FOLLOWUP_TEST_CONTACTS: 'qa@x.test\n+16045550199' };
+test('contactable: Started / Not a fit / Cancelled never called; a test row only at a SETTER_TEST_PHONES number; US texts held, calls not', () => {
+  const s = { SETTER_ENABLED: '1', SETTER_TEST_PHONES: '+16045550199' };
   const L = { sms_consent_at: 'x', phone: '+16045550111', stage: 'Call Booked' };
   assert.equal(setter.contactable(s, L), null);
   for (const stage of ['Started', 'Not a fit', 'Cancelled', ' not a fit ']) assert.equal(setter.contactable(s, { ...L, stage }), 'quiet_stage', stage);
   assert.equal(setter.contactable(s, { ...L, is_test: 1 }), 'test_row');
   assert.equal(setter.contactable(s, { ...L, is_test: 1, phone: '+1 (604) 555-0199' }), null, 'listed test number');
-  assert.equal(setter.contactable({ ...s, FOLLOWUP_TEST_CONTACTS: '' }, { ...L, is_test: 1, phone: '+16045550199' }), 'test_row');
+  assert.equal(setter.contactable({ ...s, SETTER_TEST_PHONES: '' }, { ...L, is_test: 1, phone: '+16045550199' }), 'test_row');
+  // a phone on the booking-text test list is never called by Emily unless it is on her own list too
+  assert.equal(setter.contactable({ SETTER_ENABLED: '1', FOLLOWUP_TEST_CONTACTS: 'qa@x.test\n+16045550199' }, { ...L, is_test: 1, phone: '+16045550199' }), 'test_row');
+  assert.equal(setter.SETTER_DEFAULTS.SETTER_TEST_PHONES, '');
   assert.equal(setter.smsHeld(s, '+14155550123'), setter.US_HOLD); assert.equal(setter.US_HOLD, 'US number: waits for 10DLC');
   assert.equal(setter.smsHeld(s, '+16045550111'), null, 'Canada sends');
   assert.equal(setter.smsHeld({ ...s, FOLLOWUP_SMS_US: '1' }, '+14155550123'), null, 'after 10DLC');

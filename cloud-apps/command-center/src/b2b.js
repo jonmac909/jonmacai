@@ -77,12 +77,13 @@ export const CONFIG_KEYS = [
   { key: 'FOLLOWUP_FROM', label: 'Booking email sender', help: 'e.g. Jon Mac <jon@replies.jonmac.ai> (domain verified in Resend). Empty: Jon Mac <jon@thejonmac.com> on the MacFrames Resend account (only mail.macframes.io or thejonmac.com senders apply there), Jon Mac <jon@replies.jonmac.ai> otherwise.', kind: 'text' },
   { key: 'FOLLOWUP_REPLY_TO', label: 'Booking email reply-to', help: 'Replies to jon@macframes.io are read by the Worker (a yes confirms the lead) and forwarded to Jon unless he already got them. Empty: jon@thejonmac.com and jon@macframes.io on the MacFrames Resend account, jon@macframes.io otherwise. Setting it replaces both.', kind: 'text' },
   { key: 'FOLLOWUP_TEST_CONTACTS', label: 'Test contacts', help: 'One email or +1 phone per line. Test leads only get real emails and texts at these.', kind: 'lines' },
+  { key: 'SETTER_TEST_PHONES', label: 'Emily test phones', help: 'One +1 phone per line. Emily calls (and texts) a test lead only at these. Never list a real person.', kind: 'lines' },
 ];
 export const CONFIG_DEFAULTS = {
   VSL_URL: '', PRECALL_VIDEO_URL: '', BOOKING_URL: '', STRIPE_PAYMENT_LINKS: '', SKOOL_URL: 'https://www.skool.com/jonmac',
   EXAMPLE_URLS: '', RESEND_FROM: '', TWILIO_FROM: '', SEND_ENABLED: '0', THANKS_VSL_URL: '', BOOKED_VIDEO_URLS: '',
   CONVERSATIONAL_SMS: '0', SMS_SENDER_NAME: 'Jon',
-  FOLLOWUP_EMAIL: '0', FOLLOWUP_EMAIL1: '0', FOLLOWUP_SMS: '0', FOLLOWUP_SMS_US: '0', FOLLOWUP_FROM: '', FOLLOWUP_REPLY_TO: '', FOLLOWUP_TEST_CONTACTS: '',
+  FOLLOWUP_EMAIL: '0', FOLLOWUP_EMAIL1: '0', FOLLOWUP_SMS: '0', FOLLOWUP_SMS_US: '0', FOLLOWUP_FROM: '', FOLLOWUP_REPLY_TO: '', FOLLOWUP_TEST_CONTACTS: '', SETTER_TEST_PHONES: '',
 };
 
 const NOINDEX = 'noindex, nofollow';
@@ -146,6 +147,10 @@ export function checkConfig(key, value) {
   if (key === 'FOLLOWUP_TEST_CONTACTS') {
     const lines = v.split(/\r?\n/).map((l) => l.trim().toLowerCase()).filter(Boolean);
     return [lines.length <= 10 && lines.every((l) => /^[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}$/.test(l) || /^\+[1-9]\d{6,14}$/.test(l)), lines.join('\n')];
+  }
+  if (key === 'SETTER_TEST_PHONES') {
+    const lines = v.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    return [lines.length <= 5 && lines.every((l) => /^\+[1-9]\d{6,14}$/.test(l)), lines.join('\n')];
   }
   if (key === 'FOLLOWUP_REPLY_TO') return [v === '' || /^[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}$/i.test(v), v];
   if (key === 'FOLLOWUP_FROM') return [v === '' || /^[^<>\r\n]{1,60} <[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}>$/i.test(v), v];
