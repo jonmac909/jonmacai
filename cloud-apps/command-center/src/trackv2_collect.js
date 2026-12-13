@@ -955,9 +955,10 @@ async function feedRun(db, fetchFn, nowMs) {
     } catch (err) { errors.push(`${YT_CHANNELS[slug]}: ${String(err?.message || err).slice(0, 120)}`); }
   }
   const ids = videos.map((v) => v.id);
-  // Missing videos first, then the known ones updated longest ago: each run does what fits and the next hour goes on from
-  // there. At most 60 ids (4 feeds of 15).
-  const known = ((await db.prepare(`SELECT external_id FROM tr_pieces WHERE platform = 'yt' AND external_id IN (${marks(ids.length)}) ORDER BY updated_at, id`).bind(...ids).all()).results || []).map((r) => r.external_id);
+  // Missing videos first, then known pieces with no tags yet (a piece the upload import made is bare and was just updated,
+  // so it would wait at the back; t_f0f941d1f5f348f7), then the known ones updated longest ago: each run does what fits and
+  // the next hour goes on from there. At most 60 ids (4 feeds of 15).
+  const known = ((await db.prepare(`SELECT external_id FROM tr_pieces WHERE platform = 'yt' AND external_id IN (${marks(ids.length)}) ORDER BY (tags IS NULL OR tags = '{}') DESC, updated_at, id`).bind(...ids).all()).results || []).map((r) => r.external_id);
   const fresh = ids.filter((id) => !known.includes(id));
   videos.sort((a, b) => known.indexOf(a.id) - known.indexOf(b.id));
   const counts = { pieces: 0, links: 0, rows: 0, tagged: 0 };

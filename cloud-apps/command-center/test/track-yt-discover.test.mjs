@@ -167,3 +167,26 @@ test('planted: 60 new feed videos (4 channels) are all in, with views, link and 
   for (let k = 0; k < 4; k++, t++) await discoverYouTube({ DB: db }, { fetchFn, nowMs: NOW + t * FEED_EVERY_MS });
   assert.equal(await count(`AND updated_at >= '${start}'`), 60);
 });
+
+// t_f0f941d1f5f348f7: the upload import makes a yt piece with no tags; the feed is its only tagger and reads ~12 known
+// videos a run, least recently updated first, so the new bare piece (just updated) waited at the back for hours.
+test('planted: a bare piece the import just made is tagged in the next feed run, ahead of the known videos', async () => {
+  const db = sqliteD1();
+  const many = (p) => Array.from({ length: 15 }, (_, i) => [`${p}VIDEO${String(i).padStart(4, '0')}`, `Claude video ${i}`, '2026-11-20T15:00:00+00:00', 100 + i]);
+  const BARE = ['BAREIMPORT1', 'I Tried Every GitHub AI Editing Repo', '2026-11-30T15:00:00+00:00', 40];
+  const feeds = { [AI]: many('AI'), [MAIN]: many('MN'), [CREATES]: many('CR'), [FUTURE]: many('FU') };
+  let t = 0;
+  for (; t < 12 && (await rows(db, "SELECT COUNT(*) n FROM tr_pieces WHERE external_id LIKE '__VIDEO%'"))[0].n < 60; t++) await discoverYouTube({ DB: db }, { fetchFn: fetchOf(feeds), nowMs: NOW + t * FEED_EVERY_MS });
+  // The import (as on 2026-12-13 for 7742): the newest piece, no tags, updated after every other piece.
+  const at = new Date(NOW + t * FEED_EVERY_MS - 60e3).toISOString();
+  await db.prepare("INSERT INTO tr_pieces (platform, external_id, title, url, posted_at, format, account, created_at, updated_at) VALUES ('yt', ?, ?, ?, ?, 'long', 'jonmacai', ?, ?)")
+    .bind(BARE[0], BARE[1], `https://www.youtube.com/watch?v=${BARE[0]}`, BARE[2], at, at).run();
+  feeds[AI] = [BARE, ...feeds[AI].slice(0, 14)];
+  const m = meter(db, 1e6);
+  await discoverYouTube({ DB: m }, { fetchFn: fetchOf(feeds), nowMs: NOW + t * FEED_EVERY_MS });
+  const p = await db.prepare('SELECT tags FROM tr_pieces WHERE external_id = ?').bind(BARE[0]).first();
+  assert.ok(p.tags && p.tags !== '{}', 'the bare piece has tags after one run');
+  assert.deepEqual(JSON.parse(p.tags), ytAutoTags(BARE[1], 'long'), 'the same starting tags the feed gives every new piece, none invented');
+  const read = (await rows(db, 'SELECT COUNT(*) n FROM tr_pieces WHERE updated_at >= ?', new Date(NOW + t * FEED_EVERY_MS).toISOString()))[0].n;
+  assert.ok(read < 60, `the run still stops at its budget (${read} read), so order is what matters`);
+});
