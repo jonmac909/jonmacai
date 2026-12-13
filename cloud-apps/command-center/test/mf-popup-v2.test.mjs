@@ -1,5 +1,5 @@
-// macframes.io popup v2 (batch 2, 2026-12-12): the MacFrames Demo calendar (Cal.com event type 8270130, a 3-day copy of the
-// 30 min event 8246369) with its fallback, the booking webhook for the new type (Email 1, SMS 1, Emily, cancel), and the
+// macframes.io popup v2 (batch 2, 2026-12-12): the MacFrames Demo calendar (Cal.com event type 8270130, no fallback to the
+// old 30 min event 8246369 since 2026-12-13; "No times left this week" when it has none), the booking webhook for the new type (Email 1, SMS 1, Emily, cancel), and the
 // Form replies section on jonmac.ai/dash/#track/macframes (dashboard auth, old + new rows, CSV safe for spreadsheets).
 // Isolated: fetch is a stub that records every request and refuses unknown hosts; no real network.
 import test from 'node:test';
@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { sqliteD1 } from './sqlited1.mjs';
 import worker from '../src/worker.js';
-import { routeB2B, resetDemoSlotsCache, demoSlotCount, DEMO_MIN_SLOTS } from '../src/b2b.js';
-import { DEMO_BOOKING_URL } from '../src/b2b_pages.js';
+import { routeB2B, resetDemoSlotsCache, demoSlotCount, DEMO_SLOT_DAYS, bookingBase } from '../src/b2b.js';
+import { DEMO_BOOKING_URL, DEFAULT_BOOKING_URL, APP_NO_TIMES, appModal, appScript } from '../src/b2b_pages.js';
 import { CALCOM_EVENT_TYPE_DEMO, CALCOM_BOOKING_TYPES } from '../src/telnyx_setter.js';
 import { timing } from '../src/b2b_followup.js';
 import { csvCell, repliesCsv, filterReplies, formReplies } from '../src/mf_replies.js';
@@ -58,33 +58,60 @@ const FINISH = {
   social_url: 'youtube.com/@qc', answers: { role: 'business', revenue: '50k_250k', offer: 'Coaching program, $3,000', position: 'owner', invest: 'ready', timeline: 'this_week' },
 };
 
-test('calendar: the MacFrames Demo event (8270130) when it has at least 3 open times, else the 30 min event; checked at most once a minute', async () => {
-  assert.equal(CALCOM_EVENT_TYPE_DEMO, '8270130'); assert.equal(DEMO_MIN_SLOTS, 3);
+test('calendar: always the MacFrames Demo event (8270130), never the 30 min event; 2 times or none still the Demo; checked at most once a minute', async () => {
+  assert.equal(CALCOM_EVENT_TYPE_DEMO, '8270130'); assert.equal(DEMO_SLOT_DAYS, 7);
   assert.equal(DEMO_BOOKING_URL, 'https://cal.com/jon-mac-7tvk9z/macframes-demo');
+  assert.equal(DEFAULT_BOOKING_URL, DEMO_BOOKING_URL, 'the page default (fallback button, mfBook) is the Demo too');
   stubFetch(); resetDemoSlotsCache(); slots = { n: 3, status: 200 };
   let f = await (await app(envOf(), FINISH)).json();
   let u = new URL(f.booking_url);
-  assert.equal(`${u.origin}${u.pathname}`, DEMO_BOOKING_URL, '3 open times: the 3-day demo calendar');
+  assert.equal(`${u.origin}${u.pathname}`, DEMO_BOOKING_URL, '3 open times: the demo calendar'); assert.equal(f.demo_slots, 3);
   assert.ok(u.searchParams.get('metadata[lead_id]'), 'the lead id rides on the demo link too (the webhook finds the lead by it)');
   assert.equal(u.searchParams.get('name'), 'Qc Tester'); assert.equal(u.searchParams.get('attendeePhoneNumber'), '+16045550123');
   const q = calls.find((c) => c.url.startsWith('https://api.cal.com/v2/slots'));
   assert.match(q.url, /eventTypeId=8270130/); assert.equal(q.method, 'GET', 'read only'); assert.equal(q.headers.Authorization, 'Bearer cal');
+  { const qu = new URL(q.url); assert.equal(Date.parse(qu.searchParams.get('end')) - Date.parse(qu.searchParams.get('start')), 7 * 864e5, 'the next 7 days'); }
   // the minute cache: a second finish reads no new slots
   const before = calls.filter((c) => c.url.includes('/v2/slots')).length;
   await app(envOf(), { ...FINISH, email: 'qc+v2b@example.com' }, '203.0.113.8');
   assert.equal(calls.filter((c) => c.url.includes('/v2/slots')).length, before);
-  // fewer than 3: the 30 min event
+  // fewer than 3: still the Demo (Cal.com shows the times there are)
   resetDemoSlotsCache(); slots = { n: 2, status: 200 };
   f = await (await app(envOf(), FINISH)).json(); u = new URL(f.booking_url);
-  assert.equal(`${u.origin}${u.pathname}`, 'https://cal.com/jon-mac-7tvk9z/jonmac', '2 open times: fallback');
-  // Cal.com down or no key: the 30 min event
+  assert.equal(`${u.origin}${u.pathname}`, DEMO_BOOKING_URL, '2 open times: the Demo, no fallback'); assert.equal(f.demo_slots, 2);
+  // none: still the Demo link, demo_slots 0 (the popup says "No times left this week"); the lead is saved as usual
+  resetDemoSlotsCache(); slots = { n: 0, status: 200 };
+  const env0 = envOf();
+  f = await (await app(env0, { ...FINISH, email: 'qc+none@example.com' }, '203.0.113.9')).json(); u = new URL(f.booking_url);
+  assert.equal(`${u.origin}${u.pathname}`, DEMO_BOOKING_URL); assert.equal(f.demo_slots, 0);
+  assert.equal((await env0.DB.prepare('SELECT stage FROM b2b_leads WHERE id = ?').bind(f.lead_id).first()).stage, 'Applied', 'lead saved as usual');
+  // Cal.com down or no key: unknown (null), the Demo calendar shows
   resetDemoSlotsCache(); slots = { n: 9, status: 500 };
-  assert.equal(await demoSlotCount(envOf()), 0);
+  assert.equal(await demoSlotCount(envOf()), null);
   resetDemoSlotsCache(); slots = { n: 9, status: 200 };
-  assert.equal(await demoSlotCount(envOf({ CALCOM_API_KEY: '' })), 0, 'no key: no request');
-  f = await (await app(envOf({ CALCOM_API_KEY: '' }), FINISH)).json();
-  assert.match(f.booking_url, /^https:\/\/cal\.com\/jon-mac-7tvk9z\/jonmac\?/);
+  const nBefore = calls.length;
+  assert.equal(await demoSlotCount(envOf({ CALCOM_API_KEY: '' })), null, 'no key: unknown');
+  assert.equal(calls.length, nBefore, 'no key: no request');
+  f = await (await app(envOf({ CALCOM_API_KEY: '' }), { ...FINISH, email: 'qc+nokey@example.com' }, '203.0.113.10')).json();
+  assert.match(f.booking_url, /^https:\/\/cal\.com\/jon-mac-7tvk9z\/macframes-demo\?/); assert.equal(f.demo_slots, null);
+  // the old 30 min link in BOOKING_URL (demo pages, Emily's texted link) is replaced by the Demo; another calendar stays
+  assert.equal(bookingBase({ BOOKING_URL: 'https://cal.com/jon-mac-7tvk9z/jonmac' }), DEMO_BOOKING_URL);
+  assert.equal(bookingBase({ BOOKING_URL: 'https://cal.com/jon-mac-7tvk9z/jonmac?x=1' }), DEMO_BOOKING_URL);
+  assert.equal(bookingBase({ BOOKING_URL: 'https://calendly.com/jon/x' }), 'https://calendly.com/jon/x');
+  assert.equal(bookingBase({ BOOKING_URL: '' }), '');
   resetDemoSlotsCache();
+});
+
+test('popup: demo_slots 0 shows "No times left this week" instead of the calendar; any other count mounts the Demo calendar', () => {
+  assert.equal(APP_NO_TIMES, "No times left this week, leave your email and we'll reach out.");
+  const html = appModal({});
+  assert.match(html, /<p class="calnone lead" id="calNoTimes" hidden>No times left this week, leave your email and we&#39;ll reach out\.<\/p>/);
+  assert.doesNotMatch(html, /jon-mac-7tvk9z\/jonmac"/, 'no 30 min link on the page');
+  // the client: a qualified finish with demo_slots 0 hides the calendar and shows the note (never mounts Cal.com)
+  const js = appScript({});
+  assert.match(js, /st\.noTimes = j\.demo_slots === 0/);
+  assert.match(js, /if \(st\.end === 'qualified' && st\.noTimes\)/);
+  assert.match(js, /if \(nt\) nt\.hidden = false/);
 });
 
 // --- the booking webhook for the new type (helpers as in test/b2b-followup.test.mjs) ---

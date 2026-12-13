@@ -110,7 +110,7 @@ test('API v2: every answer saved from screen 1 (session row); Started lead at sc
   const f = await (await app(env, upTo(10, { ...LK, final: true }))).json();
   assert.equal(f.ok, true, JSON.stringify(f)); assert.equal(f.tier, 'qualified'); assert.equal(f.stage, 'Applied');
   const u = new URL(f.booking_url);
-  assert.equal(`${u.origin}${u.pathname}`, 'https://cal.com/jon-mac-7tvk9z/jonmac', 'Cal.com not connected in tests: the 30 min event');
+  assert.equal(`${u.origin}${u.pathname}`, 'https://cal.com/jon-mac-7tvk9z/macframes-demo', 'always the MacFrames Demo (no 30 min fallback)');
   assert.equal(u.searchParams.get('metadata[lead_id]'), s4.lead_id); assert.equal(u.searchParams.get('name'), 'Qc Tester');
   assert.equal(u.searchParams.get('email'), 'qc+app@example.com'); assert.equal(u.searchParams.get('attendeePhoneNumber'), '+16045550123');
   assert.equal(u.searchParams.get('metadata[utm_source]'), 'meta'); assert.equal(u.searchParams.get('metadata[variant]'), 'b');

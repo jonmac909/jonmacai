@@ -236,9 +236,12 @@ export function renderCalls(rows) {
   if (!list.length) return '';
   const item = (r) => {
     const st = callState(r);
+    // "Not confirmed (call ended)": the call ended without Emily's result (src/b2b_followup.js demoCallEnded)
+    const ended = /^Not confirmed \(call ended\)/m.test(r.notes || '') && !/^Confirmed: yes/m.test(r.notes || '') && r.outcome !== 'Confirmed';
     const conf = /^Confirmed: yes/m.test(r.notes || '') || r.outcome === 'Confirmed' ? 'yes' : st === 'answered' ? 'no' : null;
-    const notes = String(r.notes || '').split('\n').filter((x) => !/^Confirmed:/.test(x));
-    return `<li class="${r.status === 'failed' ? 'warn' : ''}"><b>Call ${esc(r.attempt || 1)}</b> · ${esc(st)} · ${esc(fmtDate(r.due_at))}${conf ? ` · Confirmed: ${esc(conf)}` : ''}${r.error ? ` <span class="muted">(${esc(r.error)})</span>` : ''}` +
+    const notes = String(r.notes || '').split('\n').filter((x) => !/^Confirmed:/.test(x) && !(ended && /^Not confirmed \(call ended\)/.test(x)));
+    const endWhy = ended ? (/^Not confirmed \(call ended\): (.+)$/m.exec(r.notes || '') || [])[1] : null;
+    return `<li class="${r.status === 'failed' ? 'warn' : ''}"><b>Call ${esc(r.attempt || 1)}</b> · ${esc(st)} · ${esc(fmtDate(r.due_at))}${ended ? ` · Not confirmed (call ended)${endWhy ? ` <span class="muted">(${esc(endWhy)})</span>` : ''}` : conf ? ` · Confirmed: ${esc(conf)}` : ''}${r.error ? ` <span class="muted">(${esc(r.error)})</span>` : ''}` +
       (notes.length ? `<div class="muted">${notes.map(esc).join('<br>')}</div>` : '') + '</li>';
   };
   return `<div class="blk"><h3>Emily's calls</h3><ul class="fu">${list.map(item).join('')}</ul></div>`;
@@ -430,14 +433,14 @@ export function renderSetter(data, opts = {}) {
   return `<details class="settings card setter"${opts.open ? ' open' : ''}><summary>Telnyx AI Setter</summary>` +
     `<form data-role="setter" novalidate>` +
     `<div class="field"><label class="chk"><input type="checkbox" id="st-enabled"${s.enabled ? ' checked' : ''}> Master toggle: AI calls and texts to leads</label>` +
-    `<div class="help">Off by default. On: leads who ticked the consent box get a confirmation text, an AI confirmation call 20 minutes after booking (up to 3 tries) and show-up texts, only 9am-7pm their time.</div>` +
+    `<div class="help">Off by default. On: leads who ticked the consent box and book a demo get Emily's demo call about 2 min after booking, 8am to 9pm their time (one retry 2 hours later if no answer).</div>` +
     `<p class="sendnote">Status: <b data-role="st-state">${s.enabled ? 'ON' : 'OFF'}</b></p></div>` +
     `<dl class="fields"><dt>Telnyx key</dt><dd>${yes(s.key_set)}</dd><dt>Tool secret</dt><dd>${yes(s.tool_secret_set)}</dd><dt>Webhook public key</dt><dd>${yes(s.public_key_set)}</dd>` +
-    `<dt>Cal.com key</dt><dd>${yes(s.calcom_key_set)}</dd><dt>Number</dt><dd data-role="st-number">${num}</dd><dt>Voice</dt><dd>${esc(s.voice || '')}</dd></dl>` +
+    `<dt>Cal.com key</dt><dd>${yes(s.calcom_key_set)}</dd><dt>Number</dt><dd data-role="st-number">${num}</dd><dt>Voice</dt><dd data-role="st-voice">${esc(s.voice || '')}${s.voice_source === 'telnyx' ? ' <span class="muted">(live on the Telnyx assistant)</span>' : s.voice ? ' <span class="muted">(stored setting; Telnyx not read)</span>' : ''}</dd></dl>` +
     `<div class="field"><label for="st-persona">Persona name</label><input type="text" id="st-persona" maxlength="30" value="${esc(s.persona || 'Emily')}"><div class="help">Saving a new name updates the assistant's greeting and instructions in Telnyx.</div></div>` +
     (s.script ? `<details class="field" data-role="st-script"><summary>Emily's script (setter template, same text as the Telnyx assistant)</summary>` +
       `<p class="help">SHA-256 <code data-role="st-sha">${esc(String(s.script.sha256 || '').slice(0, 12))}</code>. Inbound greeting: ${esc(s.script.inbound_greeting || '')}</p>` +
-      `<p class="help">Outbound greeting: ${esc(s.script.outbound_greeting || '')}</p>` +
+      `<p class="help">Demo call opening: ${esc(s.script.demo_opening || '')}</p>` +
       `<pre class="script" style="white-space:pre-wrap">${esc(s.script.instructions || '')}</pre></details>` : '') +
     `<div class="field"><label for="st-assistant">Assistant ID</label><input type="text" id="st-assistant" value="${esc(s.assistant_id || '')}"></div>` +
     `<div class="field"><label for="st-number">Assigned number (E.164)</label><input type="text" id="st-number" placeholder="No number yet" value="${esc(s.number || '')}"></div>` +

@@ -11,14 +11,14 @@ import * as pages from '../src/b2b_pages.js';
 
 const call = (env, path, init) => b2bCall('https://jonmac.ai', path, init, env);
 const post = (env, body) => call(env, '/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.77' }, body: JSON.stringify(body) });
-const CAL = 'https://cal.com/jon-mac-7tvk9z/jonmac';
+const CAL = 'https://cal.com/jon-mac-7tvk9z/macframes-demo'; // every macframes.io booking is the Demo (8270130)
 
 test('page: no "we will text you" screen anywhere; the popup\'s qualified ending has the inline calendar + dark fallback button', async () => {
   const h = await (await call({ DB: sqliteD1() }, '/apply')).text();
   assert.doesNotMatch(h, /text you a time|will text you|We will text/i);
   const q = h.match(/<div class="app" id="mfApp"[\s\S]*$/)[0];
   assert.match(q, /<div class="aend" data-end="qualified" hidden>[\s\S]*<div id="calInline" class="calbox"/);
-  assert.match(q, /<div class="calfb" id="calFallback" hidden>[\s\S]*<a class="btn" id="calFallbackLink" href="https:\/\/cal\.com\/jon-mac-7tvk9z\/jonmac" target="_blank" rel="noopener">/);
+  assert.match(q, /<div class="calfb" id="calFallback" hidden>[\s\S]*<a class="btn" id="calFallbackLink" href="https:\/\/cal\.com\/jon-mac-7tvk9z\/macframes-demo" target="_blank" rel="noopener">/);
   const js = h.match(/<script>([\s\S]*?)<\/script>/)[1];
   assert.doesNotThrow(() => new Function(js));
   assert.ok(js.includes('window.mfBook=function'), 'booking script on the page');
@@ -26,7 +26,7 @@ test('page: no "we will text you" screen anywhere; the popup\'s qualified ending
   assert.match(h, /\.calfb\{background:var\(--card\)/, 'fallback is a dark card');
 });
 
-test('API: blank BOOKING_URL still returns the 30 min Cal.com link, prefilled with name, email, phone, notes and lead id', async () => {
+test('API: blank BOOKING_URL still returns the MacFrames Demo Cal.com link, prefilled with name, email, phone, notes and lead id', async () => {
   const db = sqliteD1(); const env = { DB: db };
   const s = await (await post(env, { step: 'start', name: 'QC Test', email: 'qc@example.com', phone: '+1 555 010 0199', social_url: 'youtube.com/@qc', revenue: 'est_yes', sms_consent: false })).json();
   assert.equal(s.tier, 'qualified');
@@ -74,7 +74,7 @@ test('embed: official loader, dark inline calendar with the brand blue, prefill 
   assert.deepEqual([init[2], init[3].origin], ['mf', 'https://app.cal.com']);
   const inline = t.calls.find((c) => c[0] === 'inline')[1];
   assert.equal(inline.elementOrSelector, '#calInline');
-  assert.equal(inline.calLink, 'jon-mac-7tvk9z/jonmac');
+  assert.equal(inline.calLink, 'jon-mac-7tvk9z/macframes-demo');
   assert.equal(inline.config.theme, 'dark');
   assert.equal(inline.config.name, 'QC Test'); assert.equal(inline.config.email, 'qc@example.com');
   assert.equal(inline.config.attendeePhoneNumber, '+15550100199'); assert.equal(inline.config.notes, 'My link: youtube.com/@qc');

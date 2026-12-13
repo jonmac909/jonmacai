@@ -148,7 +148,7 @@ test('endpoint: the new one-card payload saves the lead, consent and time zone, 
   const s = await (await post(env, body)).json();
   assert.equal(s.ok, true, JSON.stringify(s)); assert.equal(s.tier, 'qualified'); assert.match(s.edit_key, /^[0-9a-f]{32}$/);
   const f = await (await post(env, { step: 'finish', lead_id: s.lead_id, edit_key: s.edit_key, phone: '+15551234567', sms_consent: true, tz: 'America/New_York' })).json();
-  assert.equal(f.ok, true, JSON.stringify(f)); assert.equal(f.screen, 'booking'); assert.match(f.booking_url, /^https:\/\/cal\.com\/jon\/call/);
+  assert.equal(f.ok, true, JSON.stringify(f)); assert.equal(f.screen, 'booking'); assert.match(f.booking_url, /^https:\/\/cal\.com\/jon-mac-7tvk9z\/macframes-demo\?/, 'macframes.io bookings always go on the Demo (8270130), whatever BOOKING_URL says');
   const r = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(s.lead_id).first();
   assert.equal(r.name, 'Ana Lee'); assert.equal(r.email, 'ana@example.com'); assert.equal(r.phone, '+15551234567'); assert.equal(r.social_url, 'youtube.com/@ana');
   assert.equal(r.revenue_band, 'est_yes'); assert.equal(r.utm_source, 'demo'); assert.equal(r.ref, 'abc');

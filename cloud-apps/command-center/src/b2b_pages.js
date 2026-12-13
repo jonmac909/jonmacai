@@ -313,11 +313,12 @@ input[aria-invalid=true]{border-color:var(--err)}
 // prefilled from the booking URL's query (name, email, attendeePhoneNumber, notes, metadata[lead_id], UTMs). On
 // bookingSuccessful the visitor goes to macframes.io/booked?lead=<id>. No linkReady within 15 s, a linkFailed event or the
 // script failing to load: a button opens the same prefilled link in a new tab. Non-Cal.com links (Calendly) get an iframe.
-export const DEFAULT_BOOKING_URL = 'https://cal.com/jon-mac-7tvk9z/jonmac';
-// The popup's calendar (batch 2, 2026-12-12): Cal.com event type 8270130 "MacFrames Demo", a copy of 8246369 (30 min,
-// Google Meet, same questions and host) with a 3-day rolling booking window. The popup falls back to DEFAULT_BOOKING_URL
-// (8246369) when it has fewer than 3 open times (src/b2b.js popupBookingUrl).
+// The calendar for every macframes.io booking (Jon 2026-12-13): Cal.com event type 8270130 "MacFrames Demo" (30 min,
+// Google Meet, 3-day rolling booking window). There is no fallback to the old 30 min event (8246369) any more: with few
+// open times the popup shows the ones there are, with none it says so (src/b2b.js popupBooking).
 export const DEMO_BOOKING_URL = 'https://cal.com/jon-mac-7tvk9z/macframes-demo';
+export const DEFAULT_BOOKING_URL = DEMO_BOOKING_URL;
+export const APP_NO_TIMES = "No times left this week, leave your email and we'll reach out.";
 export const BOOKED_URL = 'https://macframes.io/booked';
 export const CAL_EMBED_SRC = 'https://app.cal.com/embed/embed.js';
 export const BOOK_JS = `
@@ -733,7 +734,8 @@ function appQuestion(q, i, paths) {
   return `<div class="aq" data-i="${i}" data-id="${q.id}" data-type="${q.type}" data-step="${q.step}"${i ? ' hidden' : ''}>${h}${body}</div>`;
 }
 // The modal (role=dialog) with every question pre-rendered; appClient shows one at a time. Endings: the Cal.com calendar
-// for event 8246369 (BOOK_JS mfBook, prefilled + metadata[lead_id], then macframes.io/booked) or the not-a-fit screen.
+// for the MacFrames Demo, event 8270130 (BOOK_JS mfBook, prefilled + metadata[lead_id], then macframes.io/booked), the
+// "no times left" note when the Demo has no open time (the lead is saved as usual), or the not-a-fit screen.
 export function appModal(cfg = {}, paths = MF_PATHS) {
   const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
   return `<div class="app" id="mfApp" hidden><div class="aback-drop" data-app-close></div>
@@ -748,7 +750,8 @@ ${APP_QUESTIONS.map((q, i) => appQuestion(q, i, paths)).join('\n')}
 <p class="amake">${esc(APP_MAKE_IT)}</p>
 <div id="calInline" class="calbox" aria-label="Booking calendar"><p class="calwait">Loading the calendar&hellip;</p></div>
 <div class="calfb" id="calFallback" hidden><p>The calendar did not load here. Open it in a new tab to pick your time.</p>
-<a class="btn" id="calFallbackLink" href="${esc(DEFAULT_BOOKING_URL)}" target="_blank" rel="noopener">${esc(APP_FALLBACK_CTA)}</a></div></div>
+<a class="btn" id="calFallbackLink" href="${esc(DEFAULT_BOOKING_URL)}" target="_blank" rel="noopener">${esc(APP_FALLBACK_CTA)}</a></div>
+<p class="calnone lead" id="calNoTimes" hidden>${esc(APP_NO_TIMES)}</p></div>
 <div class="aend" data-end="not_fit" hidden><h2 tabindex="-1">Thanks!</h2><p class="anf">${esc(APP_NOT_FIT)}</p><p><a class="btn lg" id="skoolLink" href="${skool}" rel="noopener">Join AI Video Lab</a></p></div>
 <div class="aend" data-end="saved" hidden><h2 tabindex="-1">Thanks, your details are saved</h2></div>
 <p class="amsg" role="alert"></p>
@@ -952,7 +955,7 @@ export function appClient(C) {
       var j = x[0]; busy = false; okBtn.disabled = false; clearInterval(spin);
       if (!j || !j.ok) { if (kind === 'qualified') show(q); msg.textContent = errText(j); return; }
       st.end = j.tier === 'qualified' ? 'qualified' : j.tier === 'downsell' ? 'not_fit' : 'saved';
-      st.url = j.booking_url || null; if (j.next && j.next.skool_url) st.skool = j.next.skool_url; save();
+      st.url = j.booking_url || null; st.noTimes = j.demo_slots === 0; if (j.next && j.next.skool_url) st.skool = j.next.skool_url; save();
       ev('app_end', st.end === 'qualified' ? 'qualified' : st.end === 'not_fit' ? kind : 'saved');
       endScreen();
     });
@@ -960,7 +963,10 @@ export function appClient(C) {
   function endScreen() {
     clearTimeout(timer); qs.forEach(function (q) { q.hidden = true; }); nav.hidden = true; msg.textContent = ''; bar.style.width = '100%';
     var e = root.querySelector('.aend[data-end="' + st.end + '"]'); ends.forEach(function (x) { x.hidden = x !== e; });
-    if (st.end === 'qualified') { root.classList.add('wide'); if (!mounted && W.mfBook) { mounted = true; W.mfBook(st.url || C.booking, st.lead && st.lead.id); } }
+    if (st.end === 'qualified' && st.noTimes) { // the Demo has no open time: say so instead of an empty calendar (lead already saved)
+      var ci = D.getElementById('calInline'), nt = D.getElementById('calNoTimes'), lp = e && e.querySelector('.lead:not(.calnone)'), mk = e && e.querySelector('.amake');
+      if (ci) ci.hidden = true; if (lp) lp.hidden = true; if (mk) mk.hidden = true; if (nt) nt.hidden = false; once('cal_none');
+    } else if (st.end === 'qualified') { root.classList.add('wide'); if (!mounted && W.mfBook) { mounted = true; W.mfBook(st.url || C.booking, st.lead && st.lead.id); } }
     if (st.end === 'not_fit' && st.skool) { var a = D.getElementById('skoolLink'); if (a) a.href = st.skool; }
     var h = e && e.querySelector('h2'); if (h) setTimeout(function () { h.focus(); }, 40);
   }
@@ -1288,7 +1294,14 @@ export function bookedCal() {
     L.push('END:VEVENT', 'END:VCALENDAR');
     return L.map(fold).join('\r\n') + '\r\n';
   }
-  return { parse: parse, headline: headline, when: when, google: google, ics: ics, title: TITLE, minutes: MIN };
+  // the sample Gmail card on /booked Step 2: "Tuesday, Dec 15 · 4:30pm – 5pm (your time zone)"
+  function gmailWhen(r, tz) {
+    function parts(d, o) { var p = {}; if (tz) o.timeZone = tz; new Intl.DateTimeFormat('en-US', o).formatToParts(d).forEach(function (x) { p[x.type] = x.value; }); return p; }
+    function t(d) { var p = parts(d, { hour: 'numeric', minute: '2-digit', hour12: true }); return p.hour + (p.minute === '00' ? '' : ':' + p.minute) + String(p.dayPeriod || '').toLowerCase(); }
+    var p = parts(r.start, { weekday: 'long', month: 'short', day: 'numeric' });
+    return p.weekday + ', ' + p.month + ' ' + p.day + ' \u00b7 ' + t(r.start) + ' \u2013 ' + t(r.end) + ' (your time zone)';
+  }
+  return { parse: parse, headline: headline, when: when, gmailWhen: gmailWhen, google: google, ics: ics, title: TITLE, minutes: MIN };
 }
 
 const SND = '<svg width="14" height="14" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg>';
@@ -1332,7 +1345,7 @@ export function prepVideos(cfg) {
 // Step 2 walkthrough cards: HTML/CSS drawings of Google's UI (white in both themes). Placeholder names and example.com
 // style addresses only; no screenshots, no Google logos. role="img" + aria-label so screen readers get one sentence.
 const HIT = (t) => `<span class="mk-hit">${t}</span>`;
-const MOCK_MAIL = `<div class="mock" role="img" aria-label="Example Gmail invite: click Add to calendar, then Yes."><div class="mk-ban"><b>This event isn't in your calendar yet</b><span>You haven't interacted with invites@example.com before. Do you want to automatically add this and future invitations from them to your calendar?</span>${HIT('Add to calendar')}</div><div class="mk-body"><p class="mk-l">When</p><p>Thursday, Dec 17 · 2pm – 2:30pm (your time zone)</p><p class="mk-l">Guests</p><p>MacFrames · <span class="mk-m">organizer</span></p><p>you@yourbusiness.com</p><p class="mk-a">View all guest info</p><p class="mk-l">Reply <span class="mk-m">for you@yourbusiness.com</span></p><div class="mk-rsvp">${HIT('Yes')}<span>No</span><span>Maybe</span><span>More options</span></div></div></div>`;
+const MOCK_MAIL = `<div class="mock" role="img" aria-label="Example Gmail invite: click Add to calendar, then Yes."><div class="mk-ban"><b>This event isn't in your calendar yet</b><span>You haven't interacted with invites@example.com before. Do you want to automatically add this and future invitations from them to your calendar?</span>${HIT('Add to calendar')}</div><div class="mk-body"><span class="mk-ex" id="mkEx">Example</span><p class="mk-l">When</p><p id="mkWhen">Thursday, Dec 17 · 2pm – 2:30pm (your time zone)</p><p class="mk-l">Guests</p><p>MacFrames · <span class="mk-m">organizer</span></p><p>you@yourbusiness.com</p><p class="mk-a">View all guest info</p><p class="mk-l">Reply <span class="mk-m">for you@yourbusiness.com</span></p><div class="mk-rsvp">${HIT('Yes')}<span>No</span><span>Maybe</span><span>More options</span></div></div></div>`;
 
 const ARROW = '<div class="arw" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg></div>';
 const stepH = (n, id, text) => `<h2 class="sh" id="${id}"><span class="sn">Step ${n}</span> ${esc(text)}</h2>`;
@@ -1368,6 +1381,7 @@ const BOOKED_CSS = `
 .mk-ban span:not(.mk-hit){color:#3C4043}
 .mk-hit{display:inline-block;border:2px solid #2563EB;border-radius:7px;padding:2px 9px;color:#1A56DB;font-weight:700;background:#fff;box-shadow:0 0 0 3px rgba(37,99,235,0.15)}
 .mk-body{border:1px solid #E3E5EA;border-radius:10px;margin-top:12px;padding:12px 14px}
+.mk-ex{float:right;margin:0 0 6px 8px;padding:1px 8px;border-radius:999px;background:#F1F3F4;color:#5F6368;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}.mk-ex[hidden]{display:none}
 .mk-l{font-weight:700;margin-top:10px!important}.mk-l:first-child{margin-top:0!important}.mk-m{color:#70757A}.mk-a{color:#1A73E8;font-weight:600}
 .mk-rsvp{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.mk-rsvp span:not(.mk-hit){border:1px solid #DADCE0;border-radius:7px;padding:2px 10px;color:#3C4043}
 .mk-cal .mk-t{font-size:16px;border-bottom:2px solid #1A73E8;padding-bottom:4px;margin-bottom:6px}
@@ -1440,6 +1454,7 @@ ${VSL_SOUND_JS}
 var q=new URLSearchParams(location.search),bd=document.getElementById('bkd');
 var bt=window.mfCal.parse(q.get('start'),q.get('end'),q.get('meet')||(bd&&bd.getAttribute('data-meet'))||'');
 if(bt){bd.hidden=false;document.getElementById('bkGen').hidden=true;document.getElementById('bkWhen').textContent=window.mfCal.when(bt.start)+' (30 minutes)';
+ var mw=document.getElementById('mkWhen');if(mw){mw.textContent=window.mfCal.gmailWhen(bt);document.getElementById('mkEx').hidden=true}
  var mm=document.getElementById('bkMeet');if(bt.meet){mm.textContent='';var ma=document.createElement('a');ma.href=bt.meet;ma.target='_blank';ma.rel='noopener';ma.textContent=${JSON.stringify(BOOKED_COPY.meetJoin)};mm.appendChild(ma)}
  document.getElementById('calNone').hidden=true;document.getElementById('calBtns').hidden=false;document.getElementById('calG').href=window.mfCal.google(bt);
  document.getElementById('calI').addEventListener('click',function(){var u=URL.createObjectURL(new Blob([window.mfCal.ics(bt)],{type:'text/calendar;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='macframes-demo.ics';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},5000)});
