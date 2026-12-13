@@ -13,7 +13,7 @@ import { pacific } from './channels.js';
 import { addDays, dayStartUtc, matchSale, saveAttribution } from './trackv2_api.js';
 import { accessToken, getJson } from './youtube.js';
 import { discoverSocial } from './trackv2_social.js';
-import { repointWords, tieWordsFromFeed } from './skoolwords.js';
+import { descriptionWords, repointWords, tieWordsFromFeed } from './skoolwords.js';
 
 export const BACKFILL_DAYS = 90;
 export const DAILY_DAYS = 3; // YouTube Analytics lags 1 to 3 days: the last 3 days are rewritten each run
@@ -888,6 +888,7 @@ export const YT_FEED = 'youtube_feed';
 export const FEED_EVERY_MS = 55 * 60e3; // the 10-minute tick runs it at most once an hour
 const FEED_BUDGET = 100; // its own query cap; feed 100 + social 100 + daily 400 keeps a tick far under D1 1000
 const FEED_TIMEOUT_MS = 8000;
+const WORDS_KEEP = 32; // left at the word step: ~31 after its read, > 20 for canRun, then one tie (about 11 queries) fits
 const HOOKS = [
   [/^how (to|i)\b/i, 'How-to'],
   [/\b(tested|tried|got access)\b/i, 'I tested it'],
@@ -961,11 +962,21 @@ async function feedRun(db, fetchFn, nowMs) {
   const known = ((await db.prepare(`SELECT external_id FROM tr_pieces WHERE platform = 'yt' AND external_id IN (${marks(ids.length)}) ORDER BY (tags IS NULL OR tags = '{}') DESC, updated_at, id`).bind(...ids).all()).results || []).map((r) => r.external_id);
   const fresh = ids.filter((id) => !known.includes(id));
   videos.sort((a, b) => known.indexOf(a.id) - known.indexOf(b.id));
+  // The word step at the end runs only above 20 queries left, and the video loop spends the budget down to ~10 once the
+  // feeds hold more videos than one run reads (39 on 2026-12-13): so a URL-less word named in the feed never got tied
+  // live. When the feed names one it can tie (one video names it, alone among open words, as tieWordsFromFeed asks), the
+  // loop leaves WORDS_KEEP for it; a word that can never be tied keeps nothing back (one query to know; t_f0f941d1f5f348f7).
+  const descs = errors.length ? [] : videos.filter((v) => !v.short).map((v) => descriptionWords(v.description));
+  const namedWords = [...new Set(descs.flat())].slice(0, 90);
+  const open = new Set(namedWords.length ? ((await db.prepare(`SELECT word FROM skool_words WHERE (youtube_url IS NULL OR youtube_url = '') AND word IN (${marks(namedWords.length)})`)
+    .bind(...namedWords).all().catch(() => null))?.results || []).map((r) => r.word) : []);
+  const mine = descs.map((ws) => ws.filter((w) => open.has(w)));
+  const keep = [...open].some((w) => mine.filter((m) => m.includes(w)).length === 1 && !mine.some((m) => m.length > 1 && m.includes(w))) ? WORDS_KEEP : 0;
   const counts = { pieces: 0, links: 0, rows: 0, tagged: 0 };
   const now = iso(nowMs);
   for (let i = 0, n; i < videos.length; i += n) {
     n = Math.min(videos.length - i, 50);
-    while (n > 0 && lifetimeCost(n) + n + 3 > left(db)) n--;
+    while (n > 0 && lifetimeCost(n) + n + 3 + keep > left(db)) n--;
     if (!n) break; // the rest waits for the next hour
     const part = videos.slice(i, i + n);
     // Format: short when the feed links /shorts/; a new piece is otherwise long; a known piece keeps the format it has.
