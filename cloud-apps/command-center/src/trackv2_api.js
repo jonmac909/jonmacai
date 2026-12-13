@@ -275,7 +275,8 @@ export async function mfScope(db, sc) {
   const map = await slugScopes(db);
   const wordIn = slugIn(sc, map);
   const visitIn = (e) => { const w = e.word && map.get(String(e.word).toLowerCase()); return w && w.platform ? inScope(sc, w.platform, w.account) : !sc.account && SOURCE_PLATFORM[e.source] === sc.platform; };
-  return { visitIn, wordIn, out: scopeOut(sc) };
+  const placed = (word) => !!map.get(String(word || '').toLowerCase())?.platform; // the word has a video (a piece with a platform)
+  return { visitIn, wordIn, placed, out: scopeOut(sc) };
 }
 // Form replies (src/mf_replies.js) in a scope: by the lead's first-touch word (mf_lead_touch.first_word), else by its utm_source.
 async function scopeReplies(db, data, sc) {
@@ -767,20 +768,27 @@ async function landingView(db, rg, nowMs = Date.now(), sc = NO_SCOPE) {
   const since = await statsResetAt(db);
   const leadFrom = since && since > rg.fromUtc ? since : rg.fromUtc; // leads count from the reset, as linkStats
   const F = await clickFilter(db, 'tr_clicks');
+  // macframes.io with a filter on (t_2fc16a7e94424c35, 12-13: its word clicks read 0 under YouTube): the macframes.io card's
+  // own filter (mfScope), so a word counts under its video's platform and account; a word with no video is named below.
+  const noVideo = new Set();
+  const mfRead = sc.on
+    ? mfScope(db, sc).then((s) => mfTrackView(db, new URLSearchParams(), rg, { ...s, wordIn: (w) => { const ok = s.wordIn(w); if (!ok && w && !s.placed(w)) noVideo.add(String(w).toLowerCase()); return ok; } }))
+    : mfTrackView(db, new URLSearchParams(), rg);
   const [words, pieceRows, clicks, leadRows, sales, mf, redirects] = await Promise.all([
     linkStats(db, rg.fromUtc, rg.toUtc),
     db.prepare(`SELECT ${sc.account ? '*' : 'id, platform, external_id, short_code, title, target_url'} FROM tr_pieces`).all().then((r) => r.results || []), // all columns for linkOwners (account filter)
     db.prepare(`SELECT piece_id, COUNT(*) n FROM tr_clicks WHERE at >= ? AND at < ? AND ${F.clause} GROUP BY piece_id`).bind(rg.fromUtc, rg.toUtc, ...F.params).all().then((r) => r.results || []),
     db.prepare('SELECT slug, email, ip, ua FROM skool_leads WHERE at >= ? AND at < ? LIMIT 50000').bind(leadFrom, rg.toUtc).all().then((r) => r.results || [], () => []),
     salesAttributed(db, rg, 50000, nowMs),
-    sc.on ? null : mfTrackView(db, new URLSearchParams(), rg).catch(() => null), // macframes.io word links: no platform or account
+    mfRead.catch(() => null),
     db.prepare(`SELECT path, COUNT(*) n FROM mf_visits WHERE kind = 'redirect' AND at >= ? AND at < ? AND COALESCE(is_bot, 0) = 0 AND COALESCE(team, 0) = 0 AND COALESCE(is_test, 0) = 0 GROUP BY path`)
       .bind(rg.fromUtc, rg.toUtc).all().then((r) => r.results || [], () => []),
   ]);
   const per = new Map(clicks.map((c) => [c.piece_id, c.n]));
   const known = new Set(words.map((w) => w.slug));
-  // Filters: the chosen platform / account's links, pieces, sign-ups on those links and sales; macframes.io, its redirects
-  // and the /free, /waitlist sign-up pages have no platform or account, so they are left out and named in scope.not_applicable.
+  // Filters: the chosen platform / account's links, pieces, sign-ups on those links, sales and macframes.io words (by their
+  // video); macframes.io words with no video, its /pay, /plan redirects and the /free, /waitlist sign-up pages have no
+  // platform or account, so they are left out and named in scope.not_applicable.
   const inLink = await linkScope(db, sc, pieceRows, words);
   const inWords = new Set(words.filter(inLink).map((w) => w.slug));
   const keepSale = await saleScope(db, sc);
@@ -797,8 +805,13 @@ async function landingView(db, rg, nowMs = Date.now(), sc = NO_SCOPE) {
     // Filters on: the lead form pages are left out, so a sale found through a /free sign-up goes to its piece's link, not /free.
     sales: sales.filter(keepSale).map((s) => ({ kind: s.out.kind, amount: s.out.amount, via: sc.on && s.via?.lead_page ? { ...s.via, lead_page: null } : s.via })), clickSlug, clickPiece,
   });
-  return { ok: true, ...rangeOut(rg), ...out, mf_note: sc.on ? null : mf ? null : 'macframes.io numbers could not be read just now.',
-    scope: scopeOut(sc, ['macframes.io word links and redirects', 'lead form pages (/free, /waitlist)']) };
+  const nv = [...noVideo].sort();
+  const na = [
+    ...(nv.length ? [`macframes.io words with no video (${nv.slice(0, 5).join(', ')}${nv.length > 5 ? ` and ${nv.length - 5} more` : ''})`] : []),
+    ...(redirects.some((x) => Number(x.n) > 0) ? ['macframes.io redirects (/pay, /plan)'] : []),
+    'lead form pages (/free, /waitlist)',
+  ];
+  return { ok: true, ...rangeOut(rg), ...out, mf_note: mf ? null : 'macframes.io numbers could not be read just now.', scope: scopeOut(sc, na) };
 }
 
 // ---- reads ----

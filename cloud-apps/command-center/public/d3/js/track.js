@@ -899,8 +899,10 @@ export function landingView(d = {}, tk = {}) {
   const t = d.totals || {};
   const split = lpSplit(types);
   const na = arr(d.scope?.not_applicable);
-  const note = `Kept clicks only (team, bots and link checks left out, as on Overview). Sales use Track's attribution (last click, else the email lead or the buyer's own answer). Cancels are not sales. Click a type to see its links.${d.mf_note ? ` ${esc(d.mf_note)}` : ''}${na.length ? ` Filtered: not applicable here (no platform or account): ${esc(na.join(', '))}; left out.` : ''}`;
-  return `${card('Landing pages compared', lpChart(types))}${card('Landing pages', `<p class="mut">${note}</p><div class="tkwrap"><table class="tktable lptable"><thead>${head}</thead><tbody>${rows}</tbody></table></div>`,
+  // Filters on: the same "not applicable" line on the chart as on the table (t_2fc16a7e94424c35, 12-13).
+  const naText = na.length ? `Filtered: not applicable here (no platform or account): ${esc(na.join(', '))}; left out.` : '';
+  const note = `Kept clicks only (team, bots and link checks left out, as on Overview). Sales use Track's attribution (last click, else the email lead or the buyer's own answer). Cancels are not sales. Click a type to see its links.${d.mf_note ? ` ${esc(d.mf_note)}` : ''}${naText ? ` ${naText}` : ''}`;
+  return `${card('Landing pages compared', `${lpChart(types)}${naText ? `<p class="mut lpna">${naText}</p>` : ''}`)}${card('Landing pages', `<p class="mut">${note}</p><div class="tkwrap"><table class="tktable lptable"><thead>${head}</thead><tbody>${rows}</tbody></table></div>`,
     `<span class="mut">${int(t.track_clicks)} clicks as on Overview${n0(t.clicks) > n0(t.track_clicks) ? ` + ${int(n0(t.clicks) - n0(t.track_clicks))} macframes.io` : ''} &middot; ${int(t.leads)} leads &middot; ${int(t.sales)} sales &middot; ${money(t.revenue)}${split.none.sales ? ` <span class="lpsplit">(On links ${int(split.on.sales)} sales / ${money(split.on.revenue)} + No tracked link ${int(split.none.sales)} / ${money(split.none.revenue)} (renewals, no source))</span>` : ''}</span>`)}`;
 }
 
