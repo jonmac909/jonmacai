@@ -14,7 +14,7 @@ export const TYPES = [
   ['macframes', 'MacFrames'],
   ['commas', 'Commas checkout'],
   ['other', 'Other'],
-  ['none', 'No tracked link'],
+  ['none', 'Renewals and sales with no tracked link'], // pinned last on the page; the header splits it out (t_2fc16a7e94424c35)
 ];
 export const NO_DATA = {
   lead_form: { clicks: 'Page views of jonmac.ai/free and /waitlist are not logged; only the sign-ups are.' },
