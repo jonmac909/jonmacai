@@ -16,6 +16,7 @@ import { isTeam, countError } from './mftrack.js';
 
 const RESERVED = new Set(['go', 'home', 'booked', 'spec', 'privacy', 'terms', 'apply', 'api', 'media', 'demo', 'dash', 'dashboard', 'admin', 'login',
   'assets', 'static', 'favicon', 'robots', 'sitemap', 'index', 'www', 'mf', 'track', 'cal', 'book', 'call',
+  'pay', 'plan', // the Commas checkout links (src/b2b.js MF_CHECKOUTS)
   // jonmac.ai's own reserved names (dashboard, jacq, scripts, monitor, hq, ...) stay a 404 here too; its built-in words are words.
   ...[...JM_RESERVED].filter((w) => !BUILT_IN_SLUGS.includes(w))]);
 // Other workers' jonmac.ai routes (review*, yt*, search, ...): never a jonmac.ai word, so never one here either.
