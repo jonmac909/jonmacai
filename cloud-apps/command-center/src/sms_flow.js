@@ -13,12 +13,15 @@
 // bubble re-checks every gate right before its send and is cancelled if one went off.
 // Idempotency: every bubble row has a unique idem_key; a send happens only after a compare-and-set claim
 // (queued -> sending), so retries, the cron and the inline runner can never send a bubble twice.
+// US hold (Jon 2026-12-13): a live text to a non-Canadian number is never sent until FOLLOWUP_SMS_US = '1' (10DLC
+// approved); it is marked skipped 'US number: waits for 10DLC' and never sent later.
 // Tables: migrations/0072_sms_flow.sql (b2b_sms_thread, b2b_sms_conv, b2b_leads.voice_opt_out_at).
 import { readSetter, e164, validTz, nextInWindow, inWindow, DEFAULT_TZ, CALCOM_BOOKING_TYPES, sendSms, phoneVariants, leadByPhone, setterCancel } from './telnyx_setter.js';
 import { readConfig, webUrl, PRECALL_LINKS_MAX } from './b2b.js';
-import { followupSmsInbound, followupOptOut } from './b2b_followup.js';
+import { followupSmsInbound, followupOptOut, isCanadian } from './b2b_followup.js';
 
 export const OUR_NUMBER = '+15599791770';
+export const US_HOLD = 'US number: waits for 10DLC';
 export const MAX_REPLY_TURNS = 3;
 export const SMS_DAILY_CAP = 10; // outbound bubbles per lead per rolling 24 h (live + dry run; the opt-out confirmation is exempt)
 export const BURST_GAPS_MS = [3000, 2500, 3500]; // between bubbles 1-2, 2-3, 3-4 (2-4 s)
@@ -34,7 +37,7 @@ export const timing = { sleep: (ms) => new Promise((r) => setTimeout(r, ms)), no
 export const SENDER_NAMES = ['Jon', 'Emily'];
 export async function readSmsCfg(db) {
   const cfg = await readConfig(db);
-  return { conversational: cfg.CONVERSATIONAL_SMS === '1', sender: SENDER_NAMES.includes(cfg.SMS_SENDER_NAME) ? cfg.SMS_SENDER_NAME : 'Jon' };
+  return { conversational: cfg.CONVERSATIONAL_SMS === '1', smsUs: cfg.FOLLOWUP_SMS_US === '1', sender: SENDER_NAMES.includes(cfg.SMS_SENDER_NAME) ? cfg.SMS_SENDER_NAME : 'Jon' };
 }
 
 // ---- time zones: booking attendee tz, else the lead's /apply browser tz, else the phone area code, else Vancouver ----
@@ -186,6 +189,7 @@ async function deliverRow(env, row, nowMs) {
   if (lead.is_test) return done('cancelled', 'test row');
   if (!(s.SETTER_ENABLED === '1' && c.conversational && env.TELNYX_API_KEY && e164(s.TELNYX_FROM))) return done('cancelled', 'toggle off or Telnyx not set up');
   if (confirm ? !lead.sms_consent_at : !smsOk(lead)) return done('cancelled', 'opted out');
+  if (!isCanadian(lead.phone) && !c.smsUs) return done('skipped', US_HOLD); // held for 10DLC, never sent later
   try {
     const r = await sendSms(env, s, e164(lead.phone), row.body);
     return done(r.ok ? 'sent' : 'failed', r.ok ? null : `telnyx ${r.status}`, r.data?.id || null);

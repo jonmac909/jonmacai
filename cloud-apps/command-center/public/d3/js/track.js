@@ -636,7 +636,9 @@ function mfFilters(d, tk) {
 const mfCr = (n, base) => (n0(base) > 0 ? `${((n0(n) / n0(base)) * 100).toFixed(1)}%` : '-');
 const hintStat = (label, value, hint) => `<div class="tkstat"><span class="mut">${esc(label)}</span><b>${value}</b><small class="mut tkhint">${esc(hint)}</small></div>`;
 // "Booked 2026-12-12 14:05" (Kelowna, the time the call was booked) / "Cancelled" / "No".
-const mfBookedTxt = (r) => (r.booked === 'booked' ? `<b>Booked${r.booked_time ? ` ${esc(r.booked_time)}` : ''}</b>` : r.booked === 'cancelled' ? '<span class="mut">Cancelled</span>' : '<span class="mut">No</span>');
+// A live booking also says whether the lead confirmed it (YES by text or on Emily's call): Confirmed / Not confirmed.
+const mfConfTxt = (c) => (c === true ? '<br><small class="ok">Confirmed</small>' : c === false ? '<br><small class="mut">Not confirmed</small>' : '');
+const mfBookedTxt = (r) => (r.booked === 'booked' ? `<b>Booked${r.booked_time ? ` ${esc(r.booked_time)}` : ''}</b>${mfConfTxt(r.confirmed)}` : r.booked === 'cancelled' ? '<span class="mut">Cancelled</span>' : '<span class="mut">No</span>');
 // ---- Form replies: the application popup's answers (src/mf_replies.js), newest first, times Kelowna ----
 export const FR_STATUS = ['Partial', 'Started', 'Applied', 'Call Booked', 'Confirmed', 'Showed', 'Closed Won', 'Closed Lost', 'Cancelled', 'Not a fit'];
 // A missing answer reads as a plain hyphen: the Track page never shows an em dash (test/d3-track.test.mjs).
@@ -666,7 +668,7 @@ export function frDropoff(rows, questions) {
 function frRow(r, fields, open) {
   const who = [r.name, r.email, r.phone].filter(Boolean).map(esc).join('<br>') || `<span class="mut">${DASH}</span>`;
   const src = [r.utm_source, r.utm_campaign].filter(Boolean).map(esc).join(' / ') || `<span class="mut">${DASH}</span>`;
-  const booked = r.booked ? `Yes${r.call_time ? `<br><small class="mut">${esc(r.call_time)}</small>` : ''}` : 'No';
+  const booked = r.booked ? `Yes${r.call_time ? `<br><small class="mut">${esc(r.call_time)}</small>` : ''}${mfConfTxt(r.confirmed)}` : 'No';
   const main = `<tr class="frrow${r.test ? ' frtest' : ''}"><td><button type="button" class="btn sm frtog" data-frtoggle="${esc(r.id)}" aria-expanded="${open ? 'true' : 'false'}" aria-label="${open ? 'Hide' : 'Show'} every answer">${open ? '&minus;' : '+'}</button></td>
 <td>${esc(r.time || '')}</td><td>${who}${r.test ? ' <small class="mut">test</small>' : ''}</td><td>${esc(r.status || DASH)}</td><td class="r">${r.score == null ? DASH : `${int(r.score)}/100`}</td>
 <td>${esc(r.variant ? r.variant.toUpperCase() : DASH)}</td><td>${esc(r.path || DASH)}</td><td>${src}</td><td>${booked}</td></tr>`;

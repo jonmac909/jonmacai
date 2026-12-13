@@ -392,16 +392,16 @@ export function bookingByLead(rows = []) {
   for (const b of rows) {
     if (Number(b.is_test) || !b.lead_id) continue;
     const k = `${b.lead_id}|${b.chain_uid || b.uid}`;
-    const c = chains.get(k) || { lead_id: b.lead_id, live: false, at: null };
-    if (b.status === 'booked') c.live = true;
+    const c = chains.get(k) || { lead_id: b.lead_id, live: false, at: null, confirmed: false };
+    if (b.status === 'booked') { c.live = true; if (b.confirmed_at) c.confirmed = true; }
     if (b.booked_at && (!c.at || b.booked_at < c.at)) c.at = b.booked_at;
     chains.set(k, c);
   }
   const out = new Map();
   for (const c of chains.values()) {
-    const o = out.get(c.lead_id) || { status: 'cancelled', booked_at: null, first_at: null };
+    const o = out.get(c.lead_id) || { status: 'cancelled', booked_at: null, first_at: null, confirmed: false };
     if (c.at && (!o.first_at || c.at < o.first_at)) o.first_at = c.at;
-    if (c.live) { o.status = 'booked'; if (c.at && (!o.booked_at || c.at < o.booked_at)) o.booked_at = c.at; }
+    if (c.live) { o.status = 'booked'; if (c.confirmed) o.confirmed = true; if (c.at && (!o.booked_at || c.at < o.booked_at)) o.booked_at = c.at; }
     out.set(c.lead_id, o);
   }
   for (const o of out.values()) if (o.status === 'cancelled') o.booked_at = o.first_at;
@@ -449,7 +449,7 @@ export function mfAggregate(data = {}, opts = {}) {
   const leadsBySession = new Map();
   for (const l of leads) { l.session = leadSession(l); if (l.session) leadsBySession.set(l.session.id, (leadsBySession.get(l.session.id) || 0) + 1); }
   const bk = bookingByLead(data.bookings || []);
-  for (const l of leads) { const b = bk.get(l.lead_id); l.bk = b ? b.status : null; l.bk_at = b ? b.booked_at : null; }
+  for (const l of leads) { const b = bk.get(l.lead_id); l.bk = b ? b.status : null; l.bk_at = b ? b.booked_at : null; l.bk_ok = !!b?.confirmed; }
   const bookedLeads = leads.filter((l) => l.bk === 'booked');
   const booked = new Set(bookedLeads.map((l) => l.visitor_id));
   const bookedBySession = new Map();
@@ -505,7 +505,7 @@ export function mfAggregate(data = {}, opts = {}) {
   const leadsList = [...leads].sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0)).slice(0, 50).map((l) => {
     const e = l.session?.entry || {};
     return { lead_id: l.lead_id, at: l.created_at, time: kelowna(l.created_at).time, source: e.source || 'direct', campaign: e.utm_campaign || null, country: e.country || null, city: e.city || null,
-      booked: l.bk, booked_at: l.bk_at, booked_time: l.bk_at ? kelowna(l.bk_at).time : null, word: leadWord(l) };
+      booked: l.bk, booked_at: l.bk_at, booked_time: l.bk_at ? kelowna(l.bk_at).time : null, confirmed: l.bk === 'booked' ? l.bk_ok : null, word: leadWord(l) };
   });
   // Per video word (macframes.io/<word>, src/mfwords.js): word-link clicks by destination (skool_clicks: dest 'macframes'
   // vs jonmac.ai), visits that landed with the word, leads and booked calls by the lead's first-touch word.
@@ -611,7 +611,7 @@ export async function mfTrackView(db, sp, range) {
       db.prepare(`SELECT session_id, active_ms FROM mf_time WHERE started_at >= ? AND started_at < ? ORDER BY started_at DESC LIMIT ${ROW_CAP * 2}`).bind(lo, Number.isFinite(Date.parse(hi)) ? iso(Date.parse(hi) + VISITOR_TTL_MS) : hi).all().catch(() => null),
       db.prepare('SELECT MIN(started_at) AS t FROM mf_time').first().catch(() => null),
       // Cal.com bookings (signed webhook) of the leads in range.
-      db.prepare(`SELECT b.lead_id, b.uid, b.chain_uid, b.status, b.booked_at, COALESCE(b.is_test, 0) AS is_test FROM b2b_bookings b
+      db.prepare(`SELECT b.lead_id, b.uid, b.chain_uid, b.status, b.booked_at, b.confirmed_at, COALESCE(b.is_test, 0) AS is_test FROM b2b_bookings b
         WHERE b.lead_id IN (SELECT lead_id FROM mf_lead_touch WHERE created_at >= ? AND created_at < ?)`).bind(lo, hi).all().catch((err) => { console.error('mf bookings', String(err?.message || err).slice(0, 160)); return { failed: true }; }),
       wordClicks(db, lo, hi),
     ]);

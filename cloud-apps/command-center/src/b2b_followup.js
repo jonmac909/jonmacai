@@ -1,10 +1,16 @@
 // Booking follow-up funnel (Jon 2026-12-12): Email 1 right after a Cal.com booking, Email 2 on the day of the call, the
-// post-booking texts (SMS 1, 2a, 2b, 3, 4, day-before, moved), Emily's text replies and the email reply inbox.
+// post-booking texts, Emily's text replies and the email reply inbox.
+// Texts (Jon 2026-12-13, modelled on Closers.io): SMS 1 (Emily's intro with the booked day/time) and SMS 2 ("Reply YES if
+// you're 100% confirmed") within a minute of booking; YES -> the lead and booking are Confirmed and Emily sends the
+// macframes.io/prep video; no reply 2 hours after SMS 2 -> ONE nudge (8 AM-9 PM their time, else the next morning); a time
+// that doesn't work -> the Cal.com reschedule link of that same booking (it moves the booking on its own event type, never
+// a new booking); SMS 4 (day of), day-before and moved are unchanged. The old SMS 2a, 2b and 3 are no longer sent.
 // Replaces the old T+0 / "reply YES" 24h email, the 72h/24h/1h setter texts, the 4-bubble SMS burst and the Twilio T-2h
-// text. Emily's AI confirmation call (src/telnyx_setter.js) is unchanged.
+// text. Emily also phones consenting leads about 2 minutes after a booking (src/telnyx_setter.js); her call results land
+// here (demoCallResult: Confirmed by phone + notes, resendInvite: Email 1 again to the address on file).
 //
 // Triggers: only real Cal.com webhooks (b2b.js bookingBooked / bookingCancelled), keyed by booking uid. A reschedule
-// chain shares chain_uid (the first uid): Email 1 and SMS 1/2a/2b go once per chain. A cancelled or replaced uid is a
+// chain shares chain_uid (the first uid): Email 1 and SMS 1/2 go once per chain. A cancelled or replaced uid is a
 // tombstone, so a late or retried event never re-queues anything.
 // Sends: every message is a b2b_followup row (unique idem_key) claimed queued -> sending before one send. Bodies are
 // rendered at send time from the booking as it is then, so a reschedule never sends an old time. The minute cron runs
@@ -13,7 +19,7 @@
 // FOLLOWUP_SMS_US = '1', after 10DLC approval). Texts need the /apply consent, no STOP and a phone. A test row (is_test)
 // is sent only to a contact listed in FOLLOWUP_TEST_CONTACTS. Leads at stage Started or Not a fit get nothing.
 // No LLM: Emily's text replies are fixed rules (same as src/sms_flow.js). Never any price.
-import { readSetter, e164, validTz, localMidnight, DEFAULT_TZ, sendSms } from './telnyx_setter.js';
+import { readSetter, e164, validTz, localMidnight, DEFAULT_TZ, sendSms, CALCOM_EVENT_TYPE_DEMO, validEmail } from './telnyx_setter.js';
 import { readConfig } from './b2b.js';
 import { readSession } from './auth.js';
 import { botOf } from './bots.js';
@@ -25,7 +31,8 @@ export const MF = 'https://macframes.io';
 export const API_BASE = 'https://jonmac.ai/api/b2b/followup';
 export const NEVER_FORWARD_TO = 'jonstagger@gmail.com'; // Jon 2026-12-12: never used for anything
 export const QUIET_STAGES = ['started', 'not a fit'];
-const CHAIN_KINDS = ['email1', 'sms1', 'sms2a', 'sms2b']; // once per booking chain
+const CHAIN_KINDS = ['email1', 'sms1', 'sms2']; // once per booking chain
+export const PREP_URL = 'macframes.io/prep'; // the call-prep video page, texted after a YES
 const INTERNAL_KINDS = ['jon_notify', 'forward']; // emails to Jon, not to a lead
 const JON_GMAIL = 'jon@thejonmac.com'; // Jon's inbox when the Cal.com lookup has none (inbound dedupe)
 const MAX_EMAIL_ATTEMPTS = 3;
@@ -86,8 +93,15 @@ export function nextIn(ms, tz, a = 9 * 60, b = 19 * 60) {
 }
 
 // ---------------- the plan (pure; tested) ----------------
-// First contact (SMS 1, 2a, 2b): right away 8 AM-9 PM their time, else held to the next 9 AM.
+// First contact (SMS 1, 2): right away 8 AM-9 PM their time, else held to the next 9 AM.
 export const firstContactAt = (now, tz) => (inWin(now, tz, 8 * 60, 21 * 60) ? now : nextIn(now, tz, 9 * 60, 21 * 60));
+export const SMS2_GAP_MS = 15000; // SMS 2 a few seconds after SMS 1 (the minute cron sends it, so both land within a minute)
+// The one nudge: 2 h after SMS 2 when there is no reply; only 8 AM-9 PM their time, else 8 AM the next morning; skipped
+// when the call comes first (30 min before the start).
+export function nudgeAt(t2, start, tz) {
+  const t = nextIn(t2 + 2 * 3600e3, tz, 8 * 60, 21 * 60);
+  return t < start - 30 * 60000 ? t : null;
+}
 // Email 2: 9:00 local on the call day (7:00 when the call starts before 11:00). Booked the same local day: 1 hour after
 // booking, skipped when the call is under 90 minutes from that send time. null = skip.
 export function email2At(now, start, tz) {
@@ -123,8 +137,8 @@ export function planNew(now, start, tz, { email, sms }) {
   if (sms) {
     const t0 = firstContactAt(now, tz);
     if (t0 < start - 10 * 60000) {
-      out.push(['sms1', 'sms', t0], ['sms2a', 'sms', t0 + 60000], ['sms2b', 'sms', t0 + 65000]);
-      const s3 = sms3At(t0 + 65000, start, tz); if (s3) out.push(['sms3', 'sms', s3]);
+      out.push(['sms1', 'sms', t0], ['sms2', 'sms', t0 + SMS2_GAP_MS]);
+      const nu = nudgeAt(t0 + SMS2_GAP_MS, start, tz); if (nu) out.push(['sms_nudge', 'sms', nu]);
     }
     const s4 = sms4At(now, start, tz); if (s4) out.push(['sms4', 'sms', s4]);
     const db = dayBeforeAt(now, start, tz); if (db) out.push(['daybefore', 'sms', db]);
@@ -169,7 +183,7 @@ export function liveBlock(cfg, env, s, row, lead, booking) {
     if (!row.to_addr) return 'no address';
     if (row.is_test && !cfg.contacts.includes(String(row.to_addr).toLowerCase())) return 'test row';
     if (row.kind === 'email1' && !cfg.email1 && !row.is_test) return 'Cal.com sends the confirmation';
-    if (!['email1', 'jon_notify', 'forward'].includes(row.kind) && (booking?.email_opt_out_at || lead?.email_opt_out_at)) return 'unsubscribed';
+    if (!['email1', 'email_resend', 'jon_notify', 'forward'].includes(row.kind) && (booking?.email_opt_out_at || lead?.email_opt_out_at)) return 'unsubscribed';
     return null;
   }
   if (!cfg.sms) return 'sms funnel off';
@@ -215,11 +229,13 @@ export async function recordBooking(db, lead, b, type, nowMs = Date.now()) {
   return { state: type === 'BOOKING_RESCHEDULED' ? 'rescheduled' : 'new', chain: b.uid, oldUid: b.rescheduleUid || null, quiet, unknownOld: type === 'BOOKING_RESCHEDULED' };
 }
 async function insertBooking(db, lead, b, chain, status, token, nowIso, quiet, old = null) {
+  // A reschedule keeps the chain's YES (the lead picked the new time themselves) and its event type when Cal.com omits it.
+  const et = b.eventTypeId != null && String(b.eventTypeId).trim() ? String(b.eventTypeId).trim().slice(0, 20) : old?.event_type_id || null;
   await db.prepare(`INSERT OR IGNORE INTO b2b_bookings (uid, chain_uid, lead_id, status, start_at, end_at, minutes, tz, attendee_email, attendee_name, host_name, meet_url, token, booked_at, updated_at,
-    confirmed_at, confirmed_via, email_opt_out_at, sms_answer_at, quiet, is_test) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    confirmed_at, confirmed_via, email_opt_out_at, sms_answer_at, quiet, is_test, event_type_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .bind(b.uid, chain, lead?.id || null, status, b.start, b.end, b.minutes ?? null, validTz(b.tz) || validTz(lead?.tz) || DEFAULT_TZ, b.email ? String(b.email).toLowerCase() : null,
       b.name ? String(b.name).slice(0, 120) : null, b.host ? String(b.host).slice(0, 80) : 'Jon Mac', b.meet, token, nowIso, nowIso,
-      null, null, old?.email_opt_out_at || null, old?.sms_answer_at || null, quiet ? 1 : 0, lead?.is_test ? 1 : 0).run();
+      old?.confirmed_at || null, old?.confirmed_via || null, old?.email_opt_out_at || null, old?.sms_answer_at || null, quiet ? 1 : 0, lead?.is_test ? 1 : 0, et).run();
 }
 
 async function addRow(db, bk, lead, kind, channel, dueMs, idem, nowIso, extra = {}) {
@@ -244,7 +260,7 @@ export async function queueFollowups(env, lead, rec, nowMs = Date.now()) {
     return { queued: n };
   }
   // reschedule: chain messages still waiting follow the new booking; per-booking ones of older uids are cancelled
-  await db.prepare("UPDATE b2b_followup SET booking_uid = ?, updated_at = ? WHERE chain_uid = ? AND status = 'queued' AND kind IN ('email1', 'sms1', 'sms2a', 'sms2b')").bind(bk.uid, nowIso, bk.chain_uid).run();
+  await db.prepare("UPDATE b2b_followup SET booking_uid = ?, updated_at = ? WHERE chain_uid = ? AND status = 'queued' AND kind IN ('email1', 'sms1', 'sms2')").bind(bk.uid, nowIso, bk.chain_uid).run();
   await db.prepare("UPDATE b2b_followup SET status = 'cancelled', error = 'rescheduled', updated_at = ? WHERE chain_uid = ? AND booking_uid != ? AND status IN ('queued', 'failed')").bind(nowIso, bk.chain_uid, bk.uid).run();
   const sent = async (kind) => !!(await db.prepare("SELECT 1 AS x FROM b2b_followup WHERE chain_uid = ? AND kind = ? AND status IN ('sent', 'delivered', 'sending', 'unknown') LIMIT 1").bind(bk.chain_uid, kind).first());
   const queuedK = async (kind) => !!(await db.prepare("SELECT 1 AS x FROM b2b_followup WHERE chain_uid = ? AND kind = ? AND status = 'queued' LIMIT 1").bind(bk.chain_uid, kind).first());
@@ -255,8 +271,9 @@ export async function queueFollowups(env, lead, rec, nowMs = Date.now()) {
   }
   if (sms) {
     if (await sent('sms1') || rec.unknownOld) { const t = nextIn(nowMs, tz); if (t < start - 30 * 60000) n += await addRow(db, bk, lead, 'sms_moved', 'sms', t, `${bk.uid}:sms_moved`, nowIso); }
-    const s2b = await db.prepare("SELECT sent_at, due_at, status FROM b2b_followup WHERE chain_uid = ? AND kind = 'sms2b' AND status IN ('sent', 'delivered', 'queued') LIMIT 1").bind(bk.chain_uid).first();
-    if (s2b && !(await sent('sms3')) && !bk.sms_answer_at) { const s3 = sms3At(Date.parse(s2b.sent_at || s2b.due_at), start, tz); if (s3 && s3 > nowMs) n += await addRow(db, bk, lead, 'sms3', 'sms', s3, `${bk.uid}:sms3`, nowIso); }
+    // the one nudge follows the new time while the lead has not answered SMS 2 (and none went out yet)
+    const s2 = await db.prepare("SELECT sent_at, due_at, status FROM b2b_followup WHERE chain_uid = ? AND kind = 'sms2' AND status IN ('sent', 'delivered', 'queued') LIMIT 1").bind(bk.chain_uid).first();
+    if (s2 && !(await sent('sms_nudge')) && !bk.confirmed_at && !bk.sms_answer_at) { const t = nudgeAt(Date.parse(s2.sent_at || s2.due_at), start, tz); if (t && t > nowMs) n += await addRow(db, bk, lead, 'sms_nudge', 'sms', t, `${bk.uid}:sms_nudge`, nowIso); }
     const s4 = sms4At(nowMs, start, tz); if (s4) n += await addRow(db, bk, lead, 'sms4', 'sms', s4, `${bk.uid}:sms4`, nowIso);
     const d = dayBeforeAt(nowMs, start, tz); if (d) n += await addRow(db, bk, lead, 'daybefore', 'sms', d, `${bk.uid}:daybefore`, nowIso);
   }
@@ -282,12 +299,19 @@ export async function otherLiveBooking(db, leadId, uid) {
   return !!(await db.prepare("SELECT 1 AS x FROM b2b_bookings WHERE lead_id = ? AND uid != ? AND status = 'booked' AND start_at > ? LIMIT 1").bind(leadId, uid, iso()).first());
 }
 
+// ---------------- wording per event type ----------------
+// Bookings on the MacFrames Demo event (8270130) say "MacFrames Demo" / "demo" (Jon 2026-12-13); the 30 min event
+// (8246369) and bookings from before event_type_id was stored keep "MacFrames Strategy Call" / "call".
+export const isDemo = (bk) => String(bk?.event_type_id ?? '') === CALCOM_EVENT_TYPE_DEMO;
+export const callWords = (bk) => (isDemo(bk) ? { Name: 'MacFrames Demo', noun: 'demo', Noun: 'Demo' } : { Name: 'MacFrames Strategy Call', noun: 'call', Noun: 'Call' });
+
 // ---------------- links ----------------
 const z = (ms) => new Date(ms).toISOString().replace(/\.\d{3}/, '').replace(/[-:]/g, '');
 export function links(bk) {
   const start = Date.parse(bk.start_at); const end = Number.isFinite(Date.parse(bk.end_at)) ? Date.parse(bk.end_at) : start + (bk.minutes || 30) * 60000;
-  const title = `MacFrames Strategy Call with ${bk.host_name || 'Jon Mac'}`;
-  const details = `Your MacFrames Strategy Call with ${bk.host_name || 'Jon Mac'}.${bk.meet_url ? `\nJoin: ${bk.meet_url}` : ''}`;
+  const W = callWords(bk);
+  const title = `${W.Name} with ${bk.host_name || 'Jon Mac'}`;
+  const details = `Your ${W.Name} with ${bk.host_name || 'Jon Mac'}.${bk.meet_url ? `\nJoin: ${bk.meet_url}` : ''}`;
   const q = new URLSearchParams({ lead: bk.lead_id || '', uid: bk.uid, start: new Date(start).toISOString(), end: new Date(end).toISOString() });
   if (bk.meet_url) q.set('meet', bk.meet_url);
   if (!bk.lead_id) q.delete('lead');
@@ -307,9 +331,10 @@ export function links(bk) {
 export function icsFor(bk, nowMs = Date.now()) {
   const L = links(bk);
   const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//MacFrames//Strategy call//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'BEGIN:VEVENT',
+  const W = callWords(bk);
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', `PRODID:-//MacFrames//${isDemo(bk) ? 'Demo' : 'Strategy call'}//EN`, 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'BEGIN:VEVENT',
     `UID:${bk.chain_uid}@macframes.io`, `DTSTAMP:${z(nowMs)}`, `DTSTART:${z(L.start)}`, `DTEND:${z(L.end)}`, `SUMMARY:${esc(L.title)}`,
-    `DESCRIPTION:${esc(`Your MacFrames Strategy Call with ${bk.host_name || 'Jon Mac'}.${bk.meet_url ? `\nJoin: ${bk.meet_url}` : ''}`)}`];
+    `DESCRIPTION:${esc(`Your ${W.Name} with ${bk.host_name || 'Jon Mac'}.${bk.meet_url ? `\nJoin: ${bk.meet_url}` : ''}`)}`];
   if (bk.meet_url) lines.push(`LOCATION:${esc(bk.meet_url)}`, `URL:${bk.meet_url}`);
   lines.push('END:VEVENT', 'END:VCALENDAR');
   return lines.map((l) => { let o = ''; while (l.length > 74) { o += `${l.slice(0, 74)}\r\n `; l = l.slice(74); } return o + l; }).join('\r\n') + '\r\n';
@@ -335,7 +360,7 @@ function shell(preheader, inner, unsub) {
 function detailsBox(bk, L) {
   const tz = bk.tz || DEFAULT_TZ;
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:18px 0;border:1px solid #E5E7EB;border-radius:10px;background:#F9FAFB"><tr><td style="padding:14px 16px;font-size:15px;line-height:1.6;color:#111827">
-<b>MacFrames Strategy Call</b><br>${escH(clock(L.start, tz, { pad: true }))} - ${escH(clock(L.end, tz, { pad: true }))}, ${escH(longDayYear(L.start, tz))}<br>${escH(cityOf(tz))} Time · ${L.minutes} min<br>Google Meet video call</td></tr></table>`;
+<b>${escH(callWords(bk).Name)}</b><br>${escH(clock(L.start, tz, { pad: true }))} - ${escH(clock(L.end, tz, { pad: true }))}, ${escH(longDayYear(L.start, tz))}<br>${escH(cityOf(tz))} Time · ${L.minutes} min<br>Google Meet video call</td></tr></table>`;
 }
 // The Meet link, right under the date/time line of every booking email: a table-based button (renders in Outlook too)
 // and the plain URL below it. No Meet link found: the Cal.com page of this booking instead (meetFallback: logged).
@@ -361,46 +386,50 @@ function calBlockText(L, M) {
 }
 export function email1(bk) {
   const L = links(bk); const M = meetBlock(bk); const tz = bk.tz || DEFAULT_TZ; const host = bk.host_name || 'Jon Mac'; const first = firstName(bk.attendee_name);
+  const W = callWords(bk); const demo = isDemo(bk);
   const when = `${clock(L.start, tz, { pad: true })} (${cityOf(tz)} Time) on ${longDayYear(L.start, tz)}`;
   // Not "Confirmed: ..." so it never reads as a copy of Cal.com's own confirmation email.
-  const subject = `Before your MacFrames call on ${longDay(L.start, tz)}: what to have ready`;
+  const subject = `Before your MacFrames ${W.noun} on ${longDay(L.start, tz)}: what to have ready`;
   const bullets = [
-    ['This is NOT a coaching call.', 'It\'s a strategy session to map out your next steps with us and, if it\'s a fit, lock in your MacFrames install.'],
+    demo ? ['This is NOT a coaching session.', 'It\'s a demo to map out your next steps with us and, if it\'s a fit, lock in your MacFrames install.']
+      : ['This is NOT a coaching call.', 'It\'s a strategy session to map out your next steps with us and, if it\'s a fit, lock in your MacFrames install.'],
     ['You\'ve already passed our quick application.', 'So we can skip the basics and get straight into your channel and your plan.'],
     ['Your 7-day launch plan.', 'We\'ll walk through your channel, your goals, and exactly how your studio, DM flows and first videos get set up, with only 2 to 3 hours of your time in Month 1.'],
   ];
   const intro = 'Congratulations on taking the first big step toward installing your own AI content machine with Jon\'s team at MacFrames!';
-  const plan = 'This call is all about building a personalized game plan for your business: how your Shorts and Long videos can go live in 7 days, and how a Comment-to-DM lead engine turns viewers into booked calls.';
+  const plan = `This ${W.noun} is all about building a personalized game plan for your business: how your Shorts and Long videos can go live in 7 days, and how a Comment-to-DM lead engine turns viewers into booked calls.`;
   const close = 'We\'re excited to be part of your path to growing with AI video. Please be on time and ready to dive in with our team. Let\'s make this the beginning of something amazing!';
-  const html = shell(`Your MacFrames Strategy Call is scheduled for ${longDay(L.start, tz)} at ${clock(L.start, tz)}.`, `<p style="margin:0 0 14px">Hi ${escH(first)},</p>
-<p style="margin:0 0 6px">Your MacFrames Strategy Call with ${escH(host)} at <b>${escH(when)}</b> is scheduled.</p>
+  const h2 = `Your AI Content Machine Is One ${W.Noun} Away`;
+  const html = shell(`Your ${W.Name} is scheduled for ${longDay(L.start, tz)} at ${clock(L.start, tz)}.`, `<p style="margin:0 0 14px">Hi ${escH(first)},</p>
+<p style="margin:0 0 6px">Your ${escH(W.Name)} with ${escH(host)} at <b>${escH(when)}</b> is scheduled.</p>
 ${M.html}${detailsBox(bk, L)}
-<h2 style="margin:22px 0 10px;font-size:20px;line-height:1.3;color:#111827">Your AI Content Machine Is One Call Away</h2>
+<h2 style="margin:22px 0 10px;font-size:20px;line-height:1.3;color:#111827">${escH(h2)}</h2>
 <p style="margin:0 0 12px">${escH(intro)}</p><p style="margin:0 0 12px">${escH(plan)}</p><p style="margin:0 0 8px">Here's what you can expect:</p>
 <ul style="margin:0 0 12px;padding-left:20px">${bullets.map(([b, t]) => `<li style="margin:0 0 8px"><b>${escH(b)}</b> ${escH(t)}</li>`).join('')}</ul>
 <p style="margin:0 0 12px">${escH(close)}</p>
-<p style="margin:18px 0 6px"><b>Before the call:</b> watch the short prep video and answer a few quick questions here:</p><p style="margin:0 0 6px">${btn(L.prep, 'Prepare for your call')}</p>
+<p style="margin:18px 0 6px"><b>Before the ${W.noun}:</b> watch the short prep video and answer a few quick questions here:</p><p style="margin:0 0 6px">${btn(L.prep, `Prepare for your ${W.noun}`)}</p>
 ${calBlockHtml(L, M)}`, L.unsubscribe);
-  const text = `Hi ${first},\n\nYour MacFrames Strategy Call with ${host} at ${when} is scheduled.\n\n${M.text}\n\nYour AI Content Machine Is One Call Away\n\n${intro}\n\n${plan}\n\nHere's what you can expect:\n${bullets.map(([b, t]) => `- ${b} ${t}`).join('\n')}\n\n${close}\n\nBefore the call: watch the short prep video and answer a few quick questions here:\nPrepare for your call: ${L.prep}\n\n${calBlockText(L, M)}\n\nMacFrames by Jon Mac\nUnsubscribe from notifications about this event: ${L.unsubscribe}\n`;
+  const text = `Hi ${first},\n\nYour ${W.Name} with ${host} at ${when} is scheduled.\n\n${M.text}\n\n${h2}\n\n${intro}\n\n${plan}\n\nHere's what you can expect:\n${bullets.map(([b, t]) => `- ${b} ${t}`).join('\n')}\n\n${close}\n\nBefore the ${W.noun}: watch the short prep video and answer a few quick questions here:\nPrepare for your ${W.noun}: ${L.prep}\n\n${calBlockText(L, M)}\n\nMacFrames by Jon Mac\nUnsubscribe from notifications about this event: ${L.unsubscribe}\n`;
   return { subject, html, text, meetFallback: !M.url };
 }
 export function emailMoved(bk) {
   const L = links(bk); const M = meetBlock(bk); const tz = bk.tz || DEFAULT_TZ; const host = bk.host_name || 'Jon Mac'; const first = firstName(bk.attendee_name);
+  const W = callWords(bk);
   const when = `${clock(L.start, tz, { pad: true })} (${cityOf(tz)} Time) on ${longDayYear(L.start, tz)}`;
-  const subject = `Updated: Your MacFrames Strategy Call is now on ${longDay(L.start, tz)} at ${clock(L.start, tz)}`;
-  const html = shell(`Your call was moved to ${longDay(L.start, tz)} at ${clock(L.start, tz)}.`, `<p style="margin:0 0 14px">Hi ${escH(first)},</p>
-<p style="margin:0 0 6px">Your call was moved. Your MacFrames Strategy Call with ${escH(host)} is now at <b>${escH(when)}</b>.</p>
+  const subject = `Updated: Your ${W.Name} is now on ${longDay(L.start, tz)} at ${clock(L.start, tz)}`;
+  const html = shell(`Your ${W.noun} was moved to ${longDay(L.start, tz)} at ${clock(L.start, tz)}.`, `<p style="margin:0 0 14px">Hi ${escH(first)},</p>
+<p style="margin:0 0 6px">Your ${W.noun} was moved. Your ${escH(W.Name)} with ${escH(host)} is now at <b>${escH(when)}</b>.</p>
 ${M.html}${detailsBox(bk, L)}
-<p style="margin:18px 0 6px"><b>Before the call:</b> if you haven't yet, watch the short prep video and answer a few quick questions here:</p><p style="margin:0 0 6px">${btn(L.prep, 'Prepare for your call')}</p>
+<p style="margin:18px 0 6px"><b>Before the ${W.noun}:</b> if you haven't yet, watch the short prep video and answer a few quick questions here:</p><p style="margin:0 0 6px">${btn(L.prep, `Prepare for your ${W.noun}`)}</p>
 ${calBlockHtml(L, M)}`, L.unsubscribe);
-  const text = `Hi ${first},\n\nYour call was moved. Your MacFrames Strategy Call with ${host} is now at ${when}.\n\n${M.text}\n\nBefore the call: if you haven't yet, watch the short prep video and answer a few quick questions here:\nPrepare for your call: ${L.prep}\n\n${calBlockText(L, M)}\n\nMacFrames by Jon Mac\nUnsubscribe from notifications about this event: ${L.unsubscribe}\n`;
+  const text = `Hi ${first},\n\nYour ${W.noun} was moved. Your ${W.Name} with ${host} is now at ${when}.\n\n${M.text}\n\nBefore the ${W.noun}: if you haven't yet, watch the short prep video and answer a few quick questions here:\nPrepare for your ${W.noun}: ${L.prep}\n\n${calBlockText(L, M)}\n\nMacFrames by Jon Mac\nUnsubscribe from notifications about this event: ${L.unsubscribe}\n`;
   return { subject, html, text, meetFallback: !M.url };
 }
 export function email2(bk) {
   const L = links(bk); const M = meetBlock(bk); const tz = bk.tz || DEFAULT_TZ; const host = firstName(bk.host_name || 'Jon'); const first = firstName(bk.attendee_name);
-  const t = `${clock(L.start, tz, { upper: true })} ${zoneShort(L.start, tz)}`;
-  const subject = `Today at ${t}: our MacFrames call`;
-  const top = [`Hi ${first}, it's ${host} from MacFrames 👋`, `Just a reminder that our call is today, ${shortDate(L.start, tz)} at ${t}. Please reply to this email to confirm you can make it.`];
+  const t = `${clock(L.start, tz, { upper: true })} ${zoneShort(L.start, tz)}`; const W = callWords(bk);
+  const subject = `Today at ${t}: our MacFrames ${W.noun}`;
+  const top = [`Hi ${first}, it's ${host} from MacFrames 👋`, `Just a reminder that our ${W.noun} is today, ${shortDate(L.start, tz)} at ${t}. Please reply to this email to confirm you can make it.`];
   const rest = [`Please be somewhere quiet where you can talk for about ${L.minutes} minutes, and be ready to have your camera on, because we will talk business. Have your questions ready.`, 'Talk soon!'];
   const p = (l) => `<p style="margin:0 0 12px">${escH(l)}</p>`;
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escH(subject)}</title></head><body style="margin:0;padding:16px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#111827;background:#ffffff">
@@ -414,11 +443,12 @@ ${rest.map(p).join('')}
 export function smsBody(kind, bk, sendMs) {
   const tz = bk.tz || DEFAULT_TZ; const start = Date.parse(bk.start_at); const first = firstName(bk.attendee_name); const host = firstName(bk.host_name || 'Jon');
   const t = `${clock(start, tz)} ${zoneShort(start, tz)}`; const rel = relDay(start, sendMs, tz);
+  const day = longDay(start, tz);
   switch (kind) {
-    case 'sms1': return `MacFrames: your call with ${host} is booked for ${shortDate(start, tz)} at ${t}. Emily from ${host}'s team will text you here in a minute. Reply STOP to opt out.`;
-    case 'sms2a': return `Hey ${first}, I'm Emily from ${host}'s team at MacFrames! Just saw you booked your call with ${host} ${rel} at ${t}, wanted you to have this number before then in case anything comes up.`;
-    case 'sms2b': return `By the way ${first}, what's the 1 thing you'd want your AI content machine to handle first? Just so ${host} knows where to start when you talk.`;
-    case 'sms3': return 'Hey did my last text come through okay?';
+    // Jon 2026-12-13 (Closers.io model): SMS 1 + SMS 2 within a minute of booking, then one nudge if there is no reply.
+    case 'sms1': return `Hey ${first}, this is Emily from ${bk.host_name || 'Jon Mac'}'s team at MacFrames. I saw you booked your demo with ${host} for ${day} at ${t}! Reply STOP to opt out.`;
+    case 'sms2': return 'Can you do me a quick favor? Reply YES if you\'re 100% confirmed for that time. If it doesn\'t work, just tell me and I\'ll help you find a better one.';
+    case 'sms_nudge': return `Hey ${first}, just checking you saw my last text. Are you still good for ${day} at ${t}? Just reply YES.`;
     case 'sms4': return `Hi ${first}, this is ${host} with MacFrames. We have a call ${rel} at ${t}, just wanted to confirm you have the link?`; // no emoji: GSM-7, 1 segment (10DLC)
     case 'daybefore': return `Hey ${first}, Emily again from ${host}'s team. Still good for your call with ${host} ${rel} at ${t}?`;
     case 'sms_moved': return `MacFrames: your call with ${host} is moved to ${shortDate(start, tz)} at ${t}.`;
@@ -475,7 +505,7 @@ async function resendSend(env, cfg, row, msg, extraHeaders = {}) {
   const mf = m.account === 'mf';
   return { ok: res.ok, status: res.status, account: m.account, id: j?.id ? `${mf ? MF_ID_PREFIX : ''}${j.id}` : null, error: res.ok ? null : `resend ${mf ? 'mf ' : ''}${res.status} ${String(j?.message || '').slice(0, 120)}` };
 }
-const TOO_LATE_MS = { email1: -Infinity, email_moved: -Infinity, email2: 10 * 60000, sms1: 10 * 60000, sms2a: 10 * 60000, sms2b: 10 * 60000, sms3: 30 * 60000, sms4: 10 * 60000, daybefore: 30 * 60000, sms_moved: 30 * 60000 };
+const TOO_LATE_MS = { email1: -Infinity, email_resend: -Infinity, email_moved: -Infinity, email2: 10 * 60000, sms1: 10 * 60000, sms2: 10 * 60000, sms_nudge: 30 * 60000, sms4: 10 * 60000, daybefore: 30 * 60000, sms_moved: 30 * 60000 };
 // One row: claim, check every gate again, render, send. Returns the final status.
 export async function deliverRow(env, row, nowMs = timing.now()) {
   const db = env.DB; const nowIso = iso(nowMs);
@@ -491,11 +521,12 @@ export async function deliverRow(env, row, nowMs = timing.now()) {
     if (bk.quiet || isQuiet(lead)) return done('skipped', 'quiet lead');
     const start = Date.parse(bk.start_at || '');
     if (!Number.isFinite(start) || nowMs > start - (TOO_LATE_MS[row.kind] ?? 0) || (row.kind.startsWith('email') && nowMs > start + (bk.minutes || 30) * 60000)) return done('skipped', 'too late');
-    if (row.kind === 'sms3') {
-      const s2b = await db.prepare("SELECT sent_at FROM b2b_followup WHERE chain_uid = ? AND kind = 'sms2b' AND status IN ('sent', 'delivered') LIMIT 1").bind(row.chain_uid).first();
-      if (!s2b) return done('skipped', 'sms 2b not sent');
+    if (row.kind === 'sms_nudge') { // the one nudge: only when SMS 2 went out and the lead has not answered or confirmed since
+      const s2 = await db.prepare("SELECT sent_at FROM b2b_followup WHERE chain_uid = ? AND kind = 'sms2' AND status IN ('sent', 'delivered') LIMIT 1").bind(row.chain_uid).first();
+      if (!s2) return done('skipped', 'sms 2 not sent');
+      if (bk.confirmed_at || lead?.confirmed_at && lead.confirmed_at >= (s2.sent_at || '')) return done('skipped', 'confirmed');
       if (bk.sms_answer_at) return done('skipped', 'lead replied');
-      const replied = row.lead_id ? await db.prepare("SELECT 1 AS x FROM b2b_sms_thread WHERE lead_id = ? AND direction = 'in' AND created_at >= ? LIMIT 1").bind(row.lead_id, s2b.sent_at).first() : null;
+      const replied = row.lead_id ? await db.prepare("SELECT 1 AS x FROM b2b_sms_thread WHERE lead_id = ? AND direction = 'in' AND created_at >= ? LIMIT 1").bind(row.lead_id, s2.sent_at).first() : null;
       if (replied) return done('skipped', 'lead replied');
     }
   }
@@ -510,7 +541,7 @@ export async function deliverRow(env, row, nowMs = timing.now()) {
         msg = { subject: row.subject, text: row.body, html: `<pre style="font-family:Arial,Helvetica,sans-serif;white-space:pre-wrap">${escH(row.body)}</pre>`, replyTo: x.replyTo || null, attachments: x.attachments || undefined };
       } else {
         const b = await ensureMeet(env, bk, nowMs); // the Meet link (or the cal.com fallback) goes at the top
-        msg = row.kind === 'email1' ? email1(b) : row.kind === 'email_moved' ? emailMoved(b) : email2(b);
+        msg = row.kind === 'email1' || row.kind === 'email_resend' ? email1(b) : row.kind === 'email_moved' ? emailMoved(b) : email2(b);
       }
       const headers = internal || !bk ? {} : { 'List-Unsubscribe': `<${links(bk).unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' };
       const r = await resendSend(env, cfg, row, msg, headers);
@@ -621,15 +652,15 @@ export async function confirmLead(db, leadId, bkUid, via, nowMs = Date.now()) {
 // ---------------- Emily's text replies (fixed rules, no LLM; pure classify is tested) ----------------
 export function classifySms(text, lastOutKind) {
   const t = String(text || '').normalize('NFKC').replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
-  if (/\b(are|r) (you|u) (a |an )?(bot|robot|ai|a\.i\.|real|human|person|automated)\b|\bis this (a |an )?(bot|robot|ai|automated|real person|human)\b|\b(talking|texting|speaking|chatting) (to|with) (a |an )?(bot|robot|ai|human|real person)\b/i.test(t)) return 'ai_question';
+  if (/\b(are|r) (you|u) (a |an )?(bot|robot|ai|a\.i\.|real|human|person|automated)\b|\bis this (a |an )?(bot|robot|ai|automated|real|real person|human|person)\b|\b(person|human) or (a |an )?(bot|robot|ai|machine)\b|\b(bot|robot|ai|machine) or (a |an )?(real )?(person|human)\b|\b(am i|i'?m) (talking|texting|speaking|chatting) (to|with) (a |an )?\w+|\b(talking|texting|speaking|chatting) (to|with) (a |an )?(bot|robot|ai|human|real person)\b/i.test(t)) return 'ai_question';
   if (/\bcancel\w*\b/i.test(t) && !/\bdon'?t cancel\b/i.test(t)) return 'cancel';
-  if (/\b(reschedul\w*|resched|move (it|the call|our call|the meeting)|different (time|day)|another (time|day)|change (the )?(time|day)|push (it|the call) back|can'?t make it|cannot make it|won'?t make it|not going to make it|not able to make it)\b/i.test(t)) return 'reschedule';
+  if (/\b(reschedul\w*|resched|move (it|the call|our call|the meeting|the demo|our demo)|different (time|day)|another (time|day)|better (time|day)|change (the )?(time|day)|need to change|push (it|the call|the demo) back|can'?t make it|cannot make it|won'?t make it|not going to make it|not able to make it|(doesn'?t|does not|won'?t|will not|don'?t think (that|it) will) work|something came up|not available|can'?t do (that|it|then))\b/i.test(t)) return 'reschedule';
+  // a "no" to SMS 1/2, the nudge or the day-before text = that time doesn't work (to SMS 4 it means "no link", above)
+  if (['sms1', 'sms2', 'sms_nudge', 'daybefore'].includes(lastOutKind) && /^(no|nope|nah|not really|unfortunately not|i can'?t|can'?t|cannot)\b/i.test(t) && !/\b(problem|worries|worry)\b/i.test(t)) return 'reschedule';
   if (/\b(link|meet url|google meet|zoom|how do i join|where do i join|join link)\b/i.test(t) && /\?|send|need|don'?t|didn'?t|haven'?t|no\b|where|can you|could you|resend/i.test(t)) return 'send_link';
   if (lastOutKind === 'sms4' && /^(no|nope|nah|not yet|i don'?t|don'?t have|dont have|i didn'?t|didn'?t get|haven'?t|i haven'?t)\b/i.test(t)) return 'send_link';
   if (/\b(price|pricing|cost|costs|how much|fee|fees|budget|payment|invest\w*)\b|\$/i.test(t)) return 'question';
-  if ((lastOutKind === 'sms2b' || lastOutKind === 'sms3') && !isConfirm(t)) return 'answer';
-  if (lastOutKind === 'sms2b' && t.length > 12) return 'answer';
-  if (isConfirm(t)) return lastOutKind === 'sms3' || lastOutKind === 'sms2a' || lastOutKind === 'sms1' ? 'ack' : 'confirm';
+  if (isConfirm(t)) return 'confirm';
   if (t.includes('?')) return 'question';
   if (ACK.test(t)) return 'ack';
   return 'other';
@@ -638,12 +669,12 @@ export function replyText(intent, bk, nowMs) {
   const tz = bk.tz || DEFAULT_TZ; const start = Date.parse(bk.start_at); const first = firstName(bk.attendee_name); const host = firstName(bk.host_name || 'Jon');
   const t = `${clock(start, tz)} ${zoneShort(start, tz)}`; const rel = relDay(start, nowMs, tz); const L = links(bk);
   switch (intent) {
-    case 'answer': return `Love that, thanks ${first}! I'll pass it on to ${host} so he's ready for your call.`;
     case 'send_link': return L.join ? `No problem! Here's the Google Meet link for your call with ${host} ${rel} at ${t}: ${L.join}` : `No problem! The Google Meet link is in your calendar invite from ${host}. ${host} will see you ${rel} at ${t}.`;
-    case 'confirm': return `Perfect, thanks ${first}! You're all set ${rel} at ${t}.`;
-    case 'reschedule': return `No problem! You can pick a new time here: ${L.reschedule}`;
+    case 'confirm': return `Awesome, ${host}'s looking forward to it! Will you watch this short video before the call? ${PREP_URL} It shows the agenda and how MacFrames works, so we can hit the ground running. Any questions, just text me here.`;
+    // the reschedule link of THIS booking: Cal.com moves it on its own event type (never a new booking)
+    case 'reschedule': return `No problem, ${first}! Here's the link to move your ${callWords(bk).noun} with ${host} to a better time: ${L.reschedule}`;
     case 'cancel': return `No problem. You can cancel here: ${L.cancel} If you'd rather pick a new time, use this link instead: ${L.reschedule}`;
-    case 'ai_question': return `Yes, I'm ${host}'s AI assistant at MacFrames. ${host} will be on the call with you himself.`;
+    case 'ai_question': return `Yes, I'm ${host}'s AI assistant at MacFrames. ${host} will be on the ${callWords(bk).noun} with you himself.`;
     case 'question': return `Good question! ${host} will cover that with you on the call.`;
     case 'other': return `Thanks ${first}! ${host} will cover it with you on the call.`;
     default: return null;
@@ -657,15 +688,11 @@ export async function followupSmsInbound(env, ctx, lead, text, eventId, nowMs = 
   if (!bk) return null;
   const nowIso = iso(nowMs);
   const last = await db.prepare("SELECT kind FROM b2b_followup WHERE chain_uid = ? AND channel = 'sms' AND status IN ('sent', 'delivered') AND kind NOT LIKE 'reply%' ORDER BY sent_at DESC, id DESC LIMIT 1").bind(bk.chain_uid).first();
-  let intent = classifySms(text, last?.kind || null);
-  if (intent === 'answer' && bk.sms_answer_at) intent = /\?/.test(text) ? 'question' : 'other';
+  const intent = classifySms(text, last?.kind || null);
   const out = { ok: true, lead_id: lead.id, intent, reply: 0 };
-  if (intent === 'answer') {
-    const note = `[SMS ${nowIso.slice(0, 10)}] First thing for the AI content machine: ${String(text).replace(/\s+/g, ' ').trim().slice(0, 500)}`;
-    await db.prepare("UPDATE b2b_leads SET notes = CASE WHEN notes IS NULL OR notes = '' THEN ? ELSE notes || char(10) || ? END, updated_at = ? WHERE id = ?").bind(note, note, nowIso, lead.id).run();
-    await db.prepare('UPDATE b2b_bookings SET sms_answer_at = COALESCE(sms_answer_at, ?) WHERE chain_uid = ?').bind(nowIso, bk.chain_uid).run();
-    await db.prepare("UPDATE b2b_followup SET status = 'cancelled', error = 'lead replied', updated_at = ? WHERE chain_uid = ? AND kind = 'sms3' AND status = 'queued'").bind(nowIso, bk.chain_uid).run();
-  }
+  // any reply: the lead saw the texts, so the one nudge is not sent
+  await db.prepare('UPDATE b2b_bookings SET sms_answer_at = COALESCE(sms_answer_at, ?) WHERE chain_uid = ?').bind(nowIso, bk.chain_uid).run();
+  await db.prepare("UPDATE b2b_followup SET status = 'cancelled', error = 'lead replied', updated_at = ? WHERE chain_uid = ? AND kind = 'sms_nudge' AND status IN ('queued', 'retry')").bind(nowIso, bk.chain_uid).run();
   if (intent === 'confirm') {
     out.confirmed = await confirmLead(db, lead.id, bk.uid, 'sms', nowMs);
     // a second "yes" changes nothing and gets no second "you're all set"
@@ -677,7 +704,7 @@ export async function followupSmsInbound(env, ctx, lead, text, eventId, nowMs = 
     await db.prepare('UPDATE b2b_sms_conv SET needs_jon_at = ?, needs_jon_why = ?, needs_jon_text = ?, updated_at = ? WHERE lead_id = ?').bind(nowIso, flag, String(text).slice(0, 500), nowIso, lead.id).run();
     const who = String(lead.name || bk.attendee_name || 'A lead').trim();
     const tz = bk.tz || DEFAULT_TZ;
-    out.jon = await notifyJon(env, ctx, lead, bk, `MacFrames text: ${who} ${flag}`, `${who} ${flag}.\n\nTheir text: "${String(text).slice(0, 500)}"\n\nCall: ${longDayYear(Date.parse(bk.start_at), tz)} at ${clock(Date.parse(bk.start_at), tz)} ${zoneShort(Date.parse(bk.start_at), tz)}\nCRM: https://jonmac.ai/dash/b2b\n\n${intent === 'reschedule' || intent === 'cancel' ? 'Emily texted them the Cal.com link.' : 'Emily said you will cover it on the call.'}`, `jon:${eventId}`);
+    out.jon = await notifyJon(env, ctx, lead, bk, `MacFrames text: ${who} ${flag}`, `${who} ${flag}.\n\nTheir text: "${String(text).slice(0, 500)}"\n\n${callWords(bk).Noun}: ${longDayYear(Date.parse(bk.start_at), tz)} at ${clock(Date.parse(bk.start_at), tz)} ${zoneShort(Date.parse(bk.start_at), tz)}\nCRM: https://jonmac.ai/dash/b2b\n\n${intent === 'reschedule' || intent === 'cancel' ? 'Emily texted them the Cal.com link.' : 'Emily said you will cover it on the call.'}`, `jon:${eventId}`);
   }
   const body = replyText(intent, bk, nowMs);
   if (!body) return out;
@@ -686,6 +713,84 @@ export async function followupSmsInbound(env, ctx, lead, text, eventId, nowMs = 
   out.reply = await addRow(db, bk, lead, `reply_${intent}`, 'sms', nowMs, `reply:${eventId}`, nowIso, { body });
   if (out.reply) await runFollowups(env, timing.now(), { chain: bk.chain_uid, horizonMs: 0 });
   return out;
+}
+// ---------------- macframes.io/booked ----------------
+// What /booked may show for ?lead=&start=: sms = this lead gets Emily's texts now (Step 1 says "Confirm by text"), meet =
+// the stored Meet link, only for the lead's live booking that starts exactly at ?start= (the visitor already knows it).
+export async function bookedView(env, leadId, start) {
+  const db = env.DB; if (!db || !/^l_[0-9a-f]{16}$/.test(String(leadId || ''))) return {};
+  const lead = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(leadId).first();
+  if (!lead) return {};
+  const cfg = await readFollowupCfg(db);
+  const to = e164(lead.phone);
+  const sms = !!(cfg.sms && smsAllowed(lead) && !isQuiet(lead) && (isCanadian(to) || (cfg.smsUs && isUS(to))) && (!lead.is_test || cfg.contacts.includes(to)));
+  let meet = null;
+  const t = Date.parse(String(start || ''));
+  if (Number.isFinite(t)) {
+    const bk = await db.prepare("SELECT start_at, meet_url FROM b2b_bookings WHERE lead_id = ? AND status = 'booked' ORDER BY booked_at DESC LIMIT 3").bind(lead.id).all().catch(() => ({ results: [] }));
+    const m = (bk.results || []).find((b) => Date.parse(b.start_at || '') === t && isMeetUrl(b.meet_url));
+    if (m) meet = m.meet_url.trim();
+  }
+  return { sms, meet };
+}
+
+// ---------------- Emily's demo call (tools from src/telnyx_setter.js) ----------------
+const liveBookingOf = (db, leadId, nowMs = Date.now()) => db.prepare("SELECT * FROM b2b_bookings WHERE lead_id = ? AND status = 'booked' AND start_at > ? ORDER BY start_at LIMIT 1").bind(leadId, iso(nowMs - 30 * 60000)).first();
+const clip = (v, n = 300) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+const yn = (v) => (v === true || v === 'true' ? 'yes' : v === false || v === 'false' ? 'no' : null);
+export const maskEmail = (e) => { const [u, d] = String(e || '').split('@'); if (!d) return 'the address on file'; const [h, ...t] = d.split('.'); return `${u.slice(0, 1)}***@${h.slice(0, 1)}***.${t.join('.')}`; };
+// demo_call_result: the notes go on the call job (shown on /dash/b2b); "confirmed" marks the lead and booking Confirmed
+// (via 'phone') and emails Jon "Confirmed by phone". tok: the signed call token (job + lead) when the call was ours.
+export async function demoCallResult(env, lead, tok, body, nowMs = Date.now()) {
+  const db = env.DB; const nowIso = iso(nowMs);
+  const confirmed = body?.confirmed === true || body?.confirmed === 'true';
+  const f = { business: clip(body?.business_type), why: clip(body?.why_booked), invite: yn(body?.invite_received), prep: yn(body?.will_watch_prep), notes: clip(body?.notes, 600) };
+  const notes = [`Confirmed: ${confirmed ? 'yes' : 'no'}`, f.business && `Business: ${f.business}`, f.why && `Why booked: ${f.why}`, f.invite && `Invite received: ${f.invite}`, f.prep && `Will watch prep: ${f.prep}`, f.notes && `Notes: ${f.notes}`].filter(Boolean).join('\n');
+  const job = tok?.jobId && tok.leadId === lead.id ? { id: tok.jobId } : await db.prepare("SELECT id FROM b2b_setter_jobs WHERE lead_id = ? AND kind = 'ai_call' AND status IN ('scheduled', 'done', 'missed') AND due_at <= ? ORDER BY due_at DESC LIMIT 1").bind(lead.id, nowIso).first().catch(() => null);
+  if (job) { // a repeat with nothing new keeps the notes already saved (only the Confirmed line follows the latest answer)
+    const old = (await db.prepare('SELECT notes FROM b2b_setter_jobs WHERE id = ? AND lead_id = ?').bind(job.id, lead.id).first().catch(() => null))?.notes;
+    const merged = old && !notes.includes('\n') ? [notes, ...String(old).split('\n').filter((x) => !/^Confirmed:/.test(x))].join('\n') : notes;
+    await db.prepare("UPDATE b2b_setter_jobs SET notes = ?, outcome = CASE WHEN ? = 1 THEN 'Confirmed' ELSE outcome END, updated_at = ? WHERE id = ? AND lead_id = ?").bind(merged, confirmed ? 1 : 0, nowIso, job.id, lead.id).run().catch(() => {});
+  }
+  const bk = await liveBookingOf(db, lead.id, nowMs).catch(() => null);
+  let newly = false;
+  if (confirmed) {
+    newly = await confirmLead(db, lead.id, bk?.uid || null, 'phone', nowMs);
+    if (bk) await db.prepare("UPDATE b2b_followup SET status = 'cancelled', error = 'confirmed by phone', updated_at = ? WHERE chain_uid = ? AND kind = 'sms_nudge' AND status IN ('queued', 'retry')").bind(nowIso, bk.chain_uid).run();
+  }
+  if (newly || (!confirmed && job)) {
+    const who = String(lead.name || bk?.attendee_name || 'A lead').trim();
+    const tz = bk?.tz || DEFAULT_TZ; const st = Date.parse(bk?.start_at || '');
+    const when = Number.isFinite(st) ? `${longDayYear(st, tz)} at ${clock(st, tz)} ${zoneShort(st, tz)}` : 'the booked time';
+    const W = callWords(bk);
+    const subject = confirmed ? `${W.Name} confirmed by phone: ${who}` : `${W.Name}: Emily's call with ${who} (not confirmed)`;
+    const text = `${confirmed ? 'Confirmed by phone.' : 'Not confirmed on the call.'} Emily spoke with ${who}.\n\n${W.Noun}: ${when}\n\n${notes}\n\nCRM: https://jonmac.ai/dash/b2b`;
+    await notifyJon(env, null, lead, bk, subject, text, `jon:call:${job?.id || lead.id}:${confirmed ? 'c' : 'n'}`);
+    await runFollowups(env, timing.now(), { chain: bk?.chain_uid || 'jon', horizonMs: 0 }).catch(() => {});
+  }
+  return [confirmed ? 'Saved: confirmed. Finish the call as planned.' : 'Saved. Finish the call as planned.', { ok: true, confirmed }];
+}
+// resend_invite: Email 1 (the Google Meet link + add to calendar) again, only to the address on file (max 2 a day). A
+// different address the lead gives is passed to Jon, never emailed.
+export async function resendInvite(env, lead, body, nowMs = Date.now()) {
+  const db = env.DB; const nowIso = iso(nowMs);
+  const bk = await liveBookingOf(db, lead.id, nowMs).catch(() => null);
+  if (!bk || !bk.attendee_email) return ['I can\'t find their booked demo. Tell them Jon\'s team will email them the invite.', { reason: 'no_booking' }];
+  const masked = maskEmail(bk.attendee_email);
+  const given = validEmail(body?.email);
+  if (given && given !== String(bk.attendee_email).toLowerCase()) {
+    const who = String(lead.name || bk.attendee_name || 'A lead').trim();
+    await notifyJon(env, null, lead, bk, `${callWords(bk).Name}: ${who} gave a different email on the call`, `${who} says the invite should go to a different address than the one they booked with.\n\nBooked with: ${bk.attendee_email}\nThey said: ${given}\n\nNothing was sent to the new address. Please check and resend from Cal.com.\nCRM: https://jonmac.ai/dash/b2b`, `jon:email_change:${bk.uid}:${given}`);
+    await runFollowups(env, timing.now(), { chain: bk.chain_uid, horizonMs: 0 }).catch(() => {});
+    return ['Thanks. I\'ve passed the new address to Jon\'s team and they will send the invite there. Do not read the address back again.', { ok: true, forwarded: true }];
+  }
+  const day = await db.prepare("SELECT COUNT(*) AS n FROM b2b_followup WHERE chain_uid = ? AND kind = 'email_resend' AND created_at >= ?").bind(bk.chain_uid, iso(nowMs - 24 * 3600e3)).first();
+  if (Number(day?.n || 0) >= 2) return [`It was already re-sent today to ${masked}. Ask them to check that inbox, including spam and promotions.`, { reason: 'rate_limited' }];
+  const n = await addRow(db, bk, lead, 'email_resend', 'email', nowMs, `${bk.uid}:email_resend:${hex(4)}`, nowIso);
+  const run = n ? await runFollowups(env, timing.now(), { chain: bk.chain_uid, horizonMs: 0 }).catch(() => null) : null;
+  const ok = !!run?.rows?.some(([k, st]) => k === 'email_resend' && st === 'sent');
+  return ok ? [`Done. I re-sent the confirmation with the Google Meet link to ${masked}. Ask them to check that inbox, including spam and promotions.`, { ok: true }]
+    : ['The email did not go out just now. Tell them Jon\'s team will send the invite again shortly.', { reason: 'send_failed' }];
 }
 // STOP: every text still waiting for this lead goes.
 export async function followupOptOut(db, leadId, nowMs = Date.now()) {
@@ -822,7 +927,7 @@ export async function followupRoute(request, env, ctx, rest) {
   if (c) {
     const bk = await db.prepare("SELECT * FROM b2b_bookings WHERE chain_uid = (SELECT chain_uid FROM b2b_bookings WHERE token = ? LIMIT 1) AND status = 'booked' ORDER BY booked_at DESC LIMIT 1").bind(c[1]).first();
     if (!bk) return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex, nofollow' } });
-    return new Response(icsFor(bk), { headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'attachment; filename="macframes-strategy-call.ics"', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' } });
+    return new Response(icsFor(bk), { headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': `attachment; filename="${isDemo(bk) ? 'macframes-demo' : 'macframes-strategy-call'}.ics"`, 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' } });
   }
   if (rest === '/followup/test') return testTool(request, env, ctx);
   return null;
@@ -841,7 +946,7 @@ async function testTool(request, env, ctx) {
     lead: { id: lead.id, stage: (await db.prepare('SELECT stage FROM b2b_leads WHERE id = ?').bind(lead.id).first())?.stage, ...(await db.prepare('SELECT confirmed_at, confirmed_via, sms_opt_out_at, voice_opt_out_at, email_opt_out_at, notes FROM b2b_leads WHERE id = ?').bind(lead.id).first()) },
     bookings: (await db.prepare('SELECT uid, chain_uid, status, start_at, end_at, minutes, tz, confirmed_at, confirmed_via, email_opt_out_at, sms_answer_at, booked_at FROM b2b_bookings WHERE lead_id = ? ORDER BY booked_at').bind(lead.id).all()).results,
     followup: (await db.prepare('SELECT id, booking_uid, kind, channel, due_at, status, provider_id, delivery, attempts, error, sent_at, subject, body FROM b2b_followup WHERE lead_id = ? ORDER BY id').bind(lead.id).all()).results,
-    setter: (await db.prepare('SELECT kind, attempt, due_at, status, error FROM b2b_setter_jobs WHERE lead_id = ? ORDER BY id').bind(lead.id).all()).results,
+    setter: (await db.prepare('SELECT * FROM b2b_setter_jobs WHERE lead_id = ? ORDER BY id').bind(lead.id).all()).results,
   });
   if (body.action === 'status') return json({ ok: true, ...(await view()) });
   if (body.action === 'run') return json({ ok: true, run: await runFollowups(env, timing.now(), { horizonMs: 0 }), ...(await view()) });

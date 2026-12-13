@@ -11,9 +11,9 @@ import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './t
 import { readVid } from './trackv2.js';
 import { serveR2 } from './prooffiles.js';
 import { applyPage, bookedPage, prepPage, specPage, privacyPage, termsPage, goPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL, DEMO_BOOKING_URL, APP_QUESTIONS, APP_LABELS, APP_OFFER_MIN, APP_OFFER_MAX, appScore, GO_VARIANTS, GO_DEFAULT_VARIANT } from './b2b_pages.js';
-import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterWithScript, validTz, retryFailedCancels, CALCOM_EVENT_TYPE_DEMO } from './telnyx_setter.js';
+import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterWithScript, validTz, retryFailedCancels, CALCOM_EVENT_TYPE_DEMO, CALCOM_BOOKING_TYPES, setterCallsForCrm } from './telnyx_setter.js';
 import { smsOnCancelled, smsForCrm, smsSimulate } from './sms_flow.js';
-import { bookingFromCal, recordBooking, queueFollowups, followupCancelled, otherLiveBooking, isQuiet, runNow, followupRoute, followupForCrm, retryFollowup } from './b2b_followup.js';
+import { bookingFromCal, recordBooking, queueFollowups, followupCancelled, otherLiveBooking, isQuiet, runNow, followupRoute, followupForCrm, retryFollowup, bookedView } from './b2b_followup.js';
 import { botOf } from './bots.js';
 import { mfMail } from './mfmail.js';
 import { mfWordOf, mfWordLink } from './mfwords.js';
@@ -906,11 +906,14 @@ async function bookingBooked(db, provider, eventId, type, booking, origin, env =
   else await setStage(db, lead.id, 'Call Booked', nowIso, { booked_at: nowIso, call_at: booking.start || null });
   if (booking.start) await db.prepare('UPDATE b2b_leads SET call_at = ? WHERE id = ?').bind(booking.start, lead.id).run();
   if (validTz(booking.tz) && !lead.tz) await db.prepare('UPDATE b2b_leads SET tz = ? WHERE id = ?').bind(validTz(booking.tz), lead.id).run();
+  // A moved booking after Emily already phoned (she may have moved it on that call): no second call for the new time.
+  let called = false;
+  if (rec?.state === 'rescheduled') { try { called = !!(await db.prepare("SELECT 1 AS x FROM b2b_setter_jobs WHERE lead_id = ? AND kind = 'ai_call' AND due_at <= ? AND created_at >= ? AND status IN ('scheduled', 'done', 'missed', 'expired') LIMIT 1").bind(lead.id, nowIso, iso(nowMs - 30 * 864e5)).first()); } catch { called = false; } }
   // A new or moved booking replaces everything the setter still has queued for this lead (Emily's calls, old reminders).
   const { seq } = await setterCancel(E, lead.id, `superseded by ${type}`);
   const fresh = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(lead.id).first();
   // Emily's AI call (toggle ON + consent); the emails and texts are the follow-up funnel's (src/b2b_followup.js).
-  const setter = quiet ? { queued: 0 } : await setterOnBooked(E, fresh, { ...booking, start: booking.start || fresh.call_at }, origin, Date.now(), seq, { onlyCalls: true });
+  const setter = quiet || called ? { queued: 0 } : await setterOnBooked(E, fresh, { ...booking, start: booking.start || fresh.call_at }, origin, Date.now(), seq, { onlyCalls: true });
   let followup = { queued: 0 };
   if (rec && !quiet) {
     try {
@@ -961,10 +964,9 @@ async function webhookRoute(request, env, provider, ctx = null) {
     const eventId = `${type}:${p.uid || p.bookingId || ''}:${p.rescheduleUid || ''}`;
     const md = p.metadata || {}; const att = (p.attendees || [])[0] || {};
     if (type === 'PING') { await logEvent(db, provider, eventId || `PING:${Date.now()}`, type, null, 'ignored', 'ping'); return json({ ok: true, ping: true }); }
-    // only the call's event types: the 30 min one (setter config) and the popup's MacFrames Demo copy of it (the webhook
-    // is user-level, so it also fires for any other event type)
-    const want = String((await readSetter(db)).CALCOM_EVENT_TYPE_ID || '8246369');
-    if (p.eventTypeId != null && String(p.eventTypeId) !== want && String(p.eventTypeId) !== CALCOM_EVENT_TYPE_DEMO) { await logEvent(db, provider, eventId, type, null, 'ignored', `event type ${p.eventTypeId}`); return json({ ok: true, ignored: 'event_type' }); }
+    // only the call's event types: the MacFrames Demo (Emily's calendar lock) and the older 30 min one, whatever the setter
+    // config says (the webhook is user-level, so it also fires for any other event type)
+    if (p.eventTypeId != null && !CALCOM_BOOKING_TYPES.has(String(p.eventTypeId))) { await logEvent(db, provider, eventId, type, null, 'ignored', `event type ${p.eventTypeId}`); return json({ ok: true, ignored: 'event_type' }); }
     if (type === 'BOOKING_CANCELLED') return bookingCancelled(env, provider, eventId, type, md.lead_id, att.email || p.responses?.email?.value, p.uid ? String(p.uid) : null);
     if (type !== 'BOOKING_CREATED' && type !== 'BOOKING_RESCHEDULED') { await logEvent(db, provider, eventId, type, null, 'ignored', null); return json({ ok: true, ignored: type }); }
     const b = bookingFromCal(p);
@@ -1060,7 +1062,8 @@ async function crmData(db, withTest, env, origin = '') {
   for (const r of pre) if (r.lead_id) byLead.set(r.lead_id, [...(byLead.get(r.lead_id) || []), r]);
   const sms = await smsForCrm(db, new Set((rows || []).map((l) => l.id)));
   const fu = await followupForCrm(db);
-  const leads = (rows || []).map(({ edit_key, ip_hash, ...l }) => ({ ...l, demo_url: l.demo_slug ? `${origin}/demo/${l.demo_slug}` : null, precall: byLead.get(l.id) || [], sms: sms.get(l.id) || null, followup: fu.get(l.id) || [] }));
+  const calls = await setterCallsForCrm(db);
+  const leads = (rows || []).map(({ edit_key, ip_hash, ...l }) => ({ ...l, demo_url: l.demo_slug ? `${origin}/demo/${l.demo_slug}` : null, precall: byLead.get(l.id) || [], sms: sms.get(l.id) || null, followup: fu.get(l.id) || [], calls: calls.get(l.id) || [] }));
   const shown = new Set(leads.map((l) => l.id));
   const precallStandalone = pre.filter((r) => !r.lead_id || !shown.has(r.lead_id));
   const counts = Object.fromEntries(ALL_STAGES.map((s) => [s, 0]));
@@ -1156,6 +1159,8 @@ async function crmApi(request, env, path) {
     if (body.stage) await db.prepare(`UPDATE b2b_leads SET stage = ?, stage_at = ?, updated_at = ?${body.stage === 'Showed' ? ', showed_at = COALESCE(showed_at, ?)' : body.stage === 'Closed Won' ? ', won_at = COALESCE(won_at, ?)' : ''} WHERE id = ?`)
       .bind(...[body.stage, nowIso, nowIso, ...(body.stage === 'Showed' || body.stage === 'Closed Won' ? [nowIso] : []), lead.id]).run();
     if (body.notes != null) await db.prepare('UPDATE b2b_leads SET notes = ?, updated_at = ? WHERE id = ?').bind(body.notes, nowIso, lead.id).run();
+    // Not a fit / Cancelled / Started: Emily never calls them, so anything she still has scheduled goes
+    if (body.stage && ['Not a fit', 'Started', CANCELLED_STAGE].includes(body.stage)) await setterCancel(env, lead.id, `stage ${body.stage}`).catch((err) => console.error('stage cancel', String(err?.message || err).slice(0, 120)));
     const { edit_key, ip_hash, ...out } = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(lead.id).first();
     return json({ ok: true, lead: out });
   }
@@ -1276,7 +1281,7 @@ export async function macframesSite(request, env, ctx, url) {
       const variant = GO_DEFAULT_VARIANT;
       return trackPage(request, env, ctx, url, html(goPage(cfg, variant, MF_PATHS, '/')), page, { variant });
     }
-    const res = page === 'booked' ? html(bookedPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS))
+    const res = page === 'booked' ? html(bookedPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS, await bookedView(env, url.searchParams.get('lead'), url.searchParams.get('start')).catch(() => ({}))))
       : page === 'prep' ? html(prepPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS)) : page === 'spec' ? html(specPage(MF_PATHS))
       : page === 'privacy' ? html(privacyPage(MF_PATHS)) : page === 'terms' ? html(termsPage(MF_PATHS)) : html(applyPage(cfg, MF_PATHS));
     return trackPage(request, env, ctx, url, res, page);
