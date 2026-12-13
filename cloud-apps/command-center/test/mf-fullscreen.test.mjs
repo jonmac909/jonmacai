@@ -1,0 +1,32 @@
+// Real full screen on iPhone (Jon 2026-12-13, card t_06eb34c02fbf4e45). Planted: fails on 6e6f02f8 (no data-src, no native
+// iOS path, no vvnative tracking), passes now. The browser test (WebKit iPhone + Chromium desktop/Android, stubbed full screen
+// calls) is D:\AgentTeam\tmp\helpers\mf-fullscreen-1213\fs_test.py.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import '../src/b2b.js';
+import { VSL_YOUTUBE_ID, VSL_YOUTUBE_FALLBACK_ID, VSL_FS_MP4, vslYouTube, VV_CSS, VV_JS, VV_TRACK_JS } from '../src/b2b_pages.js';
+
+test('the reel carries its self-hosted mp4 on the full screen button; the fallback id does not', () => {
+  assert.equal(VSL_FS_MP4[VSL_YOUTUBE_ID], 'https://macframes.io/media/vsl-v2-1213.mp4');
+  assert.match(vslYouTube(VSL_YOUTUBE_ID), /<button type="button" class="vv-fs" data-src="https:\/\/macframes\.io\/media\/vsl-v2-1213\.mp4" aria-label="Full screen"/);
+  assert.doesNotMatch(vslYouTube(VSL_YOUTUBE_FALLBACK_ID), /data-src=/);
+  assert.doesNotMatch(vslYouTube('toString'), /data-src=/, 'no prototype keys');
+});
+
+test('VV_JS: iPhone opens the native player only without element full screen; desktop keeps requestFullscreen', () => {
+  for (const s of ['webkitEnterFullscreen', 'webkitendfullscreen', 'fullscreenEnabled', "getAttribute('data-src')", 'requestFullscreen', "lock('landscape')", 'vvnative', 'playsinline'])
+    assert.ok(VV_JS.includes(s), s);
+  assert.match(VV_CSS, /\.vv-hero \.vv-native\{[^}]*opacity:0;pointer-events:none/);
+});
+
+test('VV_TRACK_JS: playing in the native iOS player counts as the play + unmute and gives progress milestones', () => {
+  const l = {}, on = (o) => { o.addEventListener = (n, fn) => { (l[n] ||= []).push(fn); }; return o; };
+  const h = on({ querySelector: (q) => (q === 'iframe' ? { contentWindow: {} } : { addEventListener() {} }) });
+  const ev = [];
+  const win = { mfOnce: (n, v) => ev.push(`${n}:${v}`), addEventListener() {} };
+  new Function('window', 'document', VV_TRACK_JS)(win, { querySelector: () => h });
+  l.vvnative[0]({ detail: { t: 0, d: 682 } });
+  assert.deepEqual(ev, ['vsl_play:hero', 'vsl_unmute:hero']);
+  l.vvnative[0]({ detail: { t: 400, d: 682 } });
+  assert.deepEqual(ev.slice(2), ['vsl_25:hero', 'vsl_50:hero']);
+});
