@@ -6,7 +6,7 @@
 // an estimate: the last click in the 24 hours before it.
 import { readSession, timingSafeEqualString } from './auth.js';
 import { checkEmail } from './skoolcheck.js';
-import { handleUnsub, handleResendWebhook, seqOn, setSeqOn, sendTest, addressIsPlaceholder, DEFAULT_BUSINESS } from './skoolseq.js';
+import { handleUnsub, handleResendWebhook, seqOn, setSeqOn, sendTest, addressIsPlaceholder, DEFAULT_BUSINESS, seqKey } from './skoolseq.js';
 import { leadsData, leadsCsv, leadsPage, emailsPage, nav, BASE_CSS, FILTERS } from './skoolcrm.js';
 import { SLUG_RE, SHORT_VARIANTS, listRoutes, slugRefusal, ensureSlugRoute, loadWords, variantsOf, shortWords } from './skoolroutes.js';
 import { wordsApi } from './skoolwords.js';
@@ -736,7 +736,7 @@ export async function handleTracker(request, env, ctx) {
 }
 
 export async function seqStatus(env) {
-  return { on: await seqOn(env.DB), key: !!env.RESEND_API_KEY, address: !addressIsPlaceholder(env) };
+  return { on: await seqOn(env.DB), key: !!seqKey(env), address: !addressIsPlaceholder(env) };
 }
 
 // The master switch. Off unless Jon's own signed-in click turns it on.

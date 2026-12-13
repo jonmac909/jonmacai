@@ -1,6 +1,7 @@
 // Which Resend account and sender a MacFrames email goes out on (Jon 2026-12-12).
 // MacFrames has its own Resend account (worker secret RESEND_API_KEY_MACFRAMES, domain mail.macframes.io) so its emails
-// no longer share the 100/day cap with Viral View and Skool (those stay on RESEND_API_KEY; do not route them here).
+// no longer share the 100/day cap with Viral View (stays on RESEND_API_KEY; do not route it here). The Skool 7-day
+// sequence has its own secret RESEND_API_KEY_SKOOLSEQ (src/skoolseq.js) and never goes through mfMail.
 // Without that secret every MacFrames path behaves exactly as before: RESEND_API_KEY and the sender it used.
 // The MacFrames key is sending-only: GET /emails/{id} with it answers 401, so emails sent with it are never polled.
 // MF_FROM: notes to Jon (alerts, forwarded replies) on the MacFrames account, so Jon never gets mail "from himself".
