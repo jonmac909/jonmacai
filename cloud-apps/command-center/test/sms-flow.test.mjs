@@ -429,7 +429,7 @@ test('dry-run simulator: dashboard session or developer/qc bot token, test leads
   assert.equal((await sim({ action: 'lead' }, {})).status, 401);
   const real = await addLead(env);
   assert.equal((await sim({ action: 'inbound', lead_id: real.id, text: 'hi' })).status, 403, 'real leads cannot be simulated');
-  const tz = tzInWindow(); // whichever zone is in its window now; Vancouver only from 15:00 to 05:00 UTC
+  const tz = tzInWindow(); assert.ok(tz, 'a zone is in its text window'); // whichever zone is in its window now; Vancouver only from 15:00 to 05:00 UTC
   const { lead_id } = await (await sim({ action: 'lead', tz })).json();
   const b = await (await sim({ action: 'booked', lead_id })).json();
   assert.equal(b.thread.filter((x) => x.status === 'dry_run').length, 4);
