@@ -1,8 +1,12 @@
 // macframes.io/<word> (card t_42ccb9cee22e4145, Jon 12-12): the jonmac.ai/<word> video links, sent to the macframes.io VSL
 // page instead of Skool. Same words, same utm convention and the same click table as src/skool.js skoolRedirect:
 // - one skool_clicks row per GET (dest = 'macframes'; jonmac.ai rows keep dest NULL), the same team and bot flags
-//   (trackv2.js insertClick + clickFlags + neighbour rules). Unlike jonmac.ai, a bot is stored flagged (never counted), an
-//   unknown word is stored with the raw word, and ?qc=1 is stored as a test row (is_test = 1, team = 1). A prefetch is no click.
+//   (trackv2.js insertClick + clickFlags + neighbour rules). Unlike jonmac.ai, a bot is stored flagged (never counted)
+//   and ?qc=1 is stored as a test row (is_test = 1, team = 1). A prefetch is no click.
+// - only a registered link is a click, as on jonmac.ai: a social bio slug, a word (seed or D1 skool_words, any platform
+//   variant) or a skool_links slug. Any other path (a scanner's /feed, /rss, /sign-in, a typo) still lands on the VSL
+//   page but stores no click (card t_49e0a34bacd44dd7: those rows showed as YouTube clicks on MacFrames Sales). A failed
+//   skool_words or skool_links read stores the click, so a real link is never lost to a D1 hiccup.
 // - then 302 to macframes.io/?v=<word>&utm_source=youtube&utm_medium=video&utm_campaign=<word> (a tag already on the link
 //   wins; every other param rides along). The page view keeps source youtube and the word (mf_visits.word), and so does
 //   the lead's first touch (mf_lead_touch.first_word) and its booking.
@@ -35,7 +39,8 @@ export function mfWordOf(path) {
 
 export async function mfWordLink(request, env, ctx, url, word) {
   let V = SHORT_VARIANTS;
-  try { if (env?.DB) V = (await shortWords(request, env)).variants || V; } catch { /* seed words only */ }
+  let wordsFailed = !env?.DB;
+  try { if (env?.DB) { const sw = await shortWords(request, env); V = sw.variants || V; wordsFailed = !!sw.failed; } } catch { wordsFailed = true; /* seed words only */ }
   const social = isSocial(word); const short = !social && isShort(word, V);
   const to = new URL('https://macframes.io/');
   to.searchParams.set('v', word);
@@ -47,6 +52,11 @@ export async function mfWordLink(request, env, ctx, url, word) {
   for (const [k, v] of sp) if (k !== 'v' && !to.searchParams.has(k)) to.searchParams.append(k, v);
   const res = new Response(null, { status: 302, headers: { Location: to.href, ...NO_STORE } });
   if (request.method !== 'GET' || !env?.DB || isPrefetch(request)) return res;
+  if (!social && !short && !wordsFailed) { // (a failed words read skips this check and keeps the click: it may be a registered word)
+    let known = true; // a failed read keeps the click
+    try { known = !!(await env.DB.prepare('SELECT slug FROM skool_links WHERE slug = ?').bind(word).first()); } catch { /* keep */ }
+    if (!known) return res;
+  }
   try {
     const qc = sp.has('qc');
     let ref = null;
