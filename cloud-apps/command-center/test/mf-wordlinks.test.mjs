@@ -61,12 +61,32 @@ test('incoming utm tags and query params ride along; v is always the word', asyn
   assert.equal(clicks(db)[0].team, 1, '?team=1 marks the click as team');
 });
 
-test('an unknown word is still logged with the raw word and lands on the VSL page', async () => {
+test('an unknown word lands on the VSL page but stores no click (t_49e0a34bacd44dd7)', async () => {
   const db = sqliteD1();
   const r = await call('https://macframes.io/NoSuchWord9', { db });
   assert.equal(r.status, 302);
   assert.equal(loc(r).pathname, '/'); assert.equal(loc(r).searchParams.get('v'), 'nosuchword9');
-  assert.deepEqual(clicks(db).map((x) => [x.slug, x.dest]), [['nosuchword9', 'macframes']]);
+  assert.deepEqual(clicks(db), []);
+});
+
+test('scanner paths (/feed, /rss, /otp-login, /sign-in) store no click; bio links, words and skool_links slugs still do (t_49e0a34bacd44dd7)', async () => {
+  const db = withWord(sqliteD1());
+  db.sqlite.prepare("INSERT INTO skool_links (slug, title, created_at) VALUES ('mfcampaign', 'A campaign link', '2026-12-01T00:00:00.000Z')").run();
+  const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  for (const p of ['/feed', '/rss', '/otp-login', '/sign-in']) {
+    const r = await call(`https://macframes.io${p}`, { db, headers: { 'User-Agent': UA } });
+    assert.equal(r.status, 302, p);
+  }
+  assert.deepEqual(clicks(db), [], 'no click rows for scanner paths');
+  for (const p of ['/youtube', '/robotx2', '/robotx2ig', '/neon', '/mfcampaign']) await call(`https://macframes.io${p}`, { db, headers: { 'User-Agent': UA } });
+  assert.deepEqual(clicks(db).map((x) => [x.slug, x.dest]), [['youtube', 'macframes'], ['robotx2', 'macframes'], ['robotx2ig', 'macframes'], ['neon', 'macframes'], ['mfcampaign', 'macframes']]);
+});
+
+test('a failed skool_words read still stores the click (a registered word is never lost)', async () => {
+  const db = sqliteD1();
+  db.sqlite.exec('DROP TABLE skool_words');
+  await call('https://macframes.io/robotx2', { db });
+  assert.deepEqual(clicks(db).map((x) => x.slug), ['robotx2']);
 });
 
 test('macframes.io paths stay as they were and are never a word', async () => {
