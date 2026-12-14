@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { trackerData, linkStats, linkClicksByHour, lastClicks } from '../src/skool.js';
 import * as TF from '../src/trackfilter.js';
 import { sqliteD1 } from './sqlited1.mjs';
+import { readFileSync } from 'node:fs';
 
 const PHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148';
 const ago = (s) => new Date(Date.now() - s * 1000).toISOString();
@@ -44,7 +45,7 @@ test('planted: India clicks are not counted on /track, Track links, hourly trend
   assert.equal(tracked.clicks.all, 3, 'old code: 6');
   const ls = (await linkStats(db)).find((l) => l.slug === 'gemini');
   assert.equal(ls.clicks, 3, 'old code: 6');
-  if (ls.unique != null) assert.equal(ls.unique, 3);
+  assert.equal(ls.unique_clicks, 3, 'old code: 6');
   const hours = await linkClicksByHour(db);
   const hourTotal = [...(hours instanceof Map ? hours.values() : Object.values(hours || {}))]
     .flatMap((v) => (v instanceof Map ? [...v.values()] : typeof v === 'object' ? Object.values(v) : [v]))
@@ -69,4 +70,24 @@ test('planted: the click audit line names India only when some were left out', a
   const removed = Object.fromEntries(TF.REASONS.map((k) => [k, 0]));
   assert.ok(!auditLine({ total: 1, removed, removed_total: 0, kept: 1 }).includes('India'));
   assert.ok(auditLine({ total: 4, removed: { ...removed, country: 3 }, removed_total: 3, kept: 1 }).includes('3 India'));
+});
+
+// Every query that matches a sale or a lead to a click keeps India clicks (saleClause); a revert to the counting filter
+// (F.clause) would quietly take an India buyer's credited click away. Each line below is one sale/lead matching read.
+test('planted: every sale and lead matching read uses saleClause, never the counting clause', () => {
+  const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8').split(/\r?\n/);
+  const sites = [
+    ['skool.js', 'FROM skool_clicks WHERE at >= ? AND at <= ? AND'], // clickWindow: /track 24 h estimate, lastClicks
+    ['skool.js', 'SELECT slug FROM skool_clicks WHERE ip = ?'], // trackerData lead-IP lookup
+    ['trackv2_api.js', 'SELECT k.slug FROM skool_clicks k WHERE k.ip = ?'], // applyLeadMatches /free lead -> click
+    ['trackv2_api.js', 'WHERE k.visitor_id IS NOT NULL AND k.at >= ?'], // wordClicks (attributeSale)
+    ['trackv2_api.js', 'SELECT k.id, k.slug, k.at FROM skool_clicks k WHERE k.ip = ?'], // leadClicks
+    ['trackv2_api.js', 'WHERE c.at >= ? AND c.at <= ? AND (c.visitor_id = ?'], // matchSale
+    ['trackv2_collect.js', 'SELECT id, at, piece_id, visitor_id FROM tr_clicks WHERE visitor_id = ?'], // recordSale
+  ];
+  for (const [f, needle] of sites) {
+    const hits = src(f).filter((l) => l.includes(needle));
+    assert.equal(hits.length, 1, `${f}: ${needle}`);
+    assert.ok(hits[0].includes('${F.saleClause}') && !hits[0].includes('${F.clause}'), `${f}: ${needle} must use saleClause`);
+  }
 });
