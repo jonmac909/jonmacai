@@ -415,7 +415,7 @@ async function applyLeadMatches(db, candidates) {
         } else if (codeOf.has(r.slug)) {
           slug = r.slug;
         }
-        if (slug) { x.by = 'email'; x.code = codeOf.get(slug); x.slug = slug; x.lead_page = r.slug; break; } // lead_page: where the email was given (Landing pages tab)
+        if (slug) { x.by = 'email'; x.code = codeOf.get(slug); x.slug = slug; x.lead_page = r.slug; x.lead_at = r.at; break; } // lead_page, lead_at: where and when the email was given (Landing pages tab)
       }
     }
   } catch { /* skool_leads absent in minimal schemas */ }
@@ -637,7 +637,7 @@ async function salesAttributed(db, rg, n, nowMs = Date.now(), only = null) {
       out.method = x.method;
       out.match = x.method === 'email' ? 'tracked click (same email)' : howText(x.method, x.code);
       if (METHODS[x.method].estimated) out.estimated = true;
-      return { id: r.id, out, via: { slug: x.slug || null, lead_page: x.by === 'email' ? x.lead_page || null : null, piece: p.id }, code: x.code ?? null, piece: p.id }; // via: the link (Landing pages tab)
+      return { id: r.id, out, via: { slug: x.slug || null, lead_page: x.by === 'email' ? x.lead_page || null : null, lead_at: x.by === 'email' ? x.lead_at || null : null, piece: p.id }, code: x.code ?? null, piece: p.id }; // via: the link (Landing pages tab)
     }
     out.unmatched = unmatchedLabel({ source: r.source, said, kind: r.kind });
     if (r.kind === 'renewal') out.match = NO_SOURCE_RENEWAL.toLowerCase();
@@ -822,8 +822,9 @@ async function landingView(db, rg, nowMs = Date.now(), sc = NO_SCOPE) {
     words: words.filter(inLink), pieces: pieceRows.filter((p) => pieceIn(sc, p)).map((p) => ({ ...p, clicks: per.get(p.id) || 0 })),
     leads: leadsKept.map((l) => ({ slug: l.slug })), optin,
     mf: mf && mf.by_word ? { by_word: mf.by_word, totals: mf.totals } : null, mfRedirects: sc.on ? [] : redirects,
-    // Filters on: the lead form pages are left out, so a sale found through a /free sign-up goes to its piece's link, not /free.
-    sales: sales.filter(keepSale).map((s) => ({ kind: s.out.kind, amount: s.out.amount, via: sc.on && s.via?.lead_page ? { ...s.via, lead_page: null } : s.via })), clickSlug, clickPiece,
+    // A sale found through a /free or /waitlist sign-up stays on Lead form with a filter on too (QC 12-14: it moved to its word's
+    // Skool link, so Skool under YouTube read above its unfiltered total); at: Click-to-sale on a partial range (optin.since).
+    sales: sales.filter(keepSale).map((s) => ({ kind: s.out.kind, amount: s.out.amount, at: s.out.at, via: s.via })), clickSlug, clickPiece,
   });
   const nv = [...noVideo].sort();
   const na = [

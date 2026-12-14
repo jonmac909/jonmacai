@@ -62,7 +62,7 @@ const blankRow = (key, type, label, extra = {}) => ({ key, type, label, title: n
 //   leads: [{ slug }] (visible skool_leads in range),
 //   mf: { by_word: [{ word, title, mf_clicks, visits, leads }], totals: { visits, leads } } | null (macframes.io card),
 //   mfRedirects: [{ path, n }] (macframes.io /pay, /plan kept redirects),
-//   sales: [{ kind, amount, via }] (salesAttributed; via = { click, piece } | { slug, lead_page, piece } | null),
+//   sales: [{ kind, amount, at, via }] (salesAttributed; via = { click, piece } | { slug, lead_page, lead_at, piece } | null),
 //   clickSlug: Map(-click id -> skool_clicks slug), clickPiece: Map(click id -> tr_clicks piece_id) }
 export function landingTable(input = {}) {
   const rows = new Map();
@@ -86,7 +86,8 @@ export function landingTable(input = {}) {
       const r = wordRow(g), n = Number(optin.visits?.[g]) || 0;
       r.clicks += n; r.optin_visits = n;
       r.cr_leads = optin.cr_leads ? Number(optin.cr_leads[g]) || 0 : null;
-      r.note = `${optin.rule || ''}${optin.partial && optin.since ? ` Visits logged since ${String(optin.since).slice(0, 16).replace('T', ' ')} UTC; Click-to-lead uses sign-ups since then only.` : ''}${optin.capped ? ' Over 200,000 visits in this range: the counts cover the first 200,000 only.' : ''} Visits are not in the Overview totals.`.trim();
+      // OPTIN_RULE is on the type row once (QC 12-14: it was repeated on each page row too, 3 times when opened).
+      r.note = `${optin.partial && optin.since ? `Visits logged since ${String(optin.since).slice(0, 16).replace('T', ' ')} UTC; Click-to-lead uses sign-ups since then only; Click-to-sale and $ per click use sales since then only (sales and $ show the whole range).` : ''}${optin.capped ? ' Over 200,000 visits in this range: the counts cover the first 200,000 only.' : ''} Visits are not in the Overview totals.`.trim();
     }
     // A tracked link that sends people to /free or /waitlist: each of its clicks lands on the page and is counted again there
     // as a visitor, so the type's rates divide by the page visitors only (never link clicks + the same people's visits).
@@ -127,11 +128,20 @@ export function landingTable(input = {}) {
     const p = via.slug ? [...pieceById.values()].find((q) => q.short_code === via.slug || (q.platform === 'web' && q.external_id === via.slug)) : pieceById.get(via.piece);
     return p ? pieceRow(p) : null;
   };
+  // A range that starts before visit logging (optin.partial): Click-to-sale and $ per click on Lead form count only the sales
+  // made, and through a sign-up given, since then (cr_sales, cr_revenue), as cr_leads does for Click-to-lead (QC 12-14: one
+  // visitor and a Dec 1-10 sale read 100% and $299 per click). The sales and $ cells keep the whole range. The type row
+  // counts them on every Lead form row; a tracked link into /free has whole-range clicks, so its own rate keeps all its sales.
+  const sinceMs = optin?.partial ? Date.parse(optin.since) : NaN;
+  const inLog = (at) => Number.isFinite(Date.parse(at)) && Date.parse(at) >= sinceMs;
+  const logged = (s) => inLog(s.at) && (!s.via?.lead_at || inLog(s.via.lead_at));
   for (const s of input.sales || []) {
     if (s.kind === 'cancel') continue;
     const r = saleRow(s.via) || row('none', 'none', 'Sales with no tracked link', { in_track: true });
     r.sales += 1; r.revenue += Number(s.amount) || 0;
+    if (Number.isFinite(sinceMs) && r.type === 'lead_form' && logged(s)) { r.cr_sales = (r.cr_sales || 0) + 1; r.cr_revenue = (r.cr_revenue || 0) + (Number(s.amount) || 0); }
   }
+  if (Number.isFinite(sinceMs)) for (const r of rows.values()) if (r.type === 'lead_form') { r.cr_sales ??= 0; r.cr_revenue = r2(r.cr_revenue || 0); }
 
   // Types: sums; a no-data cell (null) only where the type really has nothing for it (a MacFrames sale on a /go link to
   // macframes.io still shows); rates only from the rows that have clicks, so visits or click-less pages never skew them.
@@ -139,7 +149,8 @@ export function landingTable(input = {}) {
   const rate = (x, rowsWithClicks) => {
     const c = rowsWithClicks.reduce((n, r) => n + r.clicks, 0);
     const l = rowsWithClicks.some((r) => r.leads == null) ? null : rowsWithClicks.reduce((n, r) => n + (r.cr_leads != null ? r.cr_leads : r.leads), 0);
-    const sl = rowsWithClicks.reduce((n, r) => n + num(r.sales), 0), rv = rowsWithClicks.reduce((n, r) => n + num(r.revenue), 0);
+    const since = (r) => r.cr_sales != null && r.optin_visits != null; // a page row with logged visitors (not a link into it)
+    const sl = rowsWithClicks.reduce((n, r) => n + (since(r) ? r.cr_sales : num(r.sales)), 0), rv = rowsWithClicks.reduce((n, r) => n + (since(r) ? r.cr_revenue : num(r.revenue)), 0);
     const salesKnown = x.sales != null;
     return { lead_pct: x.leads == null ? null : pct(l, c), sale_pct: salesKnown ? pct(sl, c) : null, per_click: salesKnown && c > 0 ? r2(rv / c) : null };
   };
@@ -167,7 +178,9 @@ export function landingTable(input = {}) {
       const base = type === 'lead_form' && optin ? links.filter((r) => r.optin_visits != null) : links;
       const c = base.reduce((n, r) => n + (r.clicks > 0 ? r.clicks : 0), 0);
       const crLeads = t.leads == null ? null : t.leads - links.reduce((n, r) => n + (r.cr_leads != null ? num(r.leads) - r.cr_leads : 0), 0);
-      Object.assign(t, { lead_pct: t.leads == null ? null : pct(crLeads, c), sale_pct: t.sales == null ? null : pct(t.sales, c), per_click: t.sales != null && t.revenue != null && c > 0 ? r2(t.revenue / c) : null });
+      const crSales = t.sales == null ? null : t.sales - links.reduce((n, r) => n + (r.cr_sales != null ? num(r.sales) - r.cr_sales : 0), 0);
+      const crRev = t.revenue == null ? null : t.revenue - links.reduce((n, r) => n + (r.cr_revenue != null ? num(r.revenue) - r.cr_revenue : 0), 0);
+      Object.assign(t, { lead_pct: t.leads == null ? null : pct(crLeads, c), sale_pct: crSales == null ? null : pct(crSales, c), per_click: crSales != null && crRev != null && c > 0 ? r2(crRev / c) : null });
     }
     for (const r of links) Object.assign(r, rate(r, r.clicks > 0 ? [r] : []), r.clicks > 0 ? {} : { lead_pct: null, sale_pct: null, per_click: null });
     links.sort((a, b) => (b.revenue || 0) - (a.revenue || 0) || (b.sales || 0) - (a.sales || 0) || (b.clicks || 0) - (a.clicks || 0) || (b.leads || 0) - (a.leads || 0) || a.label.localeCompare(b.label));
