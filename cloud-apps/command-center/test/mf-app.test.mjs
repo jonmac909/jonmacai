@@ -20,7 +20,7 @@ async function mf(env, path, init = {}) {
   await Promise.all(waits);
   return r;
 }
-const app = (env, body, ip = '203.0.113.7') => mf(env, '/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip }, body: JSON.stringify({ step: 'app', ...body }) });
+const app = (env, body, ip = '203.0.113.7') => mf(env, '/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip }, body: JSON.stringify({ step: 'app', ...body, ...(body.final === true && body.sms_consent !== true ? { sms_consent: true } : {}) }) }); // booking needs the box (2026-12-14)
 const ANSWERS = { role: 'business', revenue: '50k_250k', offer: 'Coaching program, $3,000', position: 'owner', invest: 'ready', timeline: '30_days' };
 const WHO = { first_name: 'Qc', last_name: 'Tester', email: 'QC+app@example.com', social_url: 'youtube.com/@qc', page: '/go', variant: 'b', utm_source: 'meta', utm_campaign: 'go-test', landing: '/go?v=b&utm_source=meta' };
 // v2 (batch 2, 2026-12-12): what the browser has sent by each screen (1 role, 2 name, 3 email, 4 cell number, 5 revenue,

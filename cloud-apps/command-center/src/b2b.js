@@ -10,7 +10,7 @@ import { readSession, timingSafeEqualString } from './auth.js';
 import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './trackfilter.js';
 import { readVid } from './trackv2.js';
 import { serveR2 } from './prooffiles.js';
-import { applyPage, bookedPage, prepPage, specPage, privacyPage, termsPage, goPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL, DEMO_BOOKING_URL, APP_QUESTIONS, APP_LABELS, APP_OFFER_MIN, APP_OFFER_MAX, appScore, GO_VARIANTS, GO_DEFAULT_VARIANT } from './b2b_pages.js';
+import { applyPage, bookedPage, prepPage, specPage, privacyPage, termsPage, goPage, demoPage, notFoundPage, CONSENT_VERSION, CONSENT_ERR, MF_PATHS, DEFAULT_BOOKING_URL, DEMO_BOOKING_URL, APP_QUESTIONS, APP_LABELS, APP_OFFER_MIN, APP_OFFER_MAX, appScore, GO_VARIANTS, GO_DEFAULT_VARIANT } from './b2b_pages.js';
 import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterWithScript, validTz, retryFailedCancels, CALCOM_EVENT_TYPE_DEMO, CALCOM_BOOKING_TYPES, setterCallsForCrm } from './telnyx_setter.js';
 import { smsOnCancelled, smsForCrm, smsSimulate } from './sms_flow.js';
 import { bookingFromCal, recordBooking, queueFollowups, followupCancelled, otherLiveBooking, isQuiet, runNow, followupRoute, followupForCrm, retryFollowup, bookedView } from './b2b_followup.js';
@@ -335,7 +335,7 @@ export async function applyApi(request, env, ctx) {
   if (existing && ['New Lead', 'Demo Sent', 'Demo Viewed'].includes(existing.stage)) await setStage(env.DB, existing.id, 'Applied', nowIso);
   return json({ ok: true, lead_id: id, edit_key: tier === 'qualified' ? editKey : undefined, tier, next: nextFor(tier, cfg) });
 }
-// Call/SMS consent (unchecked by default, never required): when ticked, the time, the text version shown and the browser
+// Call/SMS consent (unchecked by default, required to book: applyApp answers 400 without it): when ticked, the time, the text version shown and the browser
 // time zone (for the calling window). Only sms_consent === true counts. Never blocks the lead: a failure here is logged and skipped.
 async function saveConsent(db, id, body, nowIso) {
   if (!('sms_consent' in body) && !body.tz) return; // old wizard start payload: nothing to store
@@ -515,6 +515,9 @@ async function applyApp(request, env, ctx, body, cfg, now) {
     if (!phone) bad.push('phone');
   }
   if (bad.length) return json({ ok: false, error: 'invalid', fields: [...new Set(bad)] }, 400);
+  // Booking needs the call/SMS box ticked (Jon 2026-12-14, Option C). Checked here, before any read, write, Telnyx or
+  // Emily step; earlier saves (Started) and not-a-fit endings are not booking and stay as they were.
+  if (outcome === 'qualified' && body.sms_consent !== true) return json({ ok: false, error: 'consent_required', fields: ['sms_consent'], message: CONSENT_ERR }, 400);
   const tier = outcome === 'qualified' ? 'qualified' : outcome === 'started' ? null : 'downsell';
   const stage = outcome === 'qualified' ? 'Applied' : outcome === 'started' ? 'Started' : 'Not a fit';
   const page = body.page === '/go' ? '/go' : body.page === '/home' ? '/home' : body.page === '/apply' ? '/apply' : '/'; // /apply: src/mfapply.js

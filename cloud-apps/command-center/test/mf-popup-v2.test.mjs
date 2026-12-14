@@ -52,7 +52,7 @@ async function mf(env, path, init = {}) {
   await Promise.all(waits);
   return r;
 }
-const app = (env, body, ip = '203.0.113.7') => mf(env, '/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip }, body: JSON.stringify({ step: 'app', ...body }) });
+const app = (env, body, ip = '203.0.113.7') => mf(env, '/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip }, body: JSON.stringify({ step: 'app', ...body, ...(body.final === true && body.sms_consent !== true ? { sms_consent: true } : {}) }) }); // booking needs the box (2026-12-14)
 const FINISH = {
   final: true, last_step: 'q10_timeline', page: '/go', variant: 'd', first_name: 'Qc', last_name: 'Tester', email: 'qc+v2@example.com', phone: '+16045550123', sms_consent: false,
   social_url: 'youtube.com/@qc', answers: { role: 'business', revenue: '50k_250k', offer: 'Coaching program, $3,000', position: 'owner', invest: 'ready', timeline: 'this_week' },
