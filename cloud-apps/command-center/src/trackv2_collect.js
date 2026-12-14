@@ -1063,8 +1063,26 @@ export async function ingestPublic(env, body, { nowMs = Date.now() } = {}) {
   // posted_at written here, outside the cron: the stored scanner flags of the pieces just updated follow it.
   if (list.length) await syncScannerFlags(env.DB, { piecesSince: iso(nowMs) }).catch((err) => console.error('scanner sync', err?.message || err));
   if (studio) counts.metrics = await studioWrite(meter(env.DB, STUDIO_BUDGET), studio, nowMs, false); // after the pieces: a piece sent in the same body is found
+  // Tags (t_6753680821b64fa7): a piece sent here with no tags yet gets the title tags the hourly feed gives (ytAutoTags), so an
+  // older video the feed never lists (a back-catalog piece made by a word link, src/shortlinks.js) is not left untagged.
+  if (list.length) {
+    const ids = list.map((x) => x.piece.external_id);
+    const untagged = new Map(((await env.DB.prepare(`SELECT external_id, format, title FROM tr_pieces WHERE platform = 'yt' AND (tags IS NULL OR tags = '{}') AND external_id IN (SELECT value FROM json_each(?))`)
+      .bind(JSON.stringify(ids)).all()).results || []).map((r) => [r.external_id, r]));
+    const sent = new Map(list.map((x) => [x.piece.external_id, x.piece]));
+    if (untagged.size) await env.DB.batch([...untagged.values()].map((r) => env.DB.prepare("UPDATE tr_pieces SET tags = ?, updated_at = ? WHERE platform = 'yt' AND external_id = ? AND (tags IS NULL OR tags = '{}')")
+      .bind(JSON.stringify(ytAutoTags(r.title || sent.get(r.external_id)?.title, r.format || sent.get(r.external_id)?.format || 'long')), iso(nowMs), r.external_id)));
+  }
+  // YouTube pieces with no posted date (a word link made the piece from its video URL, src/shortlinks.js ensureTracked): the
+  // GPU1 import (tools/yt_public_pull.py) reads these by id from the YouTube Data API, whatever their age, and sends them back.
+  const bare = ((await env.DB.prepare(`SELECT external_id FROM tr_pieces WHERE platform = 'yt' AND posted_at IS NULL AND external_id NOT LIKE '${PLACEHOLDER_SQL}%' ORDER BY id LIMIT ?`)
+    .bind(BARE_MAX).all()).results || []).map((r) => r.external_id).filter((id) => /^[\w-]{11}$/.test(id));
+  if (bare.length) counts.bare = bare;
   return counts;
 }
+// At most this many undated YouTube video ids in one import answer (counts.bare): one videos.list page is 50.
+export const BARE_MAX = 500;
+const PLACEHOLDER_SQL = 'link:'; // src/shortlinks.js PLACEHOLDER (not imported: shortlinks.js imports trackv2.js, keep this module free of it)
 
 // ---- Studio metrics (t_084b33d2b8324c0c): per YouTube video, its "since published" numbers as of a Vancouver day --------
 // ctr and avp are percent 0-100 (4.7 = 4.7%), avd and duration_sec seconds. Stored in tr_daily.studio_* (piece_id, date) and

@@ -57,9 +57,11 @@ export const CRAWLER_UA_RE = /(?<!cu)bot\b|meta-external(?:agent|fetcher)|facebo
 // Hetzner 24940/213230/212317, AWS 16509/14618/8987, Google + Cloud 15169/396982, Azure 8075, OVH 16276/35540,
 // DigitalOcean 14061/393406/394362, Meta 32934, Oracle 31898, Linode 63949, Vultr 20473, Alibaba 45102, Tencent 132203,
 // ByteDance 396986/138699, X 13414, LinkedIn 14413, Anthropic 399358, Netcup 197540, Contabo 51167, M247 9009,
-// Datacamp 212238, PacketHub 136787, Feit Flash Edge 219329 (the X scraper bursts, 178.92-95.x), Latitude.sh 396356.
+// Datacamp 212238, PacketHub 136787, Feit Flash Edge 219329 (the X scraper bursts, 178.92-95.x), Latitude.sh 396356,
+// YouTube LLC 36040 (YouTube's own servers: every click from it, 78 in the 30 days to 2026-12-14, was a desktop link check
+// inside a relay sweep, t_6753680821b64fa7).
 export const DATACENTER_ASNS = [24940, 213230, 212317, 16509, 14618, 8987, 15169, 396982, 8075, 16276, 35540, 14061, 393406, 394362,
-  32934, 31898, 63949, 20473, 45102, 132203, 396986, 138699, 13414, 14413, 399358, 197540, 51167, 9009, 212238, 136787, 219329, 396356];
+  32934, 31898, 63949, 20473, 45102, 132203, 396986, 138699, 13414, 14413, 399358, 197540, 51167, 9009, 212238, 136787, 219329, 396356, 36040];
 // Consumer VPN exits among them (M247, Datacamp, PacketHub: NordVPN / Surfshark): a VPN click with a human sign (humanSignal,
 // e.g. a YouTube referrer) is a person on a VPN and stays; without one it is a datacenter click.
 export const VPN_ASNS = [9009, 212238, 136787];
@@ -192,7 +194,53 @@ export function withTeamCookie(request, response) {
 export const KEPT_SQL = 'COALESCE(team, 0) = 0 AND COALESCE(is_bot, 0) = 0';
 // bot_reason values, first match wins: one-row rules, then neighbour rules. scanner comes before burst: it is a read-time
 // rule too, so a click Track drops as scanner is stored as scanner (never as burst, which the backfill guard may keep).
-export const BOT_REASONS = ['bot_ua', 'fake_ua', 'bot_ip', 'datacenter', 'sweep', 'scanner', 'burst', 'self_test', 'publish'];
+export const BOT_REASONS = ['bot_ua', 'fake_ua', 'bot_ip', 'datacenter', 'sweep', 'scanner', 'relay', 'burst', 'self_test', 'publish'];
+// Relay sweeps (t_6753680821b64fa7; 2026-12-13 00:59-01:30Z and 2026-12-14 12:10-12:59Z, after description edits): a link
+// checker walks every word link in turn (one link every 18-33 s) and opens each one twice within a second, each time from a
+// different home-ISP or YouTube (AS36040) IP, with a desktop browser user agent, a fresh cookie and a www.youtube.com/
+// referrer. One visitor never hits 3 links (sweep misses it), each link gets only 2 visitors (burst misses it) and the
+// YouTube referrer reads as a human sign. relay: a pair = 2 clicks on one link from different IPs within RELAY_PAIR_SECONDS;
+// RELAY_MIN_LINKS+ different links with a pair within RELAY_WINDOW_SECONDS = a sweep, and every click of those pairs is a
+// bot (YouTube referrer or not; lead, buyer and Instagram in-app clicks never). In the 30 days to 2026-12-14 only the
+// sweeps above (and one at 10:16Z on 12-14) matched: no real viewer opens 5 different links in pairs within 3 minutes.
+export const RELAY_PAIR_SECONDS = 2;
+export const RELAY_WINDOW_SECONDS = 180;
+export const RELAY_MIN_LINKS = 5;
+// A pair on a busy link is people (a new video: many viewers close together): a pair counts only when its link has at most
+// RELAY_HOT_MAX unflagged clicks within RELAY_HOT_SECONDS of it (the sweep opens a word twice on jonmac.ai and twice on macframes.io),
+// and never with an in-app browser click (IN_APP_UA_RE: the YouTube, Instagram, TikTok... apps; the sweep sends plain browsers).
+export const RELAY_HOT_SECONDS = 60;
+export const RELAY_HOT_MAX = 4;
+// The ids (Set) of relay-sweep clicks among rows ({ id, link, at, ip, team }). Pairs are found over every non-team row
+// (a pair half that another rule already flags, e.g. AS36040, still makes a pair); the caller flags only live rows.
+export function relaySweeps(rows, scannerExempt = igInApp) {
+  const byLink = new Map();
+  for (const r of rows) {
+    if (isTeamRow(r) || !Number.isFinite(ms(r.at))) continue;
+    const k = String(r.link);
+    if (!byLink.has(k)) byLink.set(k, []);
+    byLink.get(k).push(r);
+  }
+  const pairs = [];
+  for (const [link, list] of byLink) {
+    list.sort((a, b) => ms(a.at) - ms(b.at));
+    for (let i = 0; i + 1 < list.length; i++) {
+      const a = list[i], b = list[i + 1];
+      if (!(ms(b.at) - ms(a.at) <= RELAY_PAIR_SECONDS * 1000 && a.ip != null && b.ip != null && String(a.ip) !== String(b.ip))) continue;
+      if (IN_APP_UA_RE.test(String(a.ua || '')) || IN_APP_UA_RE.test(String(b.ua || ''))) continue;
+      const near = list.filter((x) => Math.abs(ms(x.at) - ms(a.at)) <= RELAY_HOT_SECONDS * 1000 && !Number(x.is_bot) && !rowBotReason(x)).length; // other bots on the link at the same time are not viewers
+      if (near <= RELAY_HOT_MAX) pairs.push({ link, t: ms(a.at), rows: [a, b] });
+    }
+  }
+  pairs.sort((a, b) => a.t - b.t);
+  const hit = new Set();
+  for (let i = 0, j = 0; j < pairs.length; j++) {
+    while (pairs[j].t - pairs[i].t > RELAY_WINDOW_SECONDS * 1000) i++;
+    const run = pairs.slice(i, j + 1);
+    if (new Set(run.map((p) => p.link)).size >= RELAY_MIN_LINKS) for (const p of run) for (const r of p.rows) if (!scannerExempt(r)) hit.add(r.id);
+  }
+  return hit;
+}
 // Same link hit by BURST_MIN different visitors within BURST_SECONDS (a publish-time fetcher fleet, each with a fresh
 // cookie): every hit in it without a human sign (humanSignal) is a burst.
 export const BURST_SECONDS = 5;
@@ -254,7 +302,7 @@ const ms = (at) => Date.parse(at);
 // viewers of a popular video arrive close together; a row with a human sign is never flagged by them either).
 // scannerExempt(row): a lead, buyer or Instagram in-app click (default: Instagram in-app only; the backfill and
 // postInsertCheck pass the lead and buyer lookups): never scanner, burst or publish.
-// Returns Map(id -> reason) for sweep, scanner, burst, self_test and publish (first match wins, in that order).
+// Returns Map(id -> reason) for sweep, scanner, relay, burst, self_test and publish (first match wins, in that order).
 export const onYouTubeLink = (r) => r.platform === 'youtube' || r.platform === 'yt';
 // noScanner: skip the scanner rule only (syncScannerFlags: the read-time SQL decides scanner there).
 export function flagNeighbours(rows, postedAt = new Map(), rowReason = rowBotReason, isProtected = onYouTubeLink, scannerExempt = igInApp, noScanner = false) {
@@ -278,6 +326,9 @@ export function flagNeighbours(rows, postedAt = new Map(), rowReason = rowBotRea
     const d = sinceOf(r);
     if (d >= 0 && d <= SCANNER_SECONDS && !fromYouTube(r.referrer) && !scannerExempt(r)) set(r, 'scanner');
   }
+  // relay: rotating-IP link sweeps (relaySweeps), any link, YouTube referrer or not, never a lead, buyer or Instagram click.
+  const relay = relaySweeps(rows, scannerExempt);
+  for (const r of live) if (relay.has(r.id)) set(r, 'relay');
   const guarded = (r) => humanSignal(r) || isProtected(r) || scannerExempt(r);
   // windows: rows sorted by time; every maximal run where last - first <= secs is checked by test(run).
   const windows = (list, secs, test) => {
@@ -399,6 +450,20 @@ export async function postInsertCheck(db, table, row, platform = row.platform) {
     for (const r of near) {
       const why = flags.get(r.id);
       if (why && !Number(r.is_bot)) { if (!byReason.has(why)) byReason.set(why, []); byReason.get(why).push(r.id); }
+    }
+    // relay: a sweep spans many links, so read every click RELAY_WINDOW_SECONDS either side (any link, any visitor) and
+    // flag the relay pairs among them that no rule flags yet (relaySweeps only: the other rules stay as above).
+    const t = ms(row.at), w = RELAY_WINDOW_SECONDS * 1000;
+    const wide = (await db.prepare(`SELECT id, ${link} AS link, at, ip, ua, referrer, visitor_id, country, team, asn, as_org, is_bot FROM ${table}
+      WHERE at >= ? AND at <= ? ORDER BY id DESC LIMIT 2000`).bind(new Date(t - w).toISOString(), new Date(t + w).toISOString()).all()).results || [];
+    const rough = relaySweeps(wide); // almost always empty: then no lead / buyer lookup
+    const wideExempt = rough.size ? await exemptIds(db, table, wide.filter((r) => rough.has(r.id))) : new Set();
+    const taken = new Set([...byReason.values()].flat());
+    for (const id of rough.size ? relaySweeps(wide, (r) => igInApp(r) || wideExempt.has(String(r.id))) : []) {
+      const r = wide.find((x) => x.id === id);
+      if (!r || Number(r.is_bot) || taken.has(id) || rowBotReason(r)) continue;
+      if (!byReason.has('relay')) byReason.set('relay', []);
+      byReason.get('relay').push(id);
     }
     for (const [why, ids] of byReason) {
       await db.prepare(`UPDATE ${table} SET is_bot = 1, bot_reason = ? WHERE COALESCE(is_bot, 0) = 0 AND id IN (SELECT value FROM json_each(?))`).bind(why, JSON.stringify(ids)).run();

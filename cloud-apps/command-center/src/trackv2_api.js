@@ -76,17 +76,20 @@ export function parseRange(sp, nowMs = Date.now()) {
 
 // ---- metrics ----
 const r2 = (n) => (n == null ? null : Math.round(n * 100) / 100);
-const blank = () => ({ views: null, views_partial: false, views_since: null, impressions: null, ctr: null, avd: null, platform_clicks: 0, clicks: 0, unique_clicks: 0, leads: 0, joins: 0, upsells: 0, upsell_revenue: 0, renewals: 0, renewal_revenue: 0, cancels: 0, revenue: 0, rpm: null, _ctrw: 0, _ctrn: 0, _avdw: 0, _avdn: 0 });
+const blank = () => ({ views: null, views_partial: false, views_since: null, impressions: null, ctr: null, avd: null, platform_clicks: 0, clicks: 0, unique_clicks: 0, leads: 0, joins: 0, upsells: 0, upsell_revenue: 0, renewals: 0, renewal_revenue: 0, cancels: 0, revenue: 0, rpm: null, _ctrw: 0, _ctrn: 0, _avdw: 0, _avdn: 0, _avpw: 0, _avpn: 0, _sp: 0, _sasof: null });
 function finish(m) {
   // Per-day numbers in the range first (Google login collector); else the piece's newest YouTube Studio snapshot
   // (pieceMetrics _studio). A piece with neither shows impressions, CTR, AVD and AVP as null (empty), never 0.
+  // A sum (platform KPIs, tiles, totals; t_6753680821b64fa7) aggregates what its piece rows show (add): CTR weighted by
+  // impressions, AVD and AVP by views; studio_pieces = how many of its pieces used a Studio snapshot, studio_as_of the newest.
   const s = m._studio;
   if (!m._sum) m.impressions = m.impressions ?? s?.imp ?? null; // a real 0 from the collectors stays 0
   m.ctr = m._ctrn ? r2(m._ctrw / m._ctrn) : s?.ctr != null ? r2(s.ctr) : null;
   m.avd = m._avdn ? r2(m._avdw / m._avdn) : s?.avd != null ? r2(s.avd) : null;
-  m.avp = s?.avp != null ? r2(s.avp) : null;
-  m.studio_as_of = s?.date ?? null;
-  delete m._studio; delete m._sum;
+  m.avp = m._sum ? (m._avpn ? r2(m._avpw / m._avpn) : null) : s?.avp != null ? r2(s.avp) : null;
+  m.studio_as_of = m._sum ? m._sasof : s?.date ?? null;
+  if (m._sum) m.studio_pieces = m._sp;
+  delete m._studio; delete m._sum; delete m._avpw; delete m._avpn; delete m._sp; delete m._sasof;
   m.revenue = r2(m.revenue);
   m.upsell_revenue = r2(m.upsell_revenue || 0); // Commas Clone funnel $, already inside revenue
   m.renewal_revenue = r2(m.renewal_revenue || 0); // Skool renewal $, already inside revenue
@@ -97,6 +100,16 @@ function finish(m) {
 function add(into, m) {
   if (m.views_partial) { into.views_partial = true; if (!(into.views_since >= m.views_since)) into.views_since = m.views_since; } // one piece with untracked days makes the sum partial too
   for (const k of ['views', 'impressions', 'platform_clicks', 'clicks', 'unique_clicks', 'leads', 'joins', 'upsells', 'upsell_revenue', 'renewals', 'renewal_revenue', 'cancels', 'revenue', '_ctrw', '_ctrn', '_avdw', '_avdn']) into[k] += m[k] || 0;
+  // A piece row with no per-day number shows its Studio snapshot (finish): the sum takes the same snapshot, so the platform
+  // KPIs are never empty while its rows have Studio numbers. CTR weight = Studio impressions, AVD / AVP weight = Studio views.
+  const s = m._studio;
+  if (!s) return;
+  let used = false;
+  if (m.impressions == null && s.imp != null) { into.impressions += s.imp; used = true; }
+  if (!m._ctrn && s.ctr != null && s.imp > 0) { into._ctrw += s.ctr * s.imp; into._ctrn += s.imp; used = true; }
+  if (!m._avdn && s.avd != null && s.views > 0) { into._avdw += s.avd * s.views; into._avdn += s.views; used = true; }
+  if (s.avp != null && s.views > 0) { into._avpw += s.avp * s.views; into._avpn += s.views; used = true; }
+  if (used) { into._sp = (into._sp || 0) + 1; if (!(into._sasof >= s.date)) into._sasof = s.date; }
 }
 // Rev / 1K views only from complete view counts of at least MIN_RPM_VIEWS (5 views and $39 is not $7,800 per 1K).
 const sum0 = () => ({ ...blank(), views: 0, impressions: 0, _sum: true }); // totals/kpis/tiles stay numbers; only piece rows can be null (n/a)
@@ -136,7 +149,7 @@ async function pieceMetrics(db, rg, pieceId = null, nowMs = Date.now()) {
   for (const d of daily.results) Object.assign(get(d.piece_id), { views: d.v, impressions: d.imn ? d.imp : null, platform_clicks: d.pc, _ctrw: d.ctrw || 0, _ctrn: d.ctrn || 0, _avdw: d.avdw || 0, _avdn: d.avdn || 0 });
   // YouTube Studio numbers (migration 0061): each piece's newest "since published" snapshot taken inside the range.
   // Read before 0061 is applied (no such column): no rows; any other D1 error still fails the request.
-  const studio = await db.prepare(`SELECT piece_id, date, studio_impressions imp, studio_ctr ctr, studio_avd avd, studio_avp avp FROM (
+  const studio = await db.prepare(`SELECT piece_id, date, studio_views views, studio_impressions imp, studio_ctr ctr, studio_avd avd, studio_avp avp FROM (
       SELECT d.*, ROW_NUMBER() OVER (PARTITION BY d.piece_id ORDER BY d.date DESC) rn FROM tr_daily d WHERE d.date >= ? AND d.date <= ?${one.replace('piece_id', 'd.piece_id')}
         AND (d.studio_impressions IS NOT NULL OR d.studio_ctr IS NOT NULL OR d.studio_avd IS NOT NULL OR d.studio_avp IS NOT NULL)) WHERE rn = 1`)
     .bind(...args([rg.from || '0000-00-00', rg.to])).all().then((r) => r.results || [], (err) => { if (/no such column/i.test(String(err?.message || err))) return []; throw err; });
