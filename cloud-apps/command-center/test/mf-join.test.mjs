@@ -4,6 +4,7 @@
 // and the other macframes.io pages and jonmac.ai/join* are unchanged. Planted faults prove the checks bite.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import worker from '../src/worker.js';
@@ -205,4 +206,104 @@ test('planted faults are caught: ecomdegree, a price, no noindex, a broken asset
   // jonmac.ai/join regression: a changed byte in the served page would fail the equality check above
   const jmHtml = await (await jm('/join')).text();
   assert.notEqual(jmHtml.replace('Ecom Degree', 'MacFrames'), readFileSync(join(PUBLIC, 'join/index.html'), 'utf8'));
+});
+
+// QC 2026-12-14 (4 live 1:1 faults). Image numbers come from Pillow, the same way cash.test.mjs runs python.
+const IMG = join(PUBLIC, 'mf-join', 'img');
+const PY = process.platform === 'win32' ? 'python' : 'python3';
+const STATS_PY = String.raw`
+import json, sys, statistics as st
+from PIL import Image
+def colstd(im, box):
+    g = im.convert('L').crop(box); w, h = g.size; px = g.load()
+    return st.median([st.pstdev([px[x, y] for y in range(h)]) for x in range(w)])
+out = {}
+for spec in json.loads(sys.argv[1]):
+    try: im = Image.open(spec['file'])
+    except FileNotFoundError: out[spec['name']] = {'missing': True}; continue
+    w, h = im.size; r = {'size': [w, h]}
+    if 'alphaBox' in spec:
+        a = im.convert('RGBA'); r['alphaMin'] = a.getchannel('A').crop(spec['alphaBox']).getextrema()[0]
+        lo, hi = a.convert('L').crop(spec['alphaBox']).getextrema(); r['lumaRange'] = hi - lo
+    if spec.get('top'): r['topColStd'] = colstd(im, (0, 0, w, int(h * spec['top'])))
+    if spec.get('sides'):
+        s = int(w * spec['sides']); r['leftColStd'] = colstd(im, (0, 0, s, h)); r['rightColStd'] = colstd(im, (w - s, 0, w, h))
+    if spec.get('luma'):
+        g = im.convert('L'); hist = g.histogram(); n = sum(hist)
+        r['mean'] = sum(i * c for i, c in enumerate(hist)) / n; r['min'] = g.getextrema()[0]
+    out[spec['name']] = r
+print(json.dumps(out))
+`;
+function imageStats(specs) {
+  const r = spawnSync(PY, ['-I', '-c', STATS_PY, JSON.stringify(specs)], { encoding: 'utf8' });
+  assert.equal(r.status, 0, `python image stats failed: ${r.stderr}`);
+  return JSON.parse(r.stdout);
+}
+// The pill ("Installed in your business") sits at x 70..677, y 730..830 of the 747x931 box card; bundle-full places the card at (560, 30).
+const PILL = [120, 735, 627, 826];
+const imageFaults = (s) => {
+  const out = Object.keys(s).filter((k) => s[k].missing).map((k) => `${k}: missing`);
+  s = Object.fromEntries(Object.entries(s).map(([k, v]) => [k, v.missing ? { size: [0, 1] } : v]));
+  for (const k of ['mf-box', 'bundle-full']) {
+    if (s[k].alphaMin !== 255) out.push(`${k}: pill not opaque (alpha ${s[k].alphaMin})`);
+    if (s[k].lumaRange < 150) out.push(`${k}: pill text has no contrast (luma range ${s[k].lumaRange})`);
+  }
+  for (const k of ['jon-live', 'jon-portrait', 'v2 jon-live', 'v2 jon-portrait']) if (!(s[k].topColStd > 10)) out.push(`${k}: top band is a flat padding slab`);
+  for (const k of ['jon-square', 'jon-avatar', 'v2 jon-square', 'v2 jon-avatar']) {
+    if (!(s[k].leftColStd > 10 && s[k].rightColStd > 10)) out.push(`${k}: side pillarbox bars`);
+  }
+  const [lw, lh] = s['jon-live'].size;
+  if (Math.abs(lw / lh - 1.6) > 0.01) out.push('jon-live: hero LIVE card image is not 16:10');
+  if (!(s['thumbs-wall'].mean >= 190 && s['thumbs-wall'].min >= 130)) out.push(`thumbs-wall: too dark (mean ${s['thumbs-wall'].mean.toFixed(1)}, min ${s['thumbs-wall'].min})`);
+  return out;
+};
+const imageSpecs = (dir = IMG, v2 = join(IMG, '..', 'v2', 'img')) => [
+  { name: 'mf-box', file: join(dir, 'mf-box.webp'), alphaBox: PILL },
+  { name: 'bundle-full', file: join(dir, 'bundle-full.webp'), alphaBox: [PILL[0] + 560, PILL[1] + 30, PILL[2] + 560, PILL[3] + 30] },
+  { name: 'jon-live', file: join(dir, 'jon-live.webp'), top: 0.3 },
+  { name: 'jon-portrait', file: join(dir, 'jon-portrait.webp'), top: 0.3 },
+  { name: 'jon-square', file: join(dir, 'jon-square.webp'), sides: 0.15 },
+  { name: 'jon-avatar', file: join(dir, 'jon-avatar.webp'), sides: 0.15 },
+  { name: 'v2 jon-live', file: join(v2, 'jon-live.webp'), top: 0.3 },
+  { name: 'v2 jon-portrait', file: join(v2, 'jon-portrait.webp'), top: 0.3 },
+  { name: 'v2 jon-square', file: join(v2, 'jon-square.webp'), sides: 0.15 },
+  { name: 'v2 jon-avatar', file: join(v2, 'jon-avatar.webp'), sides: 0.15 },
+  { name: 'thumbs-wall', file: join(dir, 'thumbs-wall.webp'), luma: true },
+];
+
+// #checkout ("Book your free call next.") must carry its own /join/booking CTA, and the phone sticky bar may only step aside for that CTA.
+function checkoutFaults(html) {
+  const out = [];
+  const start = html.indexOf('id="checkout"'); const end = html.indexOf('<!-- SECTION: "No thanks"', start);
+  if (start < 0 || end < 0) return ['no #checkout section'];
+  const ck = html.slice(start, end);
+  const cta = ck.match(/<a class="edu-cta[^"]*"[^>]*data-checkout-cta=""[^>]*href="\/join\/booking"[^>]*>\s*<span[^>]*>([^<]+)<\/span><\/a>/);
+  if (!cta) out.push('#checkout has no /join/booking CTA button');
+  else if (!/book/i.test(cta[1])) out.push('#checkout CTA does not say book');
+  if (!/document\.querySelector\('#checkout \[data-checkout-cta\]'\)/.test(html)) out.push('sticky bar hides for the whole #checkout, not for its CTA');
+  return out;
+}
+
+test('QC 1: /join/bridge #checkout has a /join/booking CTA and the phone sticky bar only hides while that CTA is in view', async () => {
+  const html = await (await mf('/join/bridge')).text();
+  assert.deepEqual(checkoutFaults(html), []);
+  // planted: the old page (no CTA in #checkout, bar hidden for all of #checkout)
+  const old = html.replace(/<a class="edu-cta[^"]*"[^>]*data-checkout-cta=""[^>]*>[\s\S]*?<\/a>/, '').replace("document.querySelector('#checkout [data-checkout-cta]')", "document.getElementById('checkout')");
+  assert.notEqual(old, html);
+  assert.equal(checkoutFaults(old).length, 2);
+});
+
+test('QC 2-4: Jon photos are full-bleed, the box pill is opaque, the booking backdrop is light', async () => {
+  const s = imageStats(imageSpecs());
+  assert.deepEqual(imageFaults(s), []);
+  // the hero LIVE card uses the 16:10 frame on both /join and /join/v2; Step 3 and the host card keep the real portrait/square
+  for (const [p, pre] of [['/join', '/join/img/'], ['/join/v2', '/join/v2/img/']]) {
+    const html = await (await mf(p)).text();
+    assert.match(html, new RegExp(`class="ck-poster"><img src="${pre}jon-live\\.webp"[^>]*width="1280" height="800">`), `${p} hero uses jon-live.webp`);
+    assert.ok(html.includes(`art-zoom-main"><img src="${pre}jon-portrait.webp"`) && html.includes(`<img src="${pre}jon-square.webp"`), `${p} Step 3 + host photos`);
+  }
+  // planted: the numbers of the old (9aca2c4c) images are caught
+  const planted = structuredClone(s);
+  planted['mf-box'].alphaMin = 40; planted['jon-portrait'].topColStd = 1.2; planted['jon-square'].leftColStd = 0.8; planted['thumbs-wall'] = { mean: 124.6, min: 2 };
+  assert.equal(imageFaults(planted).length, 4);
 });
