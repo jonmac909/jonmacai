@@ -52,7 +52,7 @@ export async function mfWordLink(request, env, ctx, url, word) {
   for (const [k, v] of sp) if (k !== 'v' && !to.searchParams.has(k)) to.searchParams.append(k, v);
   const res = new Response(null, { status: 302, headers: { Location: to.href, ...NO_STORE } });
   if (request.method !== 'GET' || !env?.DB || isPrefetch(request)) return res;
-  if (!social && !short && !wordsFailed) { // the words read failed: keep the click (it may be a registered word)
+  if (!social && !short && !wordsFailed) { // (a failed words read skips this check and keeps the click: it may be a registered word)
     let known = true; // a failed read keeps the click
     try { known = !!(await env.DB.prepare('SELECT slug FROM skool_links WHERE slug = ?').bind(word).first()); } catch { /* keep */ }
     if (!known) return res;
