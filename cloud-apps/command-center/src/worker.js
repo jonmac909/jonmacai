@@ -23,6 +23,7 @@ import { withOptinVisit } from './optinvisits.js';
 const WIDE_SLUG_ROUTES = ['ai-agents-hacking', 'astra-seedance', 'astra-ugc-ads', 'astra62-test', 'fable52-motion', 'jonmacbiz', 'macframes', 'mythos52', 'watchigai'];
 import { routeB2B, sendDueReminders, retryFailedCancels, macframesSite, MF_HOSTS } from './b2b.js';
 import { sendDueSms } from './sms_flow.js';
+import { emilyCallsApi, PAGE_PATH as EMILY_PAGE, API_PATH as EMILY_API } from './emily_calls.js';
 import { runFollowups, handleInboundEmail, FOLLOWUP_CRON } from './b2b_followup.js';
 
 export { CallRelay } from './call.js';
@@ -256,6 +257,9 @@ export default {
       if (path === '/' || path === '/index.html') return signedInPage(request, env, '/d3/index.html', '/d3/login.html');
       if (path === '/whatsapp' || path === '/whatsapp/') return waDashPage(request, env); // WhatsApp welcome daily list (src/whatsapp.js); signed out -> /dash/
       if (path === '/b2b' || path === '/b2b/') return signedInPage(request, env, '/d3/b2b.html', '/d3/login.html'); // B2B CRM (src/b2b.js)
+      // Read-only Emily calls view (src/emily_calls.js): attempts, connected, duration, outcome, recordings. GET only.
+      if (path === EMILY_PAGE || path === `${EMILY_PAGE}/`) return signedInPage(request, env, '/d3/emily-calls.html', '/d3/login.html');
+      if (path === EMILY_API || path.startsWith(`${EMILY_API}/`)) return emilyCallsApi(request, env, path);
       return D2_FILE.test(path) ? asset(request, env, `/d3${path}`) : notFound();
     }
     // jonmac.ai/jacq (card t_9f5156f3507742d6): the detailed Budget page, same sign-in as /dash; its css and js are /dash's.

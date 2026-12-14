@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Emily calls - Jon Mac</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/apply/brand/macframes-icon-32.png">
+<link rel="stylesheet" href="/dash/css/emily-calls.css">
+</head>
+<body>
+<main class="wrap">
+  <nav class="topnav"><a href="/dash/">&larr; Control room</a> <a href="/dash/b2b">B2B pipeline</a></nav>
+  <header class="head">
+    <h1>Emily calls</h1>
+    <p class="sub">Every call Emily made or took: attempts, connected, duration, outcome and recording. Read only.</p>
+  </header>
+  <div class="bar">
+    <div class="windows" role="group" aria-label="Date window">
+      <button type="button" data-w="today">Today</button>
+      <button type="button" data-w="7d" aria-pressed="true">7 days</button>
+      <button type="button" data-w="30d">30 days</button>
+      <button type="button" data-w="90d">90 days</button>
+    </div>
+    <button type="button" id="refresh" class="refresh">Refresh</button>
+  </div>
+  <p id="status" class="status" role="status" aria-live="polite">Loading...</p>
+  <section id="kpis" class="kpis" aria-label="Totals"></section>
+  <section id="list" aria-label="Calls"></section>
+  <p class="foot">Times are Vancouver time. Data comes straight from Telnyx (call log, Emily's conversations, insights, recordings). Nothing on this page can place a call or change a setting.</p>
+</main>
+<script src="/dash/js/emily-calls.js"></script>
+</body>
+</html>
