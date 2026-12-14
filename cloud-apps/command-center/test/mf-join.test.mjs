@@ -68,13 +68,13 @@ async function pageAndCss(p) {
   return { html, css: await (await mf(CSS_OF(p))).text() };
 }
 
-test('the six macframes.io/join pages answer 200 with noindex and no-cache', async () => {
+test('the six macframes.io/join pages answer 200 with noindex and no-cache, no-transform (no injected analytics)', async () => {
   for (const p of PAGES) {
     for (const v of [p, `${p}/`, `${p}?utm_source=x`, ...(p === '/join' || p === '/join/v2' ? [`${p}?v=a`, `${p}?v=b`] : [])]) {
       const r = await mf(v);
       assert.equal(r.status, 200, `${v}: ${r.status}`);
       assert.equal(r.headers.get('X-Robots-Tag'), 'noindex, nofollow', `${v}: X-Robots-Tag`);
-      assert.equal(r.headers.get('Cache-Control'), 'no-cache', `${v}: Cache-Control`);
+      assert.equal(r.headers.get('Cache-Control'), 'no-cache, no-transform', `${v}: Cache-Control`);
       assert.match(r.headers.get('Content-Type') || '', /text\/html/);
       const html = await r.text();
       assert.match(html, /<meta name="robots" content="noindex, nofollow">/, `${v}: meta robots`);

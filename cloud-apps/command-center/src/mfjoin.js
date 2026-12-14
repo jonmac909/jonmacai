@@ -20,7 +20,7 @@ async function serve(request, env, file) {
   const r = await env.ASSETS.fetch(new Request(u, request));
   const headers = new Headers(r.headers);
   headers.set('X-Robots-Tag', ROBOTS);
-  if (/\.(html|js|css)$/.test(file)) headers.set('Cache-Control', 'no-cache');
+  if (/\.(html|js|css)$/.test(file)) headers.set('Cache-Control', file.endsWith('.html') ? 'no-cache, no-transform' : 'no-cache'); // no-transform on HTML: Cloudflare injects no analytics beacon (css stays compressed)
   return new Response(r.body, { status: r.status, statusText: r.statusText, headers });
 }
 
