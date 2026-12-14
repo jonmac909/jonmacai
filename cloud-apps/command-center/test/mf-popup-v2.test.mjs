@@ -249,10 +249,10 @@ test('Track page: Form replies in the macframes section, filters, every answer i
   assert.ok(!html.includes('Test Person'), 'test rows hidden by default'); assert.match(html, /Show test \(1\)/);
   assert.equal(T.emDashes(html), 0, 'no em dash');
   // every answer sits in its own column; a missing one shows a plain hyphen
-  assert.match(html, /<th class="frq frwide">What they sell, and at what price<\/th>/);
-  assert.match(html, /<td class="frq frwide">Course, \$500<\/td>/);
-  assert.match(html, /<th class="frq frwide">Where they post \(old form\)<\/th>/, 'the old lead answered it, so the column shows');
-  assert.match(html, /<td class="frq frwide"><span class="mut">-<\/span><\/td>/);
+  assert.match(html, /<th class="frq frwide"><div class="frc">What they sell, and at what price<\/div><\/th>/);
+  assert.match(html, /<td class="frq frwide"><div class="frc">Course, \$500<\/div><\/td>/);
+  assert.match(html, /<th class="frq frwide"><div class="frc">Where they post \(old form\)<\/div><\/th>/, 'the old lead answered it, so the column shows');
+  assert.match(html, /<td class="frq frwide"><div class="frc"><span class="mut">-<\/span><\/div><\/td>/);
   // summary and drop-off
   const s = T.frSummary(T.frFilter(rows, {}));
   assert.deepEqual([s.replies, s.contact, s.qualified, s.not_fit, s.booked, s.partial], [4, 2, 2, 1, 1, 1]);

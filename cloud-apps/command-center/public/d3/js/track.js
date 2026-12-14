@@ -131,7 +131,7 @@ export function rangeQuery(tk) {
 
 // macframes.io section (#track/macframes, src/mftrack.js): the page's date pills and range= (QC 12-13: one date control),
 // plus its own source and bots/team filters.
-// fr*: the Form replies filters (status, variant, test rows) and the rows opened to show every answer (page-side only).
+// fr*: the Form replies filters (status, variant, test rows), page-side only.
 export const mfState = (tk) => (tk.mf ||= { source: '', bots: false, team: false, frstatus: '', frvariant: '', frtest: false });
 export const mfRangeQuery = (tk) => rangeQuery(tk);
 export function mfQuery(tk) {
@@ -793,15 +793,17 @@ export function frAnswer(r, k) {
   return url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(v)}</a>` : esc(v);
 }
 const FR_WIDE = new Set(['offer', 'link', 'platforms', 'presence', 'blocker', 'showup']);
+// Each text cell's content sits in a div.frc: max-width works on a div, not on a table cell, so long answers wrap.
+const frc = (html) => `<div class="frc">${html}</div>`;
 function frRow(r, cols) {
   const who = [r.name, r.email, r.phone].filter(Boolean).map(esc).join('<br>') || frDash;
   const src = [r.utm_source, r.utm_campaign].filter(Boolean).map(esc).join(' / ') || frDash;
   const booked = r.booked ? `Yes${r.call_time ? `<br><small class="mut">${esc(r.call_time)}</small>` : ''}${mfConfTxt(r.confirmed)}` : 'No';
   const last = [r.not_fit_reason ? `Ended: ${esc(r.not_fit_reason)}` : '', r.last_step ? `Last: ${esc(r.last_step)}` : '', r.lead_id ? `<small class="mut">lead ${esc(r.lead_id)}</small>` : ''].filter(Boolean).join('<br>') || frDash;
-  const answers = cols.map(([k]) => `<td class="frq${FR_WIDE.has(k) ? ' frwide' : ''}">${frAnswer(r, k)}</td>`).join('');
-  return `<tr class="frrow${r.test ? ' frtest' : ''}"><th scope="row" class="frlead">${who}${r.test ? ' <small class="mut">test</small>' : ''}</th>
+  const answers = cols.map(([k]) => `<td class="frq${FR_WIDE.has(k) ? ' frwide' : ''}">${frc(frAnswer(r, k))}</td>`).join('');
+  return `<tr class="frrow${r.test ? ' frtest' : ''}"><th scope="row" class="frlead">${frc(`${who}${r.test ? ' <small class="mut">test</small>' : ''}`)}</th>
 <td class="nowrap">${esc(r.time || DASH)}</td><td>${esc(r.status || DASH)}</td><td>${booked}</td><td class="r">${r.score == null ? DASH : `${int(r.score)}/100`}</td>${answers}
-<td class="frwide">${last}</td><td>${esc(r.variant ? r.variant.toUpperCase() : DASH)}</td><td>${esc(r.path || DASH)}</td><td>${src}</td></tr>`;
+<td class="frwide">${frc(last)}</td><td>${esc(r.variant ? r.variant.toUpperCase() : DASH)}</td><td>${frc(esc(r.path || DASH))}</td><td>${frc(src)}</td></tr>`;
 }
 export function frView(d, tk = {}, route = {}) {
   if (!d) return card('Form replies', '<p class="mut">Loading form replies</p>');
@@ -821,7 +823,7 @@ export function frView(d, tk = {}, route = {}) {
 <a class="btn sm" href="${esc(`${API_BASE}${API.macframesRepliesCsv}?${csvQ}`)}" download>Download CSV</a></div>`;
   const stats = `<div class="tkstats">${stat('Replies', int(s.replies))}${stat('Gave contact details', `${int(s.contact)}${s.contact_rate == null ? '' : ` <small class="mut">${s.contact_rate}%</small>`}`)}${stat('Qualified', `${int(s.qualified)}${s.qualified_rate == null ? '' : ` <small class="mut">${s.qualified_rate}%</small>`}`)}${stat('Not a fit', int(s.not_fit))}${stat('Booked', `${int(s.booked)}${s.booked_rate == null ? '' : ` <small class="mut">${s.booked_rate}% of qualified</small>`}`)}${stat('Partial (no contact yet)', int(s.partial))}</div>`;
   const cols = frCols(d.fields, rows);
-  const table = rows.length ? `<div class="tkwrap frwrap"><table class="tktable tkstatic frtable"><thead><tr><th class="frlead">Name / email / phone</th><th>Time (Kelowna)</th><th>Status</th><th>Booked</th><th class="r">Score</th>${cols.map(([k, label]) => `<th class="frq${FR_WIDE.has(k) ? ' frwide' : ''}">${esc(label)}</th>`).join('')}<th>Last step / Ended</th><th>Variant</th><th>Page</th><th>Source / campaign</th></tr></thead><tbody>${rows.map((r) => frRow(r, cols)).join('')}</tbody></table></div>` : `<p class="mut tkempty">No form replies${all.length ? ' match these filters' : ' in this range'}${!m.frtest && tests ? ` (${int(tests)} test ${tests === 1 ? 'reply is' : 'replies are'} hidden)` : ''}</p>`;
+  const table = rows.length ? `<div class="tkwrap frwrap"><table class="tktable tkstatic frtable"><thead><tr><th class="frlead">${frc('Name / email / phone')}</th><th>Time (Kelowna)</th><th>Status</th><th>Booked</th><th class="r">Score</th>${cols.map(([k, label]) => `<th class="frq${FR_WIDE.has(k) ? ' frwide' : ''}">${frc(esc(label))}</th>`).join('')}<th class="frwide">${frc('Last step / Ended')}</th><th>Variant</th><th>Page</th><th>Source / campaign</th></tr></thead><tbody>${rows.map((r) => frRow(r, cols)).join('')}</tbody></table></div>` : `<p class="mut tkempty">No form replies${all.length ? ' match these filters' : ' in this range'}${!m.frtest && tests ? ` (${int(tests)} test ${tests === 1 ? 'reply is' : 'replies are'} hidden)` : ''}</p>`;
   const drop = frDropoff(rows, d.questions);
   const dropCard = `<details class="frdrop"><summary>Drop-off by question</summary><div class="tkwrap"><table class="tktable"><thead><tr><th>Question</th><th class="r">Answered</th><th class="r">Stopped here</th><th class="r">% of starts</th></tr></thead><tbody>${drop.map((q) => `<tr><td>${q.n}. ${esc(q.label)}</td><td class="r">${int(q.answered)}</td><td class="r">${int(q.stopped)}</td><td class="r">${q.of_starts == null ? '' : `${q.of_starts}%`}</td></tr>`).join('')}</tbody></table></div><p class="mut">From the popup's saved sessions (every answer is saved from question 1). Not a fit ends on question 1 or 9 by design and is not counted as stopping.</p></details>`;
   return card('Form replies', `${filters}${stats}${table}${dropCard}<p class="mut">Every answer from the application popup, newest first. Times are Kelowna time. Scroll right to see every question's answer; a question a reply never had (old form or new) shows a dash. Test replies (test leads and Jon's own browsers) are hidden unless Show test is on.${d.capped ? ' This range has more replies than one read holds: pick a shorter range.' : ''}</p>`, `${int(rows.length)} of ${int(all.length)}`);
