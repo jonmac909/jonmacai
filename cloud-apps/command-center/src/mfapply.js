@@ -192,7 +192,7 @@ function shotCard(s) {
 }
 
 // The browser code: shipped with toString() like appClient (b2b_pages.js), so nothing in it needs escaping.
-// C: { page, booking, cc, loading: { head, lines, ms }, offer: [min, max], skool }.
+// C: { page, booking, cc, loading: { head, lines, ms }, offer: [min, max] }.
 export function vcaClient(C) {
   var D = document, W = window, KEY = 'mf_vca_v1';
   var card = D.getElementById('qualify'), f = D.getElementById('qf'); if (!card || !f) return;
@@ -255,7 +255,7 @@ export function vcaClient(C) {
   function end(s) {
     if (s.end === 'qualified') {
       show('qualified');
-      if (s.noTimes) { ['calInline'].forEach(function (id) { D.getElementById(id).hidden = true; }); card.querySelector('.vmake').hidden = true; card.querySelector('.vlead').hidden = true; D.getElementById('calNoTimes').hidden = false; if (W.mfOnce) W.mfOnce('cal_none'); }
+      if (s.noTimes) { D.getElementById('calInline').hidden = true; card.querySelector('.vmake').hidden = true; card.querySelector('.vlead').hidden = true; D.getElementById('calNoTimes').hidden = false; if (W.mfOnce) W.mfOnce('cal_none'); }
       else if (W.mfBook) W.mfBook(s.url || C.booking, s.lead);
     } else {
       if (s.skool) { var a = D.getElementById('skoolLink'); if (a && /^https:\/\//.test(s.skool)) a.href = s.skool; }
@@ -263,15 +263,23 @@ export function vcaClient(C) {
     }
   }
   // A field's error clears as it is answered (on input, so nothing shifts later when focus moves on).
-  function clear(e) { var n = e.target && e.target.name; if (n === 'cc') n = 'phone'; var x = n && D.getElementById('e-' + n); if (x && x.textContent) setErr(n, ''); }
+  // The summary line goes once no field shows an error any more.
+  function clear(e) {
+    var n = e.target && e.target.name; if (n === 'cc') n = 'phone'; var x = n && D.getElementById('e-' + n); if (x && x.textContent) setErr(n, '');
+    if (msg.textContent && ![].some.call(f.querySelectorAll('.ferr'), function (y) { return y.textContent; })) msg.textContent = '';
+  }
   f.addEventListener('input', clear); f.addEventListener('change', clear);
+  // Focus the first field with a problem (a radio group's first option), else the submit button.
+  function focusField(n) {
+    var t = n && (D.getElementById('g-' + n) ? f.querySelector('input[name="' + n + '"]') : el(n));
+    try { (t && t.focus ? t : go).focus(); } catch (x) {}
+  }
   f.addEventListener('submit', function (e) {
     e.preventDefault(); if (busy) return; msg.textContent = '';
     var errs = check();
     if (errs.length) {
       msg.textContent = errs.length === 1 ? 'Please fix the highlighted answer.' : 'Please fix the ' + errs.length + ' highlighted answers.';
-      var first = D.getElementById('g-' + errs[0]) ? f.querySelector('input[name="' + errs[0] + '"]') : el(errs[0]);
-      if (first) first.focus();
+      focusField(errs[0]);
       return;
     }
     busy = true; go.disabled = true;
@@ -285,12 +293,15 @@ export function vcaClient(C) {
       var j = x[0]; busy = false; go.disabled = false; clearInterval(spin);
       if (!j || !j.ok) {
         show('');
-        if (j && j.error === 'invalid' && j.fields) { j.fields.forEach(function (n) { setErr(n === 'name' ? 'first_name' : n, 'Please check this answer.'); }); }
+        var flagged = (j && j.error === 'invalid' && j.fields ? j.fields : []).map(function (n) { return n === 'name' ? 'first_name' : n; }).filter(function (n) { return D.getElementById('e-' + n); });
+        flagged.forEach(function (n) { setErr(n, 'Please check this answer.'); });
         msg.textContent = j && j.error === 'rate_limited' ? 'Too many tries from this connection. Please wait a few minutes.' : j && j.error === 'network' ? 'No connection. Please check your internet and try again.' : 'Something went wrong. Please check your answers and try again.';
+        focusField(flagged[0]);
         return;
       }
+      // No app_end event here: that one counts the popup's endings (CRM funnel); the lead row has this outcome.
       var s = { end: j.tier === 'qualified' ? 'qualified' : 'not_fit', url: j.booking_url || null, lead: j.lead_id || null, noTimes: j.demo_slots === 0, skool: (j.next && j.next.skool_url) || null };
-      save(s); if (W.mfEv) W.mfEv('app_end', s.end === 'qualified' ? 'qualified' : 'not_fit'); end(s);
+      save(s); end(s);
     });
   });
   el('cc').value = guessCc();
@@ -304,7 +315,6 @@ export function vcaClient(C) {
 const jsonForScript = (o) => JSON.stringify(o).replace(/</g, '\\u003c');
 
 export function vcaPage(cfg = {}, paths = MF_PATHS) {
-  const skool = cfg.SKOOL_URL || 'https://www.skool.com/jonmac';
   const longs = PROOF_VIDEOS.filter((v) => !v.short); const shorts = PROOF_VIDEOS.filter((v) => v.short);
   const shots = STUDIO_SHOTS.filter((s) => s.id === 'packaging' || s.id === 'outliers');
   const body = `<header class="vhero"><a class="vlogo" href="/apply" aria-label="MacFrames"><img src="${LOGO_DARK}" alt="MacFrames" width="${Math.round(493 * 30 / 128)}" height="30"></a>
@@ -335,11 +345,10 @@ ${vcaForm(cfg, paths)}
 </section>
 </main>
 <footer class="vfoot"><p class="links"><a href="${paths.privacy || '/privacy'}">Privacy Policy</a> | <a href="${paths.terms || '/terms'}">Terms</a> | <a href="${paths.terms || '/terms'}#sms">SMS Terms</a> | <a href="mailto:jon@macframes.io">Contact</a></p>
-<p class="agree">By submitting this form you agree to our Privacy Policy and Terms. The text and call consent box on the form is optional and unticked by default.</p>
 ${legalDisclaimer(paths)}
 <p class="flogo"><img src="${LOGO_DARK}" alt="MacFrames" width="${Math.round(493 * 18 / 128)}" height="18"></p>
 </footer>`;
-  const opts = { page: VCA_PATH, booking: DEFAULT_BOOKING_URL, cc: APP_COUNTRIES.map(([c, , d]) => `${c}:${d}`), loading: { head: APP_LOADING_HEAD, lines: APP_LOADING, ms: APP_LOADING_MS }, offer: [APP_OFFER_MIN, APP_OFFER_MAX], skool };
+  const opts = { page: VCA_PATH, booking: DEFAULT_BOOKING_URL, cc: APP_COUNTRIES.map(([c, , d]) => `${c}:${d}`), loading: { head: APP_LOADING_HEAD, lines: APP_LOADING, ms: APP_LOADING_MS }, offer: [APP_OFFER_MIN, APP_OFFER_MAX] };
   const script = ATTR_JS + TRACK_JS + BOOK_JS + `var __name=window.__name||function(f){return f};(${vcaClient.toString()})(${jsonForScript(opts)});`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

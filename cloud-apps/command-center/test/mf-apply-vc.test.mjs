@@ -86,6 +86,8 @@ test('the form: every field the application needs, the option values the server 
   assert.match(t, /"page":"\/apply"/);
   assert.match(t, /id="calInline"/); assert.match(t, /window\.mfBook=/, 'the Cal.com booking step');
   assert.match(t, /https:\/\/www\.skool\.com\/jonmac/, 'not-a-fit goes to AI Video Lab');
+  assert.doesNotMatch(t, /'app_(open|step|end)'/, 'the popup funnel events (CRM app_steps) are not sent from /apply');
+  assert.doesNotMatch(t, /mfApp|class="app"/, 'not the popup');
 });
 
 test('the server takes the /apply application: qualified gets the Demo calendar, page /apply is kept, not a fit is AI Video Lab', async () => {
