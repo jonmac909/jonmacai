@@ -18,6 +18,7 @@ import { botOf } from './bots.js';
 import { mfMail } from './mfmail.js';
 import { mfWordOf, mfWordLink } from './mfwords.js';
 import { isMfJoin, mfJoinRoute } from './mfjoin.js';
+import { vcaPage } from './mfapply.js';
 import { trackPage, trackRedirect, mfEventApi, mfLeadTouch, MF_EVENT_PATH, GO_VARIANT_RE, cookieVal, isTeam, botReason } from './mftrack.js';
 export { retryFailedCancels };
 
@@ -516,7 +517,7 @@ async function applyApp(request, env, ctx, body, cfg, now) {
   if (bad.length) return json({ ok: false, error: 'invalid', fields: [...new Set(bad)] }, 400);
   const tier = outcome === 'qualified' ? 'qualified' : outcome === 'started' ? null : 'downsell';
   const stage = outcome === 'qualified' ? 'Applied' : outcome === 'started' ? 'Started' : 'Not a fit';
-  const page = body.page === '/go' ? '/go' : body.page === '/home' ? '/home' : '/';
+  const page = body.page === '/go' ? '/go' : body.page === '/home' ? '/home' : body.page === '/apply' ? '/apply' : '/'; // /apply: src/mfapply.js
   // The variant rides on leads from /go and from the root, which serves the /go page as variant d (Jon 2026-12-12).
   const variant = GO_VARIANT_RE.test(String(body.variant || '')) && (page === '/go' || (page === '/' && body.variant === 'd')) ? String(body.variant) : null;
   const step = APP_STEPS.has(String(body.last_step || '')) ? String(body.last_step) : null;
@@ -1192,7 +1193,7 @@ async function crmApi(request, env, path) {
 
 // Static files for the pages (public/apply): studio screenshots, the self-hosted Poppins font and the MacFrames logo/favicon.
 // Same paths on jonmac.ai and macframes.io (/dash/b2b and /mf also use the logo and favicon).
-const APPLY_ASSET = /^\/apply\/(img\/studio-[a-z]+-\d+\.webp|fonts\/poppins-\d{3}\.woff2|brand\/macframes-(logo-dark|logo-light|icon|icon-32|icon-180)\.png)$/;
+const APPLY_ASSET = /^\/apply\/(img\/studio-[a-z]+-\d+\.webp|fonts\/(poppins-\d{3}|poly-400i?)\.woff2|brand\/macframes-(logo-dark|logo-light|icon|icon-32|icon-180)\.png)$/;
 async function applyAsset(request, env, p) {
   if (!APPLY_ASSET.test(p) || !env.ASSETS || (request.method !== 'GET' && request.method !== 'HEAD')) return null;
   const r = await env.ASSETS.fetch(request);
@@ -1208,7 +1209,8 @@ export const MF_SITE = `https://${MF_HOST}`;
 export const MF_HOSTS = new Set([MF_HOST, `www.${MF_HOST}`]);
 // The root serves the /go page as variant d (Jon 2026-12-12, no redirect); the old homepage stays at /home (noindex, nothing
 // links to it) so it can be switched back fast.
-const MF_PAGES = new Map([['/', 'root'], ['/home', 'apply'], ['/home/', 'apply'], ['/go', 'go'], ['/go/', 'go'], ['/booked', 'booked'], ['/booked/', 'booked'], ['/prep', 'prep'], ['/prep/', 'prep'], ['/spec', 'spec'], ['/spec/', 'spec'], ['/privacy', 'privacy'], ['/privacy/', 'privacy'], ['/terms', 'terms'], ['/terms/', 'terms']]);
+const MF_PAGES = new Map([['/', 'root'], ['/home', 'apply'], ['/home/', 'apply'], ['/go', 'go'], ['/go/', 'go'], ['/booked', 'booked'], ['/booked/', 'booked'], ['/prep', 'prep'], ['/prep/', 'prep'], ['/spec', 'spec'], ['/spec/', 'spec'], ['/privacy', 'privacy'], ['/privacy/', 'privacy'], ['/terms', 'terms'], ['/terms/', 'terms'],
+  ['/apply', 'vca'], ['/apply/', 'vca']]); // macframes.io/apply (card t_0e68bb7bbd204500, Jon 2026-12-14): src/mfapply.js
 // macframes.io/pay and /plan (card t_692944e3b6474469, Jon 12-12): 302 (not 301, so the target can change) to the Commas
 // checkouts, any case, trailing slash OK, the visitor's query string passed on as sent. Logged as an mf_visits 'redirect'
 // row (trackRedirect: path, utm, country; never a visit). Both names are reserved in src/mfwords.js, never a word link.
@@ -1272,7 +1274,7 @@ export async function macframesSite(request, env, ctx, url) {
   const q = rawSearch(request.url);
   if (url.hostname !== MF_HOST) return moved(`https://${MF_HOST}${url.pathname}${q}`); // www.macframes.io/*
   const p = url.pathname;
-  if (MF_OLD.has(p)) return moved(`https://${MF_HOST}${MF_OLD.get(p)}${q}`);
+  if (MF_OLD.has(p) && !MF_PAGES.has(p)) return moved(`https://${MF_HOST}${MF_OLD.get(p)}${q}`); // /apply is a page here now; jonmac.ai/apply still 301s to the root
   { const to = mfCheckout(p); if (to && (request.method === 'GET' || request.method === 'HEAD')) {
     const u = new URL(url); u.pathname = p.replace(/\/$/, '').toLowerCase(); // logged as /pay or /plan, whatever the case
     trackRedirect(request, env, ctx, u); return checkoutRedirect(to, q);
@@ -1294,7 +1296,7 @@ export async function macframesSite(request, env, ctx, url) {
     }
     const res = page === 'booked' ? html(bookedPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS, await bookedView(env, url.searchParams.get('lead'), url.searchParams.get('start')).catch(() => ({}))))
       : page === 'prep' ? html(prepPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS)) : page === 'spec' ? html(specPage(MF_PATHS))
-      : page === 'privacy' ? html(privacyPage(MF_PATHS)) : page === 'terms' ? html(termsPage(MF_PATHS)) : html(applyPage(cfg, MF_PATHS));
+      : page === 'privacy' ? html(privacyPage(MF_PATHS)) : page === 'terms' ? html(termsPage(MF_PATHS)) : page === 'vca' ? html(vcaPage(cfg, MF_PATHS)) : html(applyPage(cfg, MF_PATHS));
     return trackPage(request, env, ctx, url, res, page);
   }
   { const a = await applyAsset(request, env, p); if (a) return a; }

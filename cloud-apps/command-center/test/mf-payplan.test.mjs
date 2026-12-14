@@ -75,7 +75,7 @@ test('everything else is unchanged: the root page, a word link, deeper paths, ww
   const u = new URL(r.headers.get('Location'));
   assert.equal(u.origin + u.pathname, 'https://macframes.io/'); assert.equal(u.searchParams.get('v'), 'robotx2');
   r = await call('https://macframes.io/apply', { db });
-  assert.equal(r.status, 301); assert.equal(r.headers.get('Location'), 'https://macframes.io/');
+  assert.equal(r.status, 200); assert.equal(r.headers.get('Location'), null, 'macframes.io/apply is its own page (2026-12-14)');
   for (const p of ['/pay/x', '/payx', '/plans', '/pay/plan']) {
     r = await call(`https://macframes.io${p}`, { db });
     assert.ok(!String(r.headers.get('Location') || '').startsWith('https://commas.com/'), `${p} is not a checkout link`);
