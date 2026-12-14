@@ -12,6 +12,7 @@ import { signSession, COOKIE } from '../src/auth.js';
 import { freeCookie } from '../src/guides.js';
 import BUNDLED from '../src/data/guides.gen.js';
 import * as T from '../public/d3/js/track.js';
+import { landingTable } from '../src/tracklanding.js';
 import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
 
@@ -93,6 +94,9 @@ test('a view after the sign-up is stored as unlocked; a D1 error never blocks th
   const unlock = (await freeCookie(env)).split(';')[0];
   await go(env, `/free/${SLUG}?v=results`, { headers: { Cookie: unlock } });
   assert.equal((await visits(env))[0].unlocked, 1);
+  // The guide unlock is /free's gate only: a /free sign-up who now opens /waitlist is a real, countable /waitlist visit.
+  await go(env, '/waitlist', { headers: { Cookie: unlock } });
+  assert.deepEqual((await visits(env)).map((x) => [x.page, x.unlocked]), [['free', 1], ['waitlist', 0]]);
   const broken = { SESSION_SECRET: SECRET, DB: { prepare(sql) { if (/optin_visits/.test(sql)) throw new Error('D1 down'); return env.DB.prepare(sql); } } };
   const r = await go(broken, '/free?v=results');
   assert.equal(r.status, 200, 'the page is served even when the visit cannot be stored');
@@ -164,7 +168,7 @@ test('Lead form: exact clicks (unique locked visitors) and Click-to-lead, unfilt
   assert.equal(d7.totals.clicks, d7.totals.track_clicks + 4, 'rows add up to the header: Overview clicks + sign-up page visitors');
   assert.match(lf(d7).note, /unique visitors per page per day/);
   const html = T.landingView(d7, {});
-  assert.match(html, /4 sign-up page visitors/);
+  assert.match(html, /4 sign-up page visitors &middot; 3 leads &middot; /);
   assert.doesNotMatch(html, /NaN|Infinity|undefined/);
 
   // 30 days: visitor I (20 days ago) counts; the sign-up 25 days ago predates visit logging, so it is a lead but not in the CR.
@@ -192,6 +196,21 @@ test('Lead form under Platform and Account filters: visits and sign-ups by their
   assert.deepEqual(cell(jm, 'jonmac.ai/waitlist'), [0, 0, null]);
   assert.deepEqual(cell(ig, 'jonmac.ai/free'), [0, 0, null], 'Instagram: none');
   assert.match(yt.scope.not_applicable.join(' | '), /lead form pages \(\/free, \/waitlist\): visits and sign-ups with no video word/);
+});
+
+test('a tracked link into /free is not counted twice in the Lead form rates', () => {
+  const out = landingTable({
+    pieces: [{ id: 7, platform: 'yt', external_id: 'x', short_code: 'yt-7', title: 'Neon', target_url: 'https://jonmac.ai/free?v=neon', clicks: 10 }],
+    leads: Array.from({ length: 5 }, () => ({ slug: 'free' })),
+    optin: { live: true, since: '2026-12-01T00:00:00Z', partial: false, rule: 'rule', visits: { free: 10, waitlist: 0 }, cr_leads: null },
+  });
+  const t = out.types.find((x) => x.type === 'lead_form');
+  const page = t.links.find((l) => l.label === 'jonmac.ai/free');
+  assert.equal(page.lead_pct, 50);
+  assert.equal(t.lead_pct, 50, 'type rate over the 10 page visitors, not 10 link clicks + the same 10 visitors');
+  assert.equal(t.overview_clicks, 10, 'the link clicks stay in the Overview clicks; the visits do not');
+  assert.equal(t.clicks, 20, 'rows still add up to the type');
+  assert.match(t.links.find((l) => l.label === 'jonmac.ai/go/yt-7').note, /counted again in its visitors/);
 });
 
 test('before any visit was logged the Lead form clicks stay "no data", with the reason', async () => {

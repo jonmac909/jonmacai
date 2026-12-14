@@ -13,7 +13,7 @@ import { clickFilter, clickAudit, hiddenLead, uniqueCols, uniqueClicks, countBy 
 import { mrrView } from './mrr.js';
 import { mfTrackView, sourceLabel } from './mftrack.js';
 import { landingTable } from './tracklanding.js';
-import { readOptinVisits, optinCounts, visitScope, leadScope, OPTIN_RULE } from './optinvisits.js';
+import { readOptinVisits, optinCounts, visitScope, visitIndex, leadScope, OPTIN_RULE } from './optinvisits.js';
 import { formReplies, formRepliesCsv } from './mf_replies.js';
 import { isPlaceholder } from './shortlinks.js';
 import { CHROME_STALE_MS, chromeOwned, STALE_MS, TOPIC_LABELS } from './trackv2_collect.js';
@@ -791,12 +791,13 @@ async function landingView(db, rg, nowMs = Date.now(), sc = NO_SCOPE) {
   // a /free, /waitlist sign-up by its v word, else the visit it came from (src/optinvisits.js visitScope, leadScope).
   const scoped = (s) => !!s.platform && inScope(sc, s.platform, s.account);
   const visitRows = visits ? visits.rows.filter((r) => !sc.on || scoped(visitScope(r, wordScopes))) : [];
-  const leadIn = (l) => scoped(leadScope(l, wordScopes, visits ? visits.rows : []));
+  const vIdx = sc.on && visits ? visitIndex(visits.rows) : new Map(); // page|ip|ua -> visits, built once
+  const leadIn = (l) => scoped(leadScope(l, wordScopes, vIdx));
   const per = new Map(clicks.map((c) => [c.piece_id, c.n]));
   const known = new Set(words.map((w) => w.slug));
   // Filters: the chosen platform / account's links, pieces, sign-ups on those links, sales and macframes.io words (by their
-  // video); macframes.io words with no video, its /pay, /plan redirects and the /free, /waitlist sign-up pages have no
-  // platform or account, so they are left out and named in scope.not_applicable.
+  // video); macframes.io words with no video, its /pay, /plan redirects and /free, /waitlist visits and sign-ups that name no
+  // video, /r/ link or platform have no platform or account, so they are left out and named in scope.not_applicable.
   const inLink = await linkScope(db, sc, pieceRows, words);
   const inWords = new Set(words.filter(inLink).map((w) => w.slug));
   const keepSale = await saleScope(db, sc);
@@ -812,7 +813,7 @@ async function landingView(db, rg, nowMs = Date.now(), sc = NO_SCOPE) {
   const live = !!logFrom && logFrom < rg.toUtc;
   const partial = live && logFrom > leadFrom;
   const optin = visits == null ? null : {
-    live, since: logFrom, partial, rule: OPTIN_RULE, visits: live ? optinCounts(visitRows) : null,
+    live, since: logFrom, partial, capped: !!visits.capped, rule: OPTIN_RULE, visits: live ? optinCounts(visitRows) : null,
     cr_leads: partial ? Object.fromEntries([...LEAD_PAGES].map((g) => [g, leadsKept.filter((l) => l.slug === g && String(l.at) >= logFrom).length])) : null,
     why: live ? null : logFrom ? `Visits of jonmac.ai/free and /waitlist are logged from ${logFrom.slice(0, 16).replace('T', ' ')} UTC; this range is before that.` : 'Visit logging of jonmac.ai/free and /waitlist is on; no visit is stored yet.',
   };

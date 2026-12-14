@@ -40,8 +40,12 @@ export function optinVisitRow(request, o, vid, unlocked, nowMs = Date.now()) {
 }
 
 const COLS = ['at', 'page', 'path', 'v', 'src', 'placement', 'referrer', 'country', 'city', 'ip', 'ua', 'visitor_id', 'team', 'is_bot', 'bot_reason', 'is_test', 'unlocked', 'asn', 'as_org', 'sec_fetch_mode'];
+// unlocked is the /free guide gate only: a /free sign-up redirects back to an unlocked guide (a GET we must not count), while a
+// /waitlist sign-up answers its POST with the thank-you page (no GET). So /waitlist views are never "unlocked": a visitor who
+// unlocked the guides earlier and now opens /waitlist is a real /waitlist visit.
 export async function saveOptinVisit(request, env, o, vid, nowMs = Date.now()) {
-  const row = optinVisitRow(request, o, vid, await freeUnlocked(request, env, nowMs).catch(() => false), nowMs);
+  const unlocked = o.page === 'free' ? await freeUnlocked(request, env, nowMs).catch(() => false) : false;
+  const row = optinVisitRow(request, o, vid, unlocked, nowMs);
   return env.DB.prepare(`INSERT INTO optin_visits (${COLS.join(', ')}) VALUES (${COLS.map(() => '?').join(', ')})`).bind(...COLS.map((k) => row[k] ?? null)).run();
 }
 
@@ -68,7 +72,7 @@ export function withOptinVisit(request, env, ctx, response) {
 // same IP + browser, src/trackfilter.js uniqueClicks), counted only while the page was still locked (unlocked = 0: views
 // after the sign-up, like the redirect back to the guide, are left out). Team, bots and ?qc=1 tests are left out (stored
 // flags, plus today's team IP and bot rules re-checked at read time).
-export const OPTIN_RULE = 'Clicks here = unique visitors per page per day who saw the page before signing up (same cookie or same IP + browser = one); team, bots, ?qc=1 tests and views after the sign-up are left out.';
+export const OPTIN_RULE = 'Clicks here = unique visitors per page per day who saw the page before signing up (same cookie or same IP + browser = one); team, bots, ?qc=1 tests and views after the sign-up are left out. Leads are the sign-ups as on the Leads tab (test, team and bot sign-ups left out).';
 
 // A visit's platform and account: its ?v= word's video (words: slugScopes map), else its /r/<code> account link, else the
 // platform its referrer names (platform only). { platform: null } = none (counts under All only).
@@ -88,9 +92,11 @@ export async function readOptinVisits(db, fromUtc, toUtc) {
   let first;
   try { first = await db.prepare('SELECT MIN(at) AS at FROM optin_visits').first(); } catch { return null; }
   const rows = (await db.prepare(`SELECT at, page, path, v, src, referrer, ip, ua, visitor_id, team, unlocked, asn, as_org FROM optin_visits
-    WHERE at >= ? AND at < ? AND COALESCE(is_test, 0) = 0 AND COALESCE(is_bot, 0) = 0 AND COALESCE(team, 0) = 0 LIMIT 200000`).bind(fromUtc, toUtc).all()).results || [];
-  return { since: first?.at || null, rows: rows.filter((r) => !isTeamRow(r) && !rowBotReason(r)) };
+    WHERE at >= ? AND at < ? AND COALESCE(is_test, 0) = 0 AND COALESCE(is_bot, 0) = 0 AND COALESCE(team, 0) = 0 ORDER BY at LIMIT ?`).bind(fromUtc, toUtc, MAX_ROWS).all()).results || [];
+  // capped: the range has more kept-looking rows than one read takes; the counts then cover its first MAX_ROWS (said in the note).
+  return { since: first?.at || null, capped: rows.length >= MAX_ROWS, rows: rows.filter((r) => !isTeamRow(r) && !rowBotReason(r)) };
 }
+export const MAX_ROWS = 200000;
 
 // Unique locked visitors per page: { free, waitlist }.
 export function optinCounts(rows = []) {
@@ -104,13 +110,20 @@ export function optinCounts(rows = []) {
 
 // A /free or /waitlist sign-up's platform and account: its v word's video, else the visit it came from (the last kept visit
 // on the same page from the same IP + browser, at or before the sign-up), else none.
+// visits: an array of visit rows, or a visitIndex of them (built once when many leads are placed).
+export const visitIndex = (visits = []) => {
+  const m = new Map();
+  for (const r of visits) { if (r.ip == null || r.ua == null) continue; const k = `${r.page}|${r.ip}|${r.ua}`; (m.get(k) || m.set(k, []).get(k)).push(r); }
+  return m;
+};
 export function leadScope(lead, words, visits = []) {
   const w = lead.v ? words.get(String(lead.v).toLowerCase()) : null;
   if (w && w.platform) return { platform: w.platform, account: w.account || null };
   if (lead.ip == null || lead.ua == null) return { platform: null, account: null };
+  const idx = visits instanceof Map ? visits : visitIndex(visits);
   let best = null;
-  for (const r of visits) {
-    if (r.page !== lead.slug || r.ip !== lead.ip || r.ua !== lead.ua || !(String(r.at) <= String(lead.at || '9999'))) continue;
+  for (const r of idx.get(`${lead.slug}|${lead.ip}|${lead.ua}`) || []) {
+    if (!(String(r.at) <= String(lead.at || '9999'))) continue;
     if (!best || String(r.at) > String(best.at)) best = r;
   }
   return best ? visitScope(best, words) : { platform: null, account: null };

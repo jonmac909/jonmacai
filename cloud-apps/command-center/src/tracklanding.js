@@ -86,8 +86,11 @@ export function landingTable(input = {}) {
       const r = wordRow(g), n = Number(optin.visits?.[g]) || 0;
       r.clicks += n; r.optin_visits = n;
       r.cr_leads = optin.cr_leads ? Number(optin.cr_leads[g]) || 0 : null;
-      r.note = `${optin.rule || ''}${optin.partial && optin.since ? ` Visits logged since ${String(optin.since).slice(0, 16).replace('T', ' ')} UTC; Click-to-lead uses sign-ups since then only.` : ''} Visits are not in the Overview totals.`.trim();
+      r.note = `${optin.rule || ''}${optin.partial && optin.since ? ` Visits logged since ${String(optin.since).slice(0, 16).replace('T', ' ')} UTC; Click-to-lead uses sign-ups since then only.` : ''}${optin.capped ? ' Over 200,000 visits in this range: the counts cover the first 200,000 only.' : ''} Visits are not in the Overview totals.`.trim();
     }
+    // A tracked link that sends people to /free or /waitlist: each of its clicks lands on the page and is counted again there
+    // as a visitor, so the type's rates divide by the page visitors only (never link clicks + the same people's visits).
+    for (const r of rows.values()) if (r.type === 'lead_form' && r.key.startsWith('p:') && r.clicks > 0) r.note = 'Link clicks into the sign-up page; the same people are counted again in its visitors, so the Lead form rates use the page visitors only.';
   }
 
   // macframes.io: word-link clicks and leads per word (src/mftrack.js by_word), then visits and leads that came with no word.
@@ -160,7 +163,9 @@ export function landingTable(input = {}) {
     }
     if (type === 'macframes' && links.some((r) => r.visits) && t.clicks === 0 && !links.some((r) => r.clicks)) { t.clicks = null; t.no_data.clicks = VISITS_WHY; }
     { // the type's own leads, sales and $ over its clicks, so the rates agree with the cells next to them
-      const c = links.reduce((n, r) => n + (r.clicks > 0 ? r.clicks : 0), 0);
+      // Lead form with logged visits: rates over the page visitors only (link clicks into the pages are the same people).
+      const base = type === 'lead_form' && optin ? links.filter((r) => r.optin_visits != null) : links;
+      const c = base.reduce((n, r) => n + (r.clicks > 0 ? r.clicks : 0), 0);
       const crLeads = t.leads == null ? null : t.leads - links.reduce((n, r) => n + (r.cr_leads != null ? num(r.leads) - r.cr_leads : 0), 0);
       Object.assign(t, { lead_pct: t.leads == null ? null : pct(crLeads, c), sale_pct: t.sales == null ? null : pct(t.sales, c), per_click: t.sales != null && t.revenue != null && c > 0 ? r2(t.revenue / c) : null });
     }
