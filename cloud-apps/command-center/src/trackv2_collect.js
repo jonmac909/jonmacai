@@ -1075,12 +1075,13 @@ export async function ingestPublic(env, body, { nowMs = Date.now() } = {}) {
   }
   // YouTube pieces with no posted date (a word link made the piece from its video URL, src/shortlinks.js ensureTracked): the
   // GPU1 import (tools/yt_public_pull.py) reads these by id from the YouTube Data API, whatever their age, and sends them back.
-  const bare = ((await env.DB.prepare(`SELECT external_id FROM tr_pieces WHERE platform = 'yt' AND posted_at IS NULL AND external_id NOT LIKE '${PLACEHOLDER_SQL}%' ORDER BY id LIMIT ?`)
+  const bare = ((await env.DB.prepare(`SELECT external_id FROM tr_pieces WHERE platform = 'yt' AND posted_at IS NULL AND external_id NOT LIKE '${PLACEHOLDER_SQL}%' ORDER BY id DESC LIMIT ?`)
     .bind(BARE_MAX).all()).results || []).map((r) => r.external_id).filter((id) => /^[\w-]{11}$/.test(id));
   if (bare.length) counts.bare = bare;
   return counts;
 }
-// At most this many undated YouTube video ids in one import answer (counts.bare): one videos.list page is 50.
+// At most this many undated YouTube video ids in one import answer (counts.bare), newest first (an id the API can never
+// fill, private or removed, never crowds out a new one); one videos.list page is 50.
 export const BARE_MAX = 500;
 const PLACEHOLDER_SQL = 'link:'; // src/shortlinks.js PLACEHOLDER (not imported: shortlinks.js imports trackv2.js, keep this module free of it)
 

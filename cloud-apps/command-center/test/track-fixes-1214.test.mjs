@@ -156,3 +156,35 @@ test('planted: the import tags a piece it receives that has no tags yet', async 
   assert.equal(t.cta, 'Skool link in description');
   assert.ok(t.topic && t.hook);
 });
+
+// ---- review fixes ----
+test('planted (review): desktop viewers in pairs on a busy link are not a sweep (hot-link guard)', () => {
+  const busy = [];
+  // a new video: 10 desktop viewers on ONE link inside 3 minutes, in pairs, plus 4 swept words: 5 links with pairs
+  for (let i = 0; i < 5; i++) for (let k = 0; k < 2; k++) busy.push({ id: 300 + i * 2 + k, link: 'newvid', at: at(T0 + i * 15000 + k * 600), ip: `70.2.${i}.${k}`, ua: DESK[k], referrer: 'www.youtube.com/', platform: 'yt' });
+  const four = sweep(WORDS.slice(0, 4), T0, 500);
+  const f = TF.flagNeighbours([...busy, ...four]);
+  assert.equal(busy.filter((r) => f.get(r.id) === 'relay').length, 0, 'busy-link viewers stay counted');
+  assert.equal(four.filter((r) => f.get(r.id) === 'relay').length, 0, '4 swept links alone are under RELAY_MIN_LINKS');
+});
+
+test('planted (review): a relay flag is cleared when the click turns out to be a lead (syncScannerFlags), like burst/publish', async () => {
+  const db = sqliteD1();
+  const rows = sweep(WORDS);
+  for (const r of rows) {
+    await db.prepare('INSERT INTO skool_clicks (id, slug, at, referrer, country, ip, ua, asn, as_org, is_bot, bot_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)')
+      .bind(r.id, r.link, r.at, r.referrer, r.country, r.ip, r.ua, r.asn, r.as_org, 'relay').run();
+  }
+  const lead = rows[4]; // this "sweep" hit was a person: they sign up on the same word from the same IP later
+  await db.prepare('INSERT INTO skool_leads (slug, email, at, ip, ua) VALUES (?, ?, ?, ?, ?)').bind(lead.link, 'real@person.com', at(T0 + 3600e3), lead.ip, lead.ua).run();
+  await TF.syncScannerFlags(db);
+  const got = await db.prepare('SELECT is_bot, bot_reason FROM skool_clicks WHERE id = ?').bind(lead.id).first();
+  assert.deepEqual([got.is_bot, got.bot_reason], [0, null], 'the lead click is counted again');
+  assert.equal((await db.prepare("SELECT COUNT(*) n FROM skool_clicks WHERE bot_reason = 'relay'").first()).n, rows.length - 1);
+});
+
+test('planted (review): a word link on a /shorts/ URL is tagged as a Short', async () => {
+  const db = sqliteD1();
+  const p = await SL.ensureTracked(db, { slug: 'shorty10', code: 'yt', title: 'A quick one', youtube_url: 'https://www.youtube.com/shorts/AbCdEfGhIjK' }, Date.parse('2026-12-14T12:00:00Z'));
+  assert.equal(JSON.parse(p.tags).length, 'Short-form');
+});

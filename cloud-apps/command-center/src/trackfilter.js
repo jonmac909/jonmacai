@@ -216,28 +216,44 @@ export const RELAY_HOT_MAX = 4;
 export function relaySweeps(rows, scannerExempt = igInApp) {
   const byLink = new Map();
   for (const r of rows) {
-    if (isTeamRow(r) || !Number.isFinite(ms(r.at))) continue;
+    const t = ms(r.at);
+    if (isTeamRow(r) || !Number.isFinite(t)) continue;
     const k = String(r.link);
     if (!byLink.has(k)) byLink.set(k, []);
-    byLink.get(k).push(r);
+    byLink.get(k).push({ r, t, open: !Number(r.is_bot) && !rowBotReason(r) }); // open: no other rule drops it (a possible viewer)
   }
-  const pairs = [];
+  const pairs = [], H = RELAY_HOT_SECONDS * 1000;
   for (const [link, list] of byLink) {
-    list.sort((a, b) => ms(a.at) - ms(b.at));
-    for (let i = 0; i + 1 < list.length; i++) {
+    list.sort((a, b) => a.t - b.t);
+    const before = [0]; // before[k] = open clicks among list[0..k-1]
+    for (const x of list) before.push(before[before.length - 1] + (x.open ? 1 : 0));
+    for (let i = 0, lo = 0, hi = 0; i + 1 < list.length; i++) {
       const a = list[i], b = list[i + 1];
-      if (!(ms(b.at) - ms(a.at) <= RELAY_PAIR_SECONDS * 1000 && a.ip != null && b.ip != null && String(a.ip) !== String(b.ip))) continue;
-      if (IN_APP_UA_RE.test(String(a.ua || '')) || IN_APP_UA_RE.test(String(b.ua || ''))) continue;
-      const near = list.filter((x) => Math.abs(ms(x.at) - ms(a.at)) <= RELAY_HOT_SECONDS * 1000 && !Number(x.is_bot) && !rowBotReason(x)).length; // other bots on the link at the same time are not viewers
-      if (near <= RELAY_HOT_MAX) pairs.push({ link, t: ms(a.at), rows: [a, b] });
+      while (list[lo].t < a.t - H) lo++;
+      if (hi < i) hi = i;
+      while (hi + 1 < list.length && list[hi + 1].t <= a.t + H) hi++;
+      if (!(b.t - a.t <= RELAY_PAIR_SECONDS * 1000 && a.r.ip != null && b.r.ip != null && String(a.r.ip) !== String(b.r.ip))) continue;
+      if (IN_APP_UA_RE.test(String(a.r.ua || '')) || IN_APP_UA_RE.test(String(b.r.ua || ''))) continue;
+      if (before[hi + 1] - before[lo] <= RELAY_HOT_MAX) pairs.push({ link, t: a.t, rows: [a.r, b.r] });
     }
   }
   pairs.sort((a, b) => a.t - b.t);
-  const hit = new Set();
+  // Sliding RELAY_WINDOW_SECONDS window over the pairs with a count per link; every pair of a window with RELAY_MIN_LINKS+
+  // links is a hit (marked once each: linear).
+  const hit = new Set(), count = new Map();
+  let links = 0, marked = 0;
   for (let i = 0, j = 0; j < pairs.length; j++) {
-    while (pairs[j].t - pairs[i].t > RELAY_WINDOW_SECONDS * 1000) i++;
-    const run = pairs.slice(i, j + 1);
-    if (new Set(run.map((p) => p.link)).size >= RELAY_MIN_LINKS) for (const p of run) for (const r of p.rows) if (!scannerExempt(r)) hit.add(r.id);
+    const add = pairs[j].link;
+    count.set(add, (count.get(add) || 0) + 1);
+    if (count.get(add) === 1) links++;
+    while (pairs[j].t - pairs[i].t > RELAY_WINDOW_SECONDS * 1000) {
+      const out = pairs[i++].link;
+      count.set(out, count.get(out) - 1);
+      if (!count.get(out)) links--;
+    }
+    if (links < RELAY_MIN_LINKS) continue;
+    for (let k = Math.max(i, marked); k <= j; k++) for (const r of pairs[k].rows) if (!scannerExempt(r)) hit.add(r.id);
+    marked = j + 1;
   }
   return hit;
 }
@@ -261,7 +277,7 @@ export const HUMAN_REFERRER_RE = /(^|\.)youtube\.com|^youtu\.be|(^|\.)instagram\
 export const IN_APP_UA_RE = /FBAN|FBAV|FB_IAB|FBIOS|Instagram|musical_ly|BytedanceWebview|TikTok|LinkedInApp|Twitter|Threads|com\.google\.ios\.youtube|com\.google\.android\.youtube|GSA\//i;
 export const fromYouTube = (ref) => /(^|\.)youtube\.com|^youtu\.be/i.test(String(ref || ''));
 export const humanSignal = (r) => HUMAN_REFERRER_RE.test(String(r.referrer || '')) || IN_APP_UA_RE.test(String(r.ua || ''));
-// Never a scanner (stored or read time) and never a burst or publish: an Instagram in-app click (user agent contains
+// Never a scanner (stored or read time) and never a relay, burst or publish: an Instagram in-app click (user agent contains
 // "Instagram"), a Skool lead's click (skool_clicks: a skool_leads row on the same slug with the same ip or the same ua) and a
 // buyer's click (a tr_sales row with the same visitor_id, or matched_click = this click: tr_clicks id, word links -id).
 export const SCANNER_EXEMPT_UA_RE = /instagram/i;
@@ -363,7 +379,7 @@ export function flagNeighbours(rows, postedAt = new Map(), rowReason = rowBotRea
 
 // Stored flags follow the read-time scanner rule (reasonSql().scanner, the one source) and the lead / buyer / Instagram
 // exemption (t_9eb850bfd6ec4fbe): flag every unflagged, non-team click the scanner rule matches; re-check a stored scanner
-// flag the rule no longer matches (posted_at set or moved later, a lead or sale came later) and a stored burst or publish
+// flag the rule no longer matches (posted_at set or moved later, a lead or sale came later) and a stored burst, publish or relay
 // flag on a click that is now exempt. A re-checked click is relabelled to its one-row reason or a sweep, burst, self_test or
 // publish match (the link's current posted_at, YouTube links and exempt clicks protected as at insert), else it is cleared
 // (is_bot = 0). Team rows keep their flag. Run where posted_at is written (upsertPiece, ingestPublic) and after each Track
@@ -388,7 +404,7 @@ export async function syncScannerFlags(db, { pieceIds = null, piecesSince = null
     }
     const on = await db.prepare(`UPDATE ${table} SET is_bot = 1, bot_reason = 'scanner' WHERE COALESCE(is_bot, 0) = 0 AND COALESCE(team, 0) = 0${scope} AND ${scanner}`).bind(...b).run();
     const stale = (await db.prepare(`SELECT id, ${link} AS link, at, ip, ua, referrer, visitor_id, country, team, asn, as_org, is_bot, bot_reason FROM ${table}
-      WHERE is_bot = 1${scope} AND ((bot_reason = 'scanner' AND NOT ${scanner}) OR (bot_reason IN ('burst', 'publish') AND ${scannerExemptSql(table, `${table}.`)}))
+      WHERE is_bot = 1${scope} AND ((bot_reason = 'scanner' AND NOT ${scanner}) OR (bot_reason IN ('burst', 'publish', 'relay') AND ${scannerExemptSql(table, `${table}.`)}))
       ORDER BY id LIMIT ?`).bind(...b, max).all()).results || [];
     let relabelled = 0, cleared = 0;
     for (const r of stale) {

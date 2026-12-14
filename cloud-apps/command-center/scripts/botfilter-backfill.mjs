@@ -108,7 +108,7 @@ for (const [table, rows, linkCol] of [['skool_clicks', T.sc, 'slug'], ['tr_click
     // A stored scanner that no longer matches, or a stored burst / publish on a click that is now a lead, buyer or IG in-app.
     // Team rows keep their flag; a row Track's read-time sweep drops (it groups every row, team and flagged too) becomes sweep.
     if (!team && oldBot === 1 && !reason && sweepAll.has(sweepKey(r))) reason = 'sweep';
-    const rescan = !team && oldBot === 1 && reason !== r.bot_reason && (r.bot_reason === 'scanner' || (['burst', 'publish'].includes(r.bot_reason) && exempt(r)));
+    const rescan = !team && oldBot === 1 && reason !== r.bot_reason && (r.bot_reason === 'scanner' || (['burst', 'publish', 'relay'].includes(r.bot_reason) && exempt(r)));
     const bot = rescan ? (reason ? 1 : 0) : oldBot || (reason ? 1 : 0);
     const now = team ? 'team' : bot ? `bot:${oldBot && !rescan ? r.bot_reason : reason}` : 'kept';
     bump(counts, `${table}|${now}`);
