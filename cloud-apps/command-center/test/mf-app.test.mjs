@@ -367,7 +367,7 @@ test('Not a fit: not_fit_role and not_fit_invest both count as Not a fit (CRM to
   assert.match(pipe, /<summary>Not a fit \(2\)/); assert.match(pipe, /title="why the application ended">Not a fit \(role\)</); assert.match(pipe, />Not a fit \(invest\)</);
   const { renderLead } = await import('../public/d3/js/b2b.js');
   assert.match(renderLead(d.leads.find((l) => l.email === 'nfi@example.com'), d), /<dt>Why not a fit<\/dt><dd>Not a fit \(invest\)<\/dd>/);
-  // Form replies (#track/macframes): status, totals, drop-off, the reason in the row detail
+  // Form replies (#track/macframes): status, totals, drop-off, the reason in the Last step / Ended column
   const { formReplies } = await import('../src/mf_replies.js');
   const { frSummary, frDropoff, frView } = await import('../public/d3/js/track.js');
   const fr = await formReplies(env.DB, { fromUtc: '', toUtc: '9999' });
@@ -377,9 +377,8 @@ test('Not a fit: not_fit_role and not_fit_invest both count as Not a fit (CRM to
   assert.equal(frSummary(fr.rows).not_fit, 3);
   const q1 = frDropoff(fr.rows, fr.questions).find((q) => q.n === 1);
   assert.equal(q1.stopped, 0, 'a Not a fit end is not stopping');
-  const open = Object.fromEntries(nf.map((r) => [r.id, true]));
-  const html = frView(fr, { mf: { open, frtest: true } });
-  assert.match(html, /Ended: Not a fit \(invest\) &middot; Last question answered/); assert.match(html, /Ended: Not a fit \(role\) &middot;/);
+  const html = frView(fr, { mf: { frtest: true } });
+  assert.match(html, /Ended: Not a fit \(invest\)/); assert.match(html, /Ended: Not a fit \(role\)/);
 });
 
 test('the root and /go are split by landing path: page views, events and leads carry / or /go with variant d', async () => {
