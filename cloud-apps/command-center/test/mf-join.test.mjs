@@ -172,7 +172,9 @@ test('the rest of macframes.io and jonmac.ai/join* are unchanged', async () => {
     assert.equal(r.status, 200, `jonmac.ai${p}`);
     assert.equal(await r.text(), readFileSync(join(PUBLIC, file), 'utf8'), `jonmac.ai${p} still serves public/${file}`);
   }
-  assert.equal((await jm('/mf-join/index.html')).status, 404, 'public/mf-join is not reachable on jonmac.ai');
+  for (const p of ['/mf-join/index.html', '/dashboard/mf-join/index.html', '/dashboard/mf-join/booking/index.html', '/dashboard/%6Df-join/index.html', '/dashboard/MF-JOIN/join.css', '/dashboard//mf-join/index.html']) {
+    assert.equal((await jm(p)).status, 404, `public/mf-join is not reachable on jonmac.ai: ${p}`);
+  }
 });
 
 test('planted faults are caught: ecomdegree, a price, no noindex, a broken asset, a jonmac.ai/join link, a live form', async () => {
