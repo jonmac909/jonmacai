@@ -49,7 +49,7 @@
     { "binding": "SELF", "service": "jonmac-command-center" }
   ],
   // Skool slug routes (src/skoolroutes.js): written only here (ROUTES_LIVE "1"), with secret CF_ROUTES_TOKEN (Zone > Workers Routes > Edit, jonmac.ai).
-  "vars": { "CF_ZONE_ID": "8f58dee14f7fc0e66494d6278aec53aa", "ROUTES_LIVE": "1", "SKOOL_ADDRESS": "2475 Dobbin Rd, West Kelowna, BC V4T 2E9" },
+  "vars": { "CF_ZONE_ID": "8f58dee14f7fc0e66494d6278aec53aa", "ROUTES_LIVE": "1", "MF_SENDER": "on", "SKOOL_ADDRESS": "2475 Dobbin Rd, West Kelowna, BC V4T 2E9" },
   "triggers": {
     "crons": ["*/10 * * * *", "*/15 * * * *", "* * * * *"]
   },
@@ -96,7 +96,7 @@
     { "pattern": "jonmac.ai/resources*", "zone_name": "jonmac.ai" },
     { "pattern": "jonmac.ai/r/*", "zone_name": "jonmac.ai" },
     // Skool short links and tracker (src/skool.js). Secret SKOOL_ZAP_TOKEN = D:\AgentTeam\secrets\skool-zap.token.
-    // Skool email sequence (src/skoolseq.js, off until Jon switches it on): secrets RESEND_API_KEY_SKOOLSEQ (partners@thejonmac.com Resend account, From jon@thejonmac.com) and RESEND_WEBHOOK_SECRET (Resend webhook to https://jonmac.ai/track/api/resend);
+    // Skool email sequence (src/skoolseq.js, off until Jon switches it on): secret RESEND_API_KEY (the jon@thejonmac.com Resend account, From jon@thejonmac.com) and RESEND_WEBHOOK_SECRET (Resend webhook to https://jonmac.ai/track/api/resend);
     // optional vars SKOOL_FROM, SKOOL_REPLY_TO, SKOOL_BUSINESS and SKOOL_ADDRESS (the real mailing address: real sends stay paused while it is unset).
     { "pattern": "jonmac.ai/s/*", "zone_name": "jonmac.ai" },
     // jonmac.ai/skool -> https://www.skool.com/jonmac/about (AI Video Lab, src/skool.js skoolHome). Wildcard so /skool?utm_source=x reaches us

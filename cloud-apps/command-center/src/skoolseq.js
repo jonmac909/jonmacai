@@ -1,8 +1,8 @@
 // The 7-day Skool email sequence: master switch, cron sender, unsubscribe, Resend webhook, test send. Copy is in skoolmail.js.
 // Safety, all enforced here and covered by test/skool-seq.test.mjs:
 //  - OFF by default: nothing is sent unless skool_settings.skool_sequence_on = '1'. Only Jon's signed-in click turns it on.
-//  - Needs RESEND_API_KEY_SKOOLSEQ (Worker secret: the partners@thejonmac.com Resend account, Jon 2026-12-12). Never printed or
-//    stored. Without it nothing is claimed or sent; it never falls back to RESEND_API_KEY (Viral View and the rest keep that one).
+//  - Needs RESEND_API_KEY (the jon@thejonmac.com Resend account that all team mail uses, Jon 2026-12-12, card t_9a7a472fe4bb43bf;
+//    no longer the partners@ key RESEND_API_KEY_SKOOLSEQ). Never printed or stored. Without it nothing is claimed or sent.
 //  - Real sends wait until the mailing address is real (env.SKOOL_ADDRESS, not the [ADDRESS] placeholder).
 //  - One row per email + day (skool_seq_sends primary key) is claimed before sending: no double sends, even with overlapping crons.
 //  - A lead stops getting mail the moment they buy (their email is in skool_sales), unsubscribe, bounce or complain.
@@ -16,8 +16,8 @@ import { renderEmail, SEQUENCE_DAYS } from './skoolmail.js';
 import { loadWords, variantsOf } from './skoolroutes.js';
 
 export const TEST_TO = 'jon@thejonmac.com';
-export const DEFAULT_FROM = 'Jon Mac <jon@thejonmac.com>'; // thejonmac.com on the partners@ Resend account (Jon 2026-12-12); override with SKOOL_FROM
-export const SEQ_KEY_NAME = 'RESEND_API_KEY_SKOOLSEQ'; // this sequence's own Resend key; no fallback to RESEND_API_KEY
+export const DEFAULT_FROM = 'Jon Mac <jon@thejonmac.com>'; // thejonmac.com, verified on the jon@ Resend account; override with SKOOL_FROM
+export const SEQ_KEY_NAME = 'RESEND_API_KEY'; // the jon@ account (one Resend account for all mail); never RESEND_API_KEY_SKOOLSEQ
 export const seqKey = (env) => env?.[SEQ_KEY_NAME] || '';
 export const DEFAULT_REPLY_TO = 'jon@thejonmac.com';
 export const DEFAULT_BUSINESS = 'Ecomm House Inc.'; // from rules/facts/people.md; override with SKOOL_BUSINESS

@@ -129,7 +129,7 @@ export function emailsPage({ on, keySet, addressSet, business, sample, origin, t
 <div class="panel"><div class="row"><strong>Sequence</strong> <button class="cap" id="seq" data-on="${on ? 1 : 0}" aria-pressed="${on}">${on ? 'On' : 'Off'}</button>
 <button class="go" id="test"${keySet ? '' : ' disabled'}>Send me a test</button><span id="msg"></span></div>
 <p>${on ? 'ON: real leads get the emails as they come due.' : 'OFF: nothing is sent to anyone.'} The test sends all seven to ${esc(testTo)} only, with [TEST] in the subject.</p>
-<p>Resend key: ${keySet ? '<span class="tag ok">set</span>' : '<span class="tag bad">missing</span> Blocked: Resend key. Nothing can be sent until the RESEND_API_KEY_SKOOLSEQ secret is added to this Worker.'}
+<p>Resend key: ${keySet ? '<span class="tag ok">set</span>' : '<span class="tag bad">missing</span> Blocked: Resend key. Nothing can be sent until the RESEND_API_KEY secret is added to this Worker.'}
  &nbsp; Mailing address: ${addressSet ? '<span class="tag ok">set</span>' : '<span class="tag bad">still [ADDRESS]</span> Real sends stay paused until the SKOOL_ADDRESS setting has the real address (the test send still works).'}
  &nbsp; Business name: ${esc(business)}. Price line in the copy: ${esc(PRICE_LINE)}.</p></div>${mails}`,
   `const msg=document.getElementById('msg');

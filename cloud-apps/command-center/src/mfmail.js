@@ -1,9 +1,11 @@
-// Which Resend account and sender a MacFrames email goes out on (Jon 2026-12-12).
-// MacFrames has its own Resend account (worker secret RESEND_API_KEY_MACFRAMES, domain mail.macframes.io) so its emails
-// no longer share the 100/day cap with Viral View (stays on RESEND_API_KEY; do not route it here). The Skool 7-day
-// sequence has its own secret RESEND_API_KEY_SKOOLSEQ (src/skoolseq.js) and never goes through mfMail.
-// Without that secret every MacFrames path behaves exactly as before: RESEND_API_KEY and the sender it used.
-// The MacFrames key is sending-only: GET /emails/{id} with it answers 401, so emails sent with it are never polled.
+// Which Resend account and sender a MacFrames email goes out on.
+// One Resend account (Jon 2026-12-12, card t_9a7a472fe4bb43bf): every email goes out on RESEND_API_KEY, the jon@thejonmac.com
+// account that Viral View uses. The partners@ account key RESEND_API_KEY_MACFRAMES is never sent with any more.
+// The MacFrames senders below (MF_LEAD for leads, MF_FROM for notes to Jon) stay switched on by the var MF_SENDER = 'on'
+// (wrangler.jsonc) or, as before, by the RESEND_API_KEY_MACFRAMES secret existing; it only picks the sender now, never the key.
+// Both From domains (thejonmac.com, mail.macframes.io) must be verified on the jon@ account before this goes live.
+// With neither set every MacFrames path behaves as before the MacFrames account: RESEND_API_KEY and the sender it used.
+// 'mf:' provider ids and 'resend mf ...' errors still mark mail sent with the MacFrames senders (the delivery poll skips them).
 // MF_FROM: notes to Jon (alerts, forwarded replies) on the MacFrames account, so Jon never gets mail "from himself".
 export const MF_FROM = 'Jon Mac <jon@mail.macframes.io>';
 export const MF_REPLY_TO = 'jon@macframes.io';
@@ -30,13 +32,15 @@ export const isMfSender = (from) => isMfDomain(from) || /@thejonmac\.com$/.test(
 // FOLLOWUP_FROM on that domain still applies); everything else goes to a lead and uses MF_LEAD (FOLLOWUP_FROM on either
 // sender domain overrides the From, FOLLOWUP_REPLY_TO the reply-to). The legacy path ignores opts.
 // Returns { key, from, replyTo, account: 'mf' | 'shared' }. key is null when no key is set. replyTo may be an array.
+export const mfSenders = (env) => env?.MF_SENDER === 'on' || !!env?.RESEND_API_KEY_MACFRAMES;
 export function mfMail(env, cfg = {}, legacy = {}, opts = {}) {
-  if (env?.RESEND_API_KEY_MACFRAMES) {
+  if (mfSenders(env)) {
+    const key = env.RESEND_API_KEY || null; // the jon@ account, never RESEND_API_KEY_MACFRAMES
     if (opts.internal) {
-      return { key: env.RESEND_API_KEY_MACFRAMES, from: isMfDomain(cfg.FOLLOWUP_FROM) ? String(cfg.FOLLOWUP_FROM) : MF_FROM, replyTo: null, account: 'mf' };
+      return { key, from: isMfDomain(cfg.FOLLOWUP_FROM) ? String(cfg.FOLLOWUP_FROM) : MF_FROM, replyTo: null, account: 'mf' };
     }
     return {
-      key: env.RESEND_API_KEY_MACFRAMES,
+      key,
       from: isMfSender(cfg.FOLLOWUP_FROM) ? String(cfg.FOLLOWUP_FROM) : MF_LEAD.from,
       replyTo: cfg.FOLLOWUP_REPLY_TO || MF_LEAD.replyTo,
       account: 'mf',

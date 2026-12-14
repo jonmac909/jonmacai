@@ -1,5 +1,5 @@
-// The 7-day lead sequence sends From Jon Mac <jon@thejonmac.com> on its own Resend key (RESEND_API_KEY_SKOOLSEQ, the
-// partners@thejonmac.com account). Everything else keeps RESEND_API_KEY and its sender. No fallback to the shared key.
+// The 7-day lead sequence sends From Jon Mac <jon@thejonmac.com> on RESEND_API_KEY (the jon@thejonmac.com account; one
+// Resend account for all mail, card t_9a7a472fe4bb43bf). The partners@ key RESEND_API_KEY_SKOOLSEQ is never used.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
@@ -28,7 +28,7 @@ async function addLead(e, email) {
 }
 const on = (e) => e.DB.prepare("INSERT INTO skool_settings (key, value, updated_at) VALUES ('skool_sequence_on', '1', ?) ON CONFLICT(key) DO UPDATE SET value = '1'").bind(iso(T0)).run();
 
-test('sequence mail goes From Jon Mac <jon@thejonmac.com>, reply-to jon@, on the RESEND_API_KEY_SKOOLSEQ key', async () => {
+test('sequence mail goes From Jon Mac <jon@thejonmac.com>, reply-to jon@, on the RESEND_API_KEY (jon@ account) key', async () => {
   assert.equal(DEFAULT_FROM, 'Jon Mac <jon@thejonmac.com>');
   assert.equal(DEFAULT_REPLY_TO, 'jon@thejonmac.com');
   const e = mkenv(); const fx = resendMock();
@@ -37,36 +37,36 @@ test('sequence mail goes From Jon Mac <jon@thejonmac.com>, reply-to jon@, on the
   assert.equal(r.sent, 1);
   assert.equal(fx.calls.length, 1);
   const c = fx.calls[0];
-  assert.equal(c.headers.Authorization, `Bearer ${NEW}`);
+  assert.equal(c.headers.Authorization, `Bearer ${OLD}`);
   assert.equal(c.body.from, 'Jon Mac <jon@thejonmac.com>');
   assert.equal(c.body.reply_to, 'jon@thejonmac.com');
 });
 
-test('the test send uses the new key and sender too, to TEST_TO only', async () => {
+test('the test send uses the jon@ key and sender too, to TEST_TO only', async () => {
   const e = mkenv(); const fx = resendMock();
   const r = await sendTest(e, T0, fx, 0);
   assert.equal(r.status, 200);
   assert.equal(fx.calls.length, 7);
   for (const c of fx.calls) {
-    assert.equal(c.headers.Authorization, `Bearer ${NEW}`);
+    assert.equal(c.headers.Authorization, `Bearer ${OLD}`);
     assert.equal(c.body.from, 'Jon Mac <jon@thejonmac.com>');
     assert.deepEqual(c.body.to, [TEST_TO]);
   }
 });
 
-test('missing RESEND_API_KEY_SKOOLSEQ: clear error, never falls back to the shared (viralview) key', async () => {
-  const e = mkenv({ RESEND_API_KEY_SKOOLSEQ: undefined }); const fx = resendMock();
+test('missing RESEND_API_KEY: clear error, never falls back to the partners@ key RESEND_API_KEY_SKOOLSEQ', async () => {
+  const e = mkenv({ RESEND_API_KEY: undefined }); const fx = resendMock();
   await addLead(e, 'lead@gmail.com'); await on(e);
   assert.equal((await runSequence(e, T0 + 60e3, fx)).skipped, 'no-key');
   const t = await sendTest(e, T0, fx, 0);
   assert.equal(t.status, 503);
-  assert.match(t.body.error, /RESEND_API_KEY_SKOOLSEQ/);
+  assert.match(t.body.error, /no RESEND_API_KEY secret/);
   assert.equal(fx.calls.length, 0);
   assert.equal((await seqStatus(e)).key, false);
-  assert.equal((await seqStatus(mkenv({ RESEND_API_KEY: undefined }))).key, true);
+  assert.equal((await seqStatus(mkenv({ RESEND_API_KEY_SKOOLSEQ: undefined }))).key, true);
   const h = new Headers({ Cookie: `${COOKIE}=${await signSession(SECRET, Math.floor(Date.now() / 1000) + 3600)}`, 'X-CC': '1' });
   const html = await (await worker.fetch(new Request('https://jonmac.ai/track/emails', { headers: h, redirect: 'manual' }), e, { waitUntil() {} })).text();
-  assert.match(html, /Blocked: Resend key[^<]*RESEND_API_KEY_SKOOLSEQ/);
+  assert.match(html, /Blocked: Resend key[^<]*the RESEND_API_KEY secret/);
 });
 
 test('other senders keep their key and From: MacFrames/b2b mail never uses the sequence key', () => {

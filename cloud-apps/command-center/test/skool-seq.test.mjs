@@ -14,7 +14,7 @@ const WH = `whsec_${Buffer.from('webhook-test-secret').toString('base64')}`;
 const T0 = Date.parse('2026-11-20T14:00:00Z'); // 07:00 in Kelowna (PDT, UTC-7 all year): the only send hour
 const H = 3600e3;
 const DAY = 24 * H;
-const mkenv = (extra = {}) => ({ DB: sqliteD1(), SESSION_SECRET: SECRET, RESEND_API_KEY_SKOOLSEQ: KEY, RESEND_WEBHOOK_SECRET: WH, SKOOL_ADDRESS: '1 Test Street, Kelowna BC', SKOOL_ZAP_TOKEN: 'zap', ...extra });
+const mkenv = (extra = {}) => ({ DB: sqliteD1(), SESSION_SECRET: SECRET, RESEND_API_KEY: KEY, RESEND_WEBHOOK_SECRET: WH, SKOOL_ADDRESS: '1 Test Street, Kelowna BC', SKOOL_ZAP_TOKEN: 'zap', ...extra });
 const iso = (ms) => new Date(ms).toISOString();
 function resendMock({ fail = 0 } = {}) {
   const calls = []; let n = 0, failed = 0;
@@ -58,7 +58,7 @@ test('the switch is OFF by default: with leads waiting, the cron sends nothing a
 
 test('ON still sends nothing without the Resend key, or while the mailing address is the placeholder', async () => {
   const fx = resendMock();
-  const noKey = mkenv({ RESEND_API_KEY_SKOOLSEQ: undefined }); await addLead(noKey, 'a@gmail.com'); await on(noKey);
+  const noKey = mkenv({ RESEND_API_KEY: undefined }); await addLead(noKey, 'a@gmail.com'); await on(noKey);
   assert.equal((await runSequence(noKey, T0 + 60e3, fx)).skipped, 'no-key');
   const noAddr = mkenv({ SKOOL_ADDRESS: undefined }); await addLead(noAddr, 'a@gmail.com'); await on(noAddr);
   assert.equal((await runSequence(noAddr, T0 + 60e3, fx)).skipped, 'no-address');
@@ -266,14 +266,14 @@ test('the test send: all seven to jon@thejonmac.com only, [TEST] subjects, needs
     assert.equal(fx.calls.length, 7);
     assert.deepEqual(await sends(e), []); // a test is not a lead
   } finally { globalThis.fetch = real; }
-  const bare = mkenv({ RESEND_API_KEY_SKOOLSEQ: undefined });
+  const bare = mkenv({ RESEND_API_KEY: undefined });
   const b = await go(bare, '/track/api/sequence/test', { method: 'POST', jon: true, body: {} });
   assert.equal(b.status, 503);
   assert.match((await b.json()).error, /Blocked: Resend key/);
 });
 
 test('the preview page shows all 7 emails as they will look, signed-in only, with the key and address status', async () => {
-  const e = mkenv({ RESEND_API_KEY_SKOOLSEQ: undefined, SKOOL_ADDRESS: undefined });
+  const e = mkenv({ RESEND_API_KEY: undefined, SKOOL_ADDRESS: undefined });
   await addLead(e, 'a@gmail.com', { title: 'Seedance <UGC> Test' });
   assert.equal((await go(e, '/track/emails')).status, 302);
   const html = await (await go(e, '/track/emails', { jon: true })).text();
