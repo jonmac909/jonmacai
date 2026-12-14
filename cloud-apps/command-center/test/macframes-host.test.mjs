@@ -73,17 +73,19 @@ test('macframes.io/ serves the /go page (variant d, 200, no redirect, noindex); 
   for (const p of ['/', '/go', '/home', '/booked', '/spec', '/terms', '/privacy']) assert.doesNotMatch(await (await call(`https://macframes.io${p}`)).text(), /href="(https:\/\/macframes\.io)?\/home\b/, `nothing links to /home (${p})`);
 });
 
-test('old /apply paths on macframes.io 301 to the root paths with the raw query string', async () => {
+test('old /apply/booked and /apply/spec paths on macframes.io 301 to the root paths with the raw query string', async () => {
   // Byte for byte against the URL the runtime hands the Worker (it already percent-encodes a raw ' as %27).
+  // macframes.io/apply itself is its own page since 2026-12-14 (test/mf-apply-vc.test.mjs).
   const q = "?utm_source=test&fbclid=abc&utm_campaign=c&q=a%20b&x=%27y&e=%E2%9C%93&k=a+b&empty=&dup=1&dup=2";
-  for (const [from, to] of [['/apply', '/'], ['/apply/', '/'], ['/apply/booked', '/booked'], ['/apply/booked/', '/booked'], ['/apply/spec', '/spec'], ['/apply/spec/', '/spec']]) {
+  for (const [from, to] of [['/apply/booked', '/booked'], ['/apply/booked/', '/booked'], ['/apply/spec', '/spec'], ['/apply/spec/', '/spec']]) {
     const r = await call(`https://macframes.io${from}${q}`);
     assert.equal(r.status, 301, from);
     assert.equal(r.headers.get('Location'), `https://macframes.io${to}${q}`, from);
     const plain = await call(`https://macframes.io${from}`);
     assert.equal(plain.headers.get('Location'), `https://macframes.io${to}`, `${from} no query`);
   }
-  assert.equal((await call('https://macframes.io/apply?x=1')).headers.get('Location'), 'https://macframes.io/?x=1');
+  const page = await call(`https://macframes.io/apply${q}`);
+  assert.equal(page.status, 200, 'macframes.io/apply is a page, not a redirect'); assert.equal(page.headers.get('Location'), null);
 });
 
 test('www.macframes.io/* 301s to https://macframes.io/* keeping path and query', async () => {

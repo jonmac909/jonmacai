@@ -1143,13 +1143,13 @@ export const CRED = [
   ['Proof', 'Every video on Jon&rsquo;s own channels is made with MacFrames'],
 ];
 
-const WHAT = [
+export const WHAT = [
   ['Private MacFrames Studio & Launch Batch', '15 Shorts + 2 Longs live by Day 30. An AI clone of you, your own clips, or fully faceless, with your voice matched and licensed music & sound effects.'],
   ['Outlier Scout & 10-Pack Packaging', 'Finds the breakout videos in your niche, plus 10 titles and 10 thumbnails for every Long video.'],
   ['Comment-to-DM Lead Engine', '1 social account, 3 keyword flows: video comments turn into automatic DMs with your booking link, plus ready-made DM scripts.'],
   ['Token-Saver Router & 4 Months Support', 'Jobs split across Gemini, Claude & Codex so you stop hitting AI usage caps, plus 4 months of hands-on support and 3 years of AI Video Lab access.'],
 ];
-const HOW = [
+export const HOW = [
   ['Month 1', 'Install & Launch', 'Studio & DM flows set up, first Shorts & Longs live in 7 days. Only 2–3 hrs of your time.'],
   ['Month 2', 'Tune', 'We review real click & DM numbers and sharpen titles, thumbnails and DM wording.'],
   ['Month 3', 'Hand Off', 'Live 60-minute training for your VA or team, plus short how-to SOP videos.'],

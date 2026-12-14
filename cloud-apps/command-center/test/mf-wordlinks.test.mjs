@@ -91,7 +91,7 @@ test('a failed skool_words read still stores the click (a registered word is nev
 
 test('macframes.io paths stay as they were and are never a word', async () => {
   const db = sqliteD1();
-  const expect = [['/', 200], ['/booked', 200], ['/go', 200], ['/privacy', 200], ['/terms', 200], ['/spec', 200], ['/home', 200], ['/apply', 301], ['/api/mf/e', 405], ['/api/b2b/apply', null],
+  const expect = [['/', 200], ['/booked', 200], ['/go', 200], ['/privacy', 200], ['/terms', 200], ['/spec', 200], ['/home', 200], ['/apply', 200], ['/apply/booked', 301], ['/api/mf/e', 405], ['/api/b2b/apply', null],
     ['/Booked', 404], ['/API', 404], ['/media', 404], ['/favicon.ico', null], ['/robots.txt', null], ['/a/b', 404], ['/x', 404], ['/' + 'a'.repeat(60), 404]];
   for (const [p, st] of expect) {
     const r = await call(`https://macframes.io${p}`, { db });
