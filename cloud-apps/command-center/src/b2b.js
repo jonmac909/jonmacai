@@ -17,6 +17,7 @@ import { bookingFromCal, recordBooking, queueFollowups, followupCancelled, other
 import { botOf } from './bots.js';
 import { mfMail } from './mfmail.js';
 import { mfWordOf, mfWordLink } from './mfwords.js';
+import { isMfJoin, mfJoinRoute } from './mfjoin.js';
 import { trackPage, trackRedirect, mfEventApi, mfLeadTouch, MF_EVENT_PATH, GO_VARIANT_RE, cookieVal, isTeam, botReason } from './mftrack.js';
 export { retryFailedCancels };
 
@@ -1276,6 +1277,7 @@ export async function macframesSite(request, env, ctx, url) {
     const u = new URL(url); u.pathname = p.replace(/\/$/, '').toLowerCase(); // logged as /pay or /plan, whatever the case
     trackRedirect(request, env, ctx, u); return checkoutRedirect(to, q);
   } }
+  if (isMfJoin(p)) return mfJoinRoute(request, env, p); // macframes.io/join* (src/mfjoin.js): six unlisted static pages
   const page = MF_PAGES.get(p);
   if (page) {
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': NOINDEX } });
