@@ -13,6 +13,7 @@ import { clickFilter, clickAudit, hiddenLead, uniqueCols, uniqueClicks, countBy 
 import { mrrView } from './mrr.js';
 import { mfTrackView, sourceLabel } from './mftrack.js';
 import { landingTable } from './tracklanding.js';
+import { readOptinVisits, optinCounts, visitScope, leadScope, OPTIN_RULE } from './optinvisits.js';
 import { formReplies, formRepliesCsv } from './mf_replies.js';
 import { isPlaceholder } from './shortlinks.js';
 import { CHROME_STALE_MS, chromeOwned, STALE_MS, TOPIC_LABELS } from './trackv2_collect.js';
@@ -774,16 +775,23 @@ async function landingView(db, rg, nowMs = Date.now(), sc = NO_SCOPE) {
   const mfRead = sc.on
     ? mfScope(db, sc).then((s) => mfTrackView(db, new URLSearchParams(), rg, { ...s, wordIn: (w) => { const ok = s.wordIn(w); if (!ok && w && !s.placed(w)) noVideo.add(String(w).toLowerCase()); return ok; } }))
     : mfTrackView(db, new URLSearchParams(), rg);
-  const [words, pieceRows, clicks, leadRows, sales, mf, redirects] = await Promise.all([
+  const [words, pieceRows, clicks, leadRows, sales, mf, redirects, visits, wordScopes] = await Promise.all([
     linkStats(db, rg.fromUtc, rg.toUtc),
     db.prepare(`SELECT ${sc.account ? '*' : 'id, platform, external_id, short_code, title, target_url'} FROM tr_pieces`).all().then((r) => r.results || []), // all columns for linkOwners (account filter)
     db.prepare(`SELECT piece_id, COUNT(*) n FROM tr_clicks WHERE at >= ? AND at < ? AND ${F.clause} GROUP BY piece_id`).bind(rg.fromUtc, rg.toUtc, ...F.params).all().then((r) => r.results || []),
-    db.prepare('SELECT slug, email, ip, ua FROM skool_leads WHERE at >= ? AND at < ? LIMIT 50000').bind(leadFrom, rg.toUtc).all().then((r) => r.results || [], () => []),
+    db.prepare('SELECT slug, email, ip, ua, v, at FROM skool_leads WHERE at >= ? AND at < ? LIMIT 50000').bind(leadFrom, rg.toUtc).all().then((r) => r.results || [], () => []),
     salesAttributed(db, rg, 50000, nowMs),
     mfRead.catch(() => null),
     db.prepare(`SELECT path, COUNT(*) n FROM mf_visits WHERE kind = 'redirect' AND at >= ? AND at < ? AND COALESCE(is_bot, 0) = 0 AND COALESCE(team, 0) = 0 AND COALESCE(is_test, 0) = 0 GROUP BY path`)
       .bind(rg.fromUtc, rg.toUtc).all().then((r) => r.results || [], () => []),
+    readOptinVisits(db, leadFrom, rg.toUtc).catch(() => null), // /free, /waitlist page visits (src/optinvisits.js); null before migration 0082
+    sc.on ? slugScopes(db) : null, // a ?v= word's video: platform and account
   ]);
+  // Lead form pages under a filter: a visit by its ?v= word's video, else its /r/<code> account, else its referrer's platform;
+  // a /free, /waitlist sign-up by its v word, else the visit it came from (src/optinvisits.js visitScope, leadScope).
+  const scoped = (s) => !!s.platform && inScope(sc, s.platform, s.account);
+  const visitRows = visits ? visits.rows.filter((r) => !sc.on || scoped(visitScope(r, wordScopes))) : [];
+  const leadIn = (l) => scoped(leadScope(l, wordScopes, visits ? visits.rows : []));
   const per = new Map(clicks.map((c) => [c.piece_id, c.n]));
   const known = new Set(words.map((w) => w.slug));
   // Filters: the chosen platform / account's links, pieces, sign-ups on those links, sales and macframes.io words (by their
@@ -797,10 +805,21 @@ async function landingView(db, rg, nowMs = Date.now(), sc = NO_SCOPE) {
   const neg = ids((c) => c < 0), pos = ids((c) => c > 0);
   if (neg.length) for (const r of (await db.prepare('SELECT id, slug FROM skool_clicks WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(neg)).all()).results || []) clickSlug.set(r.id, r.slug);
   if (pos.length) for (const r of (await db.prepare('SELECT id, piece_id FROM tr_clicks WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(pos)).all()).results || []) clickPiece.set(r.id, r.piece_id);
+  const leadsKept = leadRows.filter((l) => !hiddenLead(l) && (sc.on ? (LEAD_PAGES.has(l.slug) ? leadIn(l) : inWords.has(l.slug)) : known.has(l.slug) || LEAD_PAGES.has(l.slug)));
+  // Visit logging: live when its first row is before the range's end. A range that starts before it: Click-to-lead counts
+  // only the sign-ups since then (cr_leads), as the visits before it were never logged.
+  const logFrom = visits?.since || null;
+  const live = !!logFrom && logFrom < rg.toUtc;
+  const partial = live && logFrom > leadFrom;
+  const optin = visits == null ? null : {
+    live, since: logFrom, partial, rule: OPTIN_RULE, visits: live ? optinCounts(visitRows) : null,
+    cr_leads: partial ? Object.fromEntries([...LEAD_PAGES].map((g) => [g, leadsKept.filter((l) => l.slug === g && String(l.at) >= logFrom).length])) : null,
+    why: live ? null : logFrom ? `Visits of jonmac.ai/free and /waitlist are logged from ${logFrom.slice(0, 16).replace('T', ' ')} UTC; this range is before that.` : 'Visit logging of jonmac.ai/free and /waitlist is on; no visit is stored yet.',
+  };
   const out = landingTable({
     // Leads as linkStats counts them: Track links and the /free, /waitlist pages only (no test or unknown links), hidden sign-ups out.
     words: words.filter(inLink), pieces: pieceRows.filter((p) => pieceIn(sc, p)).map((p) => ({ ...p, clicks: per.get(p.id) || 0 })),
-    leads: leadRows.filter((l) => !hiddenLead(l) && (sc.on ? inWords.has(l.slug) : known.has(l.slug) || LEAD_PAGES.has(l.slug))).map((l) => ({ slug: l.slug })),
+    leads: leadsKept.map((l) => ({ slug: l.slug })), optin,
     mf: mf && mf.by_word ? { by_word: mf.by_word, totals: mf.totals } : null, mfRedirects: sc.on ? [] : redirects,
     // Filters on: the lead form pages are left out, so a sale found through a /free sign-up goes to its piece's link, not /free.
     sales: sales.filter(keepSale).map((s) => ({ kind: s.out.kind, amount: s.out.amount, via: sc.on && s.via?.lead_page ? { ...s.via, lead_page: null } : s.via })), clickSlug, clickPiece,
@@ -809,7 +828,9 @@ async function landingView(db, rg, nowMs = Date.now(), sc = NO_SCOPE) {
   const na = [
     ...(nv.length ? [`macframes.io words with no video (${nv.slice(0, 5).join(', ')}${nv.length > 5 ? ` and ${nv.length - 5} more` : ''})`] : []),
     ...(redirects.some((x) => Number(x.n) > 0) ? ['macframes.io redirects (/pay, /plan)'] : []),
-    'lead form pages (/free, /waitlist)',
+    // Lead form visits and sign-ups with no video word, /r/ account link or platform referrer have no platform.
+    // Always named when a filter is on (a rule, not a count): such visits and sign-ups are left out of the filtered numbers.
+    visits == null ? 'lead form pages (/free, /waitlist)' : 'lead form pages (/free, /waitlist): visits and sign-ups with no video word, /r/ link or platform referrer',
   ];
   return { ok: true, ...rangeOut(rg), ...out, mf_note: mf ? null : 'macframes.io numbers could not be read just now.', scope: scopeOut(sc, na) };
 }

@@ -18,6 +18,7 @@ import { FILE_PREFIX, serveProofFile, uploadProofFile } from './prooffiles.js';
 import { MONITOR, handleMonitor } from './monitor.js';
 import { handleTwilioAnswer, ROUTE as TWILIO_ANSWER } from './twilioanswer.js';
 import { signupRoute, SIGNUP_PATHS } from './signup.js';
+import { withOptinVisit } from './optinvisits.js';
 // Root tracker links whose wrangler.jsonc route is <slug>* (so ?utm_source= links reach us); other paths under them pass to the main site.
 const WIDE_SLUG_ROUTES = ['ai-agents-hacking', 'astra-seedance', 'astra-ugc-ads', 'astra62-test', 'fable52-motion', 'jonmacbiz', 'macframes', 'mythos52', 'watchigai'];
 import { routeB2B, sendDueReminders, retryFailedCancels, macframesSite, MF_HOSTS } from './b2b.js';
@@ -163,16 +164,17 @@ export default {
     if (url.pathname === '/checkout') return checkoutRedirect(request, env, ctx); // Commas close link (Skool DM sales), tracked; every other path under the checkout* route is the main site's
     if (url.pathname === '/threads') return threadsRedirect(request, env, ctx); // Threads bio (@jonmacofficial), tracked; every other path under the threads* route is the main site's
     // Free guides page and its one-link-per-account /r/<code> (t_4aa9d1b07c5c4708); other paths under them go to the main site below.
-    if (url.pathname === '/resources' || url.pathname === '/resources/') return hubPage(request, env); // same hub as /free (t_8595ac15ec2d46bf), keeps ?src=
-    if (url.pathname === '/resources/viral' || url.pathname === '/resources/viral/') return viralGuidePage(request, env);
-    if (url.pathname === '/resources/addons' || url.pathname === '/resources/addons/') return addonsPage(request, env); // ADDONS reel (remake-2)
+    // Every email opt-in page view (GET, 200) is logged in optin_visits and gets the jm_vid cookie (src/optinvisits.js, t_910aa610e8bd4128).
+    if (url.pathname === '/resources' || url.pathname === '/resources/') return withOptinVisit(request, env, ctx, await hubPage(request, env)); // same hub as /free (t_8595ac15ec2d46bf), keeps ?src=
+    if (url.pathname === '/resources/viral' || url.pathname === '/resources/viral/') return withOptinVisit(request, env, ctx, await viralGuidePage(request, env));
+    if (url.pathname === '/resources/addons' || url.pathname === '/resources/addons/') return withOptinVisit(request, env, ctx, await addonsPage(request, env)); // ADDONS reel (remake-2)
     if (url.pathname.startsWith('/r/')) { const r = await resourcesRedirect(request, env, ctx); if (r) return r; }
-    { const g = await guideRoute(request, env); if (g) return g; } // /free/<slug> guide pages; /resources/<slug> moves there
+    { const g = await guideRoute(request, env); if (g) return withOptinVisit(request, env, ctx, g); } // /free/<slug> guide pages; /resources/<slug> moves there (a 301: not logged)
     // Skool short links and the /track page (src/skool.js).
     if (url.pathname.startsWith('/s/')) return skoolRedirect(request, env, ctx);
     if (url.pathname === '/skool' || url.pathname === '/skool/') return skoolHome(request, env, ctx); // jonmac.ai/skool -> AI Video Lab
     // Video description pages /free, /waitlist, /sponsor (t_fdf764ab90b54efd, src/signup.js); other paths under their wildcard routes go to the main site below.
-    { const page = await signupRoute(request, env); if (page) return page; }
+    { const page = await signupRoute(request, env); if (page) return withOptinVisit(request, env, ctx, page); } // GET /free, /waitlist logged; POST and /sponsor unchanged
     // Unlisted Reviewer Bonus Vault (Jon 2026-11-27): static page + 3 allowlisted downloads, X-Robots-Tag noindex.
     if (url.pathname === REVIEWER_VAULT || url.pathname.startsWith(`${REVIEWER_VAULT}/`)) {
       if (request.method !== 'GET' && request.method !== 'HEAD') {
