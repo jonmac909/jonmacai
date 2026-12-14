@@ -281,6 +281,10 @@ export const renewalNote = (p) => (p.renewal_revenue > 0 ? `<br><small class="mu
 export const upsellsOf = (v, wired) => (wired?.upsells ? int(v) : 'not connected');
 // Upsell count and its $ (Commas Clone funnel, already inside Revenue): "3 &middot; $1,291".
 export const upsellsMoney = (n, usd, wired) => (wired?.upsells ? `${int(n)} &middot; ${money(usd)}` : 'not connected');
+// YouTube platform KPIs (t_6753680821b64fa7): Impressions, CTR (weighted by impressions), AVD and AVP (weighted by views)
+// over the pieces that have them, mostly YouTube Studio lifetime snapshots: the note says as of which day and for how many.
+export const ytKpiRow = (k = {}) => `<div class="tkstats">${stat('Impressions', ytVal(k.impressions || null, int))}${stat('CTR', ytVal(k.ctr, pct))}${stat('AVD', ytVal(k.avd, dur))}${stat('AVP', ytVal(k.avp, pct))}</div>`
+  + (k.studio_pieces ? `<p class="mut tknote">YouTube Studio, since published, as of ${esc(k.studio_as_of || '')}: ${int(k.studio_pieces)} videos</p>` : '');
 export const totalsRow = (t = {}, w, star = true) => `<div class="tkstats">${stat('Views', viewsCell(t, star))}${stat('Total Clicks', int(t.clicks))}${stat('Unique Clicks', int(t.unique_clicks))}${stat('Leads', int(t.leads))}${stat('Sales', int(t.joins))}${stat('Sales CR C\u2192S', crPct(t.joins, t.clicks))}${stat('Upsells', upsellsMoney(t.upsells, t.upsell_revenue, w))}${stat('Revenue', money(t.revenue))}</div>`;
 const card = (title, body, extra = '') => `<section class="card tkcard">${title ? `<div class="hd"><h2>${esc(title)}</h2>${extra ? `<span class="sp">${extra}</span>` : ''}</div>` : ''}${body}</section>`;
 const empty = (text = 'No data yet') => `<p class="mut tkempty">${esc(text)}</p>`;
@@ -484,7 +488,7 @@ ${yt ? ytCells(p) : ''}
     ? `<div class="tkwrap"><table class="tktable"><thead><tr>${th}</tr></thead><tbody>${rows}${shRow}</tbody></table></div>`
     : empty(all.length ? 'No pieces match these filters' : 'No data yet');
   const name = body.platform?.name || body.name || platformLabel(code);
-  return `<p class="tkcrumb"><a href="#track${esc(fq)}">All platforms</a> / ${esc(name)}</p>${card(name, totalsRow(body.kpis || body.totals, body.wired))}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}${unmatchedCard(code, body, !!(tk.ftag || tk.fformat || tk.fposted))}`;
+  return `<p class="tkcrumb"><a href="#track${esc(fq)}">All platforms</a> / ${esc(name)}</p>${card(name, `${totalsRow(body.kpis || body.totals, body.wired)}${yt ? ytKpiRow(body.kpis || body.totals) : ''}`)}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}${unmatchedCard(code, body, !!(tk.ftag || tk.fformat || tk.fposted))}`;
 }
 
 function pieceView(body, tk, skool, rg = {}) {

@@ -11,7 +11,7 @@
 //
 // Guardrail (real humans stay): a row with a YouTube referrer or on a YouTube link, an Instagram in-app click from a home or
 // mobile network, one that matches a Skool lead (same link and ip or ua), or a buyer's click (tr_sales visitor_id / matched click) is flagged only for a clear bot reason
-// (bot_ua, fake_ua, bot_ip, datacenter, self_test, sweep, scanner). A burst or publish match on such a row is left kept and listed.
+// (bot_ua, fake_ua, bot_ip, datacenter, self_test, sweep, scanner, relay). A burst or publish match on such a row is left kept and listed.
 // Lead, buyer and Instagram in-app clicks are never scanner, burst or publish (flagNeighbours scannerExempt, as Track's read-time
 // scanner rule). A stored scanner flag that no longer matches (posted_at moved, a lead or sale came later) is relabelled to the
 // row's current reason or cleared (is_bot = 0): the only flag this script ever clears.
@@ -61,7 +61,7 @@ const piecePosted = new Map(T.pieces.map((p) => [String(p.id), p.posted_at]));
 const saleVids = new Set(T.sales.map((s) => s.visitor_id).filter(Boolean));
 const saleClicks = new Set(T.sales.map((s) => s.matched_click).filter((x) => x != null).map(String));
 const leadKeys = new Set(T.leads.flatMap((l) => [l.ip && `${l.slug}|ip|${l.ip}`, l.ua && `${l.slug}|ua|${l.ua}`].filter(Boolean)));
-const CLEAR = new Set(['bot_ua', 'fake_ua', 'bot_ip', 'datacenter', 'self_test', 'sweep', 'scanner']); // scanner = the read-time rule Track already applied
+const CLEAR = new Set(['bot_ua', 'fake_ua', 'bot_ip', 'datacenter', 'self_test', 'sweep', 'scanner', 'relay']); // scanner = the read-time rule Track already applied
 const IG_APP = /Instagram/;
 const lead = (table, r) => table === 'skool_clicks' && ((r.ip != null && leadKeys.has(`${r.slug}|ip|${r.ip}`)) || (r.ua != null && leadKeys.has(`${r.slug}|ua|${r.ua}`)));
 const buyer = (table, r) => !!(r.visitor_id && saleVids.has(r.visitor_id)) || saleClicks.has(String(table === 'tr_clicks' ? r.id : -r.id));
@@ -108,7 +108,7 @@ for (const [table, rows, linkCol] of [['skool_clicks', T.sc, 'slug'], ['tr_click
     // A stored scanner that no longer matches, or a stored burst / publish on a click that is now a lead, buyer or IG in-app.
     // Team rows keep their flag; a row Track's read-time sweep drops (it groups every row, team and flagged too) becomes sweep.
     if (!team && oldBot === 1 && !reason && sweepAll.has(sweepKey(r))) reason = 'sweep';
-    const rescan = !team && oldBot === 1 && reason !== r.bot_reason && (r.bot_reason === 'scanner' || (['burst', 'publish'].includes(r.bot_reason) && exempt(r)));
+    const rescan = !team && oldBot === 1 && reason !== r.bot_reason && (r.bot_reason === 'scanner' || (['burst', 'publish', 'relay'].includes(r.bot_reason) && exempt(r)));
     const bot = rescan ? (reason ? 1 : 0) : oldBot || (reason ? 1 : 0);
     const now = team ? 'team' : bot ? `bot:${oldBot && !rescan ? r.bot_reason : reason}` : 'kept';
     bump(counts, `${table}|${now}`);

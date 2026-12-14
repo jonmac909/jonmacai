@@ -6,6 +6,7 @@
 // the Track health check (GET /dashboard/api/track2/insights) lists any link no piece owns (untracked_links).
 import { createLink, upsertPiece } from './trackv2.js';
 import { syncScannerFlags } from './trackfilter.js';
+import { ytAutoTags } from './trackv2_collect.js';
 
 export const LINK_TARGET = 'https://www.skool.com/jonmac/about'; // where a link-named piece's own /go code sends clicks
 // A piece made for a link with no post of its own: external id "link:<slug>", title "jonmac.ai/<slug>". A real post that
@@ -33,7 +34,10 @@ export async function ensureTracked(db, link, nowMs = Date.now()) {
   const byId = (platform, externalId) => db.prepare('SELECT * FROM tr_pieces WHERE platform = ? AND external_id = ?').bind(platform, externalId).first();
   const vid = code === 'yt' ? ytId(link.youtube_url) : '';
   let piece = vid ? await byId('yt', vid) : null;
-  if (!piece && vid) piece = await upsertPiece(db, { platform: 'yt', external_id: vid, title: link.title || null, url: `https://www.youtube.com/watch?v=${vid}` }, nowMs);
+  // A video Track has not seen yet (often an older one the hourly feed never lists): tagged from its title now, as the feed
+  // tags (a /shorts/ URL is a Short, else long: a description word link sits under a long video); its posted date and views come from the next GPU1 import, which
+  // reads every undated video by id from the YouTube Data API (ingestPublic counts.bare, t_6753680821b64fa7).
+  if (!piece && vid) piece = await upsertPiece(db, { platform: 'yt', external_id: vid, title: link.title || null, url: `https://www.youtube.com/watch?v=${vid}`, tags: ytAutoTags(link.title, /\/shorts\//i.test(String(link.youtube_url || '')) ? 'short' : 'long') }, nowMs);
   if (!piece) piece = await byId(code, PLACEHOLDER + slug) || await upsertPiece(db, { platform: code, external_id: PLACEHOLDER + slug, title: `jonmac.ai/${slug}`, url: `https://jonmac.ai/${slug}` }, nowMs);
   if (!piece.short_code) await createLink(db, piece.id, LINK_TARGET, nowMs);
   await db.prepare('INSERT OR IGNORE INTO tr_slug_pieces (slug, piece_id, created_at) VALUES (?, ?, ?)').bind(slug, piece.id, new Date(nowMs).toISOString()).run();
