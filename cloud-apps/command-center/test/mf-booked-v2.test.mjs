@@ -124,7 +124,7 @@ test('planted: grades save to D1 and show in /dash/b2b with their labels, escape
   for (const s of ['Publishing consistency', 'Good', 'Turning views into booked calls', 'Needs work']) assert.ok(html.includes(s), s);
   // every grade area on the page is one the API accepts and the dashboard labels
   assert.deepEqual(pages.GRADES.map(([k]) => k), b2b.GRADE_AREAS.map(([k]) => k));
-  const page = await (await mf(env, '/booked')).text();
+  const page = await (await mf(env, '/prep')).text();
   for (const [k] of pages.GRADES) assert.equal((page.match(new RegExp(`<input type="radio" name="${k}" value="(good|ok|needs_work)">`, 'g')) || []).length, 3, k);
   assert.equal((page.match(/<span class="dot d-(good|ok|needs_work)" aria-hidden="true"><\/span>/g) || []).length, 12, 'colored dots on every tile');
 });
@@ -140,7 +140,7 @@ test('planted: caps and validation (question 500, links 10, unknown grade) still
     { kind: 'links', links: ['javascript:alert(1)'] },
   ]) assert.equal((await pc(env, body)).status, 400, JSON.stringify(body).slice(0, 60));
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM b2b_precall').first()).n, 0);
-  const page = await (await mf(env, '/booked')).text();
+  const page = await (await mf(env, '/prep')).text();
   assert.equal((page.match(/name="q[123]" maxlength="500"/g) || []).length, 3);
   assert.match(page, /placeholder="Paste a link to your YouTube channel, Instagram, or website"/);
 });
@@ -152,9 +152,9 @@ test('planted: rate limit still applies (11th post from one IP in an hour = 429)
   assert.equal((await pc(env, body, '192.0.2.77')).status, 429);
 });
 
-test('layout (cloned 2026-12-14): calendar, video, Next Steps card, optional cards, footer; no prices, noindex, no Google images', async () => {
+test('layout (cloned 2026-12-14): calendar, video, Next Steps card, prep link, footer; no prices, noindex, no Google images', async () => {
   const h = await (await mf({ DB: sqliteD1() }, '/booked')).text();
-  const order = ['class="vc-glow"', 'class="bk-top"', 'id="bkh"', 'id="calBtns"', 'id="bkd"', 'id="video"', 'id="next"', 'id="optional"', 'id="pf"', 'id="links"', 'class="foot bkf"'];
+  const order = ['class="vc-glow"', 'class="bk-top"', 'id="bkh"', 'id="calBtns"', 'id="bkd"', 'id="video"', 'id="next"', 'id="prepCta"', 'class="foot bkf"'];
   const at = order.map((s) => h.indexOf(s));
   assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), JSON.stringify(at));
   assert.doesNotMatch(h, /class="arw"|class="mock"|class="mk-/, 'no step arrows or Gmail drawing');
@@ -200,5 +200,8 @@ test('planted: the page script survives the bundler (esbuild keepNames adds __na
   assert.notEqual(bundled, html, 'injection point found');
   const p = runPage(bundled, `?start=${encodeURIComponent(START)}`);
   assert.match(p.get('bkWhen').textContent, /\(30 minutes\)$/, 'script ran past mfCal');
-  assert.equal(typeof p.get('pf').on.submit, 'function', 'Step 3 form handler attached (no GET fallback)');
+  // the questions and links forms run on /prep now (same script, same handlers)
+  const pp = runPage(await (await mf({ DB: sqliteD1() }, '/prep')).text(), '?lead=l_0123456789abcdef');
+  assert.equal(typeof pp.get('pf').on.submit, 'function', '/prep questions form handler attached (no GET fallback)');
+  assert.equal(typeof pp.get('lf').on.submit, 'function', '/prep links form handler attached');
 });

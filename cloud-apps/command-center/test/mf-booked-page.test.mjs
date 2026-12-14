@@ -19,7 +19,7 @@ let ipN = 0;
 const pc = (env, body, ip) => mf(env, '/api/b2b/precall', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip || `198.51.100.${(ipN++ % 200) + 1}` }, body: typeof body === 'string' ? body : JSON.stringify(body) });
 const ANS = { kind: 'answers', questions: ['How fast can we launch?', 'Who runs it after month 3?', ''], grades: { publishing: 'ok', hours: 'needs_work', calls: 'needs_work', topics: 'good' } };
 
-test('page: noindex, cloned layout (Jon 2026-12-14): logo, calendar H1, video, Next Steps card, then the optional section', async () => {
+test('page: noindex, cloned layout (Jon 2026-12-14): logo, calendar H1, video, Next Steps card, the prep link; the optional forms are on /prep', async () => {
   const h = await page();
   const t = txt(h);
   assert.match(h, /<meta name="robots" content="noindex, nofollow">/);
@@ -28,7 +28,7 @@ test('page: noindex, cloned layout (Jon 2026-12-14): logo, calendar H1, video, N
   assert.ok(t.includes('<h1 id="bkh">Add this call to your calendar</h1>'));
   assert.ok(t.includes('<h2 class="sh" id="vh">Watch this video</h2>'));
   assert.ok(t.includes('<h2 id="nh">Next Steps</h2>'));
-  const order = ['class="bk-top"', 'id="bkh"', 'id="calBtns"', 'id="calNone"', 'id="bkd"', 'id="video"', 'class="vsl"', 'id="next"', 'id="nConfirm"', 'id="optional"', 'id="pf"', 'id="links"', 'class="foot bkf"'];
+  const order = ['class="bk-top"', 'id="bkh"', 'id="calBtns"', 'id="calNone"', 'id="bkd"', 'id="video"', 'class="vsl"', 'id="next"', 'id="nConfirm"', 'id="prepCta"', 'class="foot bkf"'];
   const at = order.map((k) => t.indexOf(k));
   assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), `order: ${order.filter((k, i) => at[i] < 0)}`);
   assert.doesNotMatch(h, /id="step-4"|data-yt=/, 'no Step 4 videos');
@@ -37,8 +37,12 @@ test('page: noindex, cloned layout (Jon 2026-12-14): logo, calendar H1, video, N
     "<li>Google may send the invite as 'Invitation from an unknown sender'. Open it, click Add to calendar, then Yes.</li>",
     '<li>This is a video call. Join from a computer, somewhere quiet, with your camera on, not while driving. Plan for 30 minutes.</li>',
     '<li>If someone decides with you, like a partner, open the event in your calendar and add them to the invite.</li>',
-    '<li>Optional: <a href="#optional">send Jon 3 questions and your channel links</a> so the demo starts with what matters most to you.</li>',
-    'The agenda, how MacFrames works, and what to have ready. Also at <a href="/prep">macframes.io/prep</a>.',
+    '<p class="vprep vc-in" id="prepCta"><a href="/prep#optional" data-prep="#optional">Optional: help Jon prepare for your call</a> Send 3 questions and your channel links on the prep page.</p>',
+    'The agenda, how MacFrames works, and what to have ready. Also at <a href="/prep" data-prep="">macframes.io/prep</a>.',
+  ]) assert.ok(t.includes(s), s);
+  // the optional forms moved unchanged to /prep#optional (card t_4e9e4ddf18e54f39)
+  const pt = txt(await (await mf({ DB: sqliteD1() }, '/prep')).text());
+  for (const s of [
     '<h2 id="oph">Optional: help Jon prepare</h2>',
     'Not required. If you have a few minutes, this helps Jon make the demo as useful as possible.',
     "Add 3 questions you want answered on the demo, then rate 4 areas of your content system so Jon starts with what matters most to you.",
@@ -47,8 +51,9 @@ test('page: noindex, cloned layout (Jon 2026-12-14): logo, calendar H1, video, N
     '<h3 class="sh" id="lh">Share your channels / content</h3>',
     "If you haven't shared your links yet, send them at least 24 hours before our call so we can review your channel before we meet.",
     '>+ Add another link</button>', '>Send links</button>', "<p>Got it. We'll review these before your call.</p>", '>Add more links</button>',
-  ]) assert.ok(t.includes(s), s);
-  assert.equal((h.match(/name="q[123]"/g) || []).length, 3);
+  ]) assert.ok(pt.includes(s), s);
+  assert.equal((pt.match(/name="q[123]"/g) || []).length, 3);
+  assert.equal((h.match(/name="q[123]"|id="optional"|id="links"|id="pf"|id="lf"/g) || []).length, 0, '/booked has no forms');
   assert.match(h, /class="foot bkf"[\s\S]*macframes-logo-dark\.png/,'MacFrames footer with the logo');
   assert.match(h, /href="\/apply\/brand\/macframes-icon-32\.png"/, 'favicon');
   assert.deepEqual(priceProblems(h), []);
@@ -59,8 +64,8 @@ test('page: noindex, cloned layout (Jon 2026-12-14): logo, calendar H1, video, N
   assert.doesNotMatch(s, /Check your email for your confirmation/);
 });
 
-test('Step 3 grades: 4 areas x Good / OK / Needs work with the exact descriptions', async () => {
-  const t = txt(await page());
+test('Step 3 grades (now on /prep): 4 areas x Good / OK / Needs work with the exact descriptions', async () => {
+  const t = txt(await (await mf({ DB: sqliteD1() }, '/prep')).text());
   const areas = [...t.matchAll(/<legend>([^<]+)<\/legend><div class="gt">([\s\S]*?)<\/div><\/fieldset>/g)].map((m) => [m[1], [...m[2].matchAll(/value="(\w+)"><span class="gl"><span class="dot d-\w+" aria-hidden="true"><\/span>([^<]+)<\/span><span class="gd">([^<]+)<\/span>/g)].map((x) => `${x[1]}|${x[2]}|${x[3]}`)]);
   assert.deepEqual(areas, [
     ['Publishing consistency', ['good|Good|We publish Shorts and Longs every week on schedule.', 'ok|OK|We post when we find time.', 'needs_work|Needs work|Months go by or we stopped posting.']],
