@@ -65,7 +65,7 @@ test('planted: team IP, team cookie and own-agent clicks are removed by reason, 
 
   const a = (await api(env, '/audit?range=7d')).body;
   assert.equal(a.ok, true);
-  assert.deepEqual(a.removed, { team_ip: 1, team_cookie: 1, bot_ua: 1, team_referrer: 0, sweep: 0, datacenter: 0, scanner: 0, flagged: 0 });
+  assert.deepEqual(a.removed, { country: 0, team_ip: 1, team_cookie: 1, bot_ua: 1, team_referrer: 0, sweep: 0, datacenter: 0, scanner: 0, flagged: 0 });
   assert.equal(a.kept, 1);
   assert.equal(a.total, 4);
   assert.equal(sum(a.removed) + a.kept, a.total);
@@ -84,7 +84,7 @@ test('planted: short-link clicks (jonmac.ai/<slug>) follow the same filter and a
   await click(env, '/vid', { ip: '198.51.100.21' }); // outside
   await db.prepare('INSERT INTO skool_clicks (slug, at, ip, ua) VALUES (?, ?, ?, ?)').bind('vid', new Date(Date.now() - 7200e3).toISOString(), TEAM_IP, CHROME).run(); // stored before the IP was listed
   const a = (await api(env, '/audit?range=7d')).body;
-  assert.deepEqual(a.by_table.links.removed, { team_ip: 1, team_cookie: 1, bot_ua: 0, team_referrer: 0, sweep: 0, datacenter: 0, scanner: 0, flagged: 0 });
+  assert.deepEqual(a.by_table.links.removed, { country: 0, team_ip: 1, team_cookie: 1, bot_ua: 0, team_referrer: 0, sweep: 0, datacenter: 0, scanner: 0, flagged: 0 });
   assert.equal(a.by_table.links.kept, 1);
   assert.equal(a.total, 3);
   assert.equal(sum(a.removed) + a.kept, a.total);

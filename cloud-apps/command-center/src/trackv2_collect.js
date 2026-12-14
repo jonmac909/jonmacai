@@ -234,7 +234,7 @@ export async function recordSale(db, s, nowMs = Date.now()) {
   const from = iso(saleMs - WINDOW_DAYS * 864e5);
   const F = s.visitor_id ? await clickFilter(db, 'tr_clicks') : null; // a team or own-tool click never claims a sale
   const clicks = s.visitor_id
-    ? (await db.prepare(`SELECT id, at, piece_id, visitor_id FROM tr_clicks WHERE visitor_id = ? AND at >= ? AND at <= ? AND ${F.clause}`).bind(s.visitor_id, from, s.at, ...F.params).all()).results || []
+    ? (await db.prepare(`SELECT id, at, piece_id, visitor_id FROM tr_clicks WHERE visitor_id = ? AND at >= ? AND at <= ? AND ${F.saleClause}`).bind(s.visitor_id, from, s.at, ...F.params).all()).results || []
     : [];
   const hit = attributeSale(s, clicks);
   const r = await saleStmt(db, s, hit, nowMs).run();

@@ -418,7 +418,7 @@ async function applyLeadMatches(db, candidates) {
               F ??= await clickFilter(db, 'skool_clicks', 'k');
               const minAt = iso(Math.max(leadMs - ESTIMATE_HOURS * 3600e3, fromMs));
               try {
-                const cs = (await db.prepare(`SELECT k.slug FROM skool_clicks k WHERE k.ip = ? AND k.at >= ? AND k.at <= ? AND ${F.clause} ORDER BY k.at DESC LIMIT 20`)
+                const cs = (await db.prepare(`SELECT k.slug FROM skool_clicks k WHERE k.ip = ? AND k.at >= ? AND k.at <= ? AND ${F.saleClause} ORDER BY k.at DESC LIMIT 20`)
                   .bind(r.ip, minAt, r.at, ...F.params).all()).results || [];
                 const hit = cs.find((c) => !GENERIC_LEADS.has(c.slug) && codeOf.has(c.slug));
                 if (hit) slug = hit.slug;
@@ -1259,7 +1259,7 @@ async function wordClicks(db, from, sale, keys) {
   try {
     const F = await clickFilter(db, 'skool_clicks', 'k');
     const rows = (await db.prepare(`SELECT k.id, k.at, k.slug, k.visitor_id, v.email, v.ig_handle FROM skool_clicks k LEFT JOIN tr_visitors v ON v.visitor_id = k.visitor_id
-      WHERE k.visitor_id IS NOT NULL AND k.at >= ? AND k.at <= ? AND (k.visitor_id = ? OR (v.email IS NOT NULL AND v.email = ?) OR (v.ig_handle IS NOT NULL AND v.ig_handle = ?)) AND ${F.clause}`)
+      WHERE k.visitor_id IS NOT NULL AND k.at >= ? AND k.at <= ? AND (k.visitor_id = ? OR (v.email IS NOT NULL AND v.email = ?) OR (v.ig_handle IS NOT NULL AND v.ig_handle = ?)) AND ${F.saleClause}`)
       .bind(from, sale.at, ...keys, ...F.params).all()).results || [];
     if (!rows.length) return [];
     const own = await slugOwners(db, new Set(rows.map((r) => r.slug)));
@@ -1289,7 +1289,7 @@ async function leadClicks(db, from, sale) {
       if (!Number.isFinite(leadMs)) return [];
       F ??= await clickFilter(db, 'skool_clicks', 'k');
       const minAt = iso(Number.isFinite(fromMs) ? Math.max(leadMs - ESTIMATE_HOURS * 3600e3, fromMs) : leadMs - ESTIMATE_HOURS * 3600e3);
-      return (await db.prepare(`SELECT k.id, k.slug, k.at FROM skool_clicks k WHERE k.ip = ? AND k.at >= ? AND k.at <= ? AND ${F.clause} ORDER BY k.at DESC LIMIT 20`)
+      return (await db.prepare(`SELECT k.id, k.slug, k.at FROM skool_clicks k WHERE k.ip = ? AND k.at >= ? AND k.at <= ? AND ${F.saleClause} ORDER BY k.at DESC LIMIT 20`)
         .bind(lead.ip, minAt, lead.at, ...F.params).all()).results || [];
     };
     const cands = [];
@@ -1341,7 +1341,7 @@ export async function matchSale(db, saleId, { words = true } = {}) {
   const from = iso(saleMs - WINDOW_DAYS * 864e5);
   const F = await clickFilter(db, 'tr_clicks', 'c'); // a team or own-tool click never claims a sale
   const clicks = (await db.prepare(`SELECT c.id, c.at, c.piece_id, c.visitor_id, v.email, v.ig_handle FROM tr_clicks c LEFT JOIN tr_visitors v ON v.visitor_id = c.visitor_id
-    WHERE c.at >= ? AND c.at <= ? AND (c.visitor_id = ? OR (v.email IS NOT NULL AND v.email = ?) OR (v.ig_handle IS NOT NULL AND v.ig_handle = ?)) AND ${F.clause}`)
+    WHERE c.at >= ? AND c.at <= ? AND (c.visitor_id = ? OR (v.email IS NOT NULL AND v.email = ?) OR (v.ig_handle IS NOT NULL AND v.ig_handle = ?)) AND ${F.saleClause}`)
     .bind(from, sale.at, sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '', ...F.params).all()).results;
   if (words) {
     clicks.push(...await wordClicks(db, from, sale, [sale.visitor_id || '', low(sale.email) || '', low(sale.ig_handle) || '']));

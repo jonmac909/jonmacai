@@ -299,9 +299,9 @@ async function rosterSales(db, from, zap) {
 
 // The 24 h last-click estimate, shared by /track (trackerData) and the Track tiles (src/trackv2_api.js looseSales):
 // filtered clicks (team, bot, sweep: clickFilter) from 24 h before the oldest sale to the newest, newest first; a test-link
-// click never claims a real sale.
+// click never claims a real sale. F.saleClause: a click left out of click counts by country (India) still claims its sale.
 async function clickWindow(db, F, testSlugs, oldestAt, newestAt) {
-  const read = (cols) => db.prepare(`SELECT ${cols} FROM skool_clicks WHERE at >= ? AND at <= ? AND ${F.clause} ORDER BY at DESC LIMIT 50000`)
+  const read = (cols) => db.prepare(`SELECT ${cols} FROM skool_clicks WHERE at >= ? AND at <= ? AND ${F.saleClause} ORDER BY at DESC LIMIT 50000`)
     .bind(iso(Date.parse(oldestAt) - ESTIMATE_HOURS * 3600e3), newestAt, ...F.params).all();
   let rows;
   try { rows = (await read('slug, at, country, city, referrer, ip')).results || []; }
@@ -466,7 +466,7 @@ export async function trackerData(db, nowMs = Date.now()) {
     if (hit) return hit.slug;
     if (oldestSaleAt && lead.at < oldestSaleAt && saleEmails.has(low(lead.email))) {
       try {
-        const rows = (await db.prepare(`SELECT slug FROM skool_clicks WHERE ip = ? AND at >= ? AND at <= ? AND ${F.clause} ORDER BY at DESC LIMIT 20`)
+        const rows = (await db.prepare(`SELECT slug FROM skool_clicks WHERE ip = ? AND at >= ? AND at <= ? AND ${F.saleClause} ORDER BY at DESC LIMIT 20`)
           .bind(lead.ip, fromAt, lead.at, ...F.params).all()).results || [];
         const c = rows.find((r) => known.has(r.slug) && !GENERIC_LEADS.has(r.slug));
         if (c) return c.slug;
