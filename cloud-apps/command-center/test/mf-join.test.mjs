@@ -281,6 +281,8 @@ function checkoutFaults(html) {
   if (!cta) out.push('#checkout has no /join/booking CTA button');
   else if (!/book/i.test(cta[1])) out.push('#checkout CTA does not say book');
   if (!/document\.querySelector\('#checkout \[data-checkout-cta\]'\)/.test(html)) out.push('sticky bar hides for the whole #checkout, not for its CTA');
+  // desktop has no sticky bar: the "No thanks" line at the page end carries a booking link too
+  if (!/<a [^>]*data-nothanks-book=""[^>]*href="\/join\/booking"[\s\S]{0,400}href="\/join\/confirm"/.test(html.slice(end))) out.push('page end shows only "No thanks"');
   return out;
 }
 
@@ -288,12 +290,13 @@ test('QC 1: /join/bridge #checkout has a /join/booking CTA and the phone sticky 
   const html = await (await mf('/join/bridge')).text();
   assert.deepEqual(checkoutFaults(html), []);
   // planted: the old page (no CTA in #checkout, bar hidden for all of #checkout)
-  const old = html.replace(/<a class="edu-cta[^"]*"[^>]*data-checkout-cta=""[^>]*>[\s\S]*?<\/a>/, '').replace("document.querySelector('#checkout [data-checkout-cta]')", "document.getElementById('checkout')");
+  const old = html.replace(/<a class="edu-cta[^"]*"[^>]*data-checkout-cta=""[^>]*>[\s\S]*?<\/a>/, '').replace("document.querySelector('#checkout [data-checkout-cta]')", "document.getElementById('checkout')").replace(/<a [^>]*data-nothanks-book=""[^>]*>[\s\S]*?<\/a>/, '');
   assert.notEqual(old, html);
-  assert.equal(checkoutFaults(old).length, 2);
+  assert.equal(checkoutFaults(old).length, 3);
 });
 
-test('QC 2-4: Jon photos are full-bleed, the box pill is opaque, the booking backdrop is light', async () => {
+const HAS_PIL = spawnSync(PY, ['-I', '-c', 'import PIL'], { encoding: 'utf8' }).status === 0;
+test('QC 2-4: Jon photos are full-bleed, the box pill is opaque, the booking backdrop is light', { skip: HAS_PIL ? false : 'needs python with Pillow (pip install pillow) to read the webp pixels' }, async () => {
   const s = imageStats(imageSpecs());
   assert.deepEqual(imageFaults(s), []);
   // the hero LIVE card uses the 16:10 frame on both /join and /join/v2; Step 3 and the host card keep the real portrait/square
