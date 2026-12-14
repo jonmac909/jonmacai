@@ -389,3 +389,17 @@ test('Dec 19 reel DMs (ig-dm-dec19-1214): tabsigreels, cartoonigai, reportigdail
     assert.equal((await go(e, `/${word}ig`, { auth: null })).status, 302, word + 'ig still works');
   }
 });
+
+test('Dec 19 @jonmacbiz reel DM (ig-dm-dec19-biz-1214): connect* route checked in, connectig 302 to Skool with Instagram tags and a Track click', async () => {
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.ok(cfg.includes('"pattern": "jonmac.ai/connect*"'), 'connect* route in wrangler.jsonc, so a deploy keeps it');
+  const e = env({ APEX: apex([]) });
+  assert.equal((await reg(e, { word: 'connect', title: '5 Tools You Need to Connect to Claude' })).status, 201);
+  const r = await go(e, '/connectig', { auth: null });
+  assert.equal(r.status, 302);
+  const u = new URL(r.headers.get('Location'));
+  assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/about');
+  assert.deepEqual(Object.fromEntries(u.searchParams), { utm_source: 'instagram', utm_medium: 'video', utm_campaign: 'connect' });
+  assert.equal(await clicks(e, 'connectig'), 1);
+  assert.equal((await go(e, '/connect', { auth: null })).status, 302, 'YouTube link connect still works');
+});
