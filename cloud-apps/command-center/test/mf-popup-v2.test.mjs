@@ -228,7 +228,7 @@ test('CSV cells: = + - @ tab and CR are neutralised; quotes doubled; empty answe
   assert.match(csv.split('\r\n')[1], /"x","",""/, 'missing answers: empty cells');
 });
 
-test('Track page: Form replies in the macframes section, filters, + to see every answer, drop-off by question, no em dash', () => {
+test('Track page: Form replies in the macframes section, filters, every answer in its own column, drop-off by question, no em dash', () => {
   const rows = [
     { id: 's_1', kind: 'session', at: '2026-12-12T20:00:00Z', time: 'Dec 12, 12:00 PM', name: 'Ann B', email: 'ann@example.com', phone: '+16045550111', status: 'Applied', score: 88, variant: 'd', path: '/go', utm_source: 'meta', utm_campaign: 'c1', booked: true, call_time: 'Dec 14, 10:00 AM', qualified: true, not_fit: false, contact: true, lead_id: 'l_1', max_q: 10, done: true, test: false, answers: { role: 'I run a business or brand', offer: 'Course, $500' } },
     { id: 's_2', kind: 'session', at: '2026-12-12T19:00:00Z', time: 'Dec 12, 11:00 AM', status: 'Partial', score: null, variant: 'd', path: '/go', booked: false, qualified: false, not_fit: false, contact: false, max_q: 3, done: false, test: false, answers: { role: 'I run an agency or serve clients' } },
@@ -248,11 +248,11 @@ test('Track page: Form replies in the macframes section, filters, + to see every
   assert.ok(html.includes('Ann B') && html.includes('88/100') && html.includes('Old Row'), 'old and new rows');
   assert.ok(!html.includes('Test Person'), 'test rows hidden by default'); assert.match(html, /Show test \(1\)/);
   assert.equal(T.emDashes(html), 0, 'no em dash');
-  // + opens every answer; a missing one shows a plain hyphen
-  const tk = T.tkState(ui); T.mfState(tk).open = { s_1: true };
-  html = T.renderTrack({ main: { ok: true }, replies: data }, { view: 'macframes' }, ui);
-  assert.match(html, /<dt>What they sell, and at what price<\/dt><dd>Course, \$500<\/dd>/);
-  assert.match(html, /<dt>Where they post \(old form\)<\/dt><dd>-<\/dd>/);
+  // every answer sits in its own column; a missing one shows a plain hyphen
+  assert.match(html, /<th class="frq frwide">What they sell, and at what price<\/th>/);
+  assert.match(html, /<td class="frq frwide">Course, \$500<\/td>/);
+  assert.match(html, /<th class="frq frwide">Where they post \(old form\)<\/th>/, 'the old lead answered it, so the column shows');
+  assert.match(html, /<td class="frq frwide"><span class="mut">-<\/span><\/td>/);
   // summary and drop-off
   const s = T.frSummary(T.frFilter(rows, {}));
   assert.deepEqual([s.replies, s.contact, s.qualified, s.not_fit, s.booked, s.partial], [4, 2, 2, 1, 1, 1]);
@@ -263,11 +263,9 @@ test('Track page: Form replies in the macframes section, filters, + to see every
   assert.equal(drop[3].stopped, 1, 'the Started (test) stopped at Q4');
   // filters
   assert.equal(T.frFilter(rows, { frtest: true }).length, 5); assert.equal(T.frFilter(rows, { frstatus: 'Not a fit' }).length, 1); assert.equal(T.frFilter(rows, { frvariant: 'none' }).length, 1);
-  // events: the toggle and the filters redraw without a new read
+  // events: the filters redraw without a new read
   let drew = 0, read = 0; const h = { render: () => drew++, reload: () => read++, send: () => {}, go: () => {}, copy: async () => {} };
-  const el = (attrs) => ({ closest: (sel) => (Object.keys(attrs).some((k) => sel === `[${k}]`) ? { dataset: { frtoggle: attrs['data-frtoggle'] } } : null), matches: (sel) => Object.keys(attrs).some((k) => sel === `[${k}]`), ...attrs });
-  assert.equal(T.trackClick({ target: el({ 'data-frtoggle': 's_2' }) }, ui, h), true);
-  assert.equal(T.mfState(T.tkState(ui)).open.s_2, true); assert.equal(drew, 1); assert.equal(read, 0);
+  const el = (attrs) => ({ closest: (sel) => (Object.keys(attrs).some((k) => sel === `[${k}]`) ? { dataset: {} } : null), matches: (sel) => Object.keys(attrs).some((k) => sel === `[${k}]`), ...attrs });
   assert.equal(T.trackChange({ target: { ...el({ 'data-frstatus': 1 }), value: 'Applied' } }, ui, h), true);
   assert.equal(T.trackChange({ target: { ...el({ 'data-frtest': 1 }), checked: true } }, ui, h), true);
   assert.equal(T.mfState(T.tkState(ui)).frstatus, 'Applied'); assert.equal(T.mfState(T.tkState(ui)).frtest, true); assert.equal(read, 0);
