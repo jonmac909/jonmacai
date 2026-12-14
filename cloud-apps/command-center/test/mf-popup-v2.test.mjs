@@ -54,7 +54,7 @@ async function mf(env, path, init = {}) {
 }
 const app = (env, body, ip = '203.0.113.7') => mf(env, '/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip }, body: JSON.stringify({ step: 'app', ...body }) });
 const FINISH = {
-  final: true, last_step: 'q10_timeline', page: '/go', variant: 'd', first_name: 'Qc', last_name: 'Tester', email: 'qc+v2@example.com', phone: '+16045550123', sms_consent: false,
+  final: true, last_step: 'q10_timeline', page: '/go', variant: 'd', first_name: 'Qc', last_name: 'Tester', email: 'qc+v2@example.com', phone: '+16045550123', sms_consent: true,
   social_url: 'youtube.com/@qc', answers: { role: 'business', revenue: '50k_250k', offer: 'Coaching program, $3,000', position: 'owner', invest: 'ready', timeline: 'this_week' },
 };
 

@@ -804,7 +804,7 @@ function appQuestion(q, i, paths) {
   } else if (q.type === 'phone') {
     body = `<div class="aphone"><label class="vh" for="a-cc">Country</label><select class="ain acc" id="a-cc" name="cc" autocomplete="tel-country-code">${APP_COUNTRIES.map(([c, n, d]) => `<option value="${c}:${d}">${esc(n)} +${d}</option>`).join('')}</select>` +
       `<label class="vh" for="a-phone">Cell number</label><input class="ain" type="tel" id="a-phone" name="phone" autocomplete="tel-national" inputmode="tel" maxlength="20" placeholder="(555) 123-4567"></div>` +
-      `<label class="consent"><input type="checkbox" name="sms_consent" value="1" aria-describedby="consent-fine"><span>${esc(CONSENT_TEXT)}</span></label>\n<p class="fine" id="consent-fine">${esc(CONSENT_FINE)} ${consentLinks(paths)}</p>`;
+      `<label class="consent"><input type="checkbox" name="sms_consent" value="1" required aria-required="true" aria-describedby="consent-err consent-fine"><span>${esc(CONSENT_TEXT)}</span></label>\n<p class="cerr" id="consent-err" role="alert"></p>\n<p class="fine" id="consent-fine">${esc(CONSENT_FINE)} ${consentLinks(paths)}</p>`;
   } else if (q.type === 'check') {
     body = `<label class="consent ashow"><input type="checkbox" name="showup" value="1" required><span>${esc(q.check)}</span></label>`;
   }
@@ -873,6 +873,7 @@ html.alock,html.alock body{overflow:hidden}
 .aq .consent{margin-top:16px}.aq .fine{margin:6px 0 4px 32px}
 .ashow{font-size:16px;margin-top:18px!important;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
 .amsg{color:var(--err);font-size:14.5px;margin:12px 0 0}.amsg:empty{display:none}
+.cerr{color:var(--err);font-size:14px;margin:6px 0 0 32px}.cerr:empty{display:none}.consent input[aria-invalid=true]{outline:2px solid var(--err);outline-offset:2px}
 .anav{display:flex;align-items:center;gap:14px;margin-top:20px}
 .anav .btn{width:auto;min-width:112px}
 .ahint{color:var(--muted);font-size:13px}.ahint b{color:var(--ink);font-weight:600}
@@ -957,12 +958,18 @@ export function appClient(C) {
     if (t === 'check') return v ? '' : 'Please tick the box to continue.';
     return '';
   }
+  // The call/SMS box: never pre-ticked, required to book (Jon 2026-12-14). Its error sits right under it.
+  function cbad(q, on) {
+    var c = inp(q, 'sms_consent'), e = q.querySelector('.cerr'); if (!c) return;
+    if (on) c.setAttribute('aria-invalid', 'true'); else c.removeAttribute('aria-invalid');
+    if (e) e.textContent = on ? (C.consentErr || 'Please tick this box to book your call.') : '';
+  }
   function bad(q, on) { [].forEach.call(q.querySelectorAll('.ain'), function (x) { if (on) x.setAttribute('aria-invalid', 'true'); else x.removeAttribute('aria-invalid'); }); }
   function show(i) {
     i = Math.max(0, Math.min(i, qs.length - 1)); st.i = i; save();
     clearTimeout(timer); msg.textContent = ''; root.classList.remove('wide');
     qs.forEach(function (q, k) { q.hidden = k !== i; }); ends.forEach(function (e) { e.hidden = true; });
-    nav.hidden = false; var q = qs[i]; fill(q); bad(q, false);
+    nav.hidden = false; var q = qs[i]; fill(q); bad(q, false); cbad(q, false);
     bar.style.width = Math.round(i / qs.length * 100) + '%';
     prev.disabled = i === 0;
     okBtn.textContent = i === qs.length - 1 ? 'Submit' : 'OK';
@@ -1008,6 +1015,7 @@ export function appClient(C) {
     var q = qs[st.i], v = val(q), err = problem(q, v);
     if (err) { msg.textContent = err; bad(q, true); var f = q.querySelector('.ain'); if (f) f.focus(); return; }
     bad(q, false); msg.textContent = '';
+    if (q.dataset.type === 'phone' && !v.consent) { cbad(q, true); inp(q, 'sms_consent').focus(); return; }
     var id = q.dataset.id; st.a[id] = v; save(); once('app_step', q.dataset.step);
     if (id === 'role' && v === 'starting') return finish('not_fit_role');
     if (id === 'invest' && v === 'no') return finish('not_fit_invest');
@@ -1030,6 +1038,7 @@ export function appClient(C) {
     if (kind === 'qualified') { once('form_submit'); loading(); wait = new Promise(function (r) { setTimeout(r, L.ms); }); }
     Promise.all([sync(true), wait]).then(function (x) {
       var j = x[0]; busy = false; okBtn.disabled = false; clearInterval(spin);
+      if (j && j.error === 'consent_required') { var pi = qs.findIndex(function (x) { return x.dataset.type === 'phone'; }); if (pi >= 0) { if (st.a.phone) st.a.phone.consent = false; show(pi); cbad(qs[pi], true); return; } }
       if (!j || !j.ok) { if (kind === 'qualified') show(q); msg.textContent = errText(j); return; }
       st.end = j.tier === 'qualified' ? 'qualified' : j.tier === 'downsell' ? 'not_fit' : 'saved';
       st.url = j.booking_url || null; st.noTimes = j.demo_slots === 0; if (j.next && j.next.skool_url) st.skool = j.next.skool_url; save();
@@ -1076,6 +1085,9 @@ export function appClient(C) {
     var b = t.closest('.aopt'); if (b) { pick(b.closest('.aq'), b); return; }
     if (t.closest('.aok') || t.closest('.anext')) { ok(); return; }
     if (t.closest('.aprev')) { if (st.i > 0) show(st.i - 1); }
+  });
+  root.addEventListener('change', function (e) { // ticking the box clears its error at once
+    var t = e.target; if (t && t.name === 'sms_consent' && t.checked) cbad(t.closest('.aq'), false);
   });
   root.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') { e.preventDefault(); close(); return; }
@@ -1130,7 +1142,7 @@ const jsonForScript = (o) => JSON.stringify(o).replace(/</g, '\\u003c');
 // wrangler bundles with esbuild keepNames, which adds __name(fn, "name") calls inside appClient's source; no __name
 // exists in a browser, so the shim (same as bookedCal's) keeps the popup alive.
 export const appScript = (opts) => `var __name=window.__name||function(f){return f};(${appClient.toString()})(${jsonForScript({ page: '/', variant: '', booking: DEFAULT_BOOKING_URL, cc: APP_COUNTRIES.map(([c, , d]) => `${c}:${d}`),
-  loading: { head: APP_LOADING_HEAD, lines: APP_LOADING, ms: APP_LOADING_MS }, offer: [APP_OFFER_MIN, APP_OFFER_MAX], ...opts })});`;
+  loading: { head: APP_LOADING_HEAD, lines: APP_LOADING, ms: APP_LOADING_MS }, offer: [APP_OFFER_MIN, APP_OFFER_MAX], consentErr: CONSENT_ERR, ...opts })});`;
 
 // The 4 "What you get" cards (Neon 12-10), all facts from the offer copy above.
 // Jon's credentials: no longer separate boxes on /apply (the credibility strip replaces them), still read by the
@@ -1157,10 +1169,12 @@ export const HOW = [
 ];
 const CRED_LINE = ['Online since 2013', 'Founder of CommerceHQ (sold 2025)', 'Helped 10,000+ generate $500M+', 'AI Video Lab 1,000+ members'];
 
-// Call/SMS consent on the /apply form (Telnyx/TCPA): unchecked by default, never required. Stored with its version.
-export const CONSENT_VERSION = 'sms-call-v3-2026-12-12'; // v3: the fine print adds "Msg frequency varies. Reply HELP for help." (old rows keep v2)
+// Call/SMS consent on the booking forms (Telnyx/TCPA): unchecked by default (never pre-ticked), but required to book a
+// call (Jon 2026-12-14, Option C): the form will not finish without it and /api/b2b/apply answers 400. Stored with its version.
+export const CONSENT_VERSION = 'sms-call-v4-2026-12-14'; // v4: required to book (old rows keep v3/v2)
 export const CONSENT_TEXT = 'Yes, MacFrames can text and call me about my strategy call. Reply STOP to opt out.';
-export const CONSENT_FINE = 'Msg & data rates may apply. Msg frequency varies. Reply HELP for help. Calls may use an AI assistant. Consent is not a condition of purchase.'; // v3 2026-12-12 (10DLC)
+export const CONSENT_FINE = 'Ticking this box is required to book a call, so we can confirm and remind you by text and phone. Msg & data rates may apply. Msg frequency varies. Reply STOP to opt out, HELP for help. Calls may use an AI assistant.'; // v4 2026-12-14
+export const CONSENT_ERR = 'Please tick this box to book your call.';
 
 // Page links per host: jonmac.ai serves the funnel under /apply, macframes.io at its root (src/b2b.js macframesSite).
 export const APPLY_PATHS = { home: '/apply', booked: '/apply/booked', spec: '/apply/spec', label: 'jonmac.ai/apply', privacy: 'https://macframes.io/privacy', terms: 'https://macframes.io/terms' };
@@ -1731,7 +1745,7 @@ export function privacyPage(paths = MF_PATHS) {
 <p>We do not sell your personal information.</p>
 <h2 id="sms">Text messages and your mobile number</h2>
 <div class="box"><p><b>${esc(SMS_NO_SHARE)}</b></p>
-<p>Texts and calls about your strategy call are only sent if you tick the consent box, which is never pre-ticked and is not a condition of purchase. Reply STOP to any text to opt out, or HELP for help. See the <a href="${paths.terms}#sms">SMS Terms</a>.</p></div>
+<p>Texts and calls about your strategy call are only sent if you tick the consent box. The box is never pre-ticked. Ticking it is required to book a call, so we can confirm and remind you by text and phone. Reply STOP to any text to opt out, or HELP for help. See the <a href="${paths.terms}#sms">SMS Terms</a>.</p></div>
 <h2 id="processors">Service providers we use</h2>
 <p>These companies process data on our behalf, only to provide their service to us:</p>
 <ul>
@@ -1774,7 +1788,7 @@ export function termsPage(paths = MF_PATHS) {
 <p><b>Program name:</b> ${esc(SMS_PROGRAM)}</p>
 <ul>
 <li><b>What you&rsquo;ll get:</b> booking confirmation, reminders, and replies to your questions about your strategy call. Calls may use an AI assistant.</li>
-<li><b>How you opt in:</b> by ticking the consent box when you apply. It is never pre-ticked, and consent is not a condition of purchase.</li>
+<li><b>How you opt in:</b> by ticking the consent box when you apply. It is never pre-ticked. Ticking it is required to book a call, so we can confirm and remind you by text and phone. You can still reply STOP at any time.</li>
 <li>Message frequency varies.</li>
 <li>Msg &amp; data rates may apply.</li>
 <li>Reply STOP to opt out, HELP for help. You can also email ${mail}.</li>
