@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import worker from '../src/worker.js';
 import { signSession, COOKIE } from '../src/auth.js';
 import * as T from '../public/d3/js/track.js';
+import { landingTable } from '../src/tracklanding.js';
 import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
 
@@ -99,4 +100,24 @@ test('cleanup: the opt-in rule shows once when Lead form is opened; track.js sta
     assert.equal(html.split('unique visitors per page per day').length - 1, 1, `${q}: rule once, not 3 times`);
   }
   assert.match(readFileSync(new URL('../public/d3/js/track.js', import.meta.url), 'utf8'), /^[\x00-\x7f]*$/);
+});
+
+test('fault 2 review: a tracked link into /free keeps all its sales in its own rate on a partial range (its clicks cover the whole range)', () => {
+  const since = '2026-12-10T00:00:00Z';
+  const out = landingTable({
+    pieces: [{ id: 7, platform: 'yt', external_id: 'x', short_code: 'yt-7', title: 'Neon', target_url: 'https://jonmac.ai/free?v=neon', clicks: 10 }],
+    leads: [{ slug: 'free' }],
+    optin: { live: true, since, partial: true, rule: 'rule', visits: { free: 4, waitlist: 0 }, cr_leads: { free: 1, waitlist: 0 } },
+    sales: [
+      { kind: 'join', amount: 100, at: '2026-12-05T00:00:00Z', via: { click: 1 } }, // before logging, on the link
+      { kind: 'join', amount: 299, at: '2026-12-06T00:00:00Z', via: { slug: 'neon', lead_page: 'free', lead_at: '2026-12-05T00:00:00Z' } }, // before logging, /free
+      { kind: 'join', amount: 40, at: '2026-12-12T00:00:00Z', via: { slug: 'neon', lead_page: 'free', lead_at: '2026-12-11T00:00:00Z' } }, // since logging, /free
+    ],
+    clickPiece: new Map([[1, 7]]),
+  });
+  const t = out.types.find((x) => x.type === 'lead_form');
+  const link = t.links.find((l) => l.label === 'jonmac.ai/go/yt-7'), page = t.links.find((l) => l.label === 'jonmac.ai/free');
+  assert.deepEqual([link.sales, link.revenue, link.sale_pct, link.per_click], [1, 100, 10, 10], 'link: its whole-range sale over its whole-range clicks');
+  assert.deepEqual([page.sales, page.revenue, page.sale_pct, page.per_click], [2, 339, 25, 10], 'page: 1 sale / $40 since logging over 4 visitors');
+  assert.deepEqual([t.sales, t.revenue, t.sale_pct, t.per_click], [3, 439, 25, 10], 'type: since-logging sales over page visitors');
 });

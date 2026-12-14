@@ -130,7 +130,8 @@ export function landingTable(input = {}) {
   };
   // A range that starts before visit logging (optin.partial): Click-to-sale and $ per click on Lead form count only the sales
   // made, and through a sign-up given, since then (cr_sales, cr_revenue), as cr_leads does for Click-to-lead (QC 12-14: one
-  // visitor and a Dec 1-10 sale read 100% and $299 per click). The sales and $ cells keep the whole range.
+  // visitor and a Dec 1-10 sale read 100% and $299 per click). The sales and $ cells keep the whole range. The type row
+  // counts them on every Lead form row; a tracked link into /free has whole-range clicks, so its own rate keeps all its sales.
   const sinceMs = optin?.partial ? Date.parse(optin.since) : NaN;
   const inLog = (at) => Number.isFinite(Date.parse(at)) && Date.parse(at) >= sinceMs;
   const logged = (s) => inLog(s.at) && (!s.via?.lead_at || inLog(s.via.lead_at));
@@ -148,7 +149,8 @@ export function landingTable(input = {}) {
   const rate = (x, rowsWithClicks) => {
     const c = rowsWithClicks.reduce((n, r) => n + r.clicks, 0);
     const l = rowsWithClicks.some((r) => r.leads == null) ? null : rowsWithClicks.reduce((n, r) => n + (r.cr_leads != null ? r.cr_leads : r.leads), 0);
-    const sl = rowsWithClicks.reduce((n, r) => n + (r.cr_sales != null ? r.cr_sales : num(r.sales)), 0), rv = rowsWithClicks.reduce((n, r) => n + (r.cr_revenue != null ? r.cr_revenue : num(r.revenue)), 0);
+    const since = (r) => r.cr_sales != null && r.optin_visits != null; // a page row with logged visitors (not a link into it)
+    const sl = rowsWithClicks.reduce((n, r) => n + (since(r) ? r.cr_sales : num(r.sales)), 0), rv = rowsWithClicks.reduce((n, r) => n + (since(r) ? r.cr_revenue : num(r.revenue)), 0);
     const salesKnown = x.sales != null;
     return { lead_pct: x.leads == null ? null : pct(l, c), sale_pct: salesKnown ? pct(sl, c) : null, per_click: salesKnown && c > 0 ? r2(rv / c) : null };
   };
