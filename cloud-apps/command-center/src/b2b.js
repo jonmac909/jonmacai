@@ -602,7 +602,7 @@ async function promoteDemoLead(db, email, selfId, nowIso) {
   if (ex) await setStage(db, ex.id, 'Applied', nowIso);
 }
 
-// ---- POST /api/b2b/precall: macframes.io/booked Step 3 answers and the links card (migrations/0071_b2b_precall.sql) ----
+// ---- POST /api/b2b/precall: macframes.io/prep#optional answers and the links card (moved from /booked 2026-12-14) (migrations/0071_b2b_precall.sql) ----
 // kind 'answers': up to 3 questions (at least 1) + a grade for each of the 4 areas. kind 'links': 1-10 http(s) links.
 // First post creates a row and returns (id, key); posting again with them updates the same row. The row is linked to a
 // lead by ?lead= / metadata[lead_id], else by a matching email, else it stays a standalone pre-call record.

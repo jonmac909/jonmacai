@@ -30,7 +30,7 @@ test('planted: apex /booked (with or without slash and query) is the cloned MacF
     assert.equal(r.status, 200, p);
     const h = await r.text();
     const order = ['class="bk-top"', '<h1 id="bkh">Add this call to your calendar</h1>', 'id="calBtns"', '>Add to Google Calendar<', '>Add to iCal / Outlook<',
-      '<h2 class="sh" id="vh">Watch this video</h2>', 'class="vsl"', '<h2 id="nh">Next Steps</h2>', '<ul class="nl">', 'id="optional"', 'class="foot bkf"'];
+      '<h2 class="sh" id="vh">Watch this video</h2>', 'class="vsl"', '<h2 id="nh">Next Steps</h2>', '<ul class="nl">', 'id="prepCta"', 'class="foot bkf"'];
     const at = order.map((k) => h.indexOf(k));
     assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), `${p}: ${order.filter((k, i) => at[i] < 0 || (i && at[i] < at[i - 1]))}`);
     assert.doesNotMatch(h, /class="urgent"|class="arw"|class="mock"|<span class="sn">Step/, `${p}: old 3-step layout gone`);
@@ -40,12 +40,14 @@ test('planted: apex /booked (with or without slash and query) is the cloned MacF
   }
 });
 
-test('planted: booking params and hooks kept (calendar buttons from ?start, precall API, visit tracking, /prep link)', async () => {
+test('planted: booking params and hooks kept (calendar buttons from ?start, prep links carry the params, visit tracking)', async () => {
   const h = await (await call(`https://macframes.io/booked${Q}`)).text();
-  for (const s of ['id="bkd"', 'id="bkWhen"', 'id="bkMeet"', 'id="calG"', 'id="calI"', 'id="calNone"', 'id="pf"', 'id="lf"', 'class="vsl" data-vsl="placeholder"', '<a href="/prep">macframes.io/prep</a>']) assert.ok(h.includes(s), s);
+  for (const s of ['id="bkd"', 'id="bkWhen"', 'id="bkMeet"', 'id="calG"', 'id="calI"', 'id="calNone"', 'class="vsl" data-vsl="placeholder"', '<a href="/prep" data-prep="">macframes.io/prep</a>', '<a href="/prep#optional" data-prep="#optional">']) assert.ok(h.includes(s), s);
   const js = h.match(/<script>([\s\S]*?)<\/script>/)[1];
-  for (const s of ["q.get('start')", "pick('lead','lead_id','metadata[lead_id]')", "'/api/b2b/precall'", 'mf_precall', 'macframes-demo.ics']) assert.ok(js.includes(s), s);
+  for (const s of ["q.get('start')", 'macframes-demo.ics', 'a[data-prep]', "['lead','lead','lead_id','metadata[lead_id]']", "['start','start'],['meet','meet']"]) assert.ok(js.includes(s), s);
   assert.doesNotThrow(() => new Function(js));
+  // the optional forms moved to /prep (see mf-booked-fix.test.mjs)
+  for (const s of ['id="pf"', 'id="lf"', 'id="optional"']) assert.ok(!h.includes(s), `/booked has no ${s}`);
 });
 
 test('planted: www, /apply/booked and jonmac.ai/apply/booked each 301 once to macframes.io/booked keeping the query', async () => {

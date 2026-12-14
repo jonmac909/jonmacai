@@ -1300,7 +1300,8 @@ export const BOOKED_COPY = {
   nextEmail: ['Check your email for your confirmation.', 'Your Google Meet link is in it. Can\'t find it? Check your spam and promotions folders.'],
   nextVideo: 'This is a video call. Join from a computer, somewhere quiet, with your camera on, not while driving. Plan for 30 minutes.',
   nextGuest: 'If someone decides with you, like a partner, open the event in your calendar and add them to the invite.',
-  nextOptional: ['Optional:', 'send Jon 3 questions and your channel links', 'so the demo starts with what matters most to you.'],
+  prepCta: 'Optional: help Jon prepare for your call',
+  prepCtaSub: 'Send 3 questions and your channel links on the prep page.',
   when: 'When',
   meet: 'Google Meet',
   meetJoin: 'Join on Google Meet',
@@ -1506,6 +1507,12 @@ if(bt){bd.hidden=false;document.getElementById('bkWhen').textContent=window.mfCa
  document.getElementById('calNone').hidden=true;document.getElementById('calBtns').hidden=false;document.getElementById('calG').href=window.mfCal.google(bt);
  document.getElementById('calI').addEventListener('click',function(){var u=URL.createObjectURL(new Blob([window.mfCal.ics(bt)],{type:'text/calendar;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='macframes-demo.ics';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},5000)});
 }
+var pq=new URLSearchParams();[['lead','lead','lead_id','metadata[lead_id]'],['email','email','attendee_email','attendeeEmail'],['uid','uid','bookingUid','booking_uid','bookingId'],['start','start'],['meet','meet']].forEach(function(k){for(var i=1;i<k.length;i++){var v=q.get(k[i]);if(v){pq.set(k[0],v.slice(0,300));break}}});
+var ps=pq.toString();[].forEach.call(document.querySelectorAll('a[data-prep]'),function(a){a.href='/prep'+(ps?'?'+ps:'')+a.getAttribute('data-prep')});
+})();
+`;
+// The /prep#optional forms (moved from /booked unchanged): ?lead / ?email / ?uid link the answers to the lead and booking.
+const PRECALL_JS = `var q=new URLSearchParams(location.search);
 function pick(){for(var i=0;i<arguments.length;i++){var v=q.get(arguments[i]);if(v)return v.slice(0,254)}return ''}
 var cx={lead:pick('lead','lead_id','metadata[lead_id]'),email:pick('email','attendee_email','attendeeEmail'),ref:pick('uid','bookingUid','booking_uid','bookingId')};
 if(!/^l_[0-9a-f]{16}$/.test(cx.lead))cx.lead='';
@@ -1542,9 +1549,7 @@ lf.addEventListener('submit',function(e){e.preventDefault();le.textContent='';va
  if(!ls.length){le.textContent='Please add at least one link.';ins()[0].focus();return}
  var b=lf.querySelector('[type=submit]');b.disabled=true;
  post({kind:'links',links:ls}).then(function(j){b.disabled=false;if(!j.ok){le.textContent=bad(j);return}st.links=ls;keep();done(lf,ld,true)}).catch(function(){b.disabled=false;le.textContent='Network problem. Please try again.'})});
-document.getElementById('lfMore').addEventListener('click',function(){setRows(st.links);var i=row('');ld.hidden=true;lf.hidden=false;(i||ins()[0]).focus()});
-})();
-`;
+document.getElementById('lfMore').addEventListener('click',function(){setRows(st.links);var i=row('');ld.hidden=true;lf.hidden=false;(i||ins()[0]).focus()});`;
 
 // /booked visual system (card t_4e9e4ddf18e54f39): black page with soft MacFrames-blue glows, Poly serif headings
 // (SIL OFL 1.1, latin subset, self-hosted), centered 640px video with an outlined "Click for sound" chip, a bordered
@@ -1570,6 +1575,7 @@ body{background:#000}
 .vc .vsnd{background:transparent}.vc .vsnd .vsl-play{display:none}
 .vc .vsnd.still{background:rgba(0,0,0,0.12)}.vc .vsnd.still .vsl-play{display:flex}
 .vc .vcap{margin:14px auto 0;font-size:14px;color:#A1A1AA}
+.vprep{margin:clamp(18px,2.6vw,26px) auto 0;text-align:center;color:#A1A1AA;font-size:15px;line-height:1.5}.vprep a{color:#93C5FD;font-weight:700;text-underline-offset:3px}
 .ncard{margin:clamp(24px,4vw,40px) auto 0;padding:clamp(20px,3.4vw,40px);border:1px solid #2E2E33;background:linear-gradient(160deg,#151518 0%,#0A0A0C 60%,#0D1220 100%);text-align:left}
 .vc .ncard h2{font-size:clamp(30px,3.4vw,40px);line-height:1.15;margin:0 0 clamp(14px,2vw,22px);text-align:left}
 .nl{margin:0;padding:0 0 0 22px;color:#fff;font-weight:600;font-size:clamp(15px,1.5vw,17px);line-height:1.45}
@@ -1591,7 +1597,6 @@ export function bookedPage(cfg, paths = APPLY_PATHS, view = {}) {
   const sms = !!view?.sms;
   const meet = typeof view?.meet === 'string' && /^https:\/\/meet\.google\.com\/[a-z0-9-]+$/i.test(view.meet) ? view.meet : '';
   const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
-  const grades = GRADES.map(([k, label, desc]) => `<fieldset class="grade"><legend>${esc(label)}</legend><div class="gt">${GRADE_LEVELS.map(([v, lab], i) => `<label class="gopt"><input type="radio" name="${k}" value="${v}"><span class="gl"><span class="dot d-${v}" aria-hidden="true"></span>${lab}</span><span class="gd">${esc(desc[i])}</span></label>`).join('')}</div></fieldset>`).join('\n');
   const conf = sms ? c.nextSms : c.nextEmail;
   const body = `<div class="vc-glow" aria-hidden="true"></div>
 <main class="wrap bk vc">
@@ -1605,7 +1610,7 @@ export function bookedPage(cfg, paths = APPLY_PATHS, view = {}) {
 <section class="bs vc-in" id="video" aria-labelledby="vh">
 <h2 class="sh" id="vh">${esc(c.s1)}</h2>
 ${thanksVsl(cfg.THANKS_VSL_URL)}
-<p class="cap vcap">${esc(c.s3prepSub)} <a href="/prep">macframes.io/prep</a>.</p>
+<p class="cap vcap">${esc(c.s3prepSub)} <a href="/prep" data-prep="">macframes.io/prep</a>.</p>
 </section>
 <section class="bs vc-in" id="next" aria-labelledby="nh"><div class="ncard">
 <h2 id="nh">${esc(c.next)}</h2>
@@ -1614,10 +1619,21 @@ ${thanksVsl(cfg.THANKS_VSL_URL)}
 <li>${esc(c.s2a)}</li>
 <li>${esc(c.nextVideo)}</li>
 <li>${esc(c.nextGuest)}</li>
-<li>${esc(c.nextOptional[0])} <a href="#optional">${esc(c.nextOptional[1])}</a> ${esc(c.nextOptional[2])}</li>
 </ul>
 </div></section>
-<section class="bs lsec" id="optional" aria-labelledby="oph"><h2 id="oph">${esc(c.optional)}</h2>
+<p class="vprep vc-in" id="prepCta"><a href="/prep#optional" data-prep="#optional">${esc(c.prepCta)}</a> ${esc(c.prepCtaSub)}</p>
+</main>
+${footer('by Jon Mac', mfLinks(paths, `<a href="https://macframes.io/">macframes.io</a> &middot; <a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`), 'bkf', mfNote(paths))}`;
+  return shell('Your demo is booked · MacFrames', body, { extraCss: BOOKED_CSS + VC_CSS, script: BOOKED_JS + MEDIA_JS + (isMf(paths) ? TRACK_JS : '') });
+}
+
+// The optional pre-call forms (3 questions + 4-area grade, channel links), posting to /api/b2b/precall. Moved unchanged
+// from /booked to /prep#optional (card t_4e9e4ddf18e54f39: /booked keeps the reference page's length; it links here with
+// ?lead / ?email / ?uid / ?start / ?meet carried through, so the answers still link to the lead and booking).
+function precallForms() {
+  const c = BOOKED_COPY;
+  const grades = GRADES.map(([k, label, desc]) => `<fieldset class="grade"><legend>${esc(label)}</legend><div class="gt">${GRADE_LEVELS.map(([v, lab], i) => `<label class="gopt"><input type="radio" name="${k}" value="${v}"><span class="gl"><span class="dot d-${v}" aria-hidden="true"></span>${lab}</span><span class="gd">${esc(desc[i])}</span></label>`).join('')}</div></fieldset>`).join('\n');
+  return `<section class="bs lsec" id="optional" aria-labelledby="oph"><h2 id="oph">${esc(c.optional)}</h2>
 <p class="lsub">${esc(c.optionalSub)}</p>
 <h3 class="sh" id="s3h-q">${esc(c.s3)}</h3>
 <p class="sub3">${esc(c.s3sub)}</p>
@@ -1645,10 +1661,7 @@ ${grades}
 </form>
 <div class="okbox" id="lfDone" hidden><p>${esc(c.linksDone)}</p><button type="button" class="btn ghost" id="lfMore">${esc(c.linksMore)}</button></div>
 </div>
-</section>
-</main>
-${footer('by Jon Mac', mfLinks(paths, `<a href="https://macframes.io/">macframes.io</a> &middot; <a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`), 'bkf', mfNote(paths))}`;
-  return shell('Your demo is booked · MacFrames', body, { extraCss: BOOKED_CSS + VC_CSS, script: BOOKED_JS + MEDIA_JS + (isMf(paths) ? TRACK_JS : '') });
+</section>`;
 }
 
 // macframes.io/prep (Jon 2026-12-13): the call prep video on its own page, linked from Emily's "YES" text. One line, the
@@ -1664,9 +1677,10 @@ export function prepPage(cfg, paths = APPLY_PATHS) {
 <div class="bk-top">${logoImg(30)}</div>
 <h1>${esc(PREP_LINE)}</h1>
 ${thanksVsl(cfg.THANKS_VSL_URL)}
+${precallForms()}
 </main>
 ${footer('by Jon Mac', mfLinks(paths, `<a href="https://macframes.io/">macframes.io</a> &middot; <a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`), 'bkf', mfNote(paths))}`;
-  return shell('Before our call · MacFrames', body, { extraCss: BOOKED_CSS + PREP_CSS, script: `(function(){${VSL_SOUND_JS}})();\n` + (isMf(paths) ? TRACK_JS : '') });
+  return shell('Before our call · MacFrames', body, { extraCss: BOOKED_CSS + PREP_CSS, script: `(function(){${VSL_SOUND_JS}\n${PRECALL_JS}})();\n` + (isMf(paths) ? TRACK_JS : '') });
 }
 
 const SPEC_CSS = `
