@@ -499,11 +499,16 @@ export async function postInsertCheck(db, table, row, platform = row.platform) {
 //   scanner       0 to 10 s after the piece was published, not from YouTube (SCANNER_SECONDS), and not a lead, buyer or
 //                 Instagram in-app click (scannerExemptSql)
 //   flagged       stored is_bot = 1 (bot_reason says which rule: BOT_REASONS; migration 0062, t_9eb850bfd6ec4fbe)
+//   country       a click from a country left out of click reporting (REPORT_EXCLUDED_COUNTRIES: India, Jon 2026-12-14,
+//                 t_ab60728cc0fb48d7). Checked first, so an India click is never a bot or team count either. Raw rows stay;
+//                 saleClause keeps these clicks so an India buyer's sale is still credited to the link they clicked.
 // bot_ua also covers the fake browser user agents (isFakeUA).
 // Link-check sweeps (t_b186ff189c6741d1): one visitor (same ip + ua) hitting 3+ different short links in one 10 s bucket
 // (at = ISO text, first 18 chars) is a team or script sweep, never a person. Grouped per visitor, never across visitors.
 // Old rows with no ip and no ua (before 2026-11-26 capture) have no visitor: only 3+ different links in one 2 s bucket count.
-export const REASONS = ['team_ip', 'team_cookie', 'bot_ua', 'team_referrer', 'sweep', 'datacenter', 'scanner', 'flagged'];
+export const REASONS = ['country', 'team_ip', 'team_cookie', 'bot_ua', 'team_referrer', 'sweep', 'datacenter', 'scanner', 'flagged'];
+// Stored country is Cloudflare's 2-letter code (request.cf.country); matched trimmed and case-insensitive.
+export const REPORT_EXCLUDED_COUNTRIES = ['IN'];
 // The click tables and the column that names the link clicked.
 export const CLICK_TABLES = { skool_clicks: 'slug', tr_clicks: 'piece_id' };
 const sweepKey = (a) => `CASE WHEN ${a}ip IS NULL AND ${a}ua IS NULL THEN 'n|' || substr(${a}at, 1, 17) || (CAST(substr(${a}at, 18, 2) AS INTEGER) / 2)`
@@ -522,6 +527,7 @@ export function reasonSql(table = 'skool_clicks', alias = '', hasFlag = true) {
     ? `EXISTS (SELECT 1 FROM tr_pieces sp_p WHERE sp_p.id = ${o}piece_id AND ${nearPost('sp_p')})`
     : `EXISTS (SELECT 1 FROM tr_slug_pieces sp_s JOIN tr_pieces sp_p ON sp_p.id = sp_s.piece_id WHERE sp_s.slug = ${o}slug AND ${nearPost('sp_p')})`;
   return {
+    country: `UPPER(TRIM(COALESCE(${a}country, ''))) IN (${REPORT_EXCLUDED_COUNTRIES.map((c) => `'${c}'`).join(', ')})`,
     team_ip: `(${a}ip IS NOT NULL AND ${a}ip IN (SELECT value FROM json_each(?)))`,
     team_cookie: `COALESCE(${a}team, 0) = 1`,
     bot_ua: `((${a}ua IS NOT NULL AND ${a}ua IN (SELECT value FROM json_each(?))) OR (${a}ip IS NOT NULL AND ${a}ip IN (SELECT value FROM json_each(?))))`,
@@ -557,6 +563,9 @@ export async function clickFilter(db, table = 'skool_clicks', alias = '', { macf
     JSON.stringify([...new Set(netList.map((r) => r.as_org).filter((s) => s != null && isDatacenter(null, s) && !VPN_ORG_RE.test(s)))])];
   return {
     clause: `NOT (${REASONS.map((k) => R[k]).join(' OR ')})${notMf}`,
+    // The same filter with the country rule off, same params: for matching a sale or lead to a click, never for counting.
+    saleClause: `NOT (${REASONS.filter((k) => k !== 'country').map((k) => R[k]).join(' OR ')})${notMf}`,
+    country: R.country,
     notMf,
     reason: `CASE ${REASONS.map((k) => `WHEN ${R[k]} THEN '${k}'`).join(' ')} ELSE 'kept' END`,
     params,

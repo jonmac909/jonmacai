@@ -342,10 +342,10 @@ function header(route, tk, lists) {
 
 // ---- views ----
 // Click audit line (t_track-click-audit): every stored click in the range, what was not counted and why, and what counts.
-const AUDIT_LABEL = [['team_ip', 'team IP'], ['team_cookie', 'team browser'], ['bot_ua', 'bots and our tools'], ['team_referrer', 'Studio and dashboard'], ['sweep', 'link checks'], ['datacenter', 'datacenter networks'], ['scanner', 'publish-time scanners'], ['flagged', 'flagged bots and scanners']];
+const AUDIT_LABEL = [['country', 'India'], ['team_ip', 'team IP'], ['team_cookie', 'team browser'], ['bot_ua', 'bots and our tools'], ['team_referrer', 'Studio and dashboard'], ['sweep', 'link checks'], ['datacenter', 'datacenter networks'], ['scanner', 'publish-time scanners'], ['flagged', 'flagged bots and scanners']];
 export function auditLine(a) {
   if (!a || a.failed || a.total == null) return '';
-  const parts = AUDIT_LABEL.map(([k, l]) => `${int(a.removed?.[k])} ${l}`).join(', ');
+  const parts = AUDIT_LABEL.filter(([k]) => k !== 'country' || a.removed?.[k]).map(([k, l]) => `${int(a.removed?.[k])} ${l}`).join(', ');
   return `<p class="mut tkaudit">Click audit: ${int(a.total)} clicks stored, ${int(a.removed_total)} not counted (${parts}), <b>${int(a.kept)}</b> counted as real outside visitors${a.unique_kept != null ? ` (${int(a.unique_kept)} unique: one per person per link per day)` : ''}.</p>`;
 }
 // Skool cash card (t_4e68c68a24c444f7): subscription payments minus Skool fees in the range, as on Skool's Cashflow page.

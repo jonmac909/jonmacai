@@ -579,7 +579,7 @@ async function wordClicks(db, lo, hi) {
     const F = await clickFilter(db, 'skool_clicks', 'k', { macframes: true });
     return (await db.prepare(`SELECT k.slug, CASE WHEN k.dest = 'macframes' THEN 'mf' ELSE 'jm' END AS d, CASE WHEN ${F.clause} THEN 1 ELSE 0 END AS ok,
       CASE WHEN COALESCE(k.team, 0) = 1 OR COALESCE(k.is_test, 0) = 1 THEN 1 ELSE 0 END AS tm, COALESCE(k.is_bot, 0) AS bot, COUNT(*) AS n
-      FROM skool_clicks k WHERE k.at >= ? AND k.at < ? GROUP BY 1, 2, 3, 4, 5`).bind(...F.params, lo, hi).all()).results || [];
+      FROM skool_clicks k WHERE k.at >= ? AND k.at < ? AND NOT ${F.country} GROUP BY 1, 2, 3, 4, 5`).bind(...F.params, lo, hi).all()).results || []; // India clicks: never on the card, not even as bots
   } catch (err) { console.error('mf word clicks', String(err?.message || err).slice(0, 160)); return null; }
 }
 // The video title of each word: its skool_words row (the title it was made with), else skool_links, else its Track piece
