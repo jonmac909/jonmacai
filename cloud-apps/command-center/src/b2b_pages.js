@@ -1276,34 +1276,31 @@ ${appModal(cfg, paths)}`;
 // and the Meet link replace the mock calendar card (the Meet link only when it rode along from Cal.com or the stored booking
 // has the same start). The 3 questions + grade and the links form are an optional section. No testimonials (none approved
 // as stand-alone clips).
+// /booked layout (Jon 2026-12-14, card t_4e9e4ddf18e54f39): the section order and visual system of a reference
+// call-booked page, all MacFrames copy: logo, "Add this call to your calendar" + 2 calendar buttons, "Watch this video"
+// (the prep video), a "Next Steps" card, then the optional questions / links cards and the footer.
 export const BOOKED_COPY = {
-  urgent: 'Important: your demo is booked, but not confirmed yet. Complete the 3 steps below.',
-  h1: 'Your MacFrames demo is booked',
-  h1Time: 'Your MacFrames demo with Jon is ',
+  h1: 'Add this call to your calendar',
+  next: 'Next Steps',
+  nextSms: ['Your demo is booked, but not confirmed yet.', 'Emily from Jon\'s team just texted you. Reply YES to confirm your demo.'],
+  nextEmail: ['Check your email for your confirmation.', 'Your Google Meet link is in it. Can\'t find it? Check your spam and promotions folders.'],
+  nextVideo: 'This is a video call. Join from a computer, somewhere quiet, with your camera on, not while driving. Plan for 30 minutes.',
+  nextGuest: 'If someone decides with you, like a partner, open the event in your calendar and add them to the invite.',
+  nextOptional: ['Optional:', 'send Jon 3 questions and your channel links', 'so the demo starts with what matters most to you.'],
   when: 'When',
   meet: 'Google Meet',
   meetJoin: 'Join on Google Meet',
   meetNone: 'The Google Meet link is in your confirmation email.',
-  whenNone: 'Your demo time and Google Meet link are in your confirmation email.',
-  s1sms: 'Confirm by text',
-  s1smsSub: 'Emily from Jon\'s team just texted you. Reply YES to confirm your demo.',
-  s1email: 'Check your email for your confirmation',
-  s1emailSub: 'Your confirmation with the Google Meet link is on its way. Can\'t find it? Check your spam and promotions folders.',
-  s3prep: 'Watch the prep video',
   s3prepSub: 'The agenda, how MacFrames works, and what to have ready. Also at',
   optional: 'Optional: help Jon prepare',
   optionalSub: 'Not required. If you have a few minutes, this helps Jon make the demo as useful as possible.',
   s1: 'Watch this video',
   vslPlaceholder: 'Watch your 2-minute call prep video — coming right up',
   sound: 'Click for sound',
-  s2: 'Add the demo to your calendar',
   s2google: 'Add to Google Calendar',
   s2ics: 'Add to iCal / Outlook',
   s2none: 'Your calendar invite is in your email from Cal.com.',
   s2a: 'Google may send the invite as \'Invitation from an unknown sender\'. Open it, click Add to calendar, then Yes.',
-  s2b: 'To invite someone, open the event in your calendar and add their email under Add guests.',
-  s2check: 'Join from a computer, somewhere quiet, with your camera on, not while driving. Plan for 30 minutes. If someone decides with you, like a partner, add them to the invite.',
-  s2checkLead: 'Before your demo:',
   s3: 'Send us 3 questions and grade your business',
   s3sub: 'Add 3 questions you want answered on the demo, then rate 4 areas of your content system so Jon starts with what matters most to you.',
   s3q: '3 questions you want answered on our call',
@@ -1311,7 +1308,6 @@ export const BOOKED_COPY = {
   s3send: 'Send my answers',
   s3done: 'Thanks. Jon will review these before your call.',
   s3change: 'Change my answers',
-  s4: 'Watch these videos so you show up prepared',
   links: 'Share your channels / content',
   linksSub: 'If you haven\'t shared your links yet, send them at least 24 hours before our call so we can review your channel before we meet.',
   linksPh: 'Paste a link to your YouTube channel, Instagram, or website',
@@ -1371,14 +1367,7 @@ export function bookedCal() {
     L.push('END:VEVENT', 'END:VCALENDAR');
     return L.map(fold).join('\r\n') + '\r\n';
   }
-  // the sample Gmail card on /booked Step 2: "Tuesday, Dec 15 · 4:30pm – 5pm (your time zone)"
-  function gmailWhen(r, tz) {
-    function parts(d, o) { var p = {}; if (tz) o.timeZone = tz; new Intl.DateTimeFormat('en-US', o).formatToParts(d).forEach(function (x) { p[x.type] = x.value; }); return p; }
-    function t(d) { var p = parts(d, { hour: 'numeric', minute: '2-digit', hour12: true }); return p.hour + (p.minute === '00' ? '' : ':' + p.minute) + String(p.dayPeriod || '').toLowerCase(); }
-    var p = parts(r.start, { weekday: 'long', month: 'short', day: 'numeric' });
-    return p.weekday + ', ' + p.month + ' ' + p.day + ' \u00b7 ' + t(r.start) + ' \u2013 ' + t(r.end) + ' (your time zone)';
-  }
-  return { parse: parse, headline: headline, when: when, gmailWhen: gmailWhen, google: google, ics: ics, title: TITLE, minutes: MIN };
+  return { parse: parse, headline: headline, when: when, google: google, ics: ics, title: TITLE, minutes: MIN };
 }
 
 const SND = '<svg width="14" height="14" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg>';
@@ -1419,25 +1408,13 @@ export function prepVideos(cfg) {
   return (tiles.length ? tiles : PROOF_VIDEOS.map(prepCard)).join('');
 }
 
-// Step 2 walkthrough cards: HTML/CSS drawings of Google's UI (white in both themes). Placeholder names and example.com
-// style addresses only; no screenshots, no Google logos. role="img" + aria-label so screen readers get one sentence.
-const HIT = (t) => `<span class="mk-hit">${t}</span>`;
-const MOCK_MAIL = `<div class="mock" role="img" aria-label="Example Gmail invite: click Add to calendar, then Yes."><div class="mk-ban"><b>This event isn't in your calendar yet</b><span>You haven't interacted with invites@example.com before. Do you want to automatically add this and future invitations from them to your calendar?</span>${HIT('Add to calendar')}</div><div class="mk-body"><span class="mk-ex" id="mkEx">Example</span><p class="mk-l">When</p><p id="mkWhen">Thursday, Dec 17 · 2pm – 2:30pm (your time zone)</p><p class="mk-l">Guests</p><p>MacFrames · <span class="mk-m">organizer</span></p><p>you@yourbusiness.com</p><p class="mk-a">View all guest info</p><p class="mk-l">Reply <span class="mk-m">for you@yourbusiness.com</span></p><div class="mk-rsvp">${HIT('Yes')}<span>No</span><span>Maybe</span><span>More options</span></div></div></div>`;
-
-const ARROW = '<div class="arw" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg></div>';
-const stepH = (n, id, text) => `<h2 class="sh" id="${id}"><span class="sn">Step ${n}</span> ${esc(text)}</h2>`;
-
 const BOOKED_CSS = `
-:root{--el:#17171B;--el-line:#2C2C33;--el-shadow:0 1px 0 rgba(255,255,255,0.04) inset,0 18px 40px rgba(0,0,0,0.5);--tile:#111113;--fld:#0E0E11;--mock-shadow:0 14px 36px rgba(0,0,0,0.55)}
-.urgent{background:#2563EB;color:#fff;text-align:center;font-weight:600;font-size:14px;line-height:1.45;padding:9px 16px}
+:root{--el:#17171B;--el-line:#2C2C33;--el-shadow:0 1px 0 rgba(255,255,255,0.04) inset,0 18px 40px rgba(0,0,0,0.5);--tile:#111113;--fld:#0E0E11}
 .bk{max-width:calc(940px + 2 * var(--pad));padding-bottom:12px}
 .bk-top{display:flex;justify-content:center;padding:clamp(18px,4vw,26px) 0 0}.bk-top img{height:30px;width:auto}
 .bk h1{font-size:clamp(24px,4.4vw,31px);margin:clamp(14px,3vw,20px) auto 0;max-width:940px}
 .bs{margin:0;padding:0;scroll-margin-top:16px}
 .sh{font-size:clamp(22px,3.6vw,29px);line-height:1.25;margin:clamp(18px,3vw,26px) auto 18px;max-width:860px}
-#s2h{max-width:600px}
-.sn{color:var(--blue-text);margin-right:.3em;white-space:nowrap}
-.arw{width:42px;height:42px;border-radius:50%;background:#2563EB;display:flex;align-items:center;justify-content:center;margin:clamp(26px,4vw,36px) auto 0;box-shadow:0 0 0 6px var(--blue-soft)}
 .vsl{position:relative;width:100%;aspect-ratio:16/9;border-radius:16px;overflow:hidden;border:1px solid rgba(59,130,246,0.45);background:#0B0B0F;box-shadow:var(--vsl-shadow)}
 .vsl iframe,.vsl video{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
 .vsnd{position:absolute;inset:0;width:100%;height:100%;padding:0;margin:0;border:0;background:rgba(0,0,0,0.12);cursor:pointer;display:flex;align-items:center;justify-content:center}
@@ -1452,25 +1429,7 @@ const BOOKED_CSS = `
 .calb .btn{min-width:min(100%,250px)}
 .calnone{text-align:center;color:var(--muted);margin:0 0 22px}
 .cap{text-align:center;color:var(--muted);font-size:15px;max-width:640px;margin:0 auto 14px}
-.mock{max-width:560px;margin:0 auto 26px;background:#fff;color:#202124;border:1px solid #E3E5EA;border-radius:14px;padding:clamp(12px,3vw,18px);box-shadow:var(--mock-shadow);font:400 12.5px/1.45 Arial,Helvetica,sans-serif;text-align:left;overflow:hidden}
-.mock p{margin:0}
-.mk-ban{background:#F1F3F4;border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;align-items:flex-start;gap:4px}
-.mk-ban span:not(.mk-hit){color:#3C4043}
-.mk-hit{display:inline-block;border:2px solid #2563EB;border-radius:7px;padding:2px 9px;color:#1A56DB;font-weight:700;background:#fff;box-shadow:0 0 0 3px rgba(37,99,235,0.15)}
-.mk-body{border:1px solid #E3E5EA;border-radius:10px;margin-top:12px;padding:12px 14px}
-.mk-ex{float:right;margin:0 0 6px 8px;padding:1px 8px;border-radius:999px;background:#F1F3F4;color:#5F6368;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}.mk-ex[hidden]{display:none}
-.mk-l{font-weight:700;margin-top:10px!important}.mk-l:first-child{margin-top:0!important}.mk-m{color:#70757A}.mk-a{color:#1A73E8;font-weight:600}
-.mk-rsvp{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.mk-rsvp span:not(.mk-hit){border:1px solid #DADCE0;border-radius:7px;padding:2px 10px;color:#3C4043}
-.mk-cal .mk-t{font-size:16px;border-bottom:2px solid #1A73E8;padding-bottom:4px;margin-bottom:6px}
-.mk-cols{display:grid;grid-template-columns:1.1fr 1fr;gap:16px;margin-top:10px}
-.mk-tabs{display:flex;gap:12px;border-bottom:1px solid #E3E5EA;margin-bottom:10px;font-size:11.5px;color:#70757A}.mk-tabs span{padding-bottom:4px}.mk-tabs .on{color:#1A73E8;border-bottom:2px solid #1A73E8}
-.mk-in{background:#F1F3F4;border-radius:4px;padding:6px 8px;margin-bottom:8px!important;color:#5F6368}
-.mk-add{margin-bottom:8px!important}.mk-add .mk-hit{display:block}
-.mk-g{display:flex;align-items:center;gap:6px;margin-top:5px!important}.mk-g i{flex-shrink:0;width:18px;height:18px;border-radius:50%;color:#fff;font:700 10px/18px Arial,sans-serif;text-align:center;font-style:normal}
-.mk-save{display:inline-block;margin-top:10px;background:#1A73E8;color:#fff;border-radius:999px;padding:3px 14px;font-weight:700}
-@media(max-width:480px){.mk-left{display:none}.mk-cols{grid-template-columns:minmax(0,1fr)}.ecard input::placeholder{font-size:14px}}
-.note{max-width:720px;margin:4px auto 0;text-align:center;color:var(--ink)}
-.note b{font-weight:700}
+@media(max-width:480px){.ecard input::placeholder{font-size:14px}}
 .sub3{text-align:center;color:var(--muted);max-width:660px;margin:-4px auto 20px}
 .ecard{max-width:640px;margin:0 auto;background:var(--el);border:1px solid var(--el-line);border-radius:18px;padding:clamp(16px,4vw,26px);box-shadow:var(--el-shadow)}
 .fld{margin:0 0 16px}fieldset{border:0;padding:0;margin:0 0 16px;min-width:0}
@@ -1506,11 +1465,9 @@ legend{font-weight:700;font-size:15px;padding:0;margin:0 0 10px}
 .lsec h2{font-size:clamp(24px,4.4vw,34px);margin-bottom:8px}
 .lsub{text-align:center;color:var(--muted);max-width:600px;margin:0 auto 20px}
 .bkf .wrap{flex-direction:column;align-items:center;text-align:center;gap:14px}
-.bkd{max-width:560px;margin:clamp(14px,3vw,20px) auto 0;background:var(--el);border:1px solid var(--el-line);border-radius:14px;padding:14px 18px;box-shadow:var(--el-shadow);text-align:center}.bkd[hidden],.bkg[hidden]{display:none}
+.bkd{max-width:560px;margin:clamp(14px,3vw,20px) auto 0;background:var(--el);border:1px solid var(--el-line);border-radius:14px;padding:14px 18px;box-shadow:var(--el-shadow);text-align:center}.bkd[hidden]{display:none}
 .bkd p{margin:0}.bkd .bkl{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.04em;margin-top:8px}.bkd .bkl:first-child{margin-top:0}
 .bkd .bkw{font-weight:700;font-size:clamp(16px,2.6vw,18px)}.bkd a{color:var(--blue-text);font-weight:700}
-.bkg{text-align:center;color:var(--muted);margin:clamp(12px,3vw,16px) auto 0;max-width:640px}
-.s1c{max-width:640px;margin:0 auto;text-align:center;color:var(--ink);font-size:clamp(15px,2.4vw,17px)}
 `;
 
 const PRECALL_LINKS_MAX_UI = 10; // = PRECALL_LINKS_MAX in b2b.js
@@ -1520,7 +1477,7 @@ const PRECALL_LINKS_MAX_UI = 10; // = PRECALL_LINKS_MAX in b2b.js
 const VSL_SOUND_JS = `var vb=document.querySelector('.vsnd');
 if(vb){var vv=vb.parentNode.querySelector('video'),RM=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches,SD=navigator.connection&&navigator.connection.saveData;
  function pl(){var p=vv.play();if(p&&p.catch)p.catch(function(){})}
- if(!RM&&!SD){vv.muted=true;vv.loop=true;pl()}
+ if(!RM&&!SD){vv.muted=true;vv.loop=true;pl()}else vb.classList.add('still')
  vb.addEventListener('click',function(){vv.loop=false;vv.muted=false;try{vv.currentTime=0}catch(e){}vv.controls=true;pl();vb.remove();vv.focus()});
 }`;
 const BOOKED_JS = `
@@ -1530,8 +1487,7 @@ window.mfCal=(${bookedCal.toString()})();
 ${VSL_SOUND_JS}
 var q=new URLSearchParams(location.search),bd=document.getElementById('bkd');
 var bt=window.mfCal.parse(q.get('start'),q.get('end'),q.get('meet')||(bd&&bd.getAttribute('data-meet'))||'');
-if(bt){bd.hidden=false;document.getElementById('bkGen').hidden=true;document.getElementById('bkWhen').textContent=window.mfCal.when(bt.start)+' (30 minutes)';
- var mw=document.getElementById('mkWhen');if(mw){mw.textContent=window.mfCal.gmailWhen(bt);document.getElementById('mkEx').hidden=true}
+if(bt){bd.hidden=false;document.getElementById('bkWhen').textContent=window.mfCal.when(bt.start)+' (30 minutes)';
  var mm=document.getElementById('bkMeet');if(bt.meet){mm.textContent='';var ma=document.createElement('a');ma.href=bt.meet;ma.target='_blank';ma.rel='noopener';ma.textContent=${JSON.stringify(BOOKED_COPY.meetJoin)};mm.appendChild(ma)}
  document.getElementById('calNone').hidden=true;document.getElementById('calBtns').hidden=false;document.getElementById('calG').href=window.mfCal.google(bt);
  document.getElementById('calI').addEventListener('click',function(){var u=URL.createObjectURL(new Blob([window.mfCal.ics(bt)],{type:'text/calendar;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='macframes-demo.ics';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},5000)});
@@ -1576,6 +1532,44 @@ document.getElementById('lfMore').addEventListener('click',function(){setRows(st
 })();
 `;
 
+// /booked visual system (card t_4e9e4ddf18e54f39): black page with soft MacFrames-blue glows, Poly serif headings
+// (SIL OFL 1.1, latin subset, self-hosted), centered 640px video with an outlined "Click for sound" chip, a bordered
+// "Next Steps" card with bullets, sections that fade up on load (off with reduced motion). The center play button shows
+// only when the preview is not playing (reduced motion / Save-Data: class "still"). /prep keeps BOOKED_CSS only.
+const VC_CSS = `
+@font-face{font-family:Poly;font-style:normal;font-weight:400;font-display:swap;src:url(/apply/fonts/poly-400.woff2) format('woff2');unicode-range:${UR}}
+body{background:#000}
+.vc-glow{position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(ellipse 42% 55% at 38% 8%,rgba(37,99,235,0.20),transparent 70%),radial-gradient(ellipse 38% 45% at 88% 78%,rgba(37,99,235,0.13),transparent 70%),#000}
+.vc{max-width:calc(840px + 2 * var(--pad));padding-bottom:clamp(28px,6vw,56px)}
+.vc .bk-top{padding:clamp(22px,4vw,40px) 0 0}.vc .bk-top img{height:clamp(28px,3.4vw,36px);width:auto}
+.vc h1,.vc .sh,.vc .ncard h2,.vc .lsec h2,.vc #lh{font-family:Poly,Georgia,'Times New Roman',serif;font-weight:400;letter-spacing:-.01em;color:#fff}
+.vc h1{font-size:clamp(30px,5.2vw,60px);line-height:1.12;margin:clamp(14px,2.6vw,26px) auto clamp(18px,2.4vw,26px);max-width:840px}
+.vc .sh{font-size:clamp(30px,5.2vw,60px);line-height:1.12;margin:clamp(26px,3.2vw,36px) auto clamp(12px,1.6vw,16px);max-width:840px}
+.vc .calb{gap:clamp(12px,2vw,24px);margin:0}
+.vc .calb .btn{min-width:0;min-height:56px;padding:14px 20px;border-radius:6px;text-transform:none;letter-spacing:0;font-size:15px;border-color:rgba(147,197,253,0.45);box-shadow:0 8px 24px rgba(37,99,235,0.28)}
+@media(max-width:520px){.vc .calb{flex-direction:column;align-items:center}.vc .calb .btn{width:min(100%,290px)}}
+.vc .calnone{margin:0;color:#C4C4CC}
+.vc .bkd{margin-top:18px}
+.vc .vsl{max-width:640px;margin:0 auto;border-radius:0;border:0;box-shadow:0 24px 60px rgba(0,0,0,0.6)}
+.vc .snd{top:20px;left:20px;right:auto;padding:9px 14px;border-radius:8px;background:rgba(0,0,0,0.35);border:2px solid #fff;font-size:14px;font-weight:700;box-shadow:none}
+@media(max-width:520px){.vc .snd{top:auto;bottom:16px;left:16px}}
+.vc .vsnd{background:transparent}.vc .vsnd .vsl-play{display:none}
+.vc .vsnd.still{background:rgba(0,0,0,0.12)}.vc .vsnd.still .vsl-play{display:flex}
+.vc .vcap{margin:14px auto 0;font-size:14px;color:#A1A1AA}
+.ncard{margin:clamp(24px,4vw,40px) auto 0;padding:clamp(20px,3.4vw,40px);border:1px solid #2E2E33;background:linear-gradient(160deg,#151518 0%,#0A0A0C 60%,#0D1220 100%);text-align:left}
+.vc .ncard h2{font-size:clamp(30px,3.4vw,40px);line-height:1.15;margin:0 0 clamp(14px,2vw,22px);text-align:left}
+.nl{margin:0;padding:0 0 0 22px;color:#fff;font-weight:600;font-size:clamp(15px,1.5vw,17px);line-height:1.45}
+.nl li{margin:0 0 clamp(12px,1.8vw,22px)}.nl li:last-child{margin-bottom:0}.nl li::marker{color:#fff}
+.nl b{font-weight:700;color:#93C5FD}.nl a{color:#93C5FD;text-underline-offset:3px}
+.vc .lsec h2{font-size:clamp(28px,3.4vw,40px)}.vc #lh{font-size:clamp(24px,3vw,32px)}
+.vc .sh#s3h-q{font-size:clamp(20px,2.4vw,26px);font-family:var(--font);font-weight:600;letter-spacing:0}
+.vc #s3h-q,.vc #lh{text-align:center}
+.bkf{background:transparent}
+@keyframes vcUp{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+.vc-in{animation:vcUp .7s cubic-bezier(.2,.7,.2,1) both}#video.vc-in{animation-delay:.12s}#next.vc-in{animation-delay:.24s}
+@media(prefers-reduced-motion:reduce){.vc-in{animation:none}}
+`;
+
 // view (src/b2b_followup.js bookedView): { sms: the lead gets Emily's texts, meet: the stored Meet link of the booking that
 // starts at ?start= }. Nothing else from the database reaches the page.
 export function bookedPage(cfg, paths = APPLY_PATHS, view = {}) {
@@ -1584,28 +1578,31 @@ export function bookedPage(cfg, paths = APPLY_PATHS, view = {}) {
   const meet = typeof view?.meet === 'string' && /^https:\/\/meet\.google\.com\/[a-z0-9-]+$/i.test(view.meet) ? view.meet : '';
   const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
   const grades = GRADES.map(([k, label, desc]) => `<fieldset class="grade"><legend>${esc(label)}</legend><div class="gt">${GRADE_LEVELS.map(([v, lab], i) => `<label class="gopt"><input type="radio" name="${k}" value="${v}"><span class="gl"><span class="dot d-${v}" aria-hidden="true"></span>${lab}</span><span class="gd">${esc(desc[i])}</span></label>`).join('')}</div></fieldset>`).join('\n');
-  const body = `<div class="urgent" role="status">${esc(c.urgent)}</div>
-<main class="wrap bk">
+  const conf = sms ? c.nextSms : c.nextEmail;
+  const body = `<div class="vc-glow" aria-hidden="true"></div>
+<main class="wrap bk vc">
 <div class="bk-top">${logoImg(30)}</div>
+<section class="bs vc-in" id="cal" aria-labelledby="bkh">
 <h1 id="bkh">${esc(c.h1)}</h1>
-<div class="bkd" id="bkd" hidden${meet ? ` data-meet="${esc(meet)}"` : ''}><p class="bkl">${esc(c.when)}</p><p class="bkw" id="bkWhen"></p><p class="bkl">${esc(c.meet)}</p><p id="bkMeet">${esc(c.meetNone)}</p></div>
-<p class="bkg" id="bkGen">${esc(c.whenNone)}</p>
-<section class="bs" id="step-1" aria-labelledby="s1h">${stepH(1, 's1h', sms ? c.s1sms : c.s1email)}
-<p class="s1c">${esc(sms ? c.s1smsSub : c.s1emailSub)}</p>
-</section>
-${ARROW}
-<section class="bs" id="step-2" aria-labelledby="s2h">${stepH(2, 's2h', c.s2)}
 <div class="calb" id="calBtns" hidden><a class="btn" id="calG" href="https://calendar.google.com/calendar/" target="_blank" rel="noopener">${esc(c.s2google)}</a><button type="button" class="btn" id="calI">${esc(c.s2ics)}</button></div>
 <p class="calnone" id="calNone">${esc(c.s2none)}</p>
-<p class="cap">${esc(c.s2a)}</p>
-${MOCK_MAIL}
-<p class="note"><b>${esc(c.s2checkLead)}</b> ${esc(c.s2check)}</p>
+<div class="bkd" id="bkd" hidden${meet ? ` data-meet="${esc(meet)}"` : ''}><p class="bkl">${esc(c.when)}</p><p class="bkw" id="bkWhen"></p><p class="bkl">${esc(c.meet)}</p><p id="bkMeet">${esc(c.meetNone)}</p></div>
 </section>
-${ARROW}
-<section class="bs" id="step-3" aria-labelledby="s3h">${stepH(3, 's3h', c.s3prep)}
-<p class="cap">${esc(c.s3prepSub)} <a href="/prep">macframes.io/prep</a>.</p>
+<section class="bs vc-in" id="video" aria-labelledby="vh">
+<h2 class="sh" id="vh">${esc(c.s1)}</h2>
 ${thanksVsl(cfg.THANKS_VSL_URL)}
+<p class="cap vcap">${esc(c.s3prepSub)} <a href="/prep">macframes.io/prep</a>.</p>
 </section>
+<section class="bs vc-in" id="next" aria-labelledby="nh"><div class="ncard">
+<h2 id="nh">${esc(c.next)}</h2>
+<ul class="nl">
+<li id="nConfirm"><b>${esc(conf[0])}</b> ${esc(conf[1])}</li>
+<li>${esc(c.s2a)}</li>
+<li>${esc(c.nextVideo)}</li>
+<li>${esc(c.nextGuest)}</li>
+<li>${esc(c.nextOptional[0])} <a href="#optional">${esc(c.nextOptional[1])}</a> ${esc(c.nextOptional[2])}</li>
+</ul>
+</div></section>
 <section class="bs lsec" id="optional" aria-labelledby="oph"><h2 id="oph">${esc(c.optional)}</h2>
 <p class="lsub">${esc(c.optionalSub)}</p>
 <h3 class="sh" id="s3h-q">${esc(c.s3)}</h3>
@@ -1637,7 +1634,7 @@ ${grades}
 </section>
 </main>
 ${footer('by Jon Mac', mfLinks(paths, `<a href="https://macframes.io/">macframes.io</a> &middot; <a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`), 'bkf', mfNote(paths))}`;
-  return shell('Your demo is booked · MacFrames', body, { extraCss: BOOKED_CSS, script: BOOKED_JS + MEDIA_JS + (isMf(paths) ? TRACK_JS : '') });
+  return shell('Your demo is booked · MacFrames', body, { extraCss: BOOKED_CSS + VC_CSS, script: BOOKED_JS + MEDIA_JS + (isMf(paths) ? TRACK_JS : '') });
 }
 
 // macframes.io/prep (Jon 2026-12-13): the call prep video on its own page, linked from Emily's "YES" text. One line, the

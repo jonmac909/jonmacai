@@ -42,18 +42,18 @@ test('planted: headline from ?start= in the visitor time zone; fallback without 
   assert.equal(C.when(C.parse(START).start, 'America/Los_Angeles'), 'Friday, December 11 at 6:00 PM PST');
   for (const bad of [null, '', 'tomorrow', '2026-13-45T99:00:00Z', '<script>', '1999-01-01T00:00:00Z', '2026-12-12', `${START}${'0'.repeat(40)}`]) assert.equal(C.parse(bad), null, String(bad));
   const html = await (await mf({ DB: sqliteD1() }, '/booked')).text();
-  assert.ok(html.includes('<h1 id="bkh">Your MacFrames demo is booked</h1>'), 'server headline');
+  assert.ok(html.includes('<h1 id="bkh">Add this call to your calendar</h1>'), 'server headline');
   // page script: with a valid start it fills the When box (textContent, never HTML), hides the generic line and shows the
-  // calendar buttons; the H1 stays as served
+  // calendar buttons in place of the "invite is in your email" line; the H1 stays as served
   const on = runPage(html, `?lead=l_0123456789abcdef&start=${encodeURIComponent(START)}&end=x`);
   assert.match(on.get('bkWhen').textContent, /^\w+day, December 1[12] at \d{1,2}:00 (AM|PM) \S+ \(30 minutes\)$/);
-  assert.equal(on.get('bkd').hidden, false); assert.equal(on.get('bkGen').hidden, true);
+  assert.equal(on.get('bkd').hidden, false);
   assert.equal(on.get('bkh').textContent, '', 'H1 untouched');
   assert.equal(on.get('calBtns').hidden, false); assert.equal(on.get('calNone').hidden, true);
   assert.equal(on.get('bkMeet').kids, undefined, 'no Meet link: the "in your email" line stays');
   const off = runPage(html, '?start=%3Cimg%20src%3Dx%3E');
   assert.equal(off.get('bkWhen').textContent, '', 'bad start: no time shown');
-  assert.notEqual(off.get('bkGen').hidden, true, 'bad start: the generic line stays');
+  assert.notEqual(off.get('calNone').hidden, true, 'bad start: the "invite is in your email" line stays');
   assert.equal(off.get('calBtns').hidden, true, 'no time: buttons hidden');
   // the stored Meet link (server side, only when the booking matches ?start=) becomes the Join link and the calendar location
   const withMeet = pages.bookedPage({}, undefined, { meet: 'https://meet.google.com/abc-defg-hij' });
@@ -152,14 +152,12 @@ test('planted: rate limit still applies (11th post from one IP in an hour = 429)
   assert.equal((await pc(env, body, '192.0.2.77')).status, 429);
 });
 
-test('v2 layout: reference order, arrows between steps, white walkthrough cards, no prices, noindex, no Google images', async () => {
+test('layout (cloned 2026-12-14): calendar, video, Next Steps card, optional cards, footer; no prices, noindex, no Google images', async () => {
   const h = await (await mf({ DB: sqliteD1() }, '/booked')).text();
-  const order = ['class="urgent"', 'class="bk-top"', 'id="bkh"', 'id="bkd"', 'id="bkGen"', 'id="step-1"', 'class="arw"', 'id="step-2"', 'id="calBtns"', 'class="mock"', 'class="note"', 'id="step-3"', 'id="optional"', 'id="pf"', 'id="links"', 'class="foot bkf"'];
+  const order = ['class="vc-glow"', 'class="bk-top"', 'id="bkh"', 'id="calBtns"', 'id="bkd"', 'id="video"', 'id="next"', 'id="optional"', 'id="pf"', 'id="links"', 'class="foot bkf"'];
   const at = order.map((s) => h.indexOf(s));
   assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), JSON.stringify(at));
-  assert.equal((h.match(/<div class="arw" aria-hidden="true">/g) || []).length, 2, '2 connectors for 3 steps');
-  assert.match(h, /\.mock\{[^}]*background:#fff/, 'walkthrough cards are white in both themes');
-  assert.equal((h.match(/class="mk-hit"/g) || []).length, 2, 'Add to calendar, Yes boxed (the mock calendar is replaced by the real time)');
+  assert.doesNotMatch(h, /class="arw"|class="mock"|class="mk-/, 'no step arrows or Gmail drawing');
   assert.doesNotMatch(h, /google\.com\/[^"]*\.(png|svg|jpg)|gstatic/i);
   assert.doesNotMatch(h, /Plan for 45|\$\s?\d/);
   assert.match(h, /<meta name="robots" content="noindex, nofollow">/);

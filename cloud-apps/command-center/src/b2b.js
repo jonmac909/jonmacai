@@ -1191,7 +1191,8 @@ async function crmApi(request, env, path) {
   return json({ ok: false, error: 'not_found' }, 404);
 }
 
-// Static files for the pages (public/apply): studio screenshots, the self-hosted Poppins font and the MacFrames logo/favicon.
+// Static files for the pages (public/apply): studio screenshots, the self-hosted Poppins and Poly (/apply and /booked headings) fonts
+// and the MacFrames logo/favicon.
 // Same paths on jonmac.ai and macframes.io (/dash/b2b and /mf also use the logo and favicon).
 const APPLY_ASSET = /^\/apply\/(img\/studio-[a-z]+-\d+\.webp|fonts\/(poppins-\d{3}|poly-400i?)\.woff2|brand\/macframes-(logo-dark|logo-light|icon|icon-32|icon-180)\.png)$/;
 async function applyAsset(request, env, p) {

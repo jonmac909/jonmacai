@@ -1,0 +1,76 @@
+// Planted (Jon 2026-12-14, card t_4e9e4ddf18e54f39): macframes.io/booked is a clone of a reference call-booked page's
+// layout, all MacFrames copy. Old origin/main fails the structure checks (no "Add this call to your calendar" H1, no
+// "Watch this video" / "Next Steps" sections, Step arrows and the Gmail drawing). Routes: apex 200 with or without a
+// trailing slash and a query; www, /apply/booked and jonmac.ai/apply/booked each one 301 to macframes.io/booked with the
+// query kept; /, /apply and the Poly font still served. No leftover reference-site brand, domain or script anywhere.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import worker from '../src/worker.js';
+import { sqliteD1 } from './sqlited1.mjs';
+import './dnsstub.mjs';
+
+const ROOT = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+const ASSETS = { fetch: async (req) => { const d = join(ROOT, 'public', new URL(req.url).pathname.replace(/^\/+/, '')); return existsSync(d) ? new Response(readFileSync(d)) : new Response('missing', { status: 404 }); } };
+const APEX = { fetch: async () => new Response('apex', { status: 404 }) };
+async function call(href) {
+  const waits = [];
+  const r = await worker.fetch(new Request(href, { redirect: 'manual' }), { DB: sqliteD1(), ASSETS, APEX }, { waitUntil: (p) => waits.push(p) });
+  await Promise.all(waits);
+  return r;
+}
+const Q = '?name=Test&utm_source=x&lead=l_0123456789abcdef&start=2026-12-17T22%3A00%3A00.000Z';
+// the reference brand, written so this file never contains the string it bans
+const BANNED = new RegExp(['viral' + 'coach', 'viral' + ' coach', 'clarity\\.ms', 'googletagmanager', 'trustpilot', 'usecortana', 'framerusercontent', 'doubleclick'].join('|'), 'i');
+
+test('planted: apex /booked (with or without slash and query) is the cloned MacFrames page, in source order', async () => {
+  for (const p of ['/booked', '/booked/', `/booked${Q}`, `/booked/${Q}`]) {
+    const r = await call(`https://macframes.io${p}`);
+    assert.equal(r.status, 200, p);
+    const h = await r.text();
+    const order = ['class="bk-top"', '<h1 id="bkh">Add this call to your calendar</h1>', 'id="calBtns"', '>Add to Google Calendar<', '>Add to iCal / Outlook<',
+      '<h2 class="sh" id="vh">Watch this video</h2>', 'class="vsl"', '<h2 id="nh">Next Steps</h2>', '<ul class="nl">', 'id="optional"', 'class="foot bkf"'];
+    const at = order.map((k) => h.indexOf(k));
+    assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), `${p}: ${order.filter((k, i) => at[i] < 0 || (i && at[i] < at[i - 1]))}`);
+    assert.doesNotMatch(h, /class="urgent"|class="arw"|class="mock"|<span class="sn">Step/, `${p}: old 3-step layout gone`);
+    assert.match(h, /font-family:Poly[^}]*poly-400\.woff2/, `${p}: Poly headings self-hosted`);
+    assert.doesNotMatch(h, BANNED, `${p}: no reference brand, domain or tracker`);
+    assert.match(h, /alt="MacFrames"/);
+  }
+});
+
+test('planted: booking params and hooks kept (calendar buttons from ?start, precall API, visit tracking, /prep link)', async () => {
+  const h = await (await call(`https://macframes.io/booked${Q}`)).text();
+  for (const s of ['id="bkd"', 'id="bkWhen"', 'id="bkMeet"', 'id="calG"', 'id="calI"', 'id="calNone"', 'id="pf"', 'id="lf"', 'class="vsl" data-vsl="placeholder"', '<a href="/prep">macframes.io/prep</a>']) assert.ok(h.includes(s), s);
+  const js = h.match(/<script>([\s\S]*?)<\/script>/)[1];
+  for (const s of ["q.get('start')", "pick('lead','lead_id','metadata[lead_id]')", "'/api/b2b/precall'", 'mf_precall', 'macframes-demo.ics']) assert.ok(js.includes(s), s);
+  assert.doesNotThrow(() => new Function(js));
+});
+
+test('planted: www, /apply/booked and jonmac.ai/apply/booked each 301 once to macframes.io/booked keeping the query', async () => {
+  for (const [from, to] of [
+    [`https://www.macframes.io/booked${Q}`, `https://macframes.io/booked${Q}`],
+    ['https://www.macframes.io/booked/', 'https://macframes.io/booked/'],
+    [`https://macframes.io/apply/booked${Q}`, `https://macframes.io/booked${Q}`],
+    ['https://jonmac.ai/apply/booked?utm_source=x', 'https://macframes.io/booked?utm_source=x'],
+  ]) {
+    const r = await call(from);
+    assert.equal(r.status, 301, from); assert.equal(r.headers.get('Location'), to, from);
+    const next = await call(to);
+    assert.equal(next.status, 200, `${to} lands in one hop`);
+  }
+});
+
+test('planted: /, /apply and the fonts still served; the Poly file is a real woff2', async () => {
+  assert.equal((await call('https://macframes.io/')).status, 200);
+  const ap = await call('https://macframes.io/apply');
+  assert.ok([200, 301].includes(ap.status), `/apply ${ap.status}`);
+  if (ap.status === 301) assert.equal((await call(new URL(ap.headers.get('Location'), 'https://macframes.io/').href)).status, 200);
+  for (const f of ['poly-400', 'poppins-400']) {
+    const r = await call(`https://macframes.io/apply/fonts/${f}.woff2`);
+    assert.equal(r.status, 200, f);
+    assert.equal(Buffer.from(await r.arrayBuffer()).subarray(0, 4).toString('latin1'), 'wOF2', f);
+  }
+  assert.equal((await call('https://macframes.io/apply/fonts/evil-400.woff2')).status, 404);
+});

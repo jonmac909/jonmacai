@@ -13,7 +13,6 @@ import { signSession, COOKIE } from '../src/auth.js';
 import * as setter from '../src/telnyx_setter.js';
 import { timing, email2, emailMoved, demoCallEnded, CALL_ENDED } from '../src/b2b_followup.js';
 import * as smsFlow from '../src/sms_flow.js';
-import { bookedCal } from '../src/b2b_pages.js';
 import { renderCalls, renderSetter } from '../public/d3/js/b2b.js';
 
 const BASE = 'https://jonmac.ai';
@@ -294,24 +293,12 @@ function runPage(html, search) {
   return { get };
 }
 
-test('C: /booked Step 2 sample calendar card: the real booking day and time when known, an "Example" tag otherwise', async () => {
-  const C = bookedCal();
-  const r = C.parse('2026-12-15T23:30:00.000Z', '2026-12-16T00:00:00.000Z');
-  assert.equal(C.gmailWhen(r, 'America/Los_Angeles'), 'Tuesday, Dec 15 · 3:30pm – 4pm (your time zone)');
-  assert.equal(C.gmailWhen(r, 'America/New_York'), 'Tuesday, Dec 15 · 6:30pm – 7pm (your time zone)');
-  assert.equal(C.gmailWhen(C.parse('2026-12-17T22:00:00.000Z'), 'UTC'), 'Thursday, Dec 17 · 10pm – 10:30pm (your time zone)');
+test('C: /booked fills the When box from ?start (the Gmail sample card and its gmailWhen helper left with the 2026-12-14 layout)', async () => {
   const env = { DB: sqliteD1() };
   const html = await (await macframesSite(new Request('https://macframes.io/booked'), env, undefined, new URL('https://macframes.io/booked'))).text();
-  assert.ok(html.includes('<span class="mk-ex" id="mkEx">Example</span>'), 'served with the Example tag');
-  assert.match(html, /<p id="mkWhen">[^<]+<\/p>/);
-  // a real booking time: the card shows it (visitor's own time zone) and the Example tag goes
+  assert.doesNotMatch(html, /id="mkWhen"|id="mkEx"/, 'no sample card on the cloned page');
+  // a real booking time still fills the When box and the calendar buttons
   const on = runPage(html, `?lead=l_0123456789abcdef&start=${encodeURIComponent('2026-12-15T23:30:00.000Z')}&end=${encodeURIComponent('2026-12-16T00:00:00.000Z')}`);
-  assert.match(on.get('mkWhen').textContent, /^\w+day, Dec 1[56] · \d{1,2}(:\d\d)?[ap]m – \d{1,2}(:\d\d)?[ap]m \(your time zone\)$/);
-  assert.equal(on.get('mkWhen').textContent, C.gmailWhen(r));
-  assert.equal(on.get('mkEx').hidden, true);
-  // no (or a bad) time: the sample stays, tagged Example
-  for (const q of ['', '?start=%3Cimg%20src%3Dx%3E', '?lead=l_0123456789abcdef']) {
-    const off = runPage(html, q);
-    assert.equal(off.get('mkWhen').textContent, '', q); assert.equal(off.get('mkEx').hidden, false, q);
-  }
+  assert.match(on.get('bkWhen').textContent, /^\w+day, December 1[56] at \d{1,2}:30 (AM|PM) \S+ \(30 minutes\)$/);
+  assert.equal(on.get('calBtns').hidden, false);
 });

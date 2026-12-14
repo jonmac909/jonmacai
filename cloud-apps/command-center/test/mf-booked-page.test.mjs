@@ -1,5 +1,5 @@
-// macframes.io/booked thank-you page (Jon 2026-12-10, card t_a22587f7cc79496c): urgent bar, H1, 4 steps with the exact
-// brief copy, Step 1 video from THANKS_VSL_URL (1x, no speed selector), Step 3 questions + grades and the links card saved
+// macframes.io/booked thank-you page (Jon 2026-12-10, card t_a22587f7cc79496c; cloned layout 2026-12-14, card
+// t_4e9e4ddf18e54f39): calendar H1, prep video, Next Steps card, Step 1 video from THANKS_VSL_URL (1x, no speed selector), Step 3 questions + grades and the links card saved
 // through /api/b2b/precall (validated, capped, rate limited), answers shown in /dash/b2b, noindex, no prices.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,23 +19,25 @@ let ipN = 0;
 const pc = (env, body, ip) => mf(env, '/api/b2b/precall', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip || `198.51.100.${(ipN++ % 200) + 1}` }, body: typeof body === 'string' ? body : JSON.stringify(body) });
 const ANS = { kind: 'answers', questions: ['How fast can we launch?', 'Who runs it after month 3?', ''], grades: { publishing: 'ok', hours: 'needs_work', calls: 'needs_work', topics: 'good' } };
 
-test('page: noindex, urgent bar, demo H1, the 3 steps in order, then the optional section (Jon 2026-12-13 brief copy)', async () => {
+test('page: noindex, cloned layout (Jon 2026-12-14): logo, calendar H1, video, Next Steps card, then the optional section', async () => {
   const h = await page();
   const t = txt(h);
   assert.match(h, /<meta name="robots" content="noindex, nofollow">/);
   assert.match(h, /<title>Your demo is booked · MacFrames<\/title>/);
-  assert.ok(t.includes('<div class="urgent" role="status">Important: your demo is booked, but not confirmed yet. Complete the 3 steps below.</div>'));
-  assert.ok(t.indexOf('class="urgent"') < t.indexOf('class="bk-top"'), 'bar on top');
-  assert.ok(t.includes('<h1 id="bkh">Your MacFrames demo is booked</h1>'));
-  assert.ok(t.includes('<p class="bkg" id="bkGen">Your demo time and Google Meet link are in your confirmation email.</p>'), 'generic line without a time');
-  const steps = [...t.matchAll(/<h2 class="sh" id="s\dh"><span class="sn">(Step \d)<\/span> ([^<]+)<\/h2>/g)].map((m) => `${m[1]}: ${m[2]}`);
-  assert.deepEqual(steps, ['Step 1: Check your email for your confirmation', 'Step 2: Add the demo to your calendar', 'Step 3: Watch the prep video']);
+  assert.doesNotMatch(h, /class="urgent"|class="arw"|class="mock"|id="bkGen"|<span class="sn">/, 'no urgent bar, arrows, Gmail drawing or Step numbers');
+  assert.ok(t.includes('<h1 id="bkh">Add this call to your calendar</h1>'));
+  assert.ok(t.includes('<h2 class="sh" id="vh">Watch this video</h2>'));
+  assert.ok(t.includes('<h2 id="nh">Next Steps</h2>'));
+  const order = ['class="bk-top"', 'id="bkh"', 'id="calBtns"', 'id="calNone"', 'id="bkd"', 'id="video"', 'class="vsl"', 'id="next"', 'id="nConfirm"', 'id="optional"', 'id="pf"', 'id="links"', 'class="foot bkf"'];
+  const at = order.map((k) => t.indexOf(k));
+  assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), `order: ${order.filter((k, i) => at[i] < 0)}`);
   assert.doesNotMatch(h, /id="step-4"|data-yt=/, 'no Step 4 videos');
-  assert.ok(t.indexOf('id="step-3"') < t.indexOf('id="optional"') && t.indexOf('id="optional"') < t.indexOf('id="pf"'), 'questions + grade are optional, after the 3 steps');
   for (const s of [
-    "Your confirmation with the Google Meet link is on its way. Can't find it? Check your spam and promotions folders.",
-    "Google may send the invite as 'Invitation from an unknown sender'. Open it, click Add to calendar, then Yes.",
-    '<p class="note"><b>Before your demo:</b> Join from a computer, somewhere quiet, with your camera on, not while driving. Plan for 30 minutes. If someone decides with you, like a partner, add them to the invite.</p>',
+    "<li id=\"nConfirm\"><b>Check your email for your confirmation.</b> Your Google Meet link is in it. Can't find it? Check your spam and promotions folders.</li>",
+    "<li>Google may send the invite as 'Invitation from an unknown sender'. Open it, click Add to calendar, then Yes.</li>",
+    '<li>This is a video call. Join from a computer, somewhere quiet, with your camera on, not while driving. Plan for 30 minutes.</li>',
+    '<li>If someone decides with you, like a partner, open the event in your calendar and add them to the invite.</li>',
+    '<li>Optional: <a href="#optional">send Jon 3 questions and your channel links</a> so the demo starts with what matters most to you.</li>',
     'The agenda, how MacFrames works, and what to have ready. Also at <a href="/prep">macframes.io/prep</a>.',
     '<h2 id="oph">Optional: help Jon prepare</h2>',
     'Not required. If you have a few minutes, this helps Jon make the demo as useful as possible.',
@@ -51,10 +53,9 @@ test('page: noindex, urgent bar, demo H1, the 3 steps in order, then the optiona
   assert.match(h, /href="\/apply\/brand\/macframes-icon-32\.png"/, 'favicon');
   assert.deepEqual(priceProblems(h), []);
   assert.doesNotThrow(() => new Function(h.match(/<script>([\s\S]*?)<\/script>/)[1]));
-  // a lead who gets Emily's texts: Step 1 is "Confirm by text"
+  // a lead who gets Emily's texts: the first Next Step is "not confirmed yet, reply YES"
   const s = txt(pages.bookedPage({}, undefined, { sms: true }));
-  assert.ok(s.includes('<span class="sn">Step 1</span> Confirm by text</h2>'));
-  assert.ok(s.includes("Emily from Jon's team just texted you. Reply YES to confirm your demo."));
+  assert.ok(s.includes("<li id=\"nConfirm\"><b>Your demo is booked, but not confirmed yet.</b> Emily from Jon's team just texted you. Reply YES to confirm your demo.</li>"));
   assert.doesNotMatch(s, /Check your email for your confirmation/);
 });
 
@@ -72,7 +73,7 @@ test('Step 3 grades: 4 areas x Good / OK / Needs work with the exact description
 test('Step 3 prep video: blank THANKS_VSL_URL = dark placeholder; the setting is read per request; YouTube/Vimeo/mp4/Loom players, no speed buttons', async () => {
   const db = sqliteD1(); const env = { DB: db };
   let h = await page(env);
-  const s1 = (x) => x.match(/<section class="bs" id="step-3"[\s\S]*?<\/section>/)[0];
+  const s1 = (x) => x.match(/<section class="bs vc-in" id="video"[\s\S]*?<\/section>/)[0];
   assert.match(s1(h), /data-vsl="placeholder"/); assert.ok(s1(h).includes('Watch your 2-minute call prep video — coming right up'));
   assert.doesNotMatch(s1(h), /class="speed"/);
   await db.prepare("INSERT INTO b2b_config (key, value, updated_at) VALUES ('THANKS_VSL_URL', 'https://youtu.be/abcdefghijk', 'x')").run();
