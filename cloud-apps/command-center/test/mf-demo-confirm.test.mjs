@@ -249,7 +249,7 @@ test('US hold: follow-up texts and Emily\'s live replies to a US number are skip
   assert.ok(texts().some((t) => t.body.to === '+14155550124'));
 });
 
-test('/booked: Step 1 "Confirm by text" only for a lead who gets Emily\'s texts (Canada now); the Meet link only for the matching booking', async () => {
+test('/booked: the "reply YES" Next Step only for a lead who gets Emily\'s texts (Canada now); the Meet link only for the matching booking', async () => {
   stubFetch(); virt = 0;
   const env = makeEnv();
   await setCfg(env, LIVE);
@@ -268,9 +268,9 @@ test('/booked: Step 1 "Confirm by text" only for a lead who gets Emily\'s texts 
   const { macframesSite } = await import('../src/b2b.js');
   const page = async (q) => (await macframesSite(new Request(`https://macframes.io/booked${q}`), env, undefined, new URL(`https://macframes.io/booked${q}`))).text();
   const h1 = await page(`?lead=${ca.id}&start=${encodeURIComponent(start)}`);
-  assert.match(h1, /Step 1<\/span> Confirm by text/); assert.match(h1, /data-meet="https:\/\/meet\.google\.com\/abc-defg-hij"/);
+  assert.match(h1, /<li id="nConfirm"><b>Your demo is booked, but not confirmed yet\.<\/b> Emily from Jon&#39;s team just texted you\. Reply YES/); assert.match(h1, /data-meet="https:\/\/meet\.google\.com\/abc-defg-hij"/);
   const h2 = await page(`?lead=${us.id}`);
-  assert.match(h2, /Step 1<\/span> Check your email for your confirmation/); assert.doesNotMatch(h2, /id="bkd" hidden data-meet/);
+  assert.match(h2, /<li id="nConfirm"><b>Check your email for your confirmation\.<\/b>/); assert.doesNotMatch(h2, /id="bkd" hidden data-meet/);
   assert.match(bookedPage({}, undefined, {}), /Check your email for your confirmation/);
 });
 
