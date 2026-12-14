@@ -147,6 +147,8 @@ test("the copy speaks to Jon's 10 buyers (brief 2026-12-14) and the booking page
     'agency owners', 'Skool and course', 'High-ticket coaches', 'YouTubers', 'AI automation', 'TikTok Shop', 'Faceless YouTube', 'SaaS', 'Local service', 'mortgage brokers',
     'Results vary.']) assert.ok(booking.includes(t), `booking: "${t}"`);
   assert.doesNotMatch(booking, /lifetime/i, 'no invented lifetime access');
+  for (const p of PAGES) assert.doesNotMatch(await (await mf(p)).text(), /[\x00-\x08\x0B\x0C\x0E-\x1F]/, `${p}: no control characters (a broken regex backreference)`);
+  assert.match(await text('/join/booked/elevation'), /about your call\. <strong[^>]*>Check your inbox/);
   const booked = await text('/join/booked/elevation');
   for (const t of ['Before your call', 'workflow examples, not client results', 'verified milestones', 'Real estate or mortgage broker', 'TikTok Shop', 'Results vary.']) assert.ok(booked.includes(t), `elevation: "${t}"`);
 });
