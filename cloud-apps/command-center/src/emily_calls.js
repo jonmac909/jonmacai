@@ -88,17 +88,18 @@ export function insightOutcome(results) {
 
 const isoQ = (ms) => encodeURIComponent(new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z'));
 
-async function detailRecords(env, sinceMs, warnings) {
+// Up to MAX_PAGES pages of 250; a failed or cut-off read becomes a warning on the page, never silent.
+async function pages(env, path, label, warnings) {
   const out = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
-    const r = await tget(env, `/detail_records?filter[record_type]=sip-trunking&filter[started_at][gte]=${isoQ(sinceMs)}&page[size]=250&page[number]=${page}`);
-    if (!r.ok) { warnings.push(`call log unavailable (${r.status || r.error})`); break; }
+    const r = await tget(env, `${path}&page[size]=250&page[number]=${page}`);
+    if (!r.ok) { warnings.push(`${label} unavailable (${r.status || r.error})`); return { ok: page > 1, data: out }; }
     const d = tdata(r); out.push(...d);
     const total = Number(r.body?.meta?.total_pages || 1);
     if (page >= total || d.length < 250) break;
-    if (page === MAX_PAGES) warnings.push('call log truncated: pick a shorter window');
+    if (page === MAX_PAGES) warnings.push(`${label} truncated: pick a shorter window`);
   }
-  return out;
+  return { ok: true, data: out };
 }
 
 export async function emilyCallsData(env, win, nowMs = Date.now()) {
@@ -109,15 +110,15 @@ export async function emilyCallsData(env, win, nowMs = Date.now()) {
   if (!env.TELNYX_API_KEY) return { ...base, ok: false, error: 'telnyx_key_missing', recording: { status: 'unknown' }, totals: null, rows: [] };
   if (!aid) return { ...base, ok: false, error: 'assistant_not_set', recording: { status: 'unknown' }, totals: null, rows: [] };
   const warnings = [];
-  const [asst, cdrs, convR, recR] = await Promise.all([
+  const [asst, cdrP, convR, recP] = await Promise.all([
     tget(env, `/ai/assistants/${encodeURIComponent(aid)}`),
-    detailRecords(env, since, warnings),
+    pages(env, `/detail_records?filter[record_type]=sip-trunking&filter[started_at][gte]=${isoQ(since)}`, 'call log', warnings),
     tget(env, `/ai/conversations?metadata->assistant_id=eq.${encodeURIComponent(aid)}&created_at=gte.${isoQ(since)}&limit=500`),
-    tget(env, `/recordings?filter[created_at][gte]=${isoQ(since)}&page[size]=250`),
+    pages(env, `/recordings?filter[created_at][gte]=${isoQ(since)}`, 'recordings', warnings),
   ]);
+  const cdrs = cdrP.data;
   if (!asst.ok) warnings.push(`assistant settings unavailable (${asst.status || asst.error})`);
   if (!convR.ok) warnings.push(`conversations unavailable (${convR.status || convR.error})`);
-  if (!recR.ok) warnings.push(`recordings unavailable (${recR.status || recR.error})`);
   const a = asst.body?.data && !asst.body?.id ? asst.body.data : asst.body;
   const recording = asst.ok ? recordingStatus(a) : { status: 'unknown' };
 
@@ -128,7 +129,7 @@ export async function emilyCallsData(env, win, nowMs = Date.now()) {
   const mine = cdrs.filter((r) => convBySession.has(r.telnyx_session_id) || emilyConn(r.connection_name) || (ours && (e164(r.cli) === ours || e164(r.cld) === ours)));
   const sessions = new Set([...mine.map((r) => r.telnyx_session_id), ...convBySession.keys()].filter(Boolean));
   const recBySession = new Map();
-  for (const r of tdata(recR)) if (r?.call_session_id && sessions.has(r.call_session_id) && r.status !== 'deleted' && !recBySession.has(r.call_session_id)) recBySession.set(r.call_session_id, r);
+  for (const r of recP.data) if (r?.call_session_id && sessions.has(r.call_session_id) && r.status !== 'deleted' && !recBySession.has(r.call_session_id)) recBySession.set(r.call_session_id, r);
 
   // insights for the newest conversations (one GET each)
   const newest = [...convs].sort((x, y) => String(y.created_at).localeCompare(String(x.created_at))).slice(0, MAX_INSIGHTS);
@@ -145,7 +146,7 @@ export async function emilyCallsData(env, win, nowMs = Date.now()) {
     const io = conv ? ins.get(conv.id) || { outcome: null, summary: null } : { outcome: null, summary: null };
     const rec = recBySession.get(cdr?.telnyx_session_id || conv?.metadata?.call_session_id);
     const status = cdr ? attemptStatus(cdr, io.outcome) : 'Not in call log yet';
-    const dur = cdr ? Number(cdr.call_sec ?? cdr.billed_sec ?? 0) : rec ? Math.round(Number(rec.duration_millis || 0) / 1000) : null;
+    const dur = cdr ? Number(cdr.call_sec || cdr.billed_sec || 0) : rec ? Math.round(Number(rec.duration_millis || 0) / 1000) : null;
     return {
       id, started_at: startedAt, direction, phone: e164(other) || (other ? String(other).slice(0, 20) : null), lead: null,
       status, duration_s: Number.isFinite(dur) ? dur : null,
@@ -202,8 +203,10 @@ async function recordingProxy(request, env, id) {
   const ours = e164(c.TELNYX_FROM);
   let mine = !!ours && (e164(rec.from) === ours || e164(rec.to) === ours);
   if (!mine && c.TELNYX_ASSISTANT_ID && rec.call_session_id) {
-    const cv = await tget(env, `/ai/conversations?metadata->assistant_id=eq.${encodeURIComponent(c.TELNYX_ASSISTANT_ID)}&metadata->call_session_id=eq.${encodeURIComponent(rec.call_session_id)}&limit=1`);
-    mine = tdata(cv).length > 0;
+    // the filter narrows the list; each row is still checked here, so a filter Telnyx ignores can never let one through
+    const aid = c.TELNYX_ASSISTANT_ID;
+    const cv = await tget(env, `/ai/conversations?metadata->assistant_id=eq.${encodeURIComponent(aid)}&metadata->call_session_id=eq.${encodeURIComponent(rec.call_session_id)}&limit=50`);
+    mine = tdata(cv).some((x) => x?.metadata?.assistant_id === aid && x.metadata.call_session_id === rec.call_session_id);
   }
   if (!mine) return json({ ok: false, error: 'not_found' }, 404);
   const url = rec.download_urls?.mp3 || rec.download_urls?.wav;

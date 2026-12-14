@@ -16,6 +16,8 @@ const OURS = '+15599791770';
 const LEAD = '+16045550142';
 const REC1 = '11111111-2222-4333-8444-555555555555';
 const REC_OTHER = '99999999-2222-4333-8444-555555555555';
+const REC_CONV = '33333333-2222-4333-8444-555555555555';
+const REC_NOBODY = '44444444-2222-4333-8444-555555555555';
 
 let calls = [];
 function stubTelnyx({ recording = true, fail = {}, empty = false } = {}) {
@@ -41,7 +43,7 @@ function stubTelnyx({ recording = true, fail = {}, empty = false } = {}) {
       ], meta: { total_pages: 1 } });
     }
     if (p.startsWith('/ai/conversations?')) {
-      if (p.includes('call_session_id')) return Response.json({ data: [] });
+      // the call_session_id filter is deliberately IGNORED here (worst case): the proxy must check each row itself
       return Response.json({ data: empty ? [] : [
         { id: 'conv1', created_at: '2026-12-13T01:45:03Z', metadata: { assistant_id: AID, call_session_id: 's1', from: OURS, to: LEAD, telnyx_conversation_channel: 'phone_call' } },
         { id: 'conv2', created_at: '2026-12-13T02:10:00Z', metadata: { assistant_id: AID, call_session_id: 's9', from: OURS, to: LEAD, telnyx_conversation_channel: 'phone_call' } },
@@ -57,6 +59,9 @@ function stubTelnyx({ recording = true, fail = {}, empty = false } = {}) {
       { id: REC_OTHER, call_session_id: 'sX', from: '+12045550000', to: '+12045550001', duration_millis: 50000, status: 'completed', download_urls: { mp3: 'https://s3.example.test/rx.mp3' } },
     ] });
     if (p === `/recordings/${REC1}`) return Response.json({ data: { id: REC1, call_session_id: 's1', from: OURS, to: LEAD, download_urls: { mp3: 'https://s3.example.test/r1.mp3?X-Amz-Expires=600' } } });
+    // no from/to on these two: only the conversation check can decide (s9 is Emily's conversation, sZ is nobody's)
+    if (p === `/recordings/${REC_CONV}`) return Response.json({ data: { id: REC_CONV, call_session_id: 's9', download_urls: { mp3: 'https://s3.example.test/r9.mp3' } } });
+    if (p === `/recordings/${REC_NOBODY}`) return Response.json({ data: { id: REC_NOBODY, call_session_id: 'sZ', download_urls: { mp3: 'https://s3.example.test/rz.mp3' } } });
     if (p === `/recordings/${REC_OTHER}`) return Response.json({ data: { id: REC_OTHER, call_session_id: 'sX', from: '+12045550000', to: '+12045550001', download_urls: { mp3: 'https://s3.example.test/rx.mp3' } } });
     throw new Error(`unexpected Telnyx path: ${p}`);
   };
@@ -150,6 +155,9 @@ test('recording proxy: streams Emily\'s mp3 signed in, refuses other recordings 
   assert.match(r.headers.get('Cache-Control'), /private, no-store/);
   assert.equal(await r.text(), 'ID3fakeaudio');
   assert.equal((await get(env, `/dash/api/emily-calls/recording/${REC_OTHER}`)).status, 404);
+  // review fix: an Emily conversation for THAT call session lets it through; any other Emily conversation does not
+  assert.equal((await get(env, `/dash/api/emily-calls/recording/${REC_CONV}`)).status, 200);
+  assert.equal((await get(env, `/dash/api/emily-calls/recording/${REC_NOBODY}`)).status, 404);
   assert.equal((await get(env, '/dash/api/emily-calls/recording/..%2F..%2Fphone_numbers')).status, 404);
   assert.ok(calls.every((c) => c.method === 'GET'));
 });
@@ -177,6 +185,7 @@ test('unit: attempt status, insight outcome, recording flag and Vancouver "today
   assert.equal(mod.attemptStatus({ connected: 0, hangup_cause: 'USER_BUSY' }), 'Busy');
   assert.equal(mod.attemptStatus({ connected: 0, hangup_cause: 'UNALLOCATED_NUMBER' }), 'Failed');
   assert.equal(mod.attemptStatus({ connected: 1, call_sec: 20 }, 'Voicemail'), 'Voicemail');
+  assert.equal(mod.attemptStatus({ connected: 1, call_sec: 0, billed_sec: 12 }), 'Connected');
   assert.deepEqual(mod.insightOutcome([]), { outcome: null, summary: null });
   assert.equal(mod.insightOutcome([{ result: 'Booked.' }]).outcome, 'Booked');
   assert.equal(mod.recordingStatus({ telephony_settings: { recording_settings: { enabled: true } } }).status, 'on');
