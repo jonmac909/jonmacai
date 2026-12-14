@@ -267,7 +267,7 @@ export function vcaClient(C) {
   // A field's error clears as it is answered (on input, so nothing shifts later when focus moves on).
   // The summary line goes once no field shows an error any more.
   function clear(e) {
-    var n = e.target && e.target.name; if (n === 'cc') n = 'phone'; var x = n && D.getElementById('e-' + n); if (x && x.textContent) setErr(n, '');
+    var n = e.target && e.target.name; if (n === 'cc') n = 'phone'; if (n === 'sms_consent' && !e.target.checked) return; var x = n && D.getElementById('e-' + n); if (x && x.textContent) setErr(n, '');
     if (msg.textContent && ![].some.call(f.querySelectorAll('.ferr'), function (y) { return y.textContent; })) msg.textContent = '';
   }
   f.addEventListener('input', clear); f.addEventListener('change', clear);
