@@ -426,3 +426,25 @@ test('planted (2026-12-15 word routes): codex, days, krypton, personal, roblox, 
     assert.deepEqual(Object.fromEntries(uyt.searchParams), { utm_source: 'youtube', utm_medium: 'video', utm_campaign: word }, word);
   }
 });
+
+test('planted (ig-dm-dec19-20-1215): sitemap, worlds, unreal, skydive routes checked in, 302 to Skool with platform UTMs and Track clicks', async () => {
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  const words = ['sitemap', 'worlds', 'unreal', 'skydive'];
+  for (const word of words) {
+    assert.ok(cfg.includes(`"pattern": "jonmac.ai/${word}*"`), `${word}* route in wrangler.jsonc, so a deploy keeps it`);
+  }
+  const e = env({ APEX: apex([]) });
+  const platforms = { ig: 'instagram', '': 'youtube', tt: 'tiktok', fb: 'facebook' };
+  for (const word of words) {
+    assert.equal((await reg(e, { word, title: `${word} link` })).status, 201, word);
+    for (const [suffix, source] of Object.entries(platforms)) {
+      const slug = word + suffix;
+      const r = await go(e, `/${slug}`, { auth: null });
+      assert.equal(r.status, 302, slug);
+      const u = new URL(r.headers.get('Location'));
+      assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/about', slug);
+      assert.deepEqual(Object.fromEntries(u.searchParams), { utm_source: source, utm_medium: 'video', utm_campaign: word }, slug);
+    }
+    assert.equal(await clicks(e, `${word}ig`), 1, word + 'ig click');
+  }
+});
