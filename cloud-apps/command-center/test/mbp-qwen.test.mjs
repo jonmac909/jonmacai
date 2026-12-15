@@ -148,6 +148,46 @@ test('mbp-qwen view: silent Mac shows offline since its last report (Kelowna tim
   assert.match(v.note, /5 minutes/);
 });
 
+// Planted (stats cards): on main the report drops the stats and the card has no CPU/RAM/VRAM tiles, so these fail.
+test('mbp-qwen stats: report with stats is stored and shown on api/data; junk dropped; old report -> null', async () => {
+  const { env, store } = makeEnv();
+  const stats = { cpu: 12.5, ram_used: 20e9, ram_total: 34359738368, gpu_mem: 24302436352, gpu_busy: 3 };
+  assert.equal((await device(env, 'POST', { actual: 'on', health: 'ok', ...stats })).status, 200);
+  assert.deepEqual(store.get('mbp_qwen').report.stats, stats);
+  let d = await data(env);
+  assert.deepEqual(d.mbp_qwen.stats, stats);
+  // junk: strings, negatives, out-of-range %, nested objects -> dropped or clamped, never passed through
+  await device(env, 'POST', { actual: 'on', health: 'ok', cpu: 250, ram_used: -5, ram_total: '34359738368', gpu_mem: { x: 1 }, gpu_busy: -3, evil: 'rm -rf /' });
+  d = await data(env);
+  assert.deepEqual(d.mbp_qwen.stats, { cpu: 100, ram_used: null, ram_total: null, gpu_mem: null, gpu_busy: 0 });
+  assert.equal(JSON.stringify(env.GPU_MONITOR.get().mbpRec).includes('rm -rf'), false);
+  // an old script (no stats) -> null, and the report keeps only actual/health/received_at
+  await device(env, 'POST', { actual: 'on', health: 'ok' });
+  d = await data(env);
+  assert.equal(d.mbp_qwen.stats, null);
+  assert.deepEqual(Object.keys(env.GPU_MONITOR.get().mbpRec.report).sort(), ['actual', 'health', 'received_at']);
+  for (const junk of [{ cpu: 'x' }, { cpu: NaN }, { ram_used: null }]) assert.equal(mon.shapeMbpStats(junk), null, JSON.stringify(junk));
+});
+
+test('mbp-qwen stats: stale or never-reported Mac shows no stats', () => {
+  const t = Date.UTC(2026, 11, 15, 17, 0, 0);
+  const rec = { desired: null, report: { actual: 'on', health: 'ok', stats: { cpu: 40, ram_used: 1e9, ram_total: 2e9, gpu_mem: 5e8, gpu_busy: 9 }, received_at: t } };
+  assert.equal(mon.mbpQwenView(rec, t + 5000).stats.cpu, 40);
+  assert.equal(mon.mbpQwenView(rec, t + mon.MBP_STALE_MS + 1000).stats, null);
+  assert.equal(mon.mbpQwenView({}, t).stats, null);
+});
+
+test('mbp-qwen stats page: CPU, RAM and VRAM (shared) tiles from q.stats, "no data" when missing', () => {
+  const html = readFileSync(new URL('../public/monitor/index.html', import.meta.url), 'utf8');
+  const fn = html.slice(html.indexOf('function mbpPanel'));
+  assert.match(fn, /q\.stats/);
+  assert.match(fn, /tile\('CPU'/);
+  assert.match(fn, /tile\('RAM'/);
+  assert.match(fn, /VRAM \(shared\)/);
+  assert.match(fn, /'no data'/);
+  assert.match(fn, /no separate VRAM/);
+});
+
 test('mbp-qwen page: card "Qwen on MacBook Pro" with one button posting to api/mbp-qwen, textContent only', () => {
   const html = readFileSync(new URL('../public/monitor/index.html', import.meta.url), 'utf8');
   assert.match(html, /Qwen on MacBook Pro/);

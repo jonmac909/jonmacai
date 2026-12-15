@@ -100,13 +100,37 @@ classify() {
   fi
 }
 
+# The Mac's own load for the monitor's CPU / RAM / VRAM (shared) tiles, read once per run (the 2nd report reuses it).
+# STATS is a JSON fragment of whole numbers only; a value that is missing or not a number is left out.
+# cpu: busy % of all cores over the last second (iostat sleeps 1 s, ~0 CPU). ram_used: anonymous - purgeable + wired +
+# compressed pages, in bytes. gpu_mem: bytes the GPU holds in the shared memory (Apple Silicon has no separate VRAM).
+stats() {
+  local v io gpu
+  STATS=
+  io=$(iostat -n 0 -c 2 -w 1 2>/dev/null | tail -1)
+  v=$(printf '%s\n' "$io" | awk '$3 ~ /^[0-9]+$/ && $3 <= 100 {print 100 - $3}')
+  [[ $v =~ $NUM ]] && STATS="$STATS,\"cpu\":$v"
+  v=$(vm_stat 2>/dev/null | awk 'NR == 1 {ps = $8} /^Anonymous pages:/ {a = $NF} /^Pages purgeable:/ {p = $NF}
+    /^Pages wired down:/ {w = $NF} /^Pages occupied by compressor:/ {c = $NF}
+    END {u = (a - p + w + c) * ps; if (ps + 0 > 0 && a != "" && u >= 0) printf "%.0f", u}')
+  [[ $v =~ $NUM ]] && STATS="$STATS,\"ram_used\":$v"
+  v=$(sysctl -n hw.memsize 2>/dev/null)
+  [[ $v =~ $NUM ]] && STATS="$STATS,\"ram_total\":$v"
+  gpu=$(ioreg -r -d 1 -w 0 -c IOAccelerator 2>/dev/null)
+  v=$(printf '%s\n' "$gpu" | grep -o '"In use system memory"=[0-9]*' | head -1 | cut -d= -f2)
+  [[ $v =~ $NUM ]] && STATS="$STATS,\"gpu_mem\":$v"
+  v=$(printf '%s\n' "$gpu" | grep -o '"Device Utilization %"=[0-9]*' | head -1 | cut -d= -f2)
+  [[ $v =~ $NUM ]] && STATS="$STATS,\"gpu_busy\":$v"
+  return 0
+}
+
 # POST the report; the answer is exactly {"desired":"on"|"off"|null}. The secret goes to curl on stdin (-K -), never
 # argv; -q first so ~/.curlrc is ignored.
 report() {
   local out code
   DESIRED=
   out=$(printf 'header = "Authorization: Bearer %s"\n' "$SECRET" | curl -q -sS -m 8 -K - -X POST \
-    -H 'Content-Type: application/json' -d "{\"actual\":\"$ACTUAL\",\"health\":\"$HEALTH\"}" \
+    -H 'Content-Type: application/json' -d "{\"actual\":\"$ACTUAL\",\"health\":\"$HEALTH\"$STATS}" \
     -w '\n%{http_code}' "$URL" 2>/dev/null) || { note "monitor unreachable"; return 1; }
   code=${out##*$'\n'}
   [[ $code == 200 ]] || { note "monitor answered HTTP $code"; return 1; }
@@ -179,6 +203,7 @@ if (( STARTED )) && [[ -z $OURS ]] && (( ! JOBRUN && now - STARTED >= GRACE )); 
   log "start failed ($FAILS in a row); next try in ${d}s"
 fi
 classify
+stats
 report || exit 0
 acted=
 if [[ $DESIRED == on ]]; then
