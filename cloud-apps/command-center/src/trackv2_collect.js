@@ -98,11 +98,14 @@ export async function ensurePiece(db, p, nowMs = Date.now()) {
 }
 
 const PIECE_SQL = `INSERT INTO tr_pieces (platform, external_id, title, url, thumbnail, posted_at, format, tags, account, created_at, updated_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT (platform, external_id) DO UPDATE SET title = COALESCE(excluded.title, title), url = COALESCE(excluded.url, url),
     thumbnail = COALESCE(excluded.thumbnail, thumbnail), posted_at = COALESCE(excluded.posted_at, posted_at),
-    format = COALESCE(excluded.format, format), account = COALESCE(excluded.account, account), updated_at = excluded.updated_at`;
+    format = COALESCE(excluded.format, format),
+    tags = CASE WHEN (tags IS NULL OR tags = '' OR tags = '{}') AND excluded.tags != '{}' THEN excluded.tags ELSE tags END,
+    account = COALESCE(excluded.account, account), updated_at = excluded.updated_at`;
 const PIECE_FIELDS = ['title', 'url', 'thumbnail', 'posted_at', 'format', 'account'];
+const tagsJson = (t) => (t && typeof t === 'object' && !Array.isArray(t) && Object.keys(t).length ? JSON.stringify(t) : '{}');
 export const piecesCost = (n) => 2 * n + 4 + Math.ceil(n / 50);
 
 // ensurePiece for many at once, in batches: Map "<platform> <external_id>" -> { id, made }. At most 50 a call.
@@ -113,7 +116,7 @@ export async function ensurePieces(db, list, nowMs = Date.now(), { skipUnchanged
     platform: platformCode(p.platform), external_id: String(p.external_id || '').trim().slice(0, 200),
     title: p.title ?? null, url: p.url ? (safeTarget(p.url) || null) : null,
     thumbnail: p.thumbnail ? (safeTarget(p.thumbnail) || null) : null,
-    posted_at: p.posted_at ?? null, format: p.format ?? null, account: p.account || null,
+    posted_at: p.posted_at ?? null, format: p.format ?? null, tags: tagsJson(p.tags), account: p.account || null,
   })).filter((p) => p.platform && p.external_id);
   const out = new Map();
   if (!items.length) return out;
@@ -123,13 +126,17 @@ export async function ensurePieces(db, list, nowMs = Date.now(), { skipUnchanged
     for (const p of items) {
       const k = `${p.platform} ${p.external_id}`;
       const prev = byKey.get(k);
-      byKey.set(k, prev ? { platform: p.platform, external_id: p.external_id, ...Object.fromEntries(PIECE_FIELDS.map((f) => [f, p[f] ?? prev[f]])) } : p);
+      byKey.set(k, prev ? {
+        platform: p.platform, external_id: p.external_id,
+        ...Object.fromEntries(PIECE_FIELDS.map((f) => [f, p[f] ?? prev[f]])),
+        tags: p.tags !== '{}' ? p.tags : prev.tags,
+      } : p);
     }
     const unique = [...byKey.values()];
     const existing = new Map();
     for (const code of [...new Set(unique.map((p) => p.platform))]) {
       for (const part of chunks(unique.filter((p) => p.platform === code).map((p) => p.external_id), 50)) {
-        for (const r of (await db.prepare(`SELECT id, platform, external_id, short_code, title, url, thumbnail, posted_at, format, account FROM tr_pieces WHERE platform = ? AND external_id IN (${marks(part.length)})`)
+        for (const r of (await db.prepare(`SELECT id, platform, external_id, short_code, title, url, thumbnail, posted_at, format, account, tags FROM tr_pieces WHERE platform = ? AND external_id IN (${marks(part.length)})`)
           .bind(code, ...part).all()).results || []) {
           existing.set(`${r.platform} ${r.external_id}`, r);
         }
@@ -137,13 +144,13 @@ export async function ensurePieces(db, list, nowMs = Date.now(), { skipUnchanged
     }
     const dirty = unique.filter((p) => {
       const r = existing.get(`${p.platform} ${p.external_id}`);
-      return !r || PIECE_FIELDS.some((f) => p[f] != null && p[f] !== r[f]);
+      return !r || PIECE_FIELDS.some((f) => p[f] != null && p[f] !== r[f]) || (p.tags !== '{}' && (!r.tags || r.tags === '{}'));
     });
     if (dirty.length) {
       const dirtyPlats = [...new Set(dirty.map((p) => p.platform))];
       await db.batch([
         ...dirtyPlats.map((code) => db.prepare('INSERT OR IGNORE INTO tr_platforms (code, name, created_at) VALUES (?, ?, ?)').bind(code, PLATFORM_LABEL[code] || code, now)),
-        ...dirty.map((p) => db.prepare(PIECE_SQL).bind(p.platform, p.external_id, p.title, p.url, p.thumbnail, p.posted_at, p.format, p.account, now, now)),
+        ...dirty.map((p) => db.prepare(PIECE_SQL).bind(p.platform, p.external_id, p.title, p.url, p.thumbnail, p.posted_at, p.format, p.tags, p.account, now, now)),
       ]);
       const missing = dirty.filter((p) => !existing.has(`${p.platform} ${p.external_id}`));
       for (const code of [...new Set(missing.map((p) => p.platform))]) {
@@ -160,7 +167,7 @@ export async function ensurePieces(db, list, nowMs = Date.now(), { skipUnchanged
     const platforms = [...new Set(items.map((p) => p.platform))];
     await db.batch([
       ...platforms.map((code) => db.prepare('INSERT OR IGNORE INTO tr_platforms (code, name, created_at) VALUES (?, ?, ?)').bind(code, PLATFORM_LABEL[code] || code, now)),
-      ...items.map((p) => db.prepare(PIECE_SQL).bind(p.platform, p.external_id, p.title, p.url, p.thumbnail, p.posted_at, p.format, p.account, now, now)),
+      ...items.map((p) => db.prepare(PIECE_SQL).bind(p.platform, p.external_id, p.title, p.url, p.thumbnail, p.posted_at, p.format, p.tags, p.account, now, now)),
     ]);
     found = [];
     for (const code of platforms) {
@@ -618,9 +625,10 @@ async function ytChannel(env, fetchFn, row, days, from, nowMs) {
         const id = it.contentDetails.videoId;
         const len = seconds(videos.get(id).contentDetails?.duration);
         const sn = it.snippet || {};
+        const format = len != null && len <= 180 ? 'short' : 'long';
         return { platform: 'yt', external_id: id, account: row.channel, title: sn.title, url: `https://www.youtube.com/watch?v=${id}`,
           thumbnail: sn.thumbnails?.medium?.url || sn.thumbnails?.default?.url, posted_at: it.contentDetails.videoPublishedAt,
-          format: len != null && len <= 180 ? 'short' : 'long' };
+          format, tags: sn.title ? ytAutoTags(sn.title, format) : null };
       }), nowMs);
       for (const it of part) {
         const p = made.get(`yt ${it.contentDetails.videoId}`);
@@ -870,12 +878,27 @@ export async function collectYouTubePublic(env, { fetchFn = globalThis.fetch, no
     if (oauth.has(slug)) continue;
     const res = await fetchFn(`https://www.youtube.com/feeds/videos.xml?channel_id=${id}`, { headers: { 'User-Agent': CHROME_UA } });
     if (!res.ok) { errors.push(`${YT_CHANNELS[slug]}: feed answered ${res.status}`); continue; }
-    const list = parseYtFeed(await res.text()).filter((v) => !(Date.parse(v.posted_at) < since)).map((v) => ({
-      piece: { platform: 'yt', external_id: v.id, account: slug, title: v.title, url: `https://www.youtube.com/watch?v=${v.id}`, thumbnail: v.thumbnail, posted_at: v.posted_at },
-      total: v.views, metrics: { likes: v.likes },
-    }));
-    if (lifetimeCost(list.length) > left(db)) return { counts, note: YT_PUBLIC_NOTE, done: false };
-    if (list.length) await storeLifetime(db, list, today, nowMs, counts);
+    const xml = await res.text();
+    const shorts = new Set([...xml.matchAll(/youtube\.com\/shorts\/([\w-]{11})/g)].map((m) => m[1]));
+    const got = parseYtFeed(xml).filter((v) => !(Date.parse(v.posted_at) < since));
+    if (!got.length) continue;
+    if (lifetimeCost(got.length) + 1 > left(db)) return { counts, note: YT_PUBLIC_NOTE, done: false };
+    const have = new Map(((await db.prepare(`SELECT external_id, format FROM tr_pieces WHERE platform = 'yt' AND external_id IN (${marks(got.length)})`)
+      .bind(...got.map((v) => v.id)).all()).results || []).map((r) => [r.external_id, r.format]));
+    const list = got.map((v) => {
+      const short = shorts.has(v.id);
+      const knownFmt = have.get(v.id);
+      const format = short ? 'short' : knownFmt ? null : 'long';
+      return {
+        piece: {
+          platform: 'yt', external_id: v.id, account: slug, title: v.title,
+          url: `https://www.youtube.com/watch?v=${v.id}`, thumbnail: v.thumbnail, posted_at: v.posted_at,
+          format, tags: v.title ? ytAutoTags(v.title, short ? 'short' : knownFmt || 'long') : null,
+        },
+        total: v.views, metrics: { likes: v.likes },
+      };
+    });
+    await storeLifetime(db, list, today, nowMs, counts);
   }
   if (errors.length === Object.keys(YT_CHANNEL_IDS).length) throw new Error(errors.join('; '));
   return { counts, note: YT_PUBLIC_NOTE, error: errors.join('; ') || null, done: true };
@@ -902,6 +925,7 @@ const TOPICS = [
   [/\bugc\b|\bads?\b|tiktok shop|seedance|topview/i, 'AI UGC ads'],
   [/agent|openbot|ai employee/i, 'AI agents'],
   [/\bgpt|claude|opus|mythos|grok|llm|model/i, 'AI model test'],
+  [/\b(bitcoin|btc|crypto(?:currenc(?:y|ies))?|ethereum|solana|blockchain|web3|defi|satoshi|xrp|dogecoin|(?:stable|alt|meme)coins?)\b/i, 'Crypto'],
 ];
 export const TOPIC_LABELS = [...TOPICS.map(([, t]) => t), 'AI tools']; // every topic ytAutoTags can give
 // Starting tags from the title, in the same words as the hand-set ones; only for a piece with no tags yet.
@@ -959,7 +983,9 @@ async function feedRun(db, fetchFn, nowMs) {
   // Missing videos first, then known pieces with no tags yet (a piece the upload import made is bare and was just updated,
   // so it would wait at the back; t_f0f941d1f5f348f7), then the known ones updated longest ago: each run does what fits and
   // the next hour goes on from there. At most 60 ids (4 feeds of 15).
-  const known = ((await db.prepare(`SELECT external_id FROM tr_pieces WHERE platform = 'yt' AND external_id IN (${marks(ids.length)}) ORDER BY (tags IS NULL OR tags = '{}') DESC, updated_at, id`).bind(...ids).all()).results || []).map((r) => r.external_id);
+  const knownRows = (await db.prepare(`SELECT external_id, format FROM tr_pieces WHERE platform = 'yt' AND external_id IN (${marks(ids.length)}) ORDER BY (tags IS NULL OR tags = '{}') DESC, updated_at, id`).bind(...ids).all()).results || [];
+  const known = knownRows.map((r) => r.external_id);
+  const knownFmt = new Map(knownRows.map((r) => [r.external_id, r.format]));
   const fresh = ids.filter((id) => !known.includes(id));
   videos.sort((a, b) => known.indexOf(a.id) - known.indexOf(b.id));
   // The word step at the end runs only above 20 queries left, and the video loop spends the budget down to ~10 once the
@@ -979,9 +1005,9 @@ async function feedRun(db, fetchFn, nowMs) {
     while (n > 0 && lifetimeCost(n) + n + 3 + keep > left(db)) n--;
     if (!n) break; // the rest waits for the next hour
     const part = videos.slice(i, i + n);
-    // Format: short when the feed links /shorts/; a new piece is otherwise long; a known piece keeps the format it has.
+    // Format: short when the feed links /shorts/; a new or format-less piece is otherwise long; a known format stays.
     const piece = (v) => ({ platform: 'yt', external_id: v.id, account: v.account, title: v.title, url: `https://www.youtube.com/watch?v=${v.id}`, thumbnail: v.thumbnail, posted_at: v.posted_at,
-      format: v.short ? 'short' : fresh.includes(v.id) ? 'long' : null });
+      format: v.short ? 'short' : knownFmt.get(v.id) ? null : 'long' });
     // A channel with Jon's Google login gets its views from the youtube collector: here only its piece, link and tags.
     const counted = part.filter((v) => !oauth.has(v.account));
     if (counted.length) await storeLifetime(db, counted.map((v) => ({ piece: piece(v), total: v.views, metrics: { likes: v.likes } })), dayOf(nowMs), nowMs, counts);
