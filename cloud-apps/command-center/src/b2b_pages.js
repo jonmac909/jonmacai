@@ -437,7 +437,7 @@ export function vslPlayer(url) {
 // shows results, so every page with it carries the results disclaimer in the footer (RESULTS_LINE). The first upload
 // stays as the fallback: set VSL_YOUTUBE_ID to VSL_YOUTUBE_FALLBACK_ID (or CRM config VSL_YOUTUBE_ID) to switch back.
 // 2026-12-15 (Jon, card t_df276b5989704969): the hero is the new VSL 4irf__IJNHc (unlisted, 6:40). oDKNMi1-Lfs keeps its
-// full screen mp4 below (it is not this video), so the new id uses the plain full screen until its own mp4 is listed.
+// full screen mp4 below (it is not this video); the new id has its own one there (vsl-4irf-1215.mp4, 2026-12-15).
 export const VSL_YOUTUBE_ID = '4irf__IJNHc';
 export const VSL_YOUTUBE_FALLBACK_ID = 'gJbLp3wLqUY';
 export const vslYouTubeSrc = (id) => `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&mute=1&controls=0&loop=1&playlist=${id}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&cc_load_policy=3&cc_lang_pref=invalid&enablejsapi=1&vq=hd1080&start=0`;
@@ -446,7 +446,12 @@ export const vslYouTubeSrc = (id) => `https://www.youtube-nocookie.com/embed/${i
 // bars still showing. A self-hosted copy of the same video (yt-dlp 1080p H.264 + AAC, faststart, R2 UPLOADS media/) is
 // opened in the native iOS player (video.webkitEnterFullscreen) at the YouTube position; closing it puts the position and
 // play/pause state back into YouTube. Only ids listed here get it; any other id keeps the old behaviour.
-export const VSL_FS_MP4 = { 'oDKNMi1-Lfs': 'https://macframes.io/media/vsl-v2-1213.mp4' };
+// 2026-12-15: 4irf__IJNHc's copy is Jon's Drive original (6:40) re-encoded to 1080p H.264 + AAC, faststart, same R2 path.
+// Each mp4 must be the same video as its id, since the native player starts at the YouTube position.
+export const VSL_FS_MP4 = {
+  'oDKNMi1-Lfs': 'https://macframes.io/media/vsl-v2-1213.mp4',
+  '4irf__IJNHc': 'https://macframes.io/media/vsl-4irf-1215.mp4',
+};
 export function vslYouTube(id) {
   if (!/^[\w-]{6,20}$/.test(String(id || ''))) return '';
   const fsSrc = Object.hasOwn(VSL_FS_MP4, id) ? ` data-src="${esc(VSL_FS_MP4[id])}"` : '';

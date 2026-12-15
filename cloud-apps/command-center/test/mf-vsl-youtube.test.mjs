@@ -35,12 +35,15 @@ test('YouTube hero: one id constant, exactly the clone parameters, playlist = id
   assert.equal(vslYouTube(''), '');
 });
 
-test('macframes.io hero: the vv-hero iframe with Watch + full-screen buttons, no mp4 anywhere, even with VSL_URL set', async () => {
+test('macframes.io hero: the vv-hero iframe with Watch + full-screen buttons, no mp4 loads, even with VSL_URL set', async () => {
   const h = await page();
   const s = hero(h);
   assert.ok(s.includes(`<div class="vsl" data-vsl="youtube"><div class="video vv-hero" data-state="muted"><iframe src="${SRC}" title="MacFrames overview video" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen playsinline referrerpolicy="strict-origin-when-cross-origin"></iframe>`), 'exact iframe');
   assert.match(s, /<button type="button" class="vv-toggle" aria-label="Watch [^"]+"><span class="vv-label" aria-hidden="true">Watch<\/span><\/button>/);
   assert.match(s, /<button type="button" class="vv-fs"[^>]*><svg class="vv-fs-open"[\s\S]*?<svg class="vv-fs-close"[\s\S]*?<\/button>/);
+  // 2026-12-15: the only mp4 on the page is the iPhone full screen copy, a data-src that loads on the first full screen tap.
+  assert.match(s, /<button type="button" class="vv-fs" data-src="https:\/\/macframes\.io\/media\/vsl-4irf-1215\.mp4" aria-label="Full screen"/);
+  assert.deepEqual(h.match(/\.mp4/g), ['.mp4'], 'one mp4 reference on the page');
   assert.equal((h.match(/<iframe /g) || []).length, 1, 'one iframe on the page (the calendar mounts later)');
   assert.doesNotMatch(h, /vsl-1211\.mp4|<video[ >]|preload="(auto|metadata)"/, 'the page never asks for the mp4');
   assert.doesNotMatch(h, /oDKNMi1-Lfs|vsl-v2-1213\.mp4/, 'no trace of the old reel (2026-12-15)');
