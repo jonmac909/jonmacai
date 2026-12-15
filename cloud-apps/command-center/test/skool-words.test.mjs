@@ -403,3 +403,26 @@ test('Dec 19 @jonmacbiz reel DM (ig-dm-dec19-biz-1214): connect* route checked i
   assert.equal(await clicks(e, 'connectig'), 1);
   assert.equal((await go(e, '/connect', { auth: null })).status, 302, 'YouTube link connect still works');
 });
+
+test('planted (2026-12-15 word routes): codex, days, krypton, personal, roblox, secret routes checked in, 302 to Skool with platform UTMs and Track clicks', async () => {
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  const words = ['codex', 'days', 'krypton', 'personal', 'roblox', 'secret'];
+  for (const word of words) {
+    assert.ok(cfg.includes(`"pattern": "jonmac.ai/${word}*"`), `${word}* route in wrangler.jsonc, so a deploy keeps it`);
+  }
+  const e = env({ APEX: apex([]) });
+  for (const word of words) {
+    assert.equal((await reg(e, { word, title: `${word} link` })).status, 201, word);
+    const rig = await go(e, `/${word}ig`, { auth: null });
+    assert.equal(rig.status, 302, word + 'ig');
+    const uig = new URL(rig.headers.get('Location'));
+    assert.equal(uig.origin + uig.pathname, 'https://www.skool.com/jonmac/about', word + 'ig');
+    assert.deepEqual(Object.fromEntries(uig.searchParams), { utm_source: 'instagram', utm_medium: 'video', utm_campaign: word }, word + 'ig');
+    assert.equal(await clicks(e, `${word}ig`), 1, word + 'ig click');
+    const ryt = await go(e, `/${word}`, { auth: null });
+    assert.equal(ryt.status, 302, word);
+    const uyt = new URL(ryt.headers.get('Location'));
+    assert.equal(uyt.origin + uyt.pathname, 'https://www.skool.com/jonmac/about', word);
+    assert.deepEqual(Object.fromEntries(uyt.searchParams), { utm_source: 'youtube', utm_medium: 'video', utm_campaign: word }, word);
+  }
+});
