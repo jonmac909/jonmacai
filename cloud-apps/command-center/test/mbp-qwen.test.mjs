@@ -53,7 +53,7 @@ test('mbp-qwen button: anything but on/off is 400 and stores nothing', async () 
   assert.equal(store.get('mbp_qwen'), undefined);
 });
 
-test('mbp-qwen button: signed-in press stores desired and answers the card as pending', async () => {
+test('mbp-qwen button: signed-in press stores desired; card waits (not pending) until the Mac first reports', async () => {
   const { env, store } = makeEnv();
   const r = await press(env, { desired: 'on' });
   assert.equal(r.status, 200);
