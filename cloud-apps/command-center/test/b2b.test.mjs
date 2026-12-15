@@ -263,7 +263,7 @@ test('CRM API: signed out 401; signed in reads pipeline, moves stage, marks show
   assert.equal(good.config.VSL_URL, 'https://youtu.be/abcdefghijk');
   const page = await (await call(env, '/apply')).text();
   // The hero is the fixed YouTube constant (VSL_YOUTUBE_ID, 2026-12-12); VSL_URL in config is the fallback only.
-  assert.match(page, /youtube-nocookie\.com\/embed\/oDKNMi1-Lfs\?/, '/apply shows the YouTube hero (vsl-v2)');
+  assert.match(page, /youtube-nocookie\.com\/embed\/4irf__IJNHc\?/, '/apply shows the YouTube hero (new VSL, 2026-12-15)');
   assert.doesNotMatch(page, /embed\/abcdefghijk/, 'config VSL_URL is ignored while the constant is set');
 });
 

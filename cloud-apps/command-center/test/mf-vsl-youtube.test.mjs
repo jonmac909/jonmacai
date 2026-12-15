@@ -8,8 +8,9 @@ import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
 import { VSL_YOUTUBE_ID, VSL_YOUTUBE_FALLBACK_ID, vslYouTube, vslYouTubeSrc, VV_CSS, VV_JS, VV_TRACK_JS } from '../src/b2b_pages.js';
 
-// 2026-12-12: vsl-v2 (VSL + testimonial reel) is the live id; the first upload stays as the fallback.
-const ID = 'oDKNMi1-Lfs';
+// 2026-12-12: vsl-v2 (VSL + testimonial reel) was the live id; 2026-12-15 (card t_df276b5989704969): the new VSL
+// 4irf__IJNHc is. Planted: fails on 974610ef (oDKNMi1-Lfs), passes now. The first upload stays as the fallback.
+const ID = '4irf__IJNHc';
 const SRC = `https://www.youtube-nocookie.com/embed/${ID}?autoplay=1&amp;mute=1&amp;controls=0&amp;loop=1&amp;playlist=${ID}&amp;playsinline=1&amp;rel=0&amp;modestbranding=1&amp;iv_load_policy=3&amp;disablekb=1&amp;fs=0&amp;cc_load_policy=3&amp;cc_lang_pref=invalid&amp;enablejsapi=1&amp;vq=hd1080&amp;start=0`;
 const ASSETS = { fetch: async () => new Response('missing', { status: 404 }) };
 const APEX = { fetch: async () => new Response('apex', { status: 404 }) };
@@ -42,6 +43,7 @@ test('macframes.io hero: the vv-hero iframe with Watch + full-screen buttons, no
   assert.match(s, /<button type="button" class="vv-fs"[^>]*><svg class="vv-fs-open"[\s\S]*?<svg class="vv-fs-close"[\s\S]*?<\/button>/);
   assert.equal((h.match(/<iframe /g) || []).length, 1, 'one iframe on the page (the calendar mounts later)');
   assert.doesNotMatch(h, /vsl-1211\.mp4|<video[ >]|preload="(auto|metadata)"/, 'the page never asks for the mp4');
+  assert.doesNotMatch(h, /oDKNMi1-Lfs|vsl-v2-1213\.mp4/, 'no trace of the old reel (2026-12-15)');
   assert.ok(h.includes(VV_CSS.trim().slice(0, 200)), 'vv-hero styles');
   assert.ok(h.includes(VV_JS.trim().slice(0, 200)), 'vv-hero script');
   assert.ok(h.includes(VV_TRACK_JS.trim().slice(0, 120)), 'first-party tracking for the YouTube hero');

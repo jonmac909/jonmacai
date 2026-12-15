@@ -436,7 +436,9 @@ export function vslPlayer(url) {
 // 2026-12-12 (Jon): vsl-v2 = the VSL + testimonial reel (oDKNMi1-Lfs, unlisted, 682 s) on macframes.io and /go. The reel
 // shows results, so every page with it carries the results disclaimer in the footer (RESULTS_LINE). The first upload
 // stays as the fallback: set VSL_YOUTUBE_ID to VSL_YOUTUBE_FALLBACK_ID (or CRM config VSL_YOUTUBE_ID) to switch back.
-export const VSL_YOUTUBE_ID = 'oDKNMi1-Lfs';
+// 2026-12-15 (Jon, card t_df276b5989704969): the hero is the new VSL 4irf__IJNHc (unlisted, 6:40). oDKNMi1-Lfs keeps its
+// full screen mp4 below (it is not this video), so the new id uses the plain full screen until its own mp4 is listed.
+export const VSL_YOUTUBE_ID = '4irf__IJNHc';
 export const VSL_YOUTUBE_FALLBACK_ID = 'gJbLp3wLqUY';
 export const vslYouTubeSrc = (id) => `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&mute=1&controls=0&loop=1&playlist=${id}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&cc_load_policy=3&cc_lang_pref=invalid&enablejsapi=1&vq=hd1080&start=0`;
 // Real full screen on iPhone (Jon 2026-12-13, card t_06eb34c02fbf4e45): iPhone Safari has no element full screen and a page
