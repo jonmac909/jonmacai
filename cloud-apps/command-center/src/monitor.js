@@ -148,7 +148,8 @@ export function machineView(entry, now) {
 export function mbpQwenView(rec, now) {
   const desired = MBP_DESIRED.includes(rec?.desired) ? rec.desired : null;
   const r = rec?.report;
-  const view = { desired, actual: null, health: null, state: 'waiting', next: desired === 'on' ? 'off' : 'on', pending: false, online: false, offline_since_text: null, report_text: null, note: null };
+  // stats: the Mac's CPU/RAM/shared-VRAM numbers, only while its last check-in is fresh (else the page shows "no data").
+  const view = { desired, actual: null, health: null, state: 'waiting', next: desired === 'on' ? 'off' : 'on', pending: false, online: false, offline_since_text: null, report_text: null, note: null, stats: null };
   if (!r || !num(r.received_at)) return view;
   view.actual = r.actual;
   view.health = r.health;
@@ -156,6 +157,7 @@ export function mbpQwenView(rec, now) {
   view.next = (desired || (r.actual === 'on' || r.actual === 'starting' ? 'on' : 'off')) === 'on' ? 'off' : 'on';
   if (now - r.received_at > MBP_STALE_MS) return { ...view, state: 'offline', offline_since_text: kelownaTime(r.received_at).text };
   view.online = true;
+  view.stats = shapeMbpStats(r.stats);
   let state = r.actual;
   if (desired === 'on' && r.actual === 'off') state = 'starting'; // the Mac starts it on its next run
   if (desired === 'off' && r.actual !== 'off') state = 'stopping';
@@ -171,11 +173,25 @@ export function mbpQwenView(rec, now) {
   return { ...view, state, pending, note };
 }
 
+// The Mac's own load, sent with each check-in since the stats cards (older scripts send none, and older workers
+// drop these fields, so either side can be updated first). cpu = busy % of all cores; ram_used/ram_total in bytes;
+// gpu_mem = bytes the GPU holds in the shared (unified) memory, gpu_busy = GPU busy %. Apple Silicon has no
+// separate VRAM, so the page labels gpu_mem "VRAM (shared)". Numbers only, each null when absent; null when none is sent.
+export const MBP_STATS = ['cpu', 'ram_used', 'ram_total', 'gpu_mem', 'gpu_busy'];
+export function shapeMbpStats(b) {
+  b = obj(b);
+  const pctOf = (v) => (num(v) === null ? null : Math.min(100, Math.max(0, Math.round(v * 10) / 10)));
+  const bytes = (v) => (num(v) === null || v < 0 ? null : Math.round(v));
+  const s = { cpu: pctOf(b.cpu), ram_used: bytes(b.ram_used), ram_total: bytes(b.ram_total), gpu_mem: bytes(b.gpu_mem), gpu_busy: pctOf(b.gpu_busy) };
+  return MBP_STATS.some((k) => s[k] !== null) ? s : null;
+}
+
 // The Mac's report, shaped to known values only.
 export function shapeMbpReport(b) {
   b = obj(b);
   if (!MBP_ACTUAL.includes(b.actual)) return null;
-  return { actual: b.actual, health: b.health === 'ok' ? 'ok' : 'fail' };
+  const stats = shapeMbpStats(b);
+  return { actual: b.actual, health: b.health === 'ok' ? 'ok' : 'fail', ...(stats ? { stats } : {}) };
 }
 
 export class GpuMonitor {
@@ -185,7 +201,7 @@ export class GpuMonitor {
     this.persistedAt = {};
   }
 
-  // MacBook Pro Qwen record: {desired, desired_at, report: {actual, health, received_at}}. Memory first, storage on a cold start.
+  // MacBook Pro Qwen record: {desired, desired_at, report: {actual, health, stats?, received_at}}. Memory first, storage on a cold start.
   async mbp() {
     if (this.mbpRec === undefined) this.mbpRec = (await this.ctx.storage.get('mbp_qwen')) || {};
     return this.mbpRec;

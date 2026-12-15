@@ -74,6 +74,17 @@ ssh -i $K $M 'C=~/warmind/qwen-switch.conf; sed -i "" "s#^URL=.*#URL=https://jon
 Each Worker keeps its own desired state. Set the card on the new target to the state you want before you
 switch the URL.
 
+## Update the script
+
+The LaunchAgent and conf stay as they are; copy the new script over and check it. The next run (within 10 s)
+uses it. Since the stats cards it also sends CPU, RAM and shared-VRAM numbers (iostat, vm_stat, sysctl,
+ioreg; read only, about 1 s per run). An older Worker ignores them.
+
+```
+scp -i $K $APP/mac/qwen-switch.sh $M:warmind/qwen-switch.sh.new
+ssh -i $K $M 'zsh -n ~/warmind/qwen-switch.sh.new && chmod 700 ~/warmind/qwen-switch.sh.new && mv -f ~/warmind/qwen-switch.sh.new ~/warmind/qwen-switch.sh && echo updated'
+```
+
 ## Check
 
 - `ssh ... 'tail -5 ~/warmind/logs/qwen-switch.log'` (one line per change, kept under 256 KB).

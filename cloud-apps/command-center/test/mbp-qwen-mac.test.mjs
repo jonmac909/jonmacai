@@ -92,6 +92,25 @@ esac
 echo "$(cat "$QS/mode" 2>/dev/null || echo 600) $UID"
 `,
   sleep: '#!/bin/bash\nexit 0\n',
+  // Stats tools in macOS output format (flag file nostats = the tool is missing or fails).
+  iostat: `#!/bin/bash
+[[ -e $QS/nostats ]] && exit 1
+[[ "$*" == "-n 0 -c 2 -w 1" ]] || { echo "iostat $*" >> "$QS/bad"; exit 1; }
+printf '%s\\n' '              cpu    load average' '    us  sy  id   1m   5m   15m' '     3   2  95  2.10 2.00 1.90' '     7   3  90  2.10 2.00 1.90'
+`,
+  vm_stat: `#!/bin/bash
+[[ -e $QS/nostats ]] && exit 1
+printf '%s\\n' 'Mach Virtual Memory Statistics: (page size of 16384 bytes)' 'Pages free:                               12345.' 'Pages wired down:                        200000.' 'Pages purgeable:                          10000.' 'Anonymous pages:                         500000.' 'Pages occupied by compressor:             50000.'
+`,
+  sysctl: `#!/bin/bash
+[[ -e $QS/nostats ]] && exit 1
+[[ "$*" == "-n hw.memsize" ]] && echo 34359738368
+`,
+  ioreg: `#!/bin/bash
+[[ -e $QS/nostats ]] && exit 1
+echo '+-o AGXAcceleratorG14X  <class AGXAcceleratorG14X>'
+echo '    "PerformanceStatistics" = {"Device Utilization %"=7,"In use system memory"=24302436352,"Alloc system memory"=30000000000}'
+`,
 };
 
 function harness(shell) {
@@ -123,6 +142,7 @@ function harness(shell) {
     count: (verb) => h.actions().filter((v) => v === verb).length,
     reports: () => lines(f('reports')).map((l) => JSON.parse(l).actual),
     last: () => h.reports().at(-1),
+    bodies: () => lines(f('reports')).map((l) => JSON.parse(l)),
     log: () => lines(join(wm, 'logs', 'qwen-switch.log')),
     direct: () => h.log().filter((l) => l.includes('started its ProgramArguments directly')).length,
     bad: () => read(f('bad')),
@@ -161,6 +181,24 @@ const shellTest = (name, fn) => {
 
 test('mbp-qwen mac script: syntax check in every shell found (zsh -n also runs on the Mac at install)', { skip: !SHELLS.length && 'no shell' }, () => {
   for (const sh of SHELLS) assert.equal(spawnSync(sh, ['-n', px(fileURLToPath(new URL('../mac/qwen-switch.sh', import.meta.url)))]).status, 0, sh);
+});
+
+// Planted (stats cards): on main the report carries only actual and health.
+shellTest('mbp-qwen mac: report carries CPU/RAM/VRAM numbers; only actual+health when the tools fail', (h) => {
+  h.run();
+  assert.equal(h.bad(), '');
+  assert.deepEqual(h.bodies().at(-1), {
+    actual: 'off', health: 'fail',
+    cpu: 10, ram_used: (500000 - 10000 + 200000 + 50000) * 16384, ram_total: 34359738368, gpu_mem: 24302436352, gpu_busy: 7,
+  });
+  h.set('nostats'); h.run();
+  assert.deepEqual(h.bodies().at(-1), { actual: 'off', health: 'fail' });
+  // a report after an action reuses the same numbers (stats read once per run)
+  h.unset('nostats'); h.set('loaded'); h.set('answer', '{"desired":"off"}'); h.run();
+  const b = h.bodies().slice(-2);
+  assert.equal(b.length, 2);
+  assert.deepEqual(b[0], { ...b[1], actual: b[0].actual });
+  assert.equal(b[1].ram_total, 34359738368);
 });
 
 shellTest('mbp-qwen mac: monitor unreachable, HTTP error or junk answer -> no change at all', (h) => {

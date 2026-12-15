@@ -213,6 +213,19 @@ h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04
     const pill = q.state === 'offline' ? ['off', 'Mac offline since ' + q.offline_since_text] : (MBP_PILL[q.state] || MBP_PILL.waiting);
     head.append($('h2', null, 'Qwen on MacBook Pro'), $('span', 'pill ' + pill[0], pill[1]));
     p.append(head);
+    // The Mac's own load; q.stats is null when it sent none or its last check-in is stale -> "no data".
+    const st = q.stats || {};
+    const ramPct = n(st.ram_used) && n(st.ram_total) && st.ram_total > 0 ? st.ram_used / st.ram_total * 100 : null;
+    const vramPct = n(st.gpu_mem) && n(st.ram_total) && st.ram_total > 0 ? st.gpu_mem / st.ram_total * 100 : null;
+    const mt = $('div', 'tiles');
+    const vt = tile('VRAM (shared)', n(st.gpu_mem) ? gb(st.gpu_mem) + ' GB' : 'no data', n(st.gpu_busy) ? 'GPU busy ' + pct(st.gpu_busy) : '', vramPct, 85, 95);
+    vt.title = 'Apple Silicon has no separate VRAM: this is the shared memory the GPU holds, out of the RAM total';
+    mt.append(
+      tile('CPU', n(st.cpu) ? pct(st.cpu) : 'no data', n(st.cpu) ? 'all cores' : '', st.cpu, 85, 95),
+      tile('RAM', n(st.ram_used) ? gb(st.ram_used) + ' GB' : 'no data', n(st.ram_total) ? 'of ' + gb(st.ram_total) + ' GB' : '', ramPct, 85, 95),
+      vt,
+    );
+    p.append(mt);
     const b = $('div', 'qbtns');
     const btn = $('button', null, q.next === 'off' ? 'Turn off' : 'Turn on');
     btn.disabled = mbpSending || !!q.pending || !q.online;
