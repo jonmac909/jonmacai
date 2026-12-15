@@ -218,7 +218,8 @@ test('/go: 3 headline variants, highlighted words, A asterisk to the guarantee t
     assert.doesNotMatch(h.match(/<h1>[\s\S]*?<\/h1>/)[0], /\[|\]/, 'brackets dropped');
     assert.ok((h.match(/<em class="hl">/g) || []).length >= 2);
     assert.ok(h.includes(`youtube-nocookie.com/embed/${VSL_YOUTUBE_ID}?autoplay=1&amp;mute=1`) && h.includes(`playlist=${VSL_YOUTUBE_ID}`));
-    assert.equal(VSL_YOUTUBE_ID, 'oDKNMi1-Lfs');
+    assert.equal(VSL_YOUTUBE_ID, '4irf__IJNHc');
+    assert.doesNotMatch(h, /oDKNMi1-Lfs/, 'the old reel is gone from /go (2026-12-15)');
     const btns = [...h.replace(/<div class="app" id="mfApp"[\s\S]*$/, '').matchAll(/<a class="btn[^"]*" href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => `${m[2]} ${m[1]}`);
     assert.deepEqual(btns, [`${v === 'd' ? 'Schedule Demo' : 'Yes, Book My Strategy Call →'} #qualify`], 'd: Schedule Demo; the old a/b/c keep theirs');
     const body = h.slice(h.indexOf('<body>'), h.indexOf('<footer'));

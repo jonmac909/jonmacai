@@ -7,8 +7,13 @@ import '../src/b2b.js';
 import { VSL_YOUTUBE_ID, VSL_YOUTUBE_FALLBACK_ID, VSL_FS_MP4, vslYouTube, VV_CSS, VV_JS, VV_TRACK_JS } from '../src/b2b_pages.js';
 
 test('the reel carries its self-hosted mp4 on the full screen button; the fallback id does not', () => {
-  assert.equal(VSL_FS_MP4[VSL_YOUTUBE_ID], 'https://macframes.io/media/vsl-v2-1213.mp4');
-  assert.match(vslYouTube(VSL_YOUTUBE_ID), /<button type="button" class="vv-fs" data-src="https:\/\/macframes\.io\/media\/vsl-v2-1213\.mp4" aria-label="Full screen"/);
+  // 2026-12-15 (card t_df276b5989704969): the live id is the new VSL 4irf__IJNHc. The mp4 is the old reel's copy, so it
+  // stays keyed to oDKNMi1-Lfs only: the new id must never open the old reel in full screen.
+  const REEL = 'oDKNMi1-Lfs';
+  assert.equal(VSL_FS_MP4[REEL], 'https://macframes.io/media/vsl-v2-1213.mp4');
+  assert.match(vslYouTube(REEL), /<button type="button" class="vv-fs" data-src="https:\/\/macframes\.io\/media\/vsl-v2-1213\.mp4" aria-label="Full screen"/);
+  assert.equal(VSL_YOUTUBE_ID, '4irf__IJNHc');
+  assert.doesNotMatch(vslYouTube(VSL_YOUTUBE_ID), /data-src=|vsl-v2-1213/, 'the new VSL never opens the old reel mp4');
   assert.doesNotMatch(vslYouTube(VSL_YOUTUBE_FALLBACK_ID), /data-src=/);
   assert.doesNotMatch(vslYouTube('toString'), /data-src=/, 'no prototype keys');
 });
