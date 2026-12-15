@@ -60,6 +60,7 @@
     "bindings": [
       { "name": "CALL_RELAY", "class_name": "CallRelay" },
       // Live GPU Monitor (src/monitor.js): latest GPU1/GPU2 sample. Secret MONITOR_PUSH_SECRET = D:\AgentTeam\secrets\monitor-push.secret.
+      // Secret MBP_QWEN_SECRET = D:\AgentTeam\secrets\mbp-qwen-switch.secret (MacBook Pro Qwen switch, mac/INSTALL.md).
       { "name": "GPU_MONITOR", "class_name": "GpuMonitor" }
     ]
   },

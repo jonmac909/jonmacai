@@ -16,6 +16,15 @@ export const MACHINES = ['gpu1', 'gpu2'];
 export const QWEN_CMD_TTL_MS = 10 * 60 * 1000;
 export const QWEN_STATES = ['off', 'starting', 'on', 'stopping'];
 export const QWEN_ACTIONS = ['on', 'off'];
+// Qwen on Jon's MacBook Pro (llama-server, LaunchAgent com.jonmac.warmind-llama). The page stores what Jon wants
+// (desired on/off). The Mac's switch script (~/warmind/qwen-switch.sh, every 10 s) reads it with its own device secret
+// MBP_QWEN_SECRET (never the GPU1 push secret), applies one of two fixed actions and reports what it sees (actual).
+export const MBP_DESIRED = ['on', 'off'];
+export const MBP_ACTUAL = ['on', 'off', 'starting', 'error'];
+export const MBP_STALE_MS = 45 * 1000; // the Mac reports every 10 s; 45 s covers a slow run (8 s curl timeouts)
+export const MBP_STUCK_MS = 5 * 60 * 1000; // a change the Mac has not finished after 5 minutes shows as an error
+export const MAX_MBP_BYTES = 1024;
+const MBP_PERSIST_MS = 20 * 1000; // stored report lags at most 20 s, inside MBP_STALE_MS, so a cold start never flashes offline
 // Memory holds the live sample and exact last-seen; storage is only read on a cold start (deploy or eviction).
 // Persisting every 10 s keeps a cold-start copy well inside STALE_MS, so a restart never flashes a live machine offline.
 const PERSIST_MS = 10 * 1000;
@@ -133,11 +142,59 @@ export function machineView(entry, now) {
   };
 }
 
+// What the page shows for the MacBook Pro Qwen card. The worker alone judges every state and time.
+// state: on | off | starting | stopping | error | offline (no report for MBP_STALE_MS) | waiting (never reported).
+// next = what the one button sends; pending = a change the Mac has not finished yet (button disabled).
+export function mbpQwenView(rec, now) {
+  const desired = MBP_DESIRED.includes(rec?.desired) ? rec.desired : null;
+  const r = rec?.report;
+  const view = { desired, actual: null, health: null, state: 'waiting', next: desired === 'on' ? 'off' : 'on', pending: false, online: false, offline_since_text: null, report_text: null, note: null };
+  if (!r || !num(r.received_at)) return view;
+  view.actual = r.actual;
+  view.health = r.health;
+  view.report_text = kelownaTime(r.received_at).clock;
+  view.next = (desired || (r.actual === 'on' || r.actual === 'starting' ? 'on' : 'off')) === 'on' ? 'off' : 'on';
+  if (now - r.received_at > MBP_STALE_MS) return { ...view, state: 'offline', offline_since_text: kelownaTime(r.received_at).text };
+  view.online = true;
+  let state = r.actual;
+  if (desired === 'on' && r.actual === 'off') state = 'starting'; // the Mac starts it on its next run
+  if (desired === 'off' && r.actual !== 'off') state = 'stopping';
+  // Pending until the Mac first reports the wanted state after the press (reached_at); a later restart or crash
+  // shows as Starting/Error with the button free, never as a stuck change.
+  let pending = !!desired && !num(rec.reached_at) && state !== 'error';
+  let note = null;
+  if (pending && num(rec.desired_at) && now - rec.desired_at > MBP_STUCK_MS) {
+    pending = false;
+    state = 'error';
+    note = desired === 'on' ? 'Did not turn on within 5 minutes' : 'Did not turn off within 5 minutes';
+  } else if (state === 'error') note = 'The Qwen server stopped with an error on the Mac';
+  return { ...view, state, pending, note };
+}
+
+// The Mac's report, shaped to known values only.
+export function shapeMbpReport(b) {
+  b = obj(b);
+  if (!MBP_ACTUAL.includes(b.actual)) return null;
+  return { actual: b.actual, health: b.health === 'ok' ? 'ok' : 'fail' };
+}
+
 export class GpuMonitor {
   constructor(ctx) {
     this.ctx = ctx;
     this.latest = {}; // machine -> {received_at, sample}
     this.persistedAt = {};
+  }
+
+  // MacBook Pro Qwen record: {desired, desired_at, report: {actual, health, received_at}}. Memory first, storage on a cold start.
+  async mbp() {
+    if (this.mbpRec === undefined) this.mbpRec = (await this.ctx.storage.get('mbp_qwen')) || {};
+    return this.mbpRec;
+  }
+
+  async saveMbp(rec, now) {
+    await this.ctx.storage.put('mbp_qwen', rec);
+    this.mbpRec = rec;
+    this.mbpPersistedAt = now;
   }
 
   async entry(m) {
@@ -189,6 +246,24 @@ export class GpuMonitor {
       await this.ctx.storage.put('qwen_expired', null);
       return json({ ok: true, cmd: { id: cmd.id, action: cmd.action } });
     }
+    if (url.pathname === '/mbp-qwen' && request.method === 'POST') {
+      const { desired } = await request.json();
+      await this.saveMbp({ ...(await this.mbp()), desired, desired_at: now, reached_at: null }, now);
+      return json({ ok: true, mbp_qwen: mbpQwenView(this.mbpRec, now) });
+    }
+    if (url.pathname === '/mbp-qwen/device') {
+      const rec = await this.mbp();
+      if (request.method === 'POST') {
+        const report = { ...(await request.json()), received_at: now };
+        const old = rec.report;
+        const reached = MBP_DESIRED.includes(rec.desired) && !num(rec.reached_at) && report.actual === rec.desired;
+        const next = { ...rec, report, ...(reached ? { reached_at: now } : {}) };
+        // Saved when the state changes or every MBP_PERSIST_MS; memory always holds the exact last report.
+        if (reached || !old || old.actual !== report.actual || old.health !== report.health || !this.mbpPersistedAt || now - this.mbpPersistedAt >= MBP_PERSIST_MS) await this.saveMbp(next, now);
+        else this.mbpRec = next;
+      }
+      return json({ desired: MBP_DESIRED.includes(this.mbpRec.desired) ? this.mbpRec.desired : null });
+    }
     if (url.pathname === '/push' && request.method === 'POST') {
       const body = await request.json();
       for (const m of MACHINES) {
@@ -212,7 +287,8 @@ export class GpuMonitor {
       const machines = {};
       for (const m of MACHINES) machines[m] = machineView(await this.entry(m), now);
       const qwen = await this.qwenView(machines.gpu1, now);
-      return json({ now: new Date(now).toISOString(), updated_text: `Updated ${kelownaTime(now).clock} (Kelowna)`, stale_after_s: STALE_MS / 1000, machines, qwen });
+      const mbp_qwen = mbpQwenView(await this.mbp(), now);
+      return json({ now: new Date(now).toISOString(), updated_text: `Updated ${kelownaTime(now).clock} (Kelowna)`, stale_after_s: STALE_MS / 1000, machines, qwen, mbp_qwen });
     }
     return text('Not found', 404);
   }
@@ -260,6 +336,39 @@ async function qwen(request, env) {
   return stub(env).fetch(new Request('https://monitor/qwen', { method: 'POST', body: JSON.stringify({ action: body.action }) }));
 }
 
+// The page's MacBook Pro Qwen button: same session and same-origin check as the GPU1 switch. Only on/off is stored.
+async function mbpDesired(request, env) {
+  if (!(await readSession(request, env))) return text('Sign in', 401);
+  if (request.method !== 'POST') return text('Method not allowed', 405);
+  if (request.headers.get('Origin') !== new URL(request.url).origin) return text('Forbidden', 403);
+  let body;
+  try { body = obj(JSON.parse(await request.text())); } catch { return text('Bad JSON', 400); }
+  if (!MBP_DESIRED.includes(body.desired)) return text('Unknown value', 400);
+  if (!env.GPU_MONITOR) return text('Monitor is not set up', 503);
+  return stub(env).fetch(new Request('https://monitor/mbp-qwen', { method: 'POST', body: JSON.stringify({ desired: body.desired }) }));
+}
+
+// The Mac's switch script: GET = what Jon wants; POST = its report (answered with what Jon wants). Own device secret.
+async function mbpDevice(request, env) {
+  const secret = env.MBP_QWEN_SECRET || '';
+  const auth = request.headers.get('Authorization') || '';
+  if (secret.length < 32 || !timingSafeEqualString(auth, `Bearer ${secret}`)) return text('Unauthorized', 401);
+  if (request.method !== 'GET' && request.method !== 'POST') return text('Method not allowed', 405);
+  let init = { method: 'GET' };
+  if (request.method === 'POST') {
+    if (Number(request.headers.get('Content-Length') || 0) > MAX_MBP_BYTES) return text('Too large', 413);
+    const raw = await request.text();
+    if (raw.length > MAX_MBP_BYTES) return text('Too large', 413);
+    let body;
+    try { body = JSON.parse(raw); } catch { return text('Bad JSON', 400); }
+    const report = shapeMbpReport(body);
+    if (!report) return text('Unknown state', 400);
+    init = { method: 'POST', body: JSON.stringify(report) };
+  }
+  if (!env.GPU_MONITOR) return text('Monitor is not set up', 503);
+  return stub(env).fetch(new Request('https://monitor/mbp-qwen/device', init));
+}
+
 // Read-only summary for the pusher's own watchdog and for checks without a browser: per machine only live/offline,
 // last seen and age (no samples). Same bearer secret as the push, so it is never open to the public.
 async function status(request, env) {
@@ -288,6 +397,8 @@ export async function handleMonitor(request, env, asset) {
   if (path === '/api/data') return data(request, env);
   if (path === '/api/status') return status(request, env);
   if (path === '/api/qwen') return qwen(request, env);
+  if (path === '/api/mbp-qwen') return mbpDesired(request, env);
+  if (path === '/api/mbp-qwen/device') return mbpDevice(request, env);
   if (request.method !== 'GET' && request.method !== 'HEAD') return text('Not found', 404);
   if (path === '/' || path === '/index.html') {
     const page = (await readSession(request, env)) ? '/monitor/index.html' : '/login.html';

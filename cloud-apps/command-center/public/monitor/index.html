@@ -25,7 +25,7 @@ main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1
 .pill.wait{background:var(--idle-bg);color:var(--idle-ink);border-color:var(--idle-line)}
 .off-note{padding:14px;border-radius:12px;background:var(--crit-bg);color:var(--crit-ink);border:1px solid var(--crit-line);font-weight:600;margin-bottom:12px}
 .stale{opacity:.45}
-#qwen-wrap{padding:12px 20px 0}
+#qwen-wrap{padding:12px 20px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
 .tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 @media (max-width:560px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}header,main,#qwen-wrap{padding-left:12px;padding-right:12px}}
 .tile{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:8px 10px;min-width:0}
@@ -186,6 +186,46 @@ h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04
     return p;
   }
 
+  // Qwen on the MacBook Pro: one button. The worker sends the state, the pill text parts, what the button does (next)
+  // and whether a change is still pending; the page only shows them.
+  const MBP_PILL = { on: ['ok', 'On'], off: ['off', 'Off'], starting: ['wait', 'Starting'], stopping: ['wait', 'Turning off'], error: ['off', 'Error'], waiting: ['wait', 'Waiting for the Mac'] };
+  let mbpSending = false, mbpNode = null;
+  async function sendMbp(desired) {
+    if (desired === 'off' && !confirm('Turn off Qwen on the MacBook Pro?')) return;
+    mbpSending = true;
+    try {
+      const res = await fetch('api/mbp-qwen', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ desired }) });
+      if (res.status === 401) { location.reload(); return; }
+      if (!res.ok) throw new Error('Monitor answered ' + res.status);
+      const v = (await res.json()).mbp_qwen; // show Pending at once, not on the next poll
+      mbpSending = false;
+      if (v && mbpNode) { const el = mbpPanel(v); mbpNode.replaceWith(el); mbpNode = el; }
+    } catch (e) {
+      err.textContent = 'Could not send the MacBook Pro Qwen change: ' + e.message;
+      err.style.display = 'block';
+    } finally {
+      mbpSending = false;
+    }
+  }
+  function mbpPanel(q) {
+    const p = $('section', 'panel');
+    const head = $('div', 'ph');
+    const pill = q.state === 'offline' ? ['off', 'Mac offline since ' + q.offline_since_text] : (MBP_PILL[q.state] || MBP_PILL.waiting);
+    head.append($('h2', null, 'Qwen on MacBook Pro'), $('span', 'pill ' + pill[0], pill[1]));
+    p.append(head);
+    const b = $('div', 'qbtns');
+    const btn = $('button', null, q.next === 'off' ? 'Turn off' : 'Turn on');
+    btn.disabled = mbpSending || !!q.pending || !q.online;
+    btn.onclick = () => { btn.disabled = true; sendMbp(q.next === 'off' ? 'off' : 'on').finally(() => { btn.disabled = mbpSending || !!q.pending || !q.online; }); };
+    b.append(btn);
+    p.append(b);
+    if (q.note) p.append($('div', 'qnote', q.note));
+    if (q.pending) p.append($('div', 'qnote', 'Sent, waiting for the Mac…'));
+    else if (q.state === 'waiting') p.append($('div', 'qnote', 'The Mac has not reported yet'));
+    else if (q.report_text && q.online) p.append($('div', 'qnote', 'Mac checked in at ' + q.report_text));
+    return p;
+  }
+
   const err = document.getElementById('err');
   const panels = document.getElementById('panels');
   const qwenWrap = document.getElementById('qwen-wrap');
@@ -195,7 +235,8 @@ h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04
       if (res.status === 401) { location.reload(); return; }
       if (!res.ok) throw new Error('Monitor answered ' + res.status);
       const d = await res.json();
-      qwenWrap.replaceChildren(qwenPanel(d.qwen || { state: 'unknown' })); // own row above GPU1: Jon finds it without scrolling on his phone
+      mbpNode = mbpPanel(d.mbp_qwen || { state: 'waiting' });
+      qwenWrap.replaceChildren(qwenPanel(d.qwen || { state: 'unknown' }), mbpNode); // own row above GPU1: Jon finds both switches without scrolling on his phone
       panels.replaceChildren(...['gpu1', 'gpu2'].map((k) => panel(k, d.machines[k] || { state: 'waiting' })));
       panels.classList.remove('stale'); qwenWrap.classList.remove('stale');
       document.getElementById('updated').textContent = d.updated_text || '';

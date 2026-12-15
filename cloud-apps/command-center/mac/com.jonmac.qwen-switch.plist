@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Qwen on/off switch for Jon's MacBook Pro: runs ~/warmind/qwen-switch.sh every 10 s (repo: cloud-apps/command-center/mac).
+     Installed as ~/Library/LaunchAgents/com.jonmac.qwen-switch.plist by the steps in mac/INSTALL.md (they replace /Users/jonmac with $HOME).
+     No Nice/Background priority on purpose: the script is tiny, and a llama-server it may start as a fallback would inherit it. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.jonmac.qwen-switch</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/zsh</string>
+    <string>/Users/jonmac/warmind/qwen-switch.sh</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>10</integer>
+  <key>AbandonProcessGroup</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/dev/null</string>
+  <key>StandardErrorPath</key>
+  <string>/dev/null</string>
+</dict>
+</plist>
