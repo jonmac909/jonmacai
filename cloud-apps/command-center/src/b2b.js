@@ -13,7 +13,7 @@ import { serveR2 } from './prooffiles.js';
 import { applyPage, prepPage, specPage, privacyPage, termsPage, goPage, demoPage, notFoundPage, CONSENT_VERSION, CONSENT_ERR, MF_PATHS, DEFAULT_BOOKING_URL, DEMO_BOOKING_URL, APP_QUESTIONS, APP_LABELS, APP_OFFER_MIN, APP_OFFER_MAX, appScore, GO_VARIANTS, GO_DEFAULT_VARIANT } from './b2b_pages.js';
 import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterWithScript, validTz, retryFailedCancels, CALCOM_EVENT_TYPE_DEMO, CALCOM_BOOKING_TYPES, setterCallsForCrm } from './telnyx_setter.js';
 import { smsOnCancelled, smsForCrm, smsSimulate } from './sms_flow.js';
-import { bookingFromCal, recordBooking, queueFollowups, followupCancelled, otherLiveBooking, isQuiet, runNow, followupRoute, followupForCrm, retryFollowup } from './b2b_followup.js';
+import { bookingFromCal, recordBooking, queueFollowups, followupCancelled, otherLiveBooking, isQuiet, runNow, followupRoute, followupForCrm, retryFollowup, bookedView } from './b2b_followup.js';
 import { botOf } from './bots.js';
 import { mfMail } from './mfmail.js';
 import { mfWordOf, mfWordLink } from './mfwords.js';
@@ -1307,7 +1307,7 @@ export async function macframesSite(request, env, ctx, url) {
       const variant = GO_DEFAULT_VARIANT;
       return trackPage(request, env, ctx, url, html(goPage(cfg, variant, MF_PATHS, '/')), page, { variant });
     }
-    const res = page === 'prep' ? html(prepPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS, { booked: url.searchParams.get('booked') === '1' })) : page === 'spec' ? html(specPage(MF_PATHS))
+    const res = page === 'prep' ? html(prepPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS, url.searchParams.get('booked') === '1' ? { booked: true, sms: !!(await bookedView(env, url.searchParams.get('lead'), null).catch(() => ({}))).sms } : {})) : page === 'spec' ? html(specPage(MF_PATHS))
       : page === 'privacy' ? html(privacyPage(MF_PATHS)) : page === 'terms' ? html(termsPage(MF_PATHS)) : page === 'vca' ? html(vcaPage(cfg, MF_PATHS)) : html(applyPage(cfg, MF_PATHS));
     return trackPage(request, env, ctx, url, res, page);
   }

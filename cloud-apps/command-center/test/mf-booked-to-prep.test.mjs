@@ -1,6 +1,6 @@
 // Planted (Jon 2026-12-16): one page after booking. macframes.io/booked 302s to /prep?booked=1 with every other query param;
-// /prep?booked=1 opens with a "Your demo is booked" strip (the /booked calendar-invite lines) above the video, plain /prep keeps
-// its header plus a short invite reminder; the booked_view event moves with the page; the headings stay centered.
+// /prep?booked=1 opens with a "Your demo is booked" strip (the /booked confirm step + calendar-invite lines) above the video,
+// plain /prep is unchanged; the booked_view event moves with the page; the headings stay centered.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
@@ -43,21 +43,21 @@ test('planted: /booked 302s to /prep?booked=1 keeping every other query param; n
   assert.equal(pages.BOOKED_URL, 'https://macframes.io/prep?booked=1', 'the Cal.com finish goes straight to /prep?booked=1');
 });
 
-test('planted: /prep?booked=1 has the "Your demo is booked" strip + the /booked calendar-invite lines above the video; plain /prep keeps its header + a short reminder', async () => {
+test('planted: /prep?booked=1 has the "Your demo is booked" strip + the /booked calendar-invite lines above the video; plain /prep unchanged', async () => {
   const c = pages.BOOKED_COPY;
   const e = (s) => s.replace(/'/g, '&#39;');
   for (const q of ['?booked=1', `?booked=1&lead=${LEAD}&name=Test&uid=x`]) for (const p of ['/prep', '/prep/']) {
     const r = await call(`https://macframes.io${p}${q}`);
     assert.equal(r.status, 200, p + q);
     const h = await r.text();
-    assert.deepEqual(inOrder(h, ['class="bk-top"', '<section class="pbk" id="booked"', '<h1 id="pbkh">Your demo is booked</h1>', `<p class="pinv">${c.s2none}</p>`, e(c.s2a),
+    assert.deepEqual(inOrder(h, ['class="bk-top"', '<section class="pbk" id="booked"', '<h1 id="pbkh">Your demo is booked</h1>', `<p class="pconf" id="nConfirm"><b>${c.nextEmail[0]}</b> ${e(c.nextEmail[1])}</p>`, `<p class="pinv">${c.s2none}</p>`, e(c.s2a),
       `<h2 class="pl">${pages.PREP_LINE}</h2>`, 'class="vsl"', 'id="optional"', 'class="foot bkf"']), [], p + q);
     assert.equal((h.match(/<h1[\s>]/g) || []).length, 1, `${p}${q}: one h1`);
   }
   for (const q of ['', '?booked=0', '?booked=yes', `?lead=${LEAD}`]) {
     const h = await (await call(`https://macframes.io/prep${q}`)).text();
-    assert.deepEqual(inOrder(h, ['class="bk-top"', `<h1>${pages.PREP_LINE}</h1>`, `<p class="pinv">${c.s2none}</p>`, 'class="vsl"', 'id="optional"']), [], `/prep${q}`);
-    assert.ok(!h.includes('class="pbk"') && !h.includes('>Your demo is booked<') && !h.includes('class="pl"'), `/prep${q}: no booked strip`);
+    assert.deepEqual(inOrder(h, ['class="bk-top"', `<h1>${pages.PREP_LINE}</h1>`, 'class="vsl"', 'id="optional"']), [], `/prep${q}`);
+    assert.ok(!h.includes('class="pbk"') && !h.includes('>Your demo is booked<') && !h.includes('class="pl"') && !h.includes('class="pinv"') && !h.includes('nConfirm'), `/prep${q}: no booked strip`);
   }
 });
 
@@ -72,10 +72,10 @@ test('planted: booked_view fires on /prep?booked=1 (value = the lead, path /prep
   assert.equal(views(db), 2);
 });
 
-test('planted: the /prep headings (strip h1, prep line h2, reminder, section headings) are centered', async () => {
+test('planted: the /prep headings (strip h1 + lines, prep line h2, section headings) are centered', async () => {
   for (const q of ['?booked=1', '']) {
     const h = await (await call(`https://macframes.io/prep${q}`)).text();
-    for (const sel of ['.prep .pbk{', '.prep .pbk h1{', '.prep .pbk p{', '.prep h2.pl{', '.prep>.pinv{', '.prep .sh{']) {
+    for (const sel of ['.prep .pbk{', '.prep .pbk h1{', '.prep .pbk p{', '.prep h2.pl{', '.prep .sh{']) {
       const i = h.indexOf(sel); assert.ok(i > 0, `${q}: ${sel} rule`);
       assert.match(h.slice(i, h.indexOf('}', i)), /text-align:center/, `${q}: ${sel} centered`);
     }

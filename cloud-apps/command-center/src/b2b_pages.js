@@ -1681,19 +1681,20 @@ const PREP_CSS = `
 .prep .pbk{text-align:center;max-width:760px;margin:clamp(16px,3vw,24px) auto clamp(16px,2.6vw,22px);padding:clamp(14px,2.4vw,20px) clamp(16px,3vw,26px);border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
 .prep .pbk h1{font-size:clamp(24px,4.4vw,32px);margin:0 auto 8px;text-align:center}
 .prep .pbk p{margin:4px auto 0;max-width:640px;color:var(--muted);font-size:15px;line-height:1.45;text-align:center}
-.prep .pbk .pinv{color:var(--ink)}
+.prep .pbk .pinv,.prep .pbk .pconf{color:var(--ink)}
 .prep h2.pl{font-size:clamp(18px,3vw,22px);line-height:1.35;font-weight:500;margin:0 auto clamp(16px,2.6vw,22px);max-width:760px;text-align:center}
-.prep>.pinv{text-align:center;color:var(--muted);font-size:14px;line-height:1.45;max-width:640px;margin:calc(-1 * clamp(8px,1.6vw,14px)) auto clamp(14px,2.4vw,20px)}
 `;
 // opts.booked (?booked=1, the redirect from /booked and the Cal.com finish, Jon 2026-12-16): a "Your demo is booked" strip with
-// /booked's calendar-invite lines above the video, the prep line as a subheading. Without it: the prep line + a short invite reminder.
+// /booked's confirm step (opts.sms: Emily's reply-YES text, else the email line) and calendar-invite lines above the video, the
+// prep line as a subheading. Without it: /prep as before.
 export const PREP_BOOKED_H = 'Your demo is booked';
 export function prepPage(cfg, paths = APPLY_PATHS, opts = {}) {
   const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
   const c = BOOKED_COPY;
+  const conf = opts.sms ? c.nextSms : c.nextEmail;
   const head = opts.booked
-    ? `<section class="pbk" id="booked" aria-labelledby="pbkh"><h1 id="pbkh">${esc(PREP_BOOKED_H)}</h1><p class="pinv">${esc(c.s2none)}</p><p>${esc(c.s2a)}</p></section>\n<h2 class="pl">${esc(PREP_LINE)}</h2>`
-    : `<h1>${esc(PREP_LINE)}</h1>\n<p class="pinv">${esc(c.s2none)}</p>`;
+    ? `<section class="pbk" id="booked" aria-labelledby="pbkh"><h1 id="pbkh">${esc(PREP_BOOKED_H)}</h1><p class="pconf" id="nConfirm"><b>${esc(conf[0])}</b> ${esc(conf[1])}</p><p class="pinv">${esc(c.s2none)}</p><p>${esc(c.s2a)}</p></section>\n<h2 class="pl">${esc(PREP_LINE)}</h2>`
+    : `<h1>${esc(PREP_LINE)}</h1>`;
   const body = `<main class="wrap bk prep">
 <div class="bk-top">${logoImg(30)}</div>
 ${head}
