@@ -208,9 +208,8 @@ test('daytime window: 8am-9pm in the lead time zone (Jon 2026-12-13)', () => {
   const now = at('2026-12-11T03:00:00Z'); // 22:00 Toronto
   const plan = planJobs({ email: 'a@b.c' }, { start: '2026-12-11T14:30:00Z' }, now, tz); // meeting 09:30 next day
   assert.ok(plan.filter((p) => p.channel !== 'email').every((p) => inWindow(p.due, tz)));
-  assert.equal(new Date(plan.find((p) => p.kind === 'confirm_sms').due).toISOString(), '2026-12-11T13:00:00.000Z', 'late-night booking: text waits for 08:00');
   assert.equal(new Date(plan.find((p) => p.kind === 'ai_call').due).toISOString(), '2026-12-11T13:00:00.000Z', 'call moved to 08:00');
-  assert.ok(!plan.some((p) => p.kind === 'sms_24h'), 'the 24 h reminder would be before now: dropped');
+  assert.ok(!plan.some((p) => p.channel === 'sms'), 'no texts from the setter: the follow-up queue sends them');
   const day = planJobs({}, { start: '2026-12-11T20:00:00Z' }, at('2026-12-11T17:00:00Z'), tz); // booked at noon for 15:00
   assert.equal(new Date(day.find((p) => p.kind === 'ai_call').due).toISOString(), '2026-12-11T17:02:00.000Z', 'daytime: the call goes 2 minutes after booking');
   const late = planJobs({}, { start: '2026-12-11T13:10:00Z' }, now, tz); // demo at 08:10, the first call time is 08:00

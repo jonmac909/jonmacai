@@ -318,9 +318,9 @@ export async function sendSms(env, s, to, text) {
   if (s.TELNYX_MESSAGING_PROFILE_ID) body.messaging_profile_id = s.TELNYX_MESSAGING_PROFILE_ID;
   return telnyx(env, 'POST', '/messages', body);
 }
-async function scheduleEvent(env, s, { channel, to, atMs, text, metadata, vars }) {
+async function scheduleEvent(env, s, { channel, to, atMs, metadata, vars }) {
+  if (channel !== 'phone_call') throw new Error(`no assistant-scheduled ${channel}: texts go through our own sender`); // assistant messaging is off
   const body = { telnyx_conversation_channel: channel, telnyx_end_user_target: to, telnyx_agent_target: s.TELNYX_FROM, scheduled_at_fixed_datetime: iso(atMs), conversation_metadata: metadata || {} };
-  if (text) body.text = text;
   if (vars) body.dynamic_variables = vars;
   const r = await telnyx(env, 'POST', `/ai/assistants/${encodeURIComponent(s.TELNYX_ASSISTANT_ID)}/scheduled_events`, body);
   return { ...r, id: r.data?.scheduled_event_id || r.data?.id || null };
@@ -347,26 +347,24 @@ export function contactable(s, lead) {
 export const US_HOLD = 'US number: waits for 10DLC';
 export const smsHeld = (s, phone) => (!isCanadian(phone) && s?.FOLLOWUP_SMS_US !== '1' ? US_HOLD : null);
 // Plan of setter steps for one booking (pure; tested). Times already moved into the 8am-9pm window.
+// No texts here (2026-12-16): the old confirm_sms and 72h/24h/1h texts were Telnyx assistant sms_chat scheduled events, which
+// cannot send since the assistant's messaging is off. The booking texts and reminders (SMS 1/2, nudge, day-before, SMS 4)
+// are b2b_followup rows sent with our own POST /messages on the minute cron (src/b2b_followup.js), consent-checked when
+// queued and again before each send.
 export function planJobs(lead, booking, nowMs, tz) {
   const startMs = Date.parse(booking.start || '');
   const jobs = [];
   const add = (kind, channel, atMs, attempt = 1) => jobs.push({ kind, channel, due: atMs, attempt });
   if (lead.email) add('confirm_email', 'email', nowMs); // the lead just booked: answer at once
-  add('confirm_sms', 'sms', nextInWindow(nowMs, tz));
   const callAt = nextInWindow(nowMs + CALL_DELAY_MS, tz);
   if (!Number.isFinite(startMs) || callAt < startMs - 15 * 60 * 1000) add('ai_call', 'phone', callAt, 1);
-  if (Number.isFinite(startMs)) {
-    const before = (h, kind) => { const t = lastInWindow(startMs - h * 3600e3, tz); if (t > nowMs + 30 * 60 * 1000 && t < startMs) add(kind, 'sms', t); };
-    if (startMs - nowMs > 3 * 24 * 3600e3) before(72, 'sms_72h');
-    before(24, 'sms_24h');
-    before(1, 'sms_1h');
-  }
   return jobs;
 }
 // The funnel pages live on macframes.io (Jon 2026-12-10); jonmac.ai/apply/* only 301s there. Same value as b2b.js MF_SITE
 // (not imported: b2b.js imports this module).
 const MF_SITE = 'https://macframes.io';
 
+// The setter's old text wording. Nothing sends these any more (see planJobs); the follow-up funnel has its own texts.
 export function smsText(kind, lead, booking, persona, tz, origin = 'https://jonmac.ai') {
   const name = String(lead.name || '').split(/\s+/)[0] || 'there';
   const startMs = Date.parse(booking?.start || lead.call_at || '');
@@ -396,17 +394,11 @@ async function runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs, seq 
         body: JSON.stringify({ from: m.from, ...(m.replyTo ? { reply_to: m.replyTo } : {}), to: [lead.email], subject: 'Your MacFrames strategy call is booked', text: `Hi ${name},\n\nYour MacFrames strategy call with Jon's team is booked for ${when}.\n\nBefore the call, please watch the short pre-call video and skim the 1-page spec:\n${MF_SITE}/booked\n${MF_SITE}/spec\n\nJon Mac's team` }) });
       return insertJob(db, j, lead.id, bookingUid, res.ok ? 'sent' : 'failed', null, res.ok ? null : `resend ${res.status}`, nowIso);
     }
+    if (j.channel !== 'phone') return insertJob(db, j, lead.id, bookingUid, 'skipped', null, 'texts go through the follow-up queue', nowIso); // never an assistant-scheduled text
     if (!telnyxReady(env, s)) return insertJob(db, j, lead.id, bookingUid, 'skipped', null, 'telnyx not set up', nowIso);
-    if (j.channel === 'sms' && smsHeld(s, to)) return insertJob(db, j, lead.id, bookingUid, 'skipped', null, US_HOLD, nowIso); // held, never sent later
-    if (j.channel === 'sms' && j.kind === 'confirm_sms' && j.due <= nowMs + 60 * 1000) {
-      const r = await sendSms(env, s, to, smsText(j.kind, lead, booking, s.SETTER_PERSONA, tz, origin));
-      return insertJob(db, j, lead.id, bookingUid, r.ok ? 'sent' : 'failed', r.data?.id || null, r.ok ? null : `telnyx ${r.status}`, nowIso);
-    }
     const id = await insertJob(db, j, lead.id, bookingUid, 'queued', null, null, nowIso, seq);
     const demo = String(booking.eventTypeId ?? '') === CALCOM_EVENT_TYPE_DEMO; // the MacFrames Demo call script
-    const r = await scheduleEvent(env, s, j.channel === 'phone'
-      ? { channel: 'phone_call', to, atMs: j.due, metadata: { lead_id: lead.id, job_id: String(id), attempt: String(j.attempt), ...(demo ? { call_type: 'demo' } : {}) }, vars: callVars(s.SETTER_PERSONA, String(lead.name || '').split(/\s+/)[0], Date.parse(booking.start || ''), tz, { demo, token: await callToken(env, id, lead.id) }) }
-      : { channel: 'sms_chat', to, atMs: j.due, text: smsText(j.kind, lead, booking, s.SETTER_PERSONA, tz, origin), metadata: { lead_id: lead.id, job_id: String(id) } });
+    const r = await scheduleEvent(env, s, { channel: 'phone_call', to, atMs: j.due, metadata: { lead_id: lead.id, job_id: String(id), attempt: String(j.attempt), ...(demo ? { call_type: 'demo' } : {}) }, vars: callVars(s.SETTER_PERSONA, String(lead.name || '').split(/\s+/)[0], Date.parse(booking.start || ''), tz, { demo, token: await callToken(env, id, lead.id) }) });
     const upd = await db.prepare("UPDATE b2b_setter_jobs SET status = ?, telnyx_event_id = ?, telnyx_assistant_id = ?, error = ?, updated_at = ? WHERE id = ? AND status = 'queued'").bind(r.ok && r.id ? 'scheduled' : 'failed', r.id, s.TELNYX_ASSISTANT_ID, r.ok ? (r.id ? null : 'telnyx returned no event id') : `telnyx ${r.status}`, nowIso, id).run();
     if (upd?.meta?.changes && r.ok) { // scheduled: if any cancel started since this flow began, or the lead stopped being contactable, undo it
       const cur = await db.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(lead.id).first();
@@ -425,7 +417,6 @@ async function runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs, seq 
 }
 // Called by b2b.js after a booking is saved. Toggle OFF / no consent: returns at once, nothing queued, nothing sent.
 // seqAfterCancel: the counter value returned by the setterCancel that b2b.js ran just before (a cancel in between stops this flow).
-// opts.skipConfirmSms: the conversational SMS burst (src/sms_flow.js) is live for this lead and replaces the confirmation text.
 export async function setterOnBooked(env, lead, booking, origin = 'https://jonmac.ai', nowMs = Date.now(), seqAfterCancel = null, opts = {}) {
   const db = env.DB; if (!db || !lead) return { queued: 0, reason: 'no_lead' };
   const s = await readSetter(db);
@@ -435,7 +426,7 @@ export async function setterOnBooked(env, lead, booking, origin = 'https://jonma
   const tz = validTz(lead.tz) || DEFAULT_TZ;
   // a lead who texted STOP keeps AI calls off even after START (START re-enables SMS only)
   // opts.onlyCalls: the booking follow-up funnel (src/b2b_followup.js) sends the emails and texts; the setter keeps Emily's call
-  const plan = planJobs(lead, booking, nowMs, tz).filter((j) => !(j.channel === 'phone' && lead.voice_opt_out_at) && !(opts.skipConfirmSms && j.kind === 'confirm_sms') && !(opts.onlyCalls && j.channel !== 'phone'));
+  const plan = planJobs(lead, booking, nowMs, tz).filter((j) => !(j.channel === 'phone' && lead.voice_opt_out_at) && !(opts.onlyCalls && j.channel !== 'phone'));
   const seq = seqAfterCancel ?? Number((await db.prepare('SELECT setter_cancel_seq FROM b2b_leads WHERE id = ?').bind(lead.id).first())?.setter_cancel_seq || 0);
   let queued = 0;
   for (const j of plan) {
