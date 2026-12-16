@@ -1677,6 +1677,7 @@ export const PREP_LINE = 'Watch this before our call: the agenda, how MacFrames 
 const PREP_CSS = `
 .prep{max-width:calc(900px + 2 * var(--pad));padding-bottom:24px}
 .prep h1{font-size:clamp(21px,3.6vw,28px);line-height:1.3;margin:clamp(16px,3vw,24px) auto clamp(18px,3vw,26px);max-width:760px}
+.prep .sh{text-align:center}
 `;
 export function prepPage(cfg, paths = APPLY_PATHS) {
   const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
