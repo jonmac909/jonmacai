@@ -1228,8 +1228,8 @@ test('Pipeline revenue (Jon, 2026-11-13): to close = priced Deals and Deposit In
 test('Team page: each bot shows its profile picture from /dash/img/bots, rows with several bots stack them, others keep the letter', async () => {
   const { avatars, BOT_PICS } = await import('../public/d3/js/team.js');
   // Every roster name has a small picture file, and every picture in the list exists.
-  // Every roster bot has a picture today (2026-11-28 roster); add a name here only if a bot has none yet.
-  const noPic = new Set();
+  // Every roster bot has a picture except these (2026-12-16 roster: Deepseek has none yet, so it keeps the letter); add a name here only if a bot has none yet.
+  const noPic = new Set(['Deepseek']);
   for (const n of TEAM.bots.flatMap((b) => b.names)) if (!noPic.has(n)) assert.ok(BOT_PICS.has(n.toLowerCase()), `picture for ${n}`);
   for (const n of noPic) assert.ok(!BOT_PICS.has(n.toLowerCase()), `${n}: add to the roster check once a picture exists`);
   for (const k of BOT_PICS) {
@@ -1240,7 +1240,7 @@ test('Team page: each bot shows its profile picture from /dash/img/bots, rows wi
   const html = renderTeam(SAMPLE(), await d3Of(teamDb()), {});
   assert.match(html, /<img class="av pic" src="img\/bots\/olivia\.webp" alt="" title="Olivia"[^>]* width="32" height="32"/);
   assert.match(avatars(['Olivia', 'Emma', 'Indy']), /<span class="avs"><img [^>]*olivia\.webp[^>]*><img [^>]*emma\.webp[^>]*><img [^>]*indy\.webp[^>]*><\/span>/);
-  // Every roster bot has a picture: no letter circles.
+  // Every roster bot has a picture except the noPic ones (Deepseek): only they get a letter circle.
   const letters = [...html.matchAll(/<span class="av"[^>]*>([A-Z])<\/span>/g)].map((m) => m[1]);
   const mk = new Set([...noPic].map((n) => n[0]));
   assert.ok(letters.every((l) => mk.has(l)), `no roster bot keeps a letter: ${letters}`);
