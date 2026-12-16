@@ -12,6 +12,9 @@ import {
   verifyTelnyx, MAX_CALL_ATTEMPTS, PRICE_ANSWER,
 } from '../src/telnyx_setter.js';
 import { CONSENT_TEXT, CONSENT_VERSION, applyPage } from '../src/b2b_pages.js';
+import { timing } from '../src/b2b_followup.js';
+// the booking webhook waits ~15 s before SMS 2 (BOOKING_INLINE): no real waiting in these tests
+timing.sleep = async () => {};
 
 const BASE = 'https://jonmac.ai';
 const TOOL = 'tool-secret-0123456789abcdef0123456789abcdef';

@@ -839,16 +839,17 @@ async function signedRoute(request, env, kind, ctx) {
     // then the deterministic reply rules for a known booked lead. Event id already deduped above.
     if (String(p.direction || 'inbound') !== 'inbound') return json({ ok: true, ignored: 'outbound' });
     // the same text again under another event id (a Telnyx retry or second delivery): one answer per Telnyx message id
-    const msgId = String(p.id || '').slice(0, 120);
-    if (msgId) {
-      const r = await db.prepare('INSERT OR IGNORE INTO b2b_webhook_log (provider, event_id, event_type, received_at, status) VALUES (?, ?, ?, ?, ?)').bind('telnyx_msg_in', msgId, type.slice(0, 80), nowIso, 'ok').run();
-      if (!r?.meta?.changes) return json({ ok: true, duplicate: true });
-    }
+    const msgId = String(p.id || '').slice(0, 120); let msgRow = false;
     try {
+      if (msgId) { // inside the try: a failed write still frees the event id for Telnyx's retry
+        const r = await db.prepare('INSERT OR IGNORE INTO b2b_webhook_log (provider, event_id, event_type, received_at, status) VALUES (?, ?, ?, ?, ?)').bind('telnyx_msg_in', msgId, type.slice(0, 80), nowIso, 'ok').run();
+        if (!r?.meta?.changes) return json({ ok: true, duplicate: true });
+        msgRow = true;
+      }
       return json(await smsInbound(env, ctx, { from: p.from?.phone_number, to: Array.isArray(p.to) ? p.to[0]?.phone_number : p.to, text: p.text, eventId }));
     } catch (err) { // let Telnyx's retry run it again (a STOP must never be lost to the dedupe row)
       await db.prepare('DELETE FROM b2b_webhook_log WHERE provider = ? AND event_id = ?').bind(`telnyx_${kind}`, eventId).run().catch(() => {});
-      if (msgId) await db.prepare('DELETE FROM b2b_webhook_log WHERE provider = ? AND event_id = ?').bind('telnyx_msg_in', msgId).run().catch(() => {});
+      if (msgRow) await db.prepare('DELETE FROM b2b_webhook_log WHERE provider = ? AND event_id = ?').bind('telnyx_msg_in', msgId).run().catch(() => {});
       console.error('sms inbound', err.message);
       return json({ ok: false, error: 'server_error' }, 500);
     }
