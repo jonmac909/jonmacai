@@ -17,9 +17,9 @@ const call = (env, path, init) => b2bCall(BASE, path, init, env);
 const page = async () => (await call({ DB: sqliteD1() }, '/apply')).text();
 const post = (env, body) => call(env, '/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const CONSENT = 'Yes, MacFrames can text and call me about my strategy call. Reply STOP to opt out.';
-const FINE = 'Optional: you can book a call without ticking this box. Msg &amp; data rates may apply. Msg frequency varies. Reply STOP to opt out, HELP for help. Calls may use an AI assistant. Consent is not a condition of purchase.';
-test('consent v5 (optional again, 10DLC, 2026-12-16): new fine print and version; the checkbox label is unchanged', () => {
-  assert.equal(pages.CONSENT_VERSION, 'sms-call-v5-2026-12-16');
+const FINE = 'Msg &amp; data rates may apply. Msg frequency varies. Reply HELP for help. Calls may use an AI assistant. Consent is not a condition of purchase.';
+test('consent v3 restored (optional, the filed 10DLC wording, 2026-12-16): v3 fine print and version; the checkbox label is unchanged', () => {
+  assert.equal(pages.CONSENT_VERSION, 'sms-call-v3-2026-12-12');
   assert.equal(pages.CONSENT_FINE, FINE.replace(/&amp;/g, '&'));
   assert.equal(pages.CONSENT_TEXT, CONSENT);
 });

@@ -1168,11 +1168,11 @@ export const HOW = [
 const CRED_LINE = ['Online since 2013', 'Founder of CommerceHQ (sold 2025)', 'Helped 10,000+ generate $500M+', 'AI Video Lab 1,000+ members'];
 
 // Call/SMS consent on the booking forms (Telnyx/TCPA 10DLC): unchecked by default, never pre-ticked and optional again
-// (Jon 2026-12-16, card mf-sms-consent-optional: the 10DLC campaign was rejected because the form forced consent). A lead
-// books without it; texts and Emily's calls only go to leads who ticked it. Stored with its version.
-export const CONSENT_VERSION = 'sms-call-v5-2026-12-16'; // v5: optional again, "Consent is not a condition of purchase." back (old rows keep v4/v3/v2)
+// (Jon 2026-12-16, card mf-sms-consent-optional: the form must match the pending 10DLC filing). A lead books without it;
+// texts and Emily's calls only go to leads who ticked it. Stored with its version.
+export const CONSENT_VERSION = 'sms-call-v3-2026-12-12'; // v3: the wording filed for 10DLC (PR #524), restored 2026-12-16 (v4 rows keep v4)
 export const CONSENT_TEXT = 'Yes, MacFrames can text and call me about my strategy call. Reply STOP to opt out.';
-export const CONSENT_FINE = 'Optional: you can book a call without ticking this box. Msg & data rates may apply. Msg frequency varies. Reply STOP to opt out, HELP for help. Calls may use an AI assistant. Consent is not a condition of purchase.'; // v5 2026-12-16 (10DLC)
+export const CONSENT_FINE = 'Msg & data rates may apply. Msg frequency varies. Reply HELP for help. Calls may use an AI assistant. Consent is not a condition of purchase.'; // v3 2026-12-12, as filed for 10DLC (the label carries "Reply STOP to opt out.")
 
 // Page links per host: jonmac.ai serves the funnel under /apply, macframes.io at its root (src/b2b.js macframesSite).
 export const APPLY_PATHS = { home: '/apply', booked: '/apply/booked', spec: '/apply/spec', label: 'jonmac.ai/apply', privacy: 'https://macframes.io/privacy', terms: 'https://macframes.io/terms' };

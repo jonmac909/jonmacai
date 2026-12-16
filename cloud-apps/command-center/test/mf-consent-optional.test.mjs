@@ -122,7 +122,7 @@ test('API: a booking without consent (false or missing) is saved with no consent
   assert.equal(ok.status, 200);
   const j = await ok.json(); assert.equal(j.tier, 'qualified');
   const row = await env.DB.prepare('SELECT * FROM b2b_leads WHERE id = ?').bind(j.lead_id).first();
-  assert.ok(row.sms_consent_at, 'ticked: consent saved'); assert.equal(row.sms_consent_version, 'sms-call-v5-2026-12-16');
+  assert.ok(row.sms_consent_at, 'ticked: consent saved'); assert.equal(row.sms_consent_version, 'sms-call-v3-2026-12-12');
   await calHook(env, row, 'bk_yes');
   assert.ok(await smsCount(env, row.id) > 0, 'ticked: the booking texts are queued (control)');
   const due = Date.parse((await env.DB.prepare("SELECT MIN(due_at) AS d FROM b2b_followup WHERE lead_id = ? AND channel = 'sms' AND status = 'queued'").bind(row.id).first()).d);
@@ -130,18 +130,19 @@ test('API: a booking without consent (false or missing) is saved with no consent
   assert.ok(texts().length > b2, 'ticked: the same cron senders do text (control)');
 });
 
-test('fine print says optional + "Consent is not a condition of purchase."; /privacy and /terms agree', async () => {
+test('fine print is the filed v3 wording with "Consent is not a condition of purchase."; label has STOP; /privacy and /terms agree', async () => {
   const env = envOf();
-  assert.match(pages.CONSENT_FINE, /^Optional: you can book a call without ticking this box\./);
-  assert.ok(pages.CONSENT_FINE.endsWith('Consent is not a condition of purchase.'));
-  for (const k of ['Msg & data rates may apply.', 'Msg frequency varies.', 'Reply STOP to opt out, HELP for help.', 'Calls may use an AI assistant.']) assert.ok(pages.CONSENT_FINE.includes(k), k);
+  const V3 = 'Msg & data rates may apply. Msg frequency varies. Reply HELP for help. Calls may use an AI assistant. Consent is not a condition of purchase.';
+  assert.equal(pages.CONSENT_FINE, V3); assert.equal(pages.CONSENT_VERSION, 'sms-call-v3-2026-12-12');
+  assert.equal(pages.CONSENT_TEXT, 'Yes, MacFrames can text and call me about my strategy call. Reply STOP to opt out.');
+  const V3H = V3.replace(/&/g, '&amp;');
   for (const path of ['/', '/go']) {
     const fine = (await (await mf(env, path)).text()).match(/<p class="fine" id="consent-fine">([^<]*)/)[1];
-    assert.match(fine, /^Optional: you can book a call without ticking this box\./, path);
+    assert.ok(fine.startsWith(V3H), path);
     assert.match(fine, /Consent is not a condition of purchase\./, path);
   }
   const af = (await (await mf(env, '/apply')).text()).match(/<p class="vfine" id="vfine">([^<]*)/)[1];
-  assert.match(af, /^Optional: you can book a call without ticking this box\./, '/apply');
+  assert.ok(af.startsWith(V3H), '/apply');
   assert.match(af, /Consent is not a condition of purchase\./, '/apply');
   for (const path of ['/apply', '/privacy', '/terms']) {
     const html = await (await mf(env, path)).text();
