@@ -38,3 +38,11 @@ test('/prep video plays are labelled prep (not the hero video) in the tracking s
   const h = pages.prepPage({ THANKS_VSL_URL: 'https://macframes.io/media/prep-v1.mp4' }, pages.MF_PATHS);
   assert.ok(h.includes("/^\\/prep\\/?$/.test(P)?'prep'"));
 });
+
+test('/prep centers the "Send us 3 questions" and "Share your channels" headings (h3.sh has no global text-align)', () => {
+  const h = pages.prepPage({ THANKS_VSL_URL: 'https://macframes.io/media/prep-v1.mp4' }, pages.MF_PATHS);
+  assert.ok(h.includes('.prep .sh{text-align:center}'));
+  assert.ok(/<main class="wrap bk prep">/.test(h));
+  assert.equal((h.match(/<h3 class="sh"/g) || []).length, 2);
+  assert.ok(!pages.bookedPage({}, pages.MF_PATHS).includes('.prep .sh{'), '/booked CSS unchanged');
+});
