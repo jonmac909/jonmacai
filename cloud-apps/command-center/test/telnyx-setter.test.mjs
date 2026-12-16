@@ -12,6 +12,9 @@ import {
   verifyTelnyx, MAX_CALL_ATTEMPTS, PRICE_ANSWER,
 } from '../src/telnyx_setter.js';
 import { CONSENT_TEXT, CONSENT_VERSION, applyPage } from '../src/b2b_pages.js';
+import { timing } from '../src/b2b_followup.js';
+// the booking webhook waits ~15 s before SMS 2 (BOOKING_INLINE): no real waiting in these tests
+timing.sleep = async () => {};
 
 const BASE = 'https://jonmac.ai';
 const TOOL = 'tool-secret-0123456789abcdef0123456789abcdef';
@@ -428,8 +431,10 @@ test('review fixes: booking texts need consent and no STOP, at queue time and at
   await runFollowups(env, Date.now(), { horizonMs: 0 });
   assert.equal(calls.length, 0, 'opted-out lead gets no text');
   const sms = await rows(env, "SELECT status, error FROM b2b_followup WHERE lead_id = ? AND channel = 'sms'", l2.id);
-  assert.ok(sms.every((x) => x.status === 'skipped'), JSON.stringify(sms)); // SMS 1 went at booking time, while texts were off
-  assert.ok(sms.filter((x) => x.error === 'opted out').length >= 3, JSON.stringify(sms));
+  assert.ok(sms.every((x) => x.status === 'skipped'), JSON.stringify(sms)); // SMS 1 and SMS 2 went at booking time, while texts were off
+  assert.equal(sms.filter((x) => x.error === 'sms funnel off').length, 2, JSON.stringify(sms)); // SMS 2 goes from the booking webhook ~15 s after SMS 1, not the cron
+  assert.ok(sms.filter((x) => x.error === 'opted out').length >= 2, JSON.stringify(sms)); // the texts still queued at the STOP (the nudge says 'sms 2 not sent')
+  assert.ok(sms.every((x) => ['sms funnel off', 'opted out', 'sms 2 not sent'].includes(x.error)), JSON.stringify(sms));
 });
 
 // 2026-12-10: inbound calls may book too (test/telnyx-inbound-book.test.mjs); any event type but the 30 min one is refused.
