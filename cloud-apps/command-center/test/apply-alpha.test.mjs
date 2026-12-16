@@ -75,7 +75,7 @@ test('popup (v2 batch 2, 2026-12-12): 10 questions in order with the exact wordi
   assert.match(m, /<p class="aqhelp">One line is fine, for example: Coaching program, \$3,000\.<\/p><input class="ain" type="text" name="offer" id="a-offer" [^>]*minlength="3" maxlength="200"/);
   assert.match(m, /<p class="aqhelp">YouTube, Instagram, TikTok, or website\. Jon’s team reviews it before your call\.<\/p><input [^>]*placeholder="youtube\.com\/@yourchannel">/);
   assert.match(m, /<p class="aqhelp">So Jon’s team knows who they’re talking to\.<\/p>/);
-  assert.match(m, /<p class="aqhelp">MacFrames is an install with 4 months of hands-on support, then you own it, with no ongoing monthly retainer\.<\/p>/);
+  assert.match(m, /<p class="aqhelp">MacFrames is installed inside your business in 7 days\. You own it, with no mandatory monthly fee to us and optional support after install\.<\/p>/);
   assert.match(m, /name="first_name" autocomplete="given-name"[\s\S]*name="last_name" autocomplete="family-name"/, 'first + last on one screen');
   assert.match(m, /<select class="ain acc" id="a-cc" name="cc" autocomplete="tel-country-code"><option value="US:1">United States \+1<\/option>/);
   assert.match(m, /data-id="phone"[\s\S]*?<input type="checkbox" name="sms_consent" value="1" required aria-required="true" aria-describedby="consent-err consent-fine">[\s\S]*?data-id="revenue"/, 'the consent box stays on the cell number screen');
@@ -119,9 +119,9 @@ test('content sections: proof videos + credibility strip, 4 what-you-get cards, 
   assert.equal((sec('proof').match(/class="vplay"/g) || []).length, 4);
   assert.deepEqual([...sec('proof').matchAll(/<span>([^<]+)<\/span>/g)].map((m) => m[1]), ['Online since 2013', 'Founder of CommerceHQ (sold 2025)', 'Helped 10,000+ generate $500M+', 'AI Video Lab 1,000+ members']);
   assert.match(sec('what-you-get'), /<h2>What your AI content machine does<\/h2>/);
-  assert.deepEqual([...sec('what-you-get').matchAll(/<h3>([^<]+)<\/h3>/g)].map((m) => m[1]), ['Private MacFrames Studio &amp; Launch Batch', 'Outlier Scout &amp; 10-Pack Packaging', 'Comment-to-DM Lead Engine', 'Token-Saver Router &amp; 4 Months Support']);
+  assert.deepEqual([...sec('what-you-get').matchAll(/<h3>([^<]+)<\/h3>/g)].map((m) => m[1]), ['Private MacFrames Studio &amp; Launch Batch', 'Outlier Scout &amp; 10-Pack Packaging', 'Comment-to-DM Lead Engine', 'Token-Saver Router &amp; Full Ownership']);
   assert.match(sec('how-it-works'), /<h2>Live in 7 days\. Handed off by Month 3\. Fully yours after Month 4\.<\/h2>/);
-  assert.deepEqual([...sec('how-it-works').matchAll(/<span class="m">([^<]+)<\/span><h3>([^<]+)<\/h3>/g)].map((m) => `${m[1]}: ${m[2]}`), ['Month 1: Install &amp; Launch', 'Month 2: Tune', 'Month 3: Hand Off', 'Month 4: Audit &amp; Full Ownership']);
+  assert.deepEqual([...sec('how-it-works').matchAll(/<span class="m">([^<]+)<\/span><h3>([^<]+)<\/h3>/g)].map((m) => `${m[1]}: ${m[2]}`), ['Week 1: Install', 'Month 1: Launch', 'Hand Off: Train Your Team', 'After Install: You Own It']);
   assert.match(sec('how-it-works'), /2–3 hrs of your time/);
   assert.match(sec('how-it-works'), /<p class="gbar"><b>30-Video Guarantee<\/b>/);
   assert.match(sec('compare'), /<h2>MacFrames vs Agency Retainer<\/h2>/);
