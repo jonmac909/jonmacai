@@ -6,11 +6,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { sqliteD1 } from './sqlited1.mjs';
-import { b2bCall } from './mfsite.mjs';
+import { b2bCall, bookedRes, BOOKED_PAGE } from './mfsite.mjs';
 import * as pages from '../src/b2b_pages.js';
 import * as b2b from '../src/b2b.js';
 
-const mf = async (path, env) => (await b2b.macframesSite(new Request(`https://macframes.io${path}`), env, undefined, new URL(`https://macframes.io${path}`))).text();
+const mf = async (path, env) => (await (BOOKED_PAGE.test(path) ? bookedRes(env, path) : b2b.macframesSite(new Request(`https://macframes.io${path}`), env, undefined, new URL(`https://macframes.io${path}`)))).text();
 const jm = async (path, env) => (await b2bCall('https://jonmac.ai', path, undefined, env)).text();
 const DEMO = { slug: 'dark-test', company: 'Acme', first_name: 'Ann', niche: 'Fitness', hook: 'h', script: 's', video_url: '', thumb_titles: [], is_test: 1 };
 

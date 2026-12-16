@@ -10,7 +10,7 @@ import { readSession, timingSafeEqualString } from './auth.js';
 import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './trackfilter.js';
 import { readVid } from './trackv2.js';
 import { serveR2 } from './prooffiles.js';
-import { applyPage, bookedPage, prepPage, specPage, privacyPage, termsPage, goPage, demoPage, notFoundPage, CONSENT_VERSION, CONSENT_ERR, MF_PATHS, DEFAULT_BOOKING_URL, DEMO_BOOKING_URL, APP_QUESTIONS, APP_LABELS, APP_OFFER_MIN, APP_OFFER_MAX, appScore, GO_VARIANTS, GO_DEFAULT_VARIANT } from './b2b_pages.js';
+import { applyPage, prepPage, specPage, privacyPage, termsPage, goPage, demoPage, notFoundPage, CONSENT_VERSION, CONSENT_ERR, MF_PATHS, DEFAULT_BOOKING_URL, DEMO_BOOKING_URL, APP_QUESTIONS, APP_LABELS, APP_OFFER_MIN, APP_OFFER_MAX, appScore, GO_VARIANTS, GO_DEFAULT_VARIANT } from './b2b_pages.js';
 import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterWithScript, validTz, retryFailedCancels, CALCOM_EVENT_TYPE_DEMO, CALCOM_BOOKING_TYPES, setterCallsForCrm } from './telnyx_setter.js';
 import { smsOnCancelled, smsForCrm, smsSimulate } from './sms_flow.js';
 import { bookingFromCal, recordBooking, queueFollowups, followupCancelled, otherLiveBooking, isQuiet, runNow, followupRoute, followupForCrm, retryFollowup, bookedView } from './b2b_followup.js';
@@ -61,7 +61,7 @@ export const Q5 = ['In the next 7 days', 'Within 30 days', 'In 1–3 months', 'J
 export const CONFIG_KEYS = [
   { key: 'VSL_URL', label: '4-min VSL video', help: 'YouTube, Loom, Vimeo or .mp4 link', kind: 'url' },
   { key: 'PRECALL_VIDEO_URL', label: '2-min pre-call video', help: 'YouTube, Loom or .mp4 link for /apply/booked.', kind: 'url' },
-  { key: 'THANKS_VSL_URL', label: 'macframes.io/booked Step 1 video', help: 'YouTube, Loom, Vimeo or https .mp4 link. Empty: a "coming right up" placeholder.', kind: 'url' },
+  { key: 'THANKS_VSL_URL', label: 'macframes.io/prep video', help: 'YouTube, Loom, Vimeo or https .mp4 link. Empty: a "coming right up" placeholder.', kind: 'url' },
   { key: 'BOOKED_VIDEO_URLS', label: 'macframes.io/booked Step 4 videos', help: 'Up to 12 links, one per line (YouTube, Loom, Vimeo or .mp4). Empty: Jon\'s 4 MacFrames showcase videos.', kind: 'lines' },
   { key: 'BOOKING_URL', label: 'Booking link (Cal.com or Calendly)', help: 'Demo pages and the booking link Emily texts. The macframes.io popup and form always use the MacFrames Demo calendar https://cal.com/jon-mac-7tvk9z/macframes-demo; the old 30 min calendar is never offered (it is replaced by the Demo).', kind: 'url' },
   { key: 'STRIPE_PAYMENT_LINKS', label: 'Stripe payment links', help: 'One per line: label | https://buy.stripe.com/...', kind: 'lines' },
@@ -1213,7 +1213,7 @@ export const MF_SITE = `https://${MF_HOST}`;
 export const MF_HOSTS = new Set([MF_HOST, `www.${MF_HOST}`]);
 // The root serves the /go page as variant d (Jon 2026-12-12, no redirect); the old homepage stays at /home (noindex, nothing
 // links to it) so it can be switched back fast.
-const MF_PAGES = new Map([['/', 'root'], ['/home', 'apply'], ['/home/', 'apply'], ['/go', 'go'], ['/go/', 'go'], ['/booked', 'booked'], ['/booked/', 'booked'], ['/prep', 'prep'], ['/prep/', 'prep'], ['/spec', 'spec'], ['/spec/', 'spec'], ['/privacy', 'privacy'], ['/privacy/', 'privacy'], ['/terms', 'terms'], ['/terms/', 'terms'],
+const MF_PAGES = new Map([['/', 'root'], ['/home', 'apply'], ['/home/', 'apply'], ['/go', 'go'], ['/go/', 'go'], ['/prep', 'prep'], ['/prep/', 'prep'], ['/spec', 'spec'], ['/spec/', 'spec'], ['/privacy', 'privacy'], ['/privacy/', 'privacy'], ['/terms', 'terms'], ['/terms/', 'terms'],
   ['/apply', 'vca'], ['/apply/', 'vca']]); // macframes.io/apply (card t_0e68bb7bbd204500, Jon 2026-12-14): src/mfapply.js
 // macframes.io/pay and /plan (card t_692944e3b6474469, Jon 12-12): 302 (not 301, so the target can change) to the Commas
 // checkouts, any case, trailing slash OK, the visitor's query string passed on as sent. Logged as an mf_visits 'redirect'
@@ -1232,6 +1232,14 @@ export function rawSearch(href) {
   if (q < 0) return '';
   const h = href.indexOf('#', q);
   return h < 0 ? href.slice(q) : href.slice(q, h);
+}
+// macframes.io/booked -> /prep?booked=1 (Jon 2026-12-16): one page after booking. Every other query param (lead, start, end,
+// meet, name, uid, UTMs) rides along as sent; a booked= already in the query is dropped. 302 and no-store, so it can be
+// undone. Not logged as a hop: the /prep?booked=1 visit logs booked_view (src/mftrack.js trackPage).
+export function bookedRedirect(request, q) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': NOINDEX } });
+  const rest = String(q || '').replace(/^\?/, '').split('&').filter((s) => s && !/^booked(=|$)/.test(s)).join('&');
+  return new Response(null, { status: 302, headers: { Location: `https://${MF_HOST}/prep?booked=1${rest ? `&${rest}` : ''}`, 'Cache-Control': 'no-store', 'X-Robots-Tag': NOINDEX } });
 }
 // 301 with a 1-hour cache, so a rollback is not stuck in browsers for good.
 export const moved = (to) => new Response(null, { status: 301, headers: { Location: to, 'Cache-Control': 'public, max-age=3600', 'X-Robots-Tag': NOINDEX } });
@@ -1283,6 +1291,7 @@ export async function macframesSite(request, env, ctx, url) {
     const u = new URL(url); u.pathname = p.replace(/\/$/, '').toLowerCase(); // logged as /pay or /plan, whatever the case
     trackRedirect(request, env, ctx, u); return checkoutRedirect(to, q);
   } }
+  if (p === '/booked' || p === '/booked/') return bookedRedirect(request, q); // the post-booking page is /prep?booked=1 now
   if (isMfJoin(p)) return mfJoinRoute(request, env, p); // macframes.io/join* (src/mfjoin.js): six unlisted static pages
   const page = MF_PAGES.get(p);
   if (page) {
@@ -1298,8 +1307,7 @@ export async function macframesSite(request, env, ctx, url) {
       const variant = GO_DEFAULT_VARIANT;
       return trackPage(request, env, ctx, url, html(goPage(cfg, variant, MF_PATHS, '/')), page, { variant });
     }
-    const res = page === 'booked' ? html(bookedPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS, await bookedView(env, url.searchParams.get('lead'), url.searchParams.get('start')).catch(() => ({}))))
-      : page === 'prep' ? html(prepPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS)) : page === 'spec' ? html(specPage(MF_PATHS))
+    const res = page === 'prep' ? html(prepPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS, url.searchParams.get('booked') === '1' ? { booked: true, sms: !!(await bookedView(env, url.searchParams.get('lead'), null).catch(() => ({}))).sms } : {})) : page === 'spec' ? html(specPage(MF_PATHS))
       : page === 'privacy' ? html(privacyPage(MF_PATHS)) : page === 'terms' ? html(termsPage(MF_PATHS)) : page === 'vca' ? html(vcaPage(cfg, MF_PATHS)) : html(applyPage(cfg, MF_PATHS));
     return trackPage(request, env, ctx, url, res, page);
   }

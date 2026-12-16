@@ -9,6 +9,7 @@ import vm from 'node:vm';
 import { createHmac, generateKeyPairSync, sign as edSign } from 'node:crypto';
 import { sqliteD1 } from './sqlited1.mjs';
 import { routeB2B, macframesSite } from '../src/b2b.js';
+import { bookedRes } from './mfsite.mjs';
 import { signSession, COOKIE } from '../src/auth.js';
 import * as setter from '../src/telnyx_setter.js';
 import { timing, email2, emailMoved, demoCallEnded, CALL_ENDED } from '../src/b2b_followup.js';
@@ -295,7 +296,7 @@ function runPage(html, search) {
 
 test('C: /booked fills the When box from ?start (the Gmail sample card and its gmailWhen helper left with the 2026-12-14 layout)', async () => {
   const env = { DB: sqliteD1() };
-  const html = await (await macframesSite(new Request('https://macframes.io/booked'), env, undefined, new URL('https://macframes.io/booked'))).text();
+  const html = await (await bookedRes(env, '/booked')).text(); // the page bookedPage renders (the URL 302s to /prep?booked=1)
   assert.doesNotMatch(html, /id="mkWhen"|id="mkEx"/, 'no sample card on the cloned page');
   // a real booking time still fills the When box and the calendar buttons
   const on = runPage(html, `?lead=l_0123456789abcdef&start=${encodeURIComponent('2026-12-15T23:30:00.000Z')}&end=${encodeURIComponent('2026-12-16T00:00:00.000Z')}`);

@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
-import { b2bCall } from './mfsite.mjs';
+import { b2bCall, bookedRes, BOOKED_PAGE } from './mfsite.mjs';
 import { signSession, COOKIE } from '../src/auth.js';
 import * as pages from '../src/b2b_pages.js';
 import * as b2b from '../src/b2b.js';
@@ -12,7 +12,7 @@ import * as dash from '../public/d3/js/b2b.js';
 import { priceProblems } from './apply-offer.test.mjs';
 
 const call = (env, path, init) => b2bCall('https://jonmac.ai', path, init, env);
-const mf = (env, path, init) => b2b.macframesSite(new Request(`https://macframes.io${path}`, init), env, undefined, new URL(`https://macframes.io${path}`));
+const mf = (env, path, init) => BOOKED_PAGE.test(path) ? bookedRes(env, path) : b2b.macframesSite(new Request(`https://macframes.io${path}`, init), env, undefined, new URL(`https://macframes.io${path}`));
 const page = async (env = { DB: sqliteD1() }, q = '') => (await mf(env, `/booked${q}`)).text();
 const txt = (h) => h.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 let ipN = 0;
@@ -173,7 +173,7 @@ test('/dash/b2b: answers + links on the lead, standalone list, all escaped, unsa
   assert.equal(lead.precall.length, 1); assert.equal(lead.precall[0].edit_key, undefined); assert.equal(lead.precall[0].ip_hash, undefined);
   assert.equal(d.precall_standalone.length, 1);
   const html = dash.renderLead(lead, d);
-  assert.match(html, /Pre-call prep \(macframes\.io\/booked\)/);
+  assert.match(html, /Pre-call prep \(macframes\.io\/prep\)/);
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;')); assert.doesNotMatch(html, /<script>/);
   assert.match(html, /<dt>Hours spent filming &amp; editing<\/dt><dd>Needs work<\/dd>/);
   const list = dash.renderPrecallList(d);

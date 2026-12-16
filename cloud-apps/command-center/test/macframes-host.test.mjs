@@ -60,7 +60,7 @@ test('macframes.io/ serves the /go page (variant d, 200, no redirect, noindex); 
   assert.match(a, /\/apply\/brand\/macframes-logo-dark\.png/, 'logo');
   assert.match(a, /rel="icon"[^>]*macframes-icon-32\.png/, 'favicon');
   assert.match(a, /<a href="\/spec">1-page spec<\/a>/);
-  for (const [mfPath, oldPath, h1] of [['/booked', '/apply/booked', /Your demo is booked/], ['/spec', '/apply/spec', /1-page spec/]]) {
+  for (const [mfPath, oldPath, h1] of [['/prep?booked=1', '/apply/booked', /Your demo is booked/], ['/spec', '/apply/spec', /1-page spec/]]) {
     const r = await call(`https://macframes.io${mfPath}`);
     assert.equal(r.status, 200, mfPath);
     const t = await r.text();
@@ -70,7 +70,7 @@ test('macframes.io/ serves the /go page (variant d, 200, no redirect, noindex); 
   }
   assert.match(await (await call('https://macframes.io/spec')).text(), /<a href="\/#apply">[^<]+<\/a> at macframes\.io\./);
   assert.match(rt, /<span class="anc" id="apply"><\/span>/, 'the old /#apply links still land on the root page');
-  for (const p of ['/', '/go', '/home', '/booked', '/spec', '/terms', '/privacy']) assert.doesNotMatch(await (await call(`https://macframes.io${p}`)).text(), /href="(https:\/\/macframes\.io)?\/home\b/, `nothing links to /home (${p})`);
+  for (const p of ['/', '/go', '/home', '/prep?booked=1', '/spec', '/terms', '/privacy']) assert.doesNotMatch(await (await call(`https://macframes.io${p}`)).text(), /href="(https:\/\/macframes\.io)?\/home\b/, `nothing links to /home (${p})`);
 });
 
 test('old /apply/booked and /apply/spec paths on macframes.io 301 to the root paths with the raw query string', async () => {

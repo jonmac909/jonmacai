@@ -6,13 +6,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { sqliteD1 } from './sqlited1.mjs';
-import { b2bCall } from './mfsite.mjs';
+import { b2bCall, bookedRes, BOOKED_PAGE } from './mfsite.mjs';
 import { signSession, COOKIE } from '../src/auth.js';
 import * as pages from '../src/b2b_pages.js';
 import * as b2b from '../src/b2b.js';
 import * as dash from '../public/d3/js/b2b.js';
 
-const mf = (env, path, init) => b2b.macframesSite(new Request(`https://macframes.io${path}`, init), env, undefined, new URL(`https://macframes.io${path}`));
+const mf = (env, path, init) => BOOKED_PAGE.test(path) ? bookedRes(env, path) : b2b.macframesSite(new Request(`https://macframes.io${path}`, init), env, undefined, new URL(`https://macframes.io${path}`));
 let ipN = 0;
 const pc = (env, body, ip) => mf(env, '/api/b2b/precall', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip || `203.0.113.${(ipN++ % 200) + 1}` }, body: JSON.stringify(body) });
 const START = '2026-12-12T02:00:00.000Z'; // Friday Dec 11, 6:00 PM PST
@@ -103,13 +103,13 @@ test('planted: the Cal.com bookingSuccessful handler sends start/end/meet to /bo
   const h = calls.find((c) => c[0] === 'on' && c[1].action === 'bookingSuccessfulV2')[1].callback;
   h({ detail: { data: { startTime: START, endTime: '2026-12-12T02:30:00.000Z', videoCallUrl: 'https://app.cal.com/video/abc' } } });
   const u = new URL(W.location.href);
-  assert.equal(`${u.origin}${u.pathname}`, 'https://macframes.io/booked');
-  assert.deepEqual([...u.searchParams], [['lead', 'l_0123456789abcdef'], ['start', START], ['end', '2026-12-12T02:30:00.000Z'], ['meet', 'https://app.cal.com/video/abc']]);
+  assert.equal(`${u.origin}${u.pathname}`, 'https://macframes.io/prep');
+  assert.deepEqual([...u.searchParams], [['booked', '1'], ['lead', 'l_0123456789abcdef'], ['start', START], ['end', '2026-12-12T02:30:00.000Z'], ['meet', 'https://app.cal.com/video/abc']]);
   // a hostile or odd payload only ever yields ?lead=
   const W2 = { ...W, location: { href: '' } }; calls.length = 0;
   ctx.window.mfBook('https://cal.com/jon-mac-7tvk9z/jonmac', 'l_0123456789abcdef', { win: W2 });
   calls.find((c) => c[0] === 'on' && c[1].action === 'bookingSuccessful')[1].callback({ detail: { data: { startTime: 'soon<script>', videoCallUrl: 'javascript:alert(1)' } } });
-  assert.equal(W2.location.href, 'https://macframes.io/booked?lead=l_0123456789abcdef');
+  assert.equal(W2.location.href, 'https://macframes.io/prep?booked=1&lead=l_0123456789abcdef');
 });
 
 test('planted: grades save to D1 and show in /dash/b2b with their labels, escaped', async () => {

@@ -164,7 +164,7 @@ test('unknown /join paths are 404, non-GET is 405', async () => {
 });
 
 test('the rest of macframes.io and jonmac.ai/join* are unchanged', async () => {
-  for (const p of ['/', '/go', '/booked', '/spec', '/privacy', '/terms', '/home']) {
+  for (const p of ['/', '/go', '/prep?booked=1', '/spec', '/privacy', '/terms', '/home']) {
     const r = await mf(p);
     assert.equal(r.status, 200, `${p}: ${r.status}`);
     const html = await r.text();

@@ -266,11 +266,11 @@ test('/booked: the "reply YES" Next Step only for a lead who gets Emily\'s texts
   assert.deepEqual(await bookedView(env, 'l_ffffffffffffffff', start), {});
   assert.deepEqual(await bookedView(env, '<script>', start), {});
   const { macframesSite } = await import('../src/b2b.js');
-  const page = async (q) => (await macframesSite(new Request(`https://macframes.io/booked${q}`), env, undefined, new URL(`https://macframes.io/booked${q}`))).text();
+  const page = async (q) => { const u = `https://macframes.io/prep?booked=1${q.replace(/^\?/, '&')}`; return (await macframesSite(new Request(u), env, { waitUntil: (p) => p?.catch?.(() => {}) }, new URL(u))).text(); }; // the live post-booking page (/booked 302s here)
   const h1 = await page(`?lead=${ca.id}&start=${encodeURIComponent(start)}`);
-  assert.match(h1, /<li id="nConfirm"><b>Your demo is booked, but not confirmed yet\.<\/b> Emily from Jon&#39;s team just texted you\. Reply YES/); assert.match(h1, /data-meet="https:\/\/meet\.google\.com\/abc-defg-hij"/);
+  assert.match(h1, /<p class="pconf" id="nConfirm"><b>Your demo is booked, but not confirmed yet\.<\/b> Emily from Jon&#39;s team just texted you\. Reply YES/);
   const h2 = await page(`?lead=${us.id}`);
-  assert.match(h2, /<li id="nConfirm"><b>Check your email for your confirmation\.<\/b>/); assert.doesNotMatch(h2, /id="bkd" hidden data-meet/);
+  assert.match(h2, /<p class="pconf" id="nConfirm"><b>Check your email for your confirmation\.<\/b>/); assert.doesNotMatch(h2, /Reply YES/);
   assert.match(bookedPage({}, undefined, {}), /Check your email for your confirmation/);
 });
 

@@ -298,7 +298,7 @@ export function renderSmsFlags(data) {
     `${esc(l.sms.needs_jon_at ? (l.sms.needs_jon_why || 'needs Jon') : 'duplicate booking')}${l.sms.needs_jon_text ? ` · “${esc(l.sms.needs_jon_text)}”` : ''}</li>`).join('')}</ul></div>`;
 }
 
-// macframes.io/booked pre-call prep (Step 3 answers + links). Every value escaped; links only as http(s) hrefs.
+// macframes.io/prep pre-call prep (Step 3 answers + links). Every value escaped; links only as http(s) hrefs.
 const AREAS = [['publishing', 'Publishing consistency'], ['hours', 'Hours spent filming & editing'], ['calls', 'Turning views into booked calls'], ['topics', 'Knowing what topics will perform']];
 const LEVELS = { good: 'Good', ok: 'OK', needs_work: 'Needs work' };
 export function renderPrecall(rec) {
@@ -319,7 +319,7 @@ export function renderPrecallList(data) {
   const body = rows.length
     ? rows.map((r) => `<div class="card"><h3>${esc(r.email || 'No email')}${r.is_test ? ' <span class="chip test">test</span>' : ''}</h3>` +
       `<p class="muted sm">${esc(r.id)}${r.booking_ref ? ' · booking ' + esc(r.booking_ref) : ''} · ${esc(fmtDate(r.created_at))}</p>${renderPrecall(r)}</div>`).join('')
-    : '<div class="card empty"><p>None yet. Answers and links sent on macframes.io/booked without a known lead show here.</p></div>';
+    : '<div class="card empty"><p>None yet. Answers and links sent on macframes.io/prep without a known lead show here.</p></div>';
   return `<h2>Pre-call prep (no matching lead)</h2>${body}`;
 }
 
@@ -376,7 +376,7 @@ export function renderLead(lead, data, opts = {}) {
     `<div class="blk"><h3>Details</h3>${dl(main)}</div>` +
     (utm.length ? `<div class="blk"><h3>UTM</h3>${dl(utm)}</div>` : '') +
     `<div class="blk"><h3>Timeline</h3>${dl(tl)}</div>` +
-    (Array.isArray(l.precall) && l.precall.length ? `<div class="blk"><h3>Pre-call prep (macframes.io/booked)</h3>${l.precall.map(renderPrecall).join('')}</div>` : '') +
+    (Array.isArray(l.precall) && l.precall.length ? `<div class="blk"><h3>Pre-call prep (macframes.io/prep)</h3>${l.precall.map(renderPrecall).join('')}</div>` : '') +
     renderSmsThread(l.sms, l) +
     renderCalls(l.calls) +
     renderFollowups(l.followup) +

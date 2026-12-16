@@ -5,7 +5,7 @@
 // Every claim comes from copy already in src/b2b_pages.js (CRED_LINE, HOW, WHAT, GUARANTEE, PROOF_VIDEOS, STUDIO_SHOTS);
 // no reviews, testimonials or prices. The form asks the same questions as the macframes.io popup (APP_QUESTIONS) and
 // sends one final application to POST /api/b2b/apply (step 'app', page '/apply'): qualified = the MacFrames Demo
-// calendar inline (BOOK_JS, then macframes.io/booked), not a fit = AI Video Lab, the same endings as the popup.
+// calendar inline (BOOK_JS, then macframes.io/prep?booked=1), not a fit = AI Video Lab, the same endings as the popup.
 import {
   esc, APP_QUESTIONS, APP_COUNTRIES, APP_OFFER_MIN, APP_OFFER_MAX, APP_LOADING_HEAD, APP_LOADING, APP_LOADING_MS, APP_MAKE_IT, APP_NO_TIMES,
   APP_NOT_FIT, APP_FALLBACK_CTA, CONSENT_TEXT, CONSENT_FINE, CONSENT_ERR, consentLinks, legalDisclaimer, LOGO_DARK, BOOK_JS, ATTR_JS, TRACK_JS,

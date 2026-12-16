@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import worker from '../src/worker.js';
 import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
+import { bookedRes } from './mfsite.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 const ASSETS = { fetch: async (req) => { const d = join(ROOT, 'public', new URL(req.url).pathname.replace(/^\/+/, '')); return existsSync(d) ? new Response(readFileSync(d)) : new Response('missing', { status: 404 }); } };
@@ -24,11 +25,11 @@ const Q = '?name=Test&utm_source=x&lead=l_0123456789abcdef&start=2026-12-17T22%3
 // the reference brand, written so this file never contains the string it bans
 const BANNED = new RegExp(['viral' + 'coach', 'viral' + ' coach', 'clarity\\.ms', 'googletagmanager', 'trustpilot', 'usecortana', 'framerusercontent', 'doubleclick'].join('|'), 'i');
 
-test('planted: apex /booked (with or without slash and query) is the cloned MacFrames page, in source order', async () => {
+test('planted: apex /booked (with or without slash and query) 302s to /prep?booked=1 with the query; its cloned page (bookedPage) keeps the source order', async () => {
   for (const p of ['/booked', '/booked/', `/booked${Q}`, `/booked/${Q}`]) {
     const r = await call(`https://macframes.io${p}`);
-    assert.equal(r.status, 200, p);
-    const h = await r.text();
+    assert.equal(r.status, 302, p); assert.equal(r.headers.get('Location'), `https://macframes.io/prep?booked=1${p.includes('?') ? `&${p.split('?')[1]}` : ''}`, p);
+    const h = await (await bookedRes({ DB: sqliteD1() }, p)).text();
     const order = ['class="bk-top"', '<h1 id="bkh">Add this call to your calendar</h1>', 'id="calBtns"', '>Add to Google Calendar<', '>Add to iCal / Outlook<',
       '<h2 class="sh" id="vh">Watch this video</h2>', 'class="vsl"', '<h2 id="nh">Next Steps</h2>', '<ul class="nl">', 'id="prepCta"', 'class="foot bkf"'];
     const at = order.map((k) => h.indexOf(k));
@@ -41,7 +42,7 @@ test('planted: apex /booked (with or without slash and query) is the cloned MacF
 });
 
 test('planted: booking params and hooks kept (calendar buttons from ?start, prep links carry the params, visit tracking)', async () => {
-  const h = await (await call(`https://macframes.io/booked${Q}`)).text();
+  const h = await (await bookedRes({ DB: sqliteD1() }, `/booked${Q}`)).text();
   for (const s of ['id="bkd"', 'id="bkWhen"', 'id="bkMeet"', 'id="calG"', 'id="calI"', 'id="calNone"', 'class="vsl" data-vsl="placeholder"', '<a href="/prep" data-prep="">macframes.io/prep</a>', '<a href="/prep#optional" data-prep="#optional">']) assert.ok(h.includes(s), s);
   const js = h.match(/<script>([\s\S]*?)<\/script>/)[1];
   for (const s of ["q.get('start')", 'macframes-demo.ics', 'a[data-prep]', "['lead','lead','lead_id','metadata[lead_id]']", "['start','start'],['meet','meet']"]) assert.ok(js.includes(s), s);
@@ -50,7 +51,7 @@ test('planted: booking params and hooks kept (calendar buttons from ?start, prep
   for (const s of ['id="pf"', 'id="lf"', 'id="optional"']) assert.ok(!h.includes(s), `/booked has no ${s}`);
 });
 
-test('planted: www, /apply/booked and jonmac.ai/apply/booked each 301 once to macframes.io/booked keeping the query', async () => {
+test('planted: www, /apply/booked and jonmac.ai/apply/booked each 301 once to macframes.io/booked keeping the query, then one 302 to /prep?booked=1', async () => {
   for (const [from, to] of [
     [`https://www.macframes.io/booked${Q}`, `https://macframes.io/booked${Q}`],
     ['https://www.macframes.io/booked/', 'https://macframes.io/booked/'],
@@ -60,7 +61,9 @@ test('planted: www, /apply/booked and jonmac.ai/apply/booked each 301 once to ma
     const r = await call(from);
     assert.equal(r.status, 301, from); assert.equal(r.headers.get('Location'), to, from);
     const next = await call(to);
-    assert.equal(next.status, 200, `${to} lands in one hop`);
+    assert.equal(next.status, 302, `${to} then 302s`); const at = next.headers.get('Location');
+    assert.ok(at.startsWith('https://macframes.io/prep?booked=1'), at);
+    assert.equal((await call(at)).status, 200, `${at} lands`);
   }
 });
 
