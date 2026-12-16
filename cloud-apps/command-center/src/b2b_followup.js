@@ -95,7 +95,11 @@ export function nextIn(ms, tz, a = 9 * 60, b = 19 * 60) {
 // ---------------- the plan (pure; tested) ----------------
 // First contact (SMS 1, 2): right away 8 AM-9 PM their time, else held to the next 9 AM.
 export const firstContactAt = (now, tz) => (inWin(now, tz, 8 * 60, 21 * 60) ? now : nextIn(now, tz, 9 * 60, 21 * 60));
-export const SMS2_GAP_MS = 15000; // SMS 2 a few seconds after SMS 1 (the minute cron sends it, so both land within a minute)
+export const SMS2_GAP_MS = 15000; // SMS 2 a few seconds after SMS 1, sent by the booking webhook itself (BOOKING_INLINE)
+// The booking webhook sends Email 1, SMS 1 and SMS 2 itself (ctx.waitUntil, about 30 s allowed after the response): rows due
+// in the next 20 s, started within 22 s. Waiting for the minute cron let SMS 2 go up to a minute late, after the lead's
+// answer to SMS 1 (Jon's test 2026-12-16: his "Yes" reached Telnyx 0.8 s before the cron sent SMS 2).
+export const BOOKING_INLINE = { horizonMs: SMS2_GAP_MS + 5000, budgetMs: 22000 };
 // The one nudge: 2 h after SMS 2 when there is no reply; only 8 AM-9 PM their time, else 8 AM the next morning; skipped
 // when the call comes first (30 min before the start).
 export function nudgeAt(t2, start, tz) {
@@ -553,6 +557,8 @@ export async function deliverRow(env, row, nowMs = timing.now()) {
     }
     const text = row.body && row.kind.startsWith('reply') ? row.body : smsBody(row.kind, bk, nowMs);
     if (!text) return done('skipped', 'no text');
+    // the YES ask and the nudge: checked again right before the send, so a reply that landed a moment ago still stops them
+    if (row.kind === 'sms2' || row.kind === 'sms_nudge') { const ans = await askAnswered(db, row); if (ans) return done('skipped', ans); }
     const to = e164(lead.phone);
     let r;
     try { r = await sendSms(env, s, to, text); } catch (err) { return done('unknown', `send error: ${String(err?.message || err).slice(0, 120)}`, { body: text, to: `***${to.slice(-4)}` }); }
@@ -563,7 +569,22 @@ export async function deliverRow(env, row, nowMs = timing.now()) {
     return done(row.channel === 'email' ? 'retry' : 'unknown', String(err?.message || err).slice(0, 160));
   }
 }
+// SMS 2 (the YES ask) and the nudge are only for a lead who has not answered or confirmed: fresh booking read, then any
+// inbound text since the row was queued (the thread row is written before the reply handler marks sms_answer_at).
+async function askAnswered(db, row) {
+  const b = await getBooking(db, row.booking_uid);
+  if (b?.confirmed_at) return 'confirmed';
+  if (b?.sms_answer_at) return 'lead replied';
+  const r = row.lead_id ? await db.prepare("SELECT 1 AS x FROM b2b_sms_thread WHERE lead_id = ? AND direction = 'in' AND created_at >= ? LIMIT 1").bind(row.lead_id, row.created_at || '').first() : null;
+  return r ? 'lead replied' : null;
+}
+// One row by its idempotency key, nothing else in the chain (a reply or a note to Jon must not flush other due texts).
+async function deliverOne(env, idem) {
+  const row = await env.DB.prepare("SELECT * FROM b2b_followup WHERE idem_key = ? AND status = 'queued'").bind(idem).first();
+  return row ? deliverRow(env, row, timing.now()) : 'taken';
+}
 // Cron (every minute): recover, retry, then send what is due (rows due within the next 50 s wait for their second).
+// opts.budgetMs: start no row later than this after the call (the booking webhook's waitUntil window); the rest stays queued.
 export async function runFollowups(env, nowMs = timing.now(), opts = {}) {
   const db = env.DB; if (!db) return { sent: 0 };
   const nowIso = iso(nowMs); let sent = 0; const out = [];
@@ -580,7 +601,9 @@ export async function runFollowups(env, nowMs = timing.now(), opts = {}) {
   const horizon = opts.horizonMs ?? 50000;
   const where = opts.chain ? 'AND chain_uid = ?' : '';
   const { results } = await db.prepare(`SELECT * FROM b2b_followup WHERE status = 'queued' AND due_at <= ? ${where} ORDER BY due_at, id LIMIT 30`).bind(iso(nowMs + horizon), ...(opts.chain ? [opts.chain] : [])).all();
+  const t0 = timing.now(); const budget = opts.budgetMs ?? Infinity;
   for (const row of results || []) {
+    if (Date.parse(row.due_at) > t0 + budget || timing.now() > t0 + budget) break; // ordered by due_at: the cron sends the rest
     const wait = Date.parse(row.due_at) - timing.now();
     if (wait > 0) await timing.sleep(Math.min(wait, horizon));
     const st = await deliverRow(env, row, timing.now());
@@ -610,9 +633,9 @@ export async function smsDeliveryEvent(db, p) {
   const r = await db.prepare('UPDATE b2b_followup SET delivery = ?, error = COALESCE(?, error), updated_at = ? WHERE provider_id = ?').bind(st, errs, iso(), id).run();
   return r?.meta?.changes || 0;
 }
-// After a webhook: send what is due right now (Email 1, SMS 1) without waiting for the cron.
-export function runNow(env, ctx, chain) {
-  const p = runFollowups(env, timing.now(), { chain, horizonMs: 0 }).catch((err) => console.error('followup inline', String(err?.message || err).slice(0, 120)));
+// After a webhook: send what is due right now (Email 1, SMS 1; with BOOKING_INLINE also SMS 2) without waiting for the cron.
+export function runNow(env, ctx, chain, opts = {}) {
+  const p = runFollowups(env, timing.now(), { chain, horizonMs: 0, ...opts }).catch((err) => console.error('followup inline', String(err?.message || err).slice(0, 120)));
   if (ctx?.waitUntil) ctx.waitUntil(p);
   return p;
 }
@@ -635,7 +658,10 @@ async function notifyJon(env, ctx, lead, bk, subject, text, idem, extra = {}) {
   // a test lead (or test booking) marks the row is_test: liveBlock never sends Jon a jon_notify for it
   const n = await addRow(env.DB, { ...base, is_test: base.is_test || lead?.is_test ? 1 : 0 }, null, extra.kind || 'jon_notify', 'email', Date.now(), idem, iso(), { to, subject, body: text });
   if (n && extra.html) await env.DB.prepare('UPDATE b2b_followup SET html = ? WHERE idem_key = ?').bind(extra.html, idem).run();
-  if (n) runNow(env, ctx, bk?.chain_uid || 'jon');
+  if (n) { // only this email: flushing the lead's chain here could send a due text next to Emily's reply
+    const p = deliverOne(env, idem).catch((err) => console.error('jon notify', String(err?.message || err).slice(0, 120)));
+    if (ctx?.waitUntil) ctx.waitUntil(p);
+  }
   return n;
 }
 
@@ -693,9 +719,9 @@ export async function followupSmsInbound(env, ctx, lead, text, eventId, nowMs = 
   const last = await db.prepare("SELECT kind FROM b2b_followup WHERE chain_uid = ? AND channel = 'sms' AND status IN ('sent', 'delivered') AND kind NOT LIKE 'reply%' ORDER BY sent_at DESC, id DESC LIMIT 1").bind(bk.chain_uid).first();
   const intent = classifySms(text, last?.kind || null);
   const out = { ok: true, lead_id: lead.id, intent, reply: 0 };
-  // any reply: the lead saw the texts, so the one nudge is not sent
+  // any reply: the lead saw the texts, so a YES ask still waiting (SMS 2) and the one nudge are not sent
   await db.prepare('UPDATE b2b_bookings SET sms_answer_at = COALESCE(sms_answer_at, ?) WHERE chain_uid = ?').bind(nowIso, bk.chain_uid).run();
-  await db.prepare("UPDATE b2b_followup SET status = 'cancelled', error = 'lead replied', updated_at = ? WHERE chain_uid = ? AND kind = 'sms_nudge' AND status IN ('queued', 'retry')").bind(nowIso, bk.chain_uid).run();
+  await db.prepare("UPDATE b2b_followup SET status = 'cancelled', error = 'lead replied', updated_at = ? WHERE chain_uid = ? AND kind IN ('sms2', 'sms_nudge') AND status IN ('queued', 'retry')").bind(nowIso, bk.chain_uid).run();
   if (intent === 'confirm') {
     out.confirmed = await confirmLead(db, lead.id, bk.uid, 'sms', nowMs);
     // a second "yes" changes nothing and gets no second "you're all set"
@@ -714,7 +740,7 @@ export async function followupSmsInbound(env, ctx, lead, text, eventId, nowMs = 
   const day = await db.prepare("SELECT COUNT(*) AS n FROM b2b_followup WHERE chain_uid = ? AND kind LIKE 'reply%' AND created_at >= ?").bind(bk.chain_uid, iso(nowMs - 24 * 3600e3)).first();
   if (Number(day?.n || 0) >= MAX_REPLIES_PER_DAY) { out.capped = true; return out; }
   out.reply = await addRow(db, bk, lead, `reply_${intent}`, 'sms', nowMs, `reply:${eventId}`, nowIso, { body });
-  if (out.reply) await runFollowups(env, timing.now(), { chain: bk.chain_uid, horizonMs: 0 });
+  if (out.reply) await deliverOne(env, `reply:${eventId}`); // one inbound text, one answer: no other due row of the chain
   return out;
 }
 // ---------------- macframes.io/booked ----------------

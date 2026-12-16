@@ -13,7 +13,7 @@ import { serveR2 } from './prooffiles.js';
 import { applyPage, prepPage, specPage, privacyPage, termsPage, goPage, demoPage, notFoundPage, CONSENT_VERSION, CONSENT_ERR, MF_PATHS, DEFAULT_BOOKING_URL, DEMO_BOOKING_URL, APP_QUESTIONS, APP_LABELS, APP_OFFER_MIN, APP_OFFER_MAX, appScore, GO_VARIANTS, GO_DEFAULT_VARIANT } from './b2b_pages.js';
 import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterWithScript, validTz, retryFailedCancels, CALCOM_EVENT_TYPE_DEMO, CALCOM_BOOKING_TYPES, setterCallsForCrm } from './telnyx_setter.js';
 import { smsOnCancelled, smsForCrm, smsSimulate } from './sms_flow.js';
-import { bookingFromCal, recordBooking, queueFollowups, followupCancelled, otherLiveBooking, isQuiet, runNow, followupRoute, followupForCrm, retryFollowup, bookedView } from './b2b_followup.js';
+import { bookingFromCal, recordBooking, queueFollowups, followupCancelled, otherLiveBooking, isQuiet, runNow, BOOKING_INLINE, followupRoute, followupForCrm, retryFollowup, bookedView } from './b2b_followup.js';
 import { botOf } from './bots.js';
 import { mfMail } from './mfmail.js';
 import { mfWordOf, mfWordLink } from './mfwords.js';
@@ -932,7 +932,7 @@ async function bookingBooked(db, provider, eventId, type, booking, origin, env =
   if (rec && !quiet) {
     try {
       followup = await queueFollowups(E, fresh, rec, nowMs);
-      if (followup.queued) { const p = runNow(E, ctx, rec.chain); if (!ctx) await p; } // Email 1 / SMS 1 right away; no ctx (tests): wait for it
+      if (followup.queued) { const p = runNow(E, ctx, rec.chain, BOOKING_INLINE); if (!ctx) await p; } // Email 1 / SMS 1 right away, SMS 2 ~15 s later (not the cron); no ctx (tests): wait for it
     } catch (err) { console.error('followup queue', String(err?.message || err).slice(0, 120)); }
   }
   return json({ ok: true, lead_id: lead.id, stage: quiet ? lead.stage : 'Call Booked', setter: setter.queued || 0, followup: followup.queued || 0, booking: rec?.state || null });

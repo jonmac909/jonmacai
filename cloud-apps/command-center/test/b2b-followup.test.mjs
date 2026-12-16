@@ -218,7 +218,7 @@ test('booking with consent (Canada): SMS 1 at once, SMS 2 seconds later, from ou
   assert.deepEqual(Object.keys(f).sort(), ['daybefore', 'email1', 'email2', 'sms1', 'sms2', 'sms4', 'sms_nudge'].sort());
   assert.equal(f.email1.status, 'sent'); assert.equal(f.sms1.status, 'sent');
   const t1 = texts();
-  assert.equal(t1.length, 1); assert.equal(t1[0].body.from, OUR); assert.equal(t1[0].body.to, lead.phone);
+  assert.equal(t1.length, 2, "SMS 2 goes from the booking webhook, not the cron"); assert.equal(t1[0].body.from, OUR); assert.equal(t1[0].body.to, lead.phone);
   assert.match(t1[0].body.text, /^Hey Sarah, this is Emily from Jon Mac's team at MacFrames\. I saw you booked your demo with Jon for \w+day, \w+ \d+ at .+! Reply STOP to opt out\.$/);
   assert.ok(emails()[0].at <= t1[0].at, 'Email 1 goes before SMS 1');
   assert.deepEqual((await rows(env, 'SELECT kind, status FROM b2b_setter_jobs')).map((x) => x.kind), ['ai_call']);
@@ -336,7 +336,7 @@ test('cancel: everything pending is cancelled; CREATED after CANCELLED and an ol
   const lead = await addLead(env, { tz });
   await hook(env, 'BOOKING_CREATED', lead, { uid: 'c1', start: days(5), tz });
   const j = await hook(env, 'BOOKING_CANCELLED', lead, { uid: 'c1', start: days(5), tz });
-  assert.ok(j.followup_cancelled >= 5);
+  assert.ok(j.followup_cancelled >= 4); // Email 1, SMS 1 and SMS 2 went from the booking webhook (SMS 2 no longer waits for the cron); the rest is cancelled
   assert.equal((await rows(env, "SELECT * FROM b2b_followup WHERE lead_id = ? AND status = 'queued'", lead.id)).length, 0);
   virt = 7 * 86400e3; const before = calls.length;
   await runFollowups(env);
