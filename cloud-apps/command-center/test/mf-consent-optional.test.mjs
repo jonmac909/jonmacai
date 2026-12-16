@@ -10,8 +10,8 @@ import { createHmac } from 'node:crypto';
 import { sqliteD1 } from './sqlited1.mjs';
 import worker from '../src/worker.js';
 import { routeB2B, sendDueReminders } from '../src/b2b.js';
-import { runFollowups } from '../src/b2b_followup.js';
-import { sendDueSms } from '../src/sms_flow.js';
+import { runFollowups, timing as fTiming } from '../src/b2b_followup.js';
+import { sendDueSms, timing as sTiming } from '../src/sms_flow.js';
 import './dnsstub.mjs';
 import * as pages from '../src/b2b_pages.js';
 import * as vca from '../src/mfapply.js';
@@ -19,7 +19,9 @@ import * as vca from '../src/mfapply.js';
 // No real network: every request is recorded; Telnyx, Resend and Cal.com get a canned answer, anything else a 404.
 let calls = [];
 const realFetch = globalThis.fetch;
+const realSleep = [fTiming.sleep, sTiming.sleep];
 test.before(() => {
+  fTiming.sleep = async () => {}; sTiming.sleep = async () => {}; // no real waiting between queued sends
   globalThis.fetch = async (url, init = {}) => {
     const u = String(url); calls.push({ u, method: init.method || 'GET' });
     if (u.startsWith('https://api.telnyx.com/')) return Response.json({ data: { id: `msg_${calls.length}` } });
@@ -27,7 +29,7 @@ test.before(() => {
     return new Response('{}', { status: 404, headers: { 'Content-Type': 'application/json' } });
   };
 });
-test.after(() => { globalThis.fetch = realFetch; });
+test.after(() => { globalThis.fetch = realFetch; [fTiming.sleep, sTiming.sleep] = realSleep; });
 const texts = () => calls.filter((c) => c.u.startsWith('https://api.telnyx.com/') && /\/messages\b/.test(c.u));
 
 const ASSETS = { fetch: async () => new Response('missing', { status: 404 }) };
