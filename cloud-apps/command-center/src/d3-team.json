@@ -5,6 +5,7 @@
     { "slug":  "sponsors", "names":  ["Scarlett"], "role":  "Sponsors" },
     { "slug":  "developer", "names":  ["Olivia"], "role":  "Developer" },
     { "slug":  "accounting", "names":  ["Florence"], "role":  "Accounting" },
-    { "slug":  "spotify", "names":  ["Daisy"], "role":  "Spotify" }
+    { "slug":  "spotify", "names":  ["Daisy"], "role":  "Spotify" },
+    { "slug":  "deepseek", "names":  ["Deepseek"], "role":  "Deepseek" }
   ]
 }
