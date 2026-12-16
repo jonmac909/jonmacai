@@ -352,6 +352,7 @@ test('assistant: Telnyx model + Ultra voice, says it is an AI, no money words, t
   const a = buildAssistant({ persona: 'Emily' });
   assert.equal(a.model, 'zai-org/GLM-5.3-Flash');
   assert.match(a.voice_settings.voice, /^Telnyx\.Ultra\./);
+  assert.deepEqual(a.enabled_features, ['telephony'], 'no messaging: the assistant never answers texts itself (2026-12-16)');
   assert.ok(!/deepseek|openrouter|elevenlabs/i.test(JSON.stringify(a)));
   assert.match(a.instructions, /say so any time someone asks if you are a real person, a bot or an AI/);
   assert.ok(a.instructions.includes(PRICE_ANSWER));

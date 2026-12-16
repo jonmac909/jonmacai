@@ -299,7 +299,7 @@ export function buildTools(origin = 'https://jonmac.ai') {
 export function buildAssistant({ persona = 'Emily', origin = 'https://jonmac.ai', voice = DEFAULT_VOICE, model = DEFAULT_MODEL, insightGroupId = null, messagingProfileId = null } = {}) {
   const a = {
     name: ASSISTANT_NAME, model, instructions: buildInstructions(persona), greeting: buildGreeting(persona), tools: buildTools(origin),
-    voice_settings: { voice }, enabled_features: ['telephony', 'messaging'],
+    voice_settings: { voice }, enabled_features: ['telephony'], // no 'messaging': the assistant must not answer texts itself; Emily's texts come from our webhook (2026-12-16: its own reply landed between SMS 1 and SMS 2)
     dynamic_variables: dynamicDefaults(persona),
   };
   if (insightGroupId) a.insight_settings = { insight_group_id: insightGroupId };
