@@ -355,11 +355,12 @@ window.mfBook=function(url,lead,opt){
 
 // Copy from Jon's offer doc (Transfers/fac93a67.../jon-offer-doc.txt) and Neon's spec (msg fac93a67, 12-10).
 // Jon's rules: never mention the price; every CTA is "Book a Call". The only money figure allowed is his $500M+ track record.
-// Exception (Jon 2026-12-16, offer sync): macframes.io/spec carries SPEC_COST below, nothing else does (no install price until Jon confirms one),
+// Exception (Jon 2026-12-16, offer sync): macframes.io/spec carries SPEC_PRICE and SPEC_COST below, nothing else does,
 // and no page ever shows the 2-pay split. Offer terms locked 2026-12-15: install in 7 days, 30 approved videos live in
 // Month 1 or a full refund of the install fee, the client owns the machine (no mandatory monthly fee, own API costs),
 // optional support retainer after install.
 const CTA_TEXT = 'Book a Call';
+export const SPEC_PRICE = '$7,800 USD, paid in full, for each of the Founding 10 spots. The standard price moves to $12,000 after Spot #10.';
 export const SPEC_COST = '$0/mo mandatory fee to MacFrames: you pay your API costs directly. After install, support and tuning is optional at $500/month.';
 
 export const GET = [
@@ -1725,6 +1726,7 @@ export function specPage(paths = APPLY_PATHS) {
 <h2>How it works</h2><ul>${MONTHS.map(([m, t, items]) => `<li><b>${esc(m)}: ${esc(t)}.</b> ${esc(items.join('; '))}.</li>`).join('')}</ul>
 <p class="sm">Your time in Month 1: about 2&ndash;3 hours total.</p>
 <h2>You own it</h2><p>You own the machine and run everything on your own tool accounts, with zero markup from us. You keep the studio, templates, SOPs and accounts. ${esc(SPEC_COST)}</p>
+<h2>Founding 10 pricing</h2><p>${esc(SPEC_PRICE)}</p>
 <h2>The 30-video guarantee</h2><p>${esc(GUARANTEE)} It covers setup and video delivery only, never views, subscribers, leads, sales or income.</p><p class="mut sm">${esc(DISCLAIMER)}</p>
 <h2>Next step</h2><p><a href="${paths.home}#apply">${CTA_TEXT}</a> at ${paths.label}.</p>
 </main></div>

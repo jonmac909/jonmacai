@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
 import { routeB2B, sampleSvg, Q5 } from '../src/b2b.js';
-import { demoPage, APP_QUESTIONS, SPEC_COST } from '../src/b2b_pages.js';
+import { demoPage, APP_QUESTIONS, SPEC_COST, SPEC_PRICE } from '../src/b2b_pages.js';
 
 const BASE = 'https://jonmac.ai';
 import { b2bCall } from './mfsite.mjs';
@@ -66,8 +66,8 @@ test('the $500M+ track record and "10,000+ people" are allowed', () => {
 for (const [label, cfg] of [['default config', null], ['BOOKING_URL set', { BOOKING_URL: 'https://cal.com/jon/call', PRECALL_VIDEO_URL: 'https://youtu.be/abcdefghijk' }]]) {
   test(`no price on /apply, /apply/booked, /apply/spec, /demo/* (${label})`, async () => {
     const all = await pages(cfg);
-    // /spec carries SPEC_COST ($0/mo fee, optional $500/month support; Jon 2026-12-16 offer sync), nothing else.
-    for (const [k, h] of Object.entries(all)) assert.deepEqual(priceProblems(k === 'spec' ? h.split(SPEC_COST).join('') : h), [], `${k} has no price`);
+    // /spec carries SPEC_PRICE (Founding 10) and SPEC_COST ($0/mo fee, optional $500/month support; Jon 2026-12-16 offer sync), nothing else.
+    for (const [k, h] of Object.entries(all)) assert.deepEqual(priceProblems(k === 'spec' ? h.split(SPEC_COST).join('').split(SPEC_PRICE).join('') : h), [], `${k} has no price`);
     assert.ok(all.apply.includes('$500M+'), 'track record kept');
   });
 }
