@@ -8,7 +8,7 @@
 // calendar inline (BOOK_JS, then macframes.io/prep?booked=1), not a fit = AI Video Lab, the same endings as the popup.
 import {
   esc, APP_QUESTIONS, APP_COUNTRIES, APP_OFFER_MIN, APP_OFFER_MAX, APP_LOADING_HEAD, APP_LOADING, APP_LOADING_MS, APP_MAKE_IT, APP_NO_TIMES,
-  APP_NOT_FIT, APP_FALLBACK_CTA, CONSENT_TEXT, CONSENT_FINE, CONSENT_ERR, consentLinks, legalDisclaimer, LOGO_DARK, BOOK_JS, ATTR_JS, TRACK_JS,
+  APP_NOT_FIT, APP_FALLBACK_CTA, CONSENT_TEXT, CONSENT_FINE, consentLinks, legalDisclaimer, LOGO_DARK, BOOK_JS, ATTR_JS, TRACK_JS,
   DEFAULT_BOOKING_URL, MF_PATHS, PROOF_VIDEOS, STUDIO_SHOTS, HOW, WHAT, GUARANTEE,
 } from './b2b_pages.js';
 
@@ -67,7 +67,7 @@ img,iframe{max-width:100%;display:block}a{color:var(--peach)}
 .vphone .vsel{width:auto;max-width:118px;min-height:40px;border:0;border-right:1px solid #DADADA;border-radius:0;padding:8px 4px 8px 8px;font-size:16px;color:#333}
 .vphone .vin{border:0;border-radius:0;min-height:40px}.vphone .vin:focus,.vphone .vsel:focus{outline:0}
 .vconsent{display:flex;gap:9px;align-items:flex-start;margin:8px 0 2px;font-size:13.5px;line-height:1.4;color:#222;cursor:pointer}
-.vconsent input{flex:none;width:18px;height:18px;margin:1px 0 0;accent-color:#C2410C}.vconsent input[aria-invalid=true]{outline:2px solid var(--err);outline-offset:2px}.vcerr{margin:2px 0 0 27px}
+.vconsent input{flex:none;width:18px;height:18px;margin:1px 0 0;accent-color:#C2410C}
 .vfine{margin:2px 0 10px 27px;font-size:11.5px;line-height:1.45;color:#4A4A4A}.vfine a{color:#4A4A4A}
 .vql{display:block;margin:12px 0 5px;font-size:14px;font-weight:700;color:#111}
 .vgrp{border:0;margin:12px 0 0;padding:0;min-width:0}
@@ -163,8 +163,7 @@ ${fld('first_name', 'First Name*', 'type="text" autocomplete="given-name" maxlen
 ${fld('last_name', 'Last Name*', 'type="text" autocomplete="family-name" maxlength="60" required')}
 <div class="vfld"><label class="vh" for="f-email">Email</label><div class="vico">${ENV}<input class="vin" id="f-email" name="email" type="email" inputmode="email" autocomplete="email" maxlength="254" placeholder="Business Email*" aria-describedby="e-email" required></div><p class="ferr" id="e-email"></p></div>
 <div class="vfld"><div class="vphone"><label class="vh" for="f-cc">Country code</label><select class="vsel" id="f-cc" name="cc" autocomplete="tel-country-code">${cc}</select><label class="vh" for="f-phone">Cell phone</label><input class="vin" id="f-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="20" placeholder="Cell Phone*" aria-describedby="e-phone" required></div><p class="ferr" id="e-phone"></p></div>
-<label class="vconsent"><input type="checkbox" name="sms_consent" value="1" required aria-required="true" aria-describedby="e-sms_consent vfine"><span>${esc(CONSENT_TEXT)}</span></label>
-<p class="ferr vcerr" id="e-sms_consent" role="alert"></p>
+<label class="vconsent"><input type="checkbox" name="sms_consent" value="1" aria-describedby="vfine"><span>${esc(CONSENT_TEXT)}</span></label>
 <p class="vfine" id="vfine">${esc(CONSENT_FINE)} ${consentLinks(paths)}</p>
 <label class="vql" for="f-offer">Tell us about your business</label>
 <div class="vfld"><input class="vin" id="f-offer" name="offer" type="text" autocomplete="off" minlength="${APP_OFFER_MIN}" maxlength="${APP_OFFER_MAX}" placeholder="What you sell, and the price*" aria-describedby="e-offer" required><p class="ferr" id="e-offer"></p></div>
@@ -230,7 +229,6 @@ export function vcaClient(C) {
       ['last_name', v('last_name') ? '' : 'Please add your last name.'],
       ['email', /^[^\s@<>"']{1,64}@[^\s@<>"']{1,190}\.[a-z]{2,24}$/i.test(v('email')) ? '' : 'Please add a valid email address.'],
       ['phone', e164(el('cc').value, v('phone')) ? '' : 'Please add a valid cell number.'],
-      ['sms_consent', el('sms_consent').checked ? '' : (C.consentErr || 'Please tick this box to book your call.')], // never pre-ticked, required to book
       ['offer', v('offer').length >= OFFER[0] && v('offer').length <= OFFER[1] ? '' : 'Please add what you sell and the price, in one line.'],
       ['social_url', /\S\.\S/.test(v('social_url')) ? '' : 'Please add your channel or website link.'],
     ];
@@ -267,7 +265,7 @@ export function vcaClient(C) {
   // A field's error clears as it is answered (on input, so nothing shifts later when focus moves on).
   // The summary line goes once no field shows an error any more.
   function clear(e) {
-    var n = e.target && e.target.name; if (n === 'cc') n = 'phone'; if (n === 'sms_consent' && !e.target.checked) return; var x = n && D.getElementById('e-' + n); if (x && x.textContent) setErr(n, '');
+    var n = e.target && e.target.name; if (n === 'cc') n = 'phone'; var x = n && D.getElementById('e-' + n); if (x && x.textContent) setErr(n, '');
     if (msg.textContent && ![].some.call(f.querySelectorAll('.ferr'), function (y) { return y.textContent; })) msg.textContent = '';
   }
   f.addEventListener('input', clear); f.addEventListener('change', clear);
@@ -295,8 +293,8 @@ export function vcaClient(C) {
       var j = x[0]; busy = false; go.disabled = false; clearInterval(spin);
       if (!j || !j.ok) {
         show('');
-        var flagged = (j && (j.error === 'invalid' || j.error === 'consent_required') && j.fields ? j.fields : []).map(function (n) { return n === 'name' ? 'first_name' : n; }).filter(function (n) { return D.getElementById('e-' + n); });
-        flagged.forEach(function (n) { setErr(n, n === 'sms_consent' ? (C.consentErr || 'Please tick this box to book your call.') : 'Please check this answer.'); });
+        var flagged = (j && j.error === 'invalid' && j.fields ? j.fields : []).map(function (n) { return n === 'name' ? 'first_name' : n; }).filter(function (n) { return D.getElementById('e-' + n); });
+        flagged.forEach(function (n) { setErr(n, 'Please check this answer.'); });
         msg.textContent = j && j.error === 'rate_limited' ? 'Too many tries from this connection. Please wait a few minutes.' : j && j.error === 'network' ? 'No connection. Please check your internet and try again.' : 'Something went wrong. Please check your answers and try again.';
         focusField(flagged[0]);
         return;
@@ -350,7 +348,7 @@ ${vcaForm(cfg, paths)}
 ${legalDisclaimer(paths)}
 <p class="flogo"><img src="${LOGO_DARK}" alt="MacFrames" width="${Math.round(493 * 18 / 128)}" height="18"></p>
 </footer>`;
-  const opts = { consentErr: CONSENT_ERR, page: VCA_PATH, booking: DEFAULT_BOOKING_URL, cc: APP_COUNTRIES.map(([c, , d]) => `${c}:${d}`), loading: { head: APP_LOADING_HEAD, lines: APP_LOADING, ms: APP_LOADING_MS }, offer: [APP_OFFER_MIN, APP_OFFER_MAX] };
+  const opts = { page: VCA_PATH, booking: DEFAULT_BOOKING_URL, cc: APP_COUNTRIES.map(([c, , d]) => `${c}:${d}`), loading: { head: APP_LOADING_HEAD, lines: APP_LOADING, ms: APP_LOADING_MS }, offer: [APP_OFFER_MIN, APP_OFFER_MAX] };
   const script = ATTR_JS + TRACK_JS + BOOK_JS + `var __name=window.__name||function(f){return f};(${vcaClient.toString()})(${jsonForScript(opts)});`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

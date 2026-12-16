@@ -17,9 +17,9 @@ const call = (env, path, init) => b2bCall(BASE, path, init, env);
 const page = async () => (await call({ DB: sqliteD1() }, '/apply')).text();
 const post = (env, body) => call(env, '/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const CONSENT = 'Yes, MacFrames can text and call me about my strategy call. Reply STOP to opt out.';
-const FINE = 'Ticking this box is required to book a call, so we can confirm and remind you by text and phone. Msg &amp; data rates may apply. Msg frequency varies. Reply STOP to opt out, HELP for help. Calls may use an AI assistant.';
-test('consent v4 (required to book, 2026-12-14): new fine print and version; the checkbox label is unchanged', () => {
-  assert.equal(pages.CONSENT_VERSION, 'sms-call-v4-2026-12-14');
+const FINE = 'Optional: you can book a call without ticking this box. Msg &amp; data rates may apply. Msg frequency varies. Reply STOP to opt out, HELP for help. Calls may use an AI assistant. Consent is not a condition of purchase.';
+test('consent v5 (optional again, 10DLC, 2026-12-16): new fine print and version; the checkbox label is unchanged', () => {
+  assert.equal(pages.CONSENT_VERSION, 'sms-call-v5-2026-12-16');
   assert.equal(pages.CONSENT_FINE, FINE.replace(/&amp;/g, '&'));
   assert.equal(pages.CONSENT_TEXT, CONSENT);
 });
@@ -78,7 +78,7 @@ test('popup (v2 batch 2, 2026-12-12): 10 questions in order with the exact wordi
   assert.match(m, /<p class="aqhelp">MacFrames is installed inside your business in 7 days\. You own it, with no mandatory monthly fee to us and optional support after install\.<\/p>/);
   assert.match(m, /name="first_name" autocomplete="given-name"[\s\S]*name="last_name" autocomplete="family-name"/, 'first + last on one screen');
   assert.match(m, /<select class="ain acc" id="a-cc" name="cc" autocomplete="tel-country-code"><option value="US:1">United States \+1<\/option>/);
-  assert.match(m, /data-id="phone"[\s\S]*?<input type="checkbox" name="sms_consent" value="1" required aria-required="true" aria-describedby="consent-err consent-fine">[\s\S]*?data-id="revenue"/, 'the consent box stays on the cell number screen');
+  assert.match(m, /data-id="phone"[\s\S]*?<input type="checkbox" name="sms_consent" value="1" aria-describedby="consent-fine">[\s\S]*?data-id="revenue"/, 'the consent box stays on the cell number screen');
   assert.match(m, /<div class="aend aload" data-end="loading" hidden aria-live="polite"><span class="aspin" aria-hidden="true"><\/span><h2 tabindex="-1" class="aloadh"><\/h2><p class="aloadp">Checking Jon’s calendar\.\.\.<\/p><\/div>/, 'the 2 s loading screen');
   assert.match(m, /<div class="aend" data-end="not_fit" hidden><h2 tabindex="-1">Thanks!<\/h2><p class="anf">MacFrames is built for businesses ready to install it now\. The best place to start is AI Video Lab, Jon’s community\.<\/p><p><a class="btn lg" id="skoolLink" href="https:\/\/www\.skool\.com\/jonmac" rel="noopener">/);
   assert.doesNotMatch(m.match(/data-end="not_fit"[\s\S]*?<\/div>/)[0], /calInline|cal\.com/, 'no calendar on not a fit');
@@ -89,16 +89,16 @@ test('popup (v2 batch 2, 2026-12-12): 10 questions in order with the exact wordi
   assert.deepEqual(priceProblems(m), [], 'no price (the revenue answer labels and the Q6 example are the only $ figures)');
 });
 
-test('consent: exact text + fine print, unchecked by default (never pre-ticked), required to book', async () => {
+test('consent: exact text + fine print, unchecked by default, never required', async () => {
   const h = await page();
-  const box = h.match(/<label class="consent"><input ([^>]*)><span>([^<]*)<\/span><\/label>\s*<p class="cerr" id="consent-err" role="alert"><\/p>\s*<p class="fine" id="consent-fine">([^<]*?) ?(<span class="clinks">[\s\S]*?<\/span>)?<\/p>/);
+  const box = h.match(/<label class="consent"><input ([^>]*)><span>([^<]*)<\/span><\/label>\s*<p class="fine" id="consent-fine">([^<]*?) ?(<span class="clinks">[\s\S]*?<\/span>)?<\/p>/);
   assert.ok(box, 'consent checkbox + fine print');
   assert.equal(box[2].replace(/&amp;/g, '&'), CONSENT);
   assert.equal(box[3], FINE);
   assert.match(box[4] || '', /Privacy Policy<\/a> &middot; <a [^>]*>Terms<\/a>/, 'legal links after the fine print (e7e7aa7a)');
   assert.match(box[1], /type="checkbox" name="sms_consent"/);
-  assert.doesNotMatch(box[1], /checked/, 'never pre-ticked');
-  assert.match(box[1], /\brequired\b/, 'required to book (2026-12-14)');
+  assert.doesNotMatch(box[1], /checked|required/);
+  assert.doesNotMatch(h, /RULES=[^;]*sms_consent/, 'client validation never asks for consent');
 });
 
 test('every CTA reads Book a Call and opens the popup (#qualify); no other button wording; zero prices', async () => {
