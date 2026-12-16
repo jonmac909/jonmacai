@@ -311,7 +311,7 @@ input[aria-invalid=true]{border-color:var(--err)}
 
 // Inline booking after the form (Jon 2026-12-10): the official Cal.com embed snippet in the #apply card, dark, brand blue,
 // prefilled from the booking URL's query (name, email, attendeePhoneNumber, notes, metadata[lead_id], UTMs). On
-// bookingSuccessful the visitor goes to macframes.io/booked?lead=<id>. No linkReady within 15 s, a linkFailed event or the
+// bookingSuccessful the visitor goes to macframes.io/prep?booked=1&lead=<id>. No linkReady within 15 s, a linkFailed event or the
 // script failing to load: a button opens the same prefilled link in a new tab. Non-Cal.com links (Calendly) get an iframe.
 // The calendar for every macframes.io booking (Jon 2026-12-13): Cal.com event type 8270130 "MacFrames Demo" (30 min,
 // Google Meet, 3-day rolling booking window). There is no fallback to the old 30 min event (8246369) any more: with few
@@ -319,7 +319,7 @@ input[aria-invalid=true]{border-color:var(--err)}
 export const DEMO_BOOKING_URL = 'https://cal.com/jon-mac-7tvk9z/macframes-demo';
 export const DEFAULT_BOOKING_URL = DEMO_BOOKING_URL;
 export const APP_NO_TIMES = "No times left this week, leave your email and we'll reach out.";
-export const BOOKED_URL = 'https://macframes.io/booked';
+export const BOOKED_URL = 'https://macframes.io/prep?booked=1'; // was /booked (now a 302 here, Jon 2026-12-16)
 export const CAL_EMBED_SRC = 'https://app.cal.com/embed/embed.js';
 export const BOOK_JS = `
 var BOOK_DEFAULT=${JSON.stringify(DEFAULT_BOOKING_URL)};
@@ -328,12 +328,12 @@ window.mfBook=function(url,lead,opt){
  try{u=new URL(url)}catch(e){u=new URL(BOOK_DEFAULT)}
  fl.href=u.toString();
  function fallback(){if(ready||done)return;box.hidden=true;fb.hidden=false}
- // v2: the booking's start/end (ISO) and the meeting link, when the event has them, ride along for display on /booked only.
+ // v2: the booking's start/end (ISO) and the meeting link, when the event has them, ride along to /prep?booked=1.
  function okT(s){return typeof s==='string'&&s.length<=40&&/^\\d{4}-\\d{2}-\\d{2}T/.test(s)&&!isNaN(Date.parse(s))}
  function booked(e){if(done)return;done=true;if(W.mfEv)W.mfEv('cal_booked');var d=(e&&e.detail&&e.detail.data)||{},b=d.booking||{},s=d.startTime||b.startTime||'',en=d.endTime||b.endTime||'',mt=d.videoCallUrl||(b.metadata&&b.metadata.videoCallUrl)||'',p=[];
   if(lead)p.push('lead='+encodeURIComponent(lead));if(okT(s))p.push('start='+encodeURIComponent(s));if(okT(en))p.push('end='+encodeURIComponent(en));
   if(typeof mt==='string'&&mt.length<=300&&/^https:\\/\\/[^\\s"'<>]+$/.test(mt))p.push('meet='+encodeURIComponent(mt));
-  W.location.href=${JSON.stringify(BOOKED_URL)}+(p.length?'?'+p.join('&'):'')}
+  W.location.href=${JSON.stringify(BOOKED_URL)}+(p.length?'&'+p.join('&'):'')}
  if(W.mfOnce)W.mfOnce('cal_shown');
  var ft=W.setTimeout(fallback,opt.timeout||15000);
  if(!/(^|\\.)cal\\.com$/.test(u.hostname)){var f=D.createElement('iframe'),eu=new URL(u.toString());if(/calendly\\.com$/.test(eu.hostname))eu.searchParams.set('embed_domain',W.location.hostname);
@@ -818,7 +818,7 @@ function appQuestion(q, i, paths) {
   return `<div class="aq" data-i="${i}" data-id="${q.id}" data-type="${q.type}" data-step="${q.step}"${i ? ' hidden' : ''}>${h}${body}</div>`;
 }
 // The modal (role=dialog) with every question pre-rendered; appClient shows one at a time. Endings: the Cal.com calendar
-// for the MacFrames Demo, event 8270130 (BOOK_JS mfBook, prefilled + metadata[lead_id], then macframes.io/booked), the
+// for the MacFrames Demo, event 8270130 (BOOK_JS mfBook, prefilled + metadata[lead_id], then macframes.io/prep?booked=1), the
 // "no times left" note when the Demo has no open time (the lead is saved as usual), or the not-a-fit screen.
 export function appModal(cfg = {}, paths = MF_PATHS) {
   const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
@@ -1678,12 +1678,25 @@ const PREP_CSS = `
 .prep{max-width:calc(900px + 2 * var(--pad));padding-bottom:24px}
 .prep h1{font-size:clamp(21px,3.6vw,28px);line-height:1.3;margin:clamp(16px,3vw,24px) auto clamp(18px,3vw,26px);max-width:760px}
 .prep .sh{text-align:center}
+.prep .pbk{text-align:center;max-width:760px;margin:clamp(16px,3vw,24px) auto clamp(16px,2.6vw,22px);padding:clamp(14px,2.4vw,20px) clamp(16px,3vw,26px);border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
+.prep .pbk h1{font-size:clamp(24px,4.4vw,32px);margin:0 auto 8px;text-align:center}
+.prep .pbk p{margin:4px auto 0;max-width:640px;color:var(--muted);font-size:15px;line-height:1.45;text-align:center}
+.prep .pbk .pinv{color:var(--ink)}
+.prep h2.pl{font-size:clamp(18px,3vw,22px);line-height:1.35;font-weight:500;margin:0 auto clamp(16px,2.6vw,22px);max-width:760px;text-align:center}
+.prep>.pinv{text-align:center;color:var(--muted);font-size:14px;line-height:1.45;max-width:640px;margin:calc(-1 * clamp(8px,1.6vw,14px)) auto clamp(14px,2.4vw,20px)}
 `;
-export function prepPage(cfg, paths = APPLY_PATHS) {
+// opts.booked (?booked=1, the redirect from /booked and the Cal.com finish, Jon 2026-12-16): a "Your demo is booked" strip with
+// /booked's calendar-invite lines above the video, the prep line as a subheading. Without it: the prep line + a short invite reminder.
+export const PREP_BOOKED_H = 'Your demo is booked';
+export function prepPage(cfg, paths = APPLY_PATHS, opts = {}) {
   const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
+  const c = BOOKED_COPY;
+  const head = opts.booked
+    ? `<section class="pbk" id="booked" aria-labelledby="pbkh"><h1 id="pbkh">${esc(PREP_BOOKED_H)}</h1><p class="pinv">${esc(c.s2none)}</p><p>${esc(c.s2a)}</p></section>\n<h2 class="pl">${esc(PREP_LINE)}</h2>`
+    : `<h1>${esc(PREP_LINE)}</h1>\n<p class="pinv">${esc(c.s2none)}</p>`;
   const body = `<main class="wrap bk prep">
 <div class="bk-top">${logoImg(30)}</div>
-<h1>${esc(PREP_LINE)}</h1>
+${head}
 ${thanksVsl(cfg.THANKS_VSL_URL)}
 ${precallForms()}
 </main>

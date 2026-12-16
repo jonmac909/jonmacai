@@ -182,7 +182,7 @@ export function trackPage(request, env, ctx, url, res, page, extra = {}) {
       const row = visitRow(request, url, ids);
       if (GO_VARIANT_RE.test(extra.variant || '')) row.variant = extra.variant;
       await insertVisit(env.DB, row);
-      if (page === 'booked') await insertEvent(env.DB, { at: row.at, name: 'booked_view', value: row.lead, path: row.path, visitor_id: ids.vid, session_id: ids.sid, is_bot: row.is_bot, team: row.team });
+      if (page === 'booked' || (page === 'prep' && url.searchParams.get('booked') === '1')) await insertEvent(env.DB, { at: row.at, name: 'booked_view', value: row.lead, path: row.path, visitor_id: ids.vid, session_id: ids.sid, is_bot: row.is_bot, team: row.team });
     });
     return out;
   } catch (err) {

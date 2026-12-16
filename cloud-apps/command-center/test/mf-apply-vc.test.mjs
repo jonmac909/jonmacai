@@ -115,7 +115,8 @@ test('everything else on macframes.io and jonmac.ai is unchanged', async () => {
     const r = await call(`https://macframes.io${from}`);
     assert.equal(r.status, 301); assert.equal(r.headers.get('Location'), `https://macframes.io${to}`);
   }
-  for (const p of ['/booked', '/spec', '/privacy', '/terms', '/go', '/home']) assert.equal((await call(`https://macframes.io${p}`)).status, 200, p);
+  assert.equal((await call('https://macframes.io/booked')).status, 302);
+  for (const p of ['/prep?booked=1', '/spec', '/privacy', '/terms', '/go', '/home']) assert.equal((await call(`https://macframes.io${p}`)).status, 200, p);
   const j = await call('https://jonmac.ai/apply?utm_source=x');
   assert.equal(j.status, 301); assert.equal(j.headers.get('Location'), 'https://macframes.io/?utm_source=x', 'jonmac.ai/apply keeps its old target');
   for (const f of ['poly-400.woff2', 'poly-400i.woff2', 'poppins-600.woff2']) assert.equal((await call(`https://macframes.io/apply/fonts/${f}`)).status, 200, f);

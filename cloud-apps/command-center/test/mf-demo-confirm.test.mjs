@@ -14,6 +14,7 @@ import * as smsFlow from '../src/sms_flow.js';
 import { bookedPage } from '../src/b2b_pages.js';
 import { renderCalls, callState } from '../public/d3/js/b2b.js';
 import { bookingByLead } from '../src/mftrack.js';
+import { bookedRes } from './mfsite.mjs';
 
 const BASE = 'https://jonmac.ai';
 const OUR = '+15599791770';
@@ -266,7 +267,7 @@ test('/booked: the "reply YES" Next Step only for a lead who gets Emily\'s texts
   assert.deepEqual(await bookedView(env, 'l_ffffffffffffffff', start), {});
   assert.deepEqual(await bookedView(env, '<script>', start), {});
   const { macframesSite } = await import('../src/b2b.js');
-  const page = async (q) => (await macframesSite(new Request(`https://macframes.io/booked${q}`), env, undefined, new URL(`https://macframes.io/booked${q}`))).text();
+  const page = async (q) => (await bookedRes(env, `/booked${q}`)).text(); // bookedPage (the URL 302s to /prep?booked=1)
   const h1 = await page(`?lead=${ca.id}&start=${encodeURIComponent(start)}`);
   assert.match(h1, /<li id="nConfirm"><b>Your demo is booked, but not confirmed yet\.<\/b> Emily from Jon&#39;s team just texted you\. Reply YES/); assert.match(h1, /data-meet="https:\/\/meet\.google\.com\/abc-defg-hij"/);
   const h2 = await page(`?lead=${us.id}`);

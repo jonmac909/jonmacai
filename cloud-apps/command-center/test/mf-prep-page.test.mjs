@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
 import * as b2b from '../src/b2b.js';
 import * as pages from '../src/b2b_pages.js';
+import { bookedRes, BOOKED_PAGE } from './mfsite.mjs';
 
-const mf = (env, path, init) => b2b.macframesSite(new Request(`https://macframes.io${path}`, init), env, undefined, new URL(`https://macframes.io${path}`));
+const mf = (env, path, init) => BOOKED_PAGE.test(path) ? bookedRes(env, path) : b2b.macframesSite(new Request(`https://macframes.io${path}`, init), env, undefined, new URL(`https://macframes.io${path}`));
 const txt = (h) => h.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 
 test('/prep and /prep/: 200, noindex, the one line, the /booked call prep video and the /booked footer + disclaimer', async () => {
