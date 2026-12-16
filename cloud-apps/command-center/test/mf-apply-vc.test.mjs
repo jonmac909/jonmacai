@@ -93,7 +93,7 @@ test('the form: every field the application needs, the option values the server 
 test('the server takes the /apply application: qualified gets the Demo calendar, page /apply is kept, not a fit is AI Video Lab', async () => {
   const env = envOf();
   const post = (body, ip) => call('https://macframes.io/api/b2b/apply', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip }, body: JSON.stringify(body) }, env);
-  const base = { step: 'app', final: true, page: '/apply', variant: '', last_step: 'q10_timeline', first_name: 'Qc', last_name: 'Tester', email: 'qc+vca@example.com', social_url: 'youtube.com/@qc', phone: '+16045550123', sms_consent: true, tz: 'America/Vancouver', utm_source: 'test', landing: '/apply?utm_source=test',
+  const base = { step: 'app', final: true, page: '/apply', variant: '', last_step: 'q10_timeline', first_name: 'Qc', last_name: 'Tester', email: 'qc+vca@example.com', social_url: 'youtube.com/@qc', phone: '+16045550123', sms_consent: false, tz: 'America/Vancouver', utm_source: 'test', landing: '/apply?utm_source=test',
     answers: { role: 'business', revenue: '50k_250k', offer: 'Coaching program, $3,000', position: 'owner', invest: 'ready', timeline: '30_days' } };
   const r = await post(base, '203.0.113.21');
   assert.equal(r.status, 200);

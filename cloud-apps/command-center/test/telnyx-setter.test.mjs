@@ -362,13 +362,12 @@ test('assistant: Telnyx model + Ultra voice, says it is an AI, no money words, t
   assert.equal(e164('604 555 0142'), '+16045550142'); assert.equal(e164('12'), null);
 });
 
-test('/apply: consent box present, never pre-checked, required to book; consent + version + tz saved only when ticked', async () => {
+test('/apply: consent box present, unchecked, not required; consent + version + tz saved only when ticked', async () => {
   noNetwork();
   const html = applyPage({ SKOOL_URL: 'https://www.skool.com/jonmac', BOOKING_URL: '' });
   const box = /<input type="checkbox" name="sms_consent"[^>]*>/.exec(html)?.[0];
   assert.ok(box, 'checkbox present');
-  assert.doesNotMatch(box, /checked/, 'never pre-checked');
-  assert.match(box, /\brequired\b/, 'required to book (Jon 2026-12-14)');
+  assert.doesNotMatch(box, /checked|required/);
   assert.ok(html.includes(CONSENT_TEXT.replace(/&/g, '&amp;').replace(/’/g, '&#39;')) || html.includes(CONSENT_TEXT.replace(/&/g, '&amp;')));
   const env = makeEnv();
   for (const consent of [true, false]) {
