@@ -61,7 +61,7 @@ test('/apply keeps the offer doc content in the askmyalpha 9-section flow (12-10
   assert.match(h, /<p class="sub"><span class="sub-l">Your reels and long videos go live in 7&nbsp;days<\/span> <span class="sub-l">with a DM lead engine and 4 months of <span class="nw">hands-on<\/span>&nbsp;support\.<\/span><\/p>/);
   for (const a of ['#how-it-works', '#compare', '#questions', '#qualify']) assert.ok(h.includes(`href="${a}"`), `header anchor ${a}`);
   assert.equal((h.match(/<tbody>[\s\S]*?<\/tbody>/)[0].match(/<tr>/g) || []).length, 8, '8 compare rows');
-  assert.equal((h.match(/<span class="m">Month \d<\/span>/g) || []).length, 4, '4 month steps');
+  assert.equal(['Week 1', 'Month 1', 'Hand Off', 'After Install'].filter((m) => h.includes(`<span class="m">${m}</span>`)).length, 4, '4 how-it-works steps');
   assert.equal((h.match(/<span class="n" aria-hidden="true">/g) || []).length, 4, '4 what-you-get cards');
   assert.equal((h.match(/aria-expanded="true"/g) || []).length, 9, '8 FAQs + Who is this for');
   assert.equal((h.match(/class="vplay"/g) || []).length, PROOF_VIDEOS.length);

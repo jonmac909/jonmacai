@@ -62,7 +62,7 @@ test('the page: MacFrames brand, the reference layout, verified copy only, nothi
   assert.match(t, /<h1>30 Videos In 30 Days, <em>Guaranteed<\/em><a class="dot" href="\/terms#guarantee"/);
   assert.equal((t.match(/>See If You Qualify<\/a>/g) || []).length, 2, '2 CTA buttons that jump to the form');
   // verified MacFrames facts only (src/b2b_pages.js CRED / HOW / WHAT / GUARANTEE), no reviews, testimonials or prices
-  for (const s of ['2013', '$500M+', '10,000+', '1,000+', 'Install &amp; Launch', 'Tune', 'Hand Off', 'Audit &amp; Full Ownership', 'Comment-to-DM Lead Engine', 'Outlier Scout']) assert.ok(t.includes(s), s);
+  for (const s of ['2013', '$500M+', '10,000+', '1,000+', 'Week 1', 'Hand Off', 'Train Your Team', 'You Own It', 'Comment-to-DM Lead Engine', 'Outlier Scout']) assert.ok(t.includes(s), s);
   // the page outside the form (the form's revenue answers are money bands, not claims) and above the legal footer
   const main = t.slice(0, t.indexOf('<form')) + t.slice(t.indexOf('</form>'), t.indexOf('class="vfoot"'));
   assert.doesNotMatch(main, /testimonial|\breviews\b|★|&#9733;|\bstars\b|success stor/i, 'no reviews or testimonials above the legal footer');
