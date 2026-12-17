@@ -2,6 +2,7 @@
 // A person (tt_people) owns many visitors (tt_visitors.person_id); tt_identities maps a normalised key to one person.
 // Nothing is ever deleted: a merge marks the loser (merged_into) and re-points rows (6.5).
 import { writeBatches } from './jobs.js';
+import { hasTable } from './time.js';
 
 export const HOME_WS = 'jonmac';
 export const CREATED_VIA = ['pixel', 'form', 'import', 'crm_sync', 'call_attendee', 'dial', 'payment'];
@@ -69,11 +70,6 @@ export function pickWinner(a, b) {
 }
 
 const newId = (p) => `${p}_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
-
-async function hasTable(db, name) {
-  const r = await db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").bind(name).first();
-  return !!r;
-}
 
 // follow merged_into to the live person
 export async function livePerson(db, id) {
@@ -191,6 +187,37 @@ export async function identify(db, opts) {
   }
   await writeBatches(db, stmts);
   return { person_id: personId, created, merged };
+}
+
+// 6.2 hub forms that take an email next to the visitor cookie (the jonmac.ai /free lander and Skool capture pages ->
+// skool_leads, the MacFrames application -> b2b_leads): identify(visitor, email) for each visitor cookie on the request,
+// so the person's earlier link clicks and sessions become their touches. tt_vid / jm_vid are .jonmac.ai visitors;
+// mf_vid is the macframes.io visitor, which ING-INT-MF stores as tt_visitors 'mf_<id>'. A visitor seen only in clicks
+// gets its tt_visitors row here. Never throws, never logs the email.
+const FORM_VIDS = [['tt_vid', 'jonmac.ai', ''], ['jm_vid', 'jonmac.ai', ''], ['mf_vid', 'macframes.io', 'mf_']];
+const VID_RE = /^[A-Za-z0-9_-]{16,64}$/;
+export async function identifyForm(db, request, email, { at = Date.now(), source = 'form' } = {}) {
+  try {
+    if (!db || !normEmail(email)) return;
+    const cookie = request.headers.get('Cookie') || '';
+    const vids = [];
+    for (const [name, domain, prefix] of FORM_VIDS) {
+      const m = new RegExp(`(?:^|;\\s*)${name}=([^;]*)`).exec(cookie);
+      if (m && VID_RE.test(m[1]) && !vids.some((v) => v.id === prefix + m[1])) vids.push({ id: prefix + m[1], domain });
+    }
+    for (const v of vids) {
+      if (await resolveVisitor(db, HOME_WS, v.id)) continue;
+      const seen = await db.prepare('SELECT MIN(at) AS f FROM tt_clicks WHERE visitor_id = ?').bind(v.id).first();
+      const first = Math.min(seen?.f ?? at, at);
+      await db.prepare("INSERT OR IGNORE INTO tt_visitors (id, ws, reg_domain, first_seen_at, last_seen_at, origin) VALUES (?, ?, ?, ?, ?, 'form')")
+        .bind(v.id, HOME_WS, v.domain, first, at).run();
+    }
+    if (!vids.length) vids.push({ id: null });
+    for (const v of vids) await identify(db, { visitorId: v.id, identifiers: { email }, source, at, createdVia: 'form' });
+  } catch (err) {
+    const msg = String(err?.message || err);
+    if (!/no such table/i.test(msg)) console.error('tt identify form', msg.slice(0, 160));
+  }
 }
 
 // Join a payment to its buyer (email / phone / visitor) and set tt_payments.person_id. Used by the pay part (ING-PAY-*).

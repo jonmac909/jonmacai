@@ -3,7 +3,9 @@
 // ManyChat keyword links (F84) and the Meta ads URL-parameter template. Tables: tt_links, tt_clicks (migration 0087).
 // Codes, cx ids and destinations never change after creation (Jon's brief + FIX8 fault 7); delete is soft.
 import { clickFlags, hasTeamCookie, isPrefetch, edgeCols } from '../trackfilter.js';
-import { RESERVED, BUILT_IN_SLUGS, WIDE_SLUG_ROUTES } from '../skoolroutes.js';
+import { RESERVED, BUILT_IN_SLUGS, WIDE_SLUG_ROUTES, APEX_PREFIXES, listRoutes, routeRefusal } from '../skoolroutes.js';
+import { SIGNUP_PATHS } from '../signup.js';
+import { dayLocal } from './time.js';
 
 export const WS = 'jonmac';
 export const LINK_HOST = 'jonmac.ai';
@@ -21,9 +23,6 @@ const UTM = ['source', 'medium', 'campaign', 'content', 'term'];
 export const META_UTM_TEMPLATE = 'utm_source=facebook&utm_medium=paid&utm_campaign={{campaign.name}}&utm_content={{adset.name}}'
   + '&utm_term={{ad.name}}&utm_id={{campaign.id}}&tt_adset_id={{adset.id}}&tt_ad_id={{ad.id}}&tt_placement={{placement}}&tt_site={{site_source_name}}';
 
-const VDAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit' });
-export const dayLocal = (ms) => VDAY.format(new Date(ms));
-
 const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 export function ulid(now = Date.now()) {
   let t = '';
@@ -40,6 +39,13 @@ export function randomCode(len = 7) {
 }
 
 const clean = (v) => { const s = String(v ?? '').trim(); return s ? s : null; };
+const NAME_MAX = 200;
+const DEST_MAX = 2048;
+function nameOf(v) {
+  const n = clean(v);
+  if (n && n.length > NAME_MAX) throw new LinkError(`Name is at most ${NAME_MAX} characters`);
+  return n;
+}
 function parseHttp(u) {
   let url;
   try { url = new URL(String(u || '').trim()); } catch { return null; }
@@ -64,8 +70,10 @@ function labelsOf(input) {
   return { source: clean(input.source), medium: m, campaign: clean(input.campaign), content: clean(input.content), term: clean(input.term) };
 }
 
-// Vanity path: [a-z0-9_/-], 1-64, lower-case, never a hub route, word link or reserved name (TDD 4.3).
-export async function vanityProblem(db, path) {
+// Vanity path: [a-z0-9_/-], 1-64, lower-case, never a hub route, word link or reserved name (TDD 4.3). A saved path gets
+// its own exact route jonmac.ai/<path> (links_api.js, src/skoolroutes.js), so it is also refused when worker.js passes it
+// to the main site first (APEX prefixes, sign-up pages) or another worker's route / an apex page holds it (env given).
+export async function vanityProblem(db, path, env = null) {
   const p = String(path || '').trim().toLowerCase().replace(/^\/+|\/+$/g, '');
   if (!/^[a-z0-9_/-]{1,64}$/.test(p)) return 'Path must be 1-64 characters a-z, 0-9, _, - or /';
   const first = p.split('/')[0];
@@ -73,19 +81,23 @@ export async function vanityProblem(db, path) {
   // Built-in short/social links and widened slug routes are wildcards matched first in worker.js (jonmac.ai/<slug>*).
   const built = [...BUILT_IN_SLUGS, ...WIDE_SLUG_ROUTES].find((w) => p.startsWith(w));
   if (built) return `"${p}" would clash with the link /${built}`;
+  const apex = [...APEX_PREFIXES, ...SIGNUP_PATHS].find((w) => p.startsWith(w));
+  if (apex) return `"${p}" would go to the jonmac.ai/${apex} pages, not the link`;
   const words = await db.prepare('SELECT word AS w FROM skool_words UNION SELECT slug AS w FROM skool_links').all().catch(() => ({ results: [] }));
   // Word links are wildcard routes (jonmac.ai/<word>*), so any path that starts with a word is that word's.
   const hit = (words.results || []).find((r) => r.w && p.startsWith(String(r.w).toLowerCase()));
   if (hit) return `"${p}" would clash with the link /${hit.w}`;
   const used = await db.prepare('SELECT id FROM tt_links WHERE host = ? AND path = ?').bind(LINK_HOST, p).first();
-  return used ? `"${p}" is taken` : null;
+  if (used) return `"${p}" is taken`;
+  return routeRefusal(env, p, await listRoutes(env));
 }
 
 // Create one link. input: { type: 'utm'|'smart', destination, source, medium, campaign, content, term, path, name, placement,
 // piece_id, keyword, made_by }. Returns { link, url } (url = the UTM URL or the short link).
-export async function createLink(db, input, { now = Date.now(), user = null } = {}) {
+export async function createLink(db, input, { now = Date.now(), user = null, ws = WS, env = null } = {}) {
   const type = input.type === 'smart' ? 'smart' : input.type === 'utm' ? 'utm' : null;
   if (!type) throw new LinkError('Type must be utm or smart');
+  if (String(input.destination ?? '').trim().length > DEST_MAX) throw new LinkError(`Destination is at most ${DEST_MAX} characters`);
   const dest = parseHttp(input.destination);
   if (!dest) throw new LinkError('Destination must be an http or https URL');
   const l = labelsOf(input);
@@ -93,7 +105,7 @@ export async function createLink(db, input, { now = Date.now(), user = null } = 
   const placement = clean(input.placement);
   if (placement && !PLACEMENTS.includes(placement)) throw new LinkError(`Placement must be one of ${PLACEMENTS.join(', ')}`);
   const row = {
-    id: ulid(now), ws: WS, kind: type, name: clean(input.name), host: type === 'utm' ? dest.host : LINK_HOST, code: null, path: null, cx: null,
+    id: ulid(now), ws, kind: type, name: nameOf(input.name), host: type === 'utm' ? dest.host : LINK_HOST, code: null, path: null, cx: null,
     destination_url: null, utm_source: l.source, utm_medium: l.medium, utm_campaign: l.campaign, utm_content: l.content, utm_term: l.term,
     made_by: clean(input.made_by) || 'manual', piece_id: input.piece_id == null ? null : String(input.piece_id), placement,
     keyword: clean(input.keyword), created_by: user, created_at: now,
@@ -102,7 +114,7 @@ export async function createLink(db, input, { now = Date.now(), user = null } = 
     row.destination_url = utmUrl(dest.toString(), l);
   } else {
     if (clean(input.path)) {
-      const why = await vanityProblem(db, input.path);
+      const why = await vanityProblem(db, input.path, env);
       if (why) throw new LinkError(why);
       row.path = String(input.path).trim().toLowerCase().replace(/^\/+|\/+$/g, '');
     }
@@ -133,13 +145,13 @@ export async function createLink(db, input, { now = Date.now(), user = null } = 
 export const shortUrl = (l) => (l.kind === 'smart' ? `https://${l.host}/l/${l.code}` : l.kind === 'legacy' && l.path ? `https://${l.host}/${l.path}` : l.destination_url);
 
 // Edit: name, vanity path and labels only. Code, cx and destination never change (Jon's brief, FIX8 fault 7).
-export async function updateLink(db, id, input, { now = Date.now() } = {}) {
-  const link = await db.prepare('SELECT * FROM tt_links WHERE id = ? AND ws = ?').bind(id, WS).first();
+export async function updateLink(db, id, input, { now = Date.now(), ws = WS, env = null } = {}) {
+  const link = await db.prepare('SELECT * FROM tt_links WHERE id = ? AND ws = ?').bind(id, ws).first();
   if (!link) return null;
   if (link.kind === 'legacy') throw new LinkError('Legacy links are edited where they live');
   for (const k of ['destination', 'destination_url', 'code', 'cx', 'type', 'kind', 'piece_id']) if (k in input) throw new LinkError(`${k} never changes after a link is made`);
   const set = {};
-  if ('name' in input) set.name = clean(input.name);
+  if ('name' in input) set.name = nameOf(input.name);
   if ('placement' in input) {
     const p = clean(input.placement);
     if (p && !PLACEMENTS.includes(p)) throw new LinkError(`Placement must be one of ${PLACEMENTS.join(', ')}`);
@@ -152,7 +164,7 @@ export async function updateLink(db, id, input, { now = Date.now() } = {}) {
     if (link.kind !== 'smart') throw new LinkError('Only smart links have a path');
     const p = clean(input.path);
     if (p && p.toLowerCase().replace(/^\/+|\/+$/g, '') !== link.path) {
-      const why = await vanityProblem(db, p);
+      const why = await vanityProblem(db, p, env);
       if (why) throw new LinkError(why);
     }
     set.path = p ? p.toLowerCase().replace(/^\/+|\/+$/g, '') : null;
@@ -163,19 +175,22 @@ export async function updateLink(db, id, input, { now = Date.now() } = {}) {
   await db.prepare(`UPDATE tt_links SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).bind(...cols.map((c) => set[c]), id).run();
   return db.prepare('SELECT * FROM tt_links WHERE id = ?').bind(id).first();
 }
-export async function deleteLink(db, id, { now = Date.now() } = {}) {
-  const r = await db.prepare('UPDATE tt_links SET deleted_at = ? WHERE id = ? AND ws = ? AND deleted_at IS NULL').bind(now, id, WS).run();
-  return (r.meta?.changes ?? 0) > 0;
+// Archives the link; returns its row (null when there is no live link with that id).
+export async function deleteLink(db, id, { now = Date.now(), ws = WS } = {}) {
+  const link = await db.prepare('SELECT * FROM tt_links WHERE id = ? AND ws = ? AND deleted_at IS NULL').bind(id, ws).first();
+  if (!link) return null;
+  const r = await db.prepare('UPDATE tt_links SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').bind(now, id).run();
+  return (r.meta?.changes ?? 0) > 0 ? link : null;
 }
 
 // The section 10 filter for clicks (no bots, no team, no tests).
 export const CLEAN_CLICK = 'COALESCE(c.team, 0) = 0 AND COALESCE(c.is_bot, 0) = 0 AND COALESCE(c.is_test, 0) = 0';
 // F8 Saved links: count of live links, newest first, live stats (clicks, unique, last).
-export async function listLinks(db, { q = '', offset = 0, limit = 50 } = {}) {
+export async function listLinks(db, { q = '', offset = 0, limit = 50, ws = WS } = {}) {
   const lim = Math.min(Math.max(Number(limit) || 50, 1), 200);
   const off = Math.max(Number(offset) || 0, 0);
   const where = ['l.ws = ?', 'l.deleted_at IS NULL'];
-  const args = [WS];
+  const args = [ws];
   const s = String(q || '').trim();
   if (s) {
     where.push("(l.name LIKE ?1x OR l.code LIKE ?1x OR l.path LIKE ?1x OR l.destination_url LIKE ?1x OR l.utm_source LIKE ?1x OR l.utm_campaign LIKE ?1x OR l.utm_content LIKE ?1x OR l.legacy_ref LIKE ?1x)".replace(/\?1x/g, '?'));
@@ -297,7 +312,6 @@ export async function autoLinks(db, pieces, { now = Date.now(), defaultDestinati
         type: 'smart', destination: dest, source: 'youtube', medium: 'organic', campaign: `${dayLocal(posted)}-${slugOf(p.title)}`,
         content: 'yt-desc', term: p.channel_slug || null, placement: 'desc', piece_id: p.id, made_by: 'youtube_auto', name: p.title || null,
       }, { now });
-      await db.prepare("UPDATE tr_pieces SET short_code = ? WHERE id = ? AND (short_code IS NULL OR short_code = '')").bind(r.link.code, p.id).run().catch(() => {});
       made.push({ piece_id: p.id, code: r.link.code });
     } catch (err) {
       if (err instanceof LinkError) continue; // the UNIQUE (ws, piece_id, placement) row won a race: nothing new

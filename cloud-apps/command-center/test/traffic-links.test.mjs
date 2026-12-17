@@ -10,6 +10,7 @@ import { createLink, autoLinks, keywordLink, clearLinkCache, META_UTM_TEMPLATE, 
 import { intClicks, intMf } from '../src/traffic/linkjobs.js';
 import { runTrafficCron } from '../src/traffic/jobs.js';
 import { upsertPiece, createLink as trackLink } from '../src/trackv2.js';
+import { syncSlugRoutes } from '../src/skoolroutes.js';
 
 const BROWSER = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148';
 const PREVIEW = 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)';
@@ -245,4 +246,67 @@ test('planted: vanity paths under built-in short, social or widened slug routes 
   const { db } = await makeEnv();
   for (const p of ['neonx-deal', 'igreels/offer', 'macframes-sale', 'watchigai2', 'youtube-promo']) assert.match(await vanityProblem(db, p), /clash|reserved/, p);
   assert.equal(await vanityProblem(db, 'spring-offer'), null);
+});
+
+// ---- planted (review a40c51a3) ----
+test('planted: vanity paths the main site catches first (join*, call*, free*, apply*, ...) are refused', async () => {
+  const { db } = await setup();
+  for (const p of ['joinus', 'callnow', 'free-offer', 'apply-today', 'resources-x', 'waitlist2', 'checkout-x', 'skool-deal']) assert.match(await vanityProblem(db, p), /would go to/, p);
+  assert.equal(await vanityProblem(db, 'spring-offer'), null);
+});
+
+test('planted: a saved vanity path gets its own jonmac.ai/<path> route (the Skool slug routes API), re-made by the sync, removed on delete', async () => {
+  const { db, env } = await setup();
+  const routes = [{ id: 'r0', pattern: 'jonmac.ai/*', script: 'elevateapp' }];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => { // the Cloudflare routes API, mocked: no real route is ever touched
+    const u = String(input?.url || input);
+    if (!u.startsWith('https://api.cloudflare.com/')) return real(input, init);
+    const method = init.method || 'GET';
+    if (method === 'POST') { const b = JSON.parse(init.body); routes.push({ id: `r${routes.length}`, ...b }); return Response.json({ success: true, result: b }); }
+    if (method === 'DELETE') { routes.splice(routes.findIndex((r) => r.id === decodeURIComponent(u.split('/').pop())), 1); return Response.json({ success: true, result: {} }); }
+    return Response.json({ success: true, result: routes });
+  };
+  try {
+    Object.assign(env, { ROUTES_LIVE: '1', CF_ROUTES_TOKEN: 't', CF_ZONE_ID: 'z' });
+    const mine = (p) => routes.some((r) => r.pattern === `jonmac.ai/${p}` && r.script === 'jonmac-command-center');
+    const made = await call(env, 'POST', '/traffic/api/links', { as: 'qc', body: { type: 'smart', destination: 'https://jonmac.ai/free', path: 'spring-offer' } });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    assert.equal(made.body.route?.route, 'created');
+    assert.ok(mine('spring-offer'));
+    assert.ok(!routes.some((r) => r.script === 'jonmac-command-center' && /\*/.test(r.pattern)), 'no wildcard route');
+    routes.splice(1); // a deploy drops API-made routes: the sync puts the path back
+    assert.ok((await syncSlugRoutes(env)).created.includes('spring-offer'));
+    assert.ok(mine('spring-offer'));
+    const hit = await go(env, '/spring-offer');
+    assert.equal(hit.status, 302);
+    assert.match(hit.headers.get('Location'), /^https:\/\/jonmac\.ai\/free\?cx=/);
+    assert.equal((await go(env, `/l/${made.body.link.code}`)).status, 302);
+    const moved = await call(env, 'PATCH', `/traffic/api/links/${made.body.link.id}`, { as: 'qc', body: { path: 'summer-offer' } });
+    assert.equal(moved.body.route?.route, 'created');
+    assert.ok(mine('summer-offer') && !mine('spring-offer'));
+    const del = await call(env, 'DELETE', `/traffic/api/links/${made.body.link.id}`, { as: 'qc' });
+    assert.equal(del.body.route?.route, 'removed');
+    assert.ok(!mine('summer-offer'));
+  } finally { globalThis.fetch = real; }
+});
+
+test('planted: links use the workspace in use; name and destination have length caps; YouTube auto links leave tr_pieces.short_code alone', async () => {
+  const { db, env } = await setup();
+  await db.prepare("INSERT INTO tt_members (ws, id, kind, name, role, created_at) VALUES ('demo', 'jon', 'human', 'Jon Mac', 'owner', 1)").run();
+  const demo = { 'X-TT-WS': 'demo' };
+  const mk = await call(env, 'POST', '/traffic/api/links', { as: 'jon', xcc: true, headers: demo, body: { type: 'utm', destination: 'https://jonmac.ai/free', source: 'demo' } });
+  assert.equal(mk.status, 201, JSON.stringify(mk.body));
+  assert.equal(mk.body.link.ws, 'demo');
+  const ids = async (headers) => (await call(env, 'GET', '/traffic/api/links', { as: 'jon', headers })).body.links.map((l) => l.id);
+  assert.ok((await ids(demo)).includes(mk.body.link.id));
+  assert.ok(!(await ids({})).includes(mk.body.link.id));
+  assert.equal((await call(env, 'DELETE', `/traffic/api/links/${mk.body.link.id}`, { as: 'jon', xcc: true })).status, 404, 'the home workspace cannot archive a demo link');
+  await assert.rejects(createLink(db, { type: 'utm', destination: 'https://jonmac.ai/', source: 's', name: 'n'.repeat(201) }), /at most 200/);
+  await assert.rejects(createLink(db, { type: 'utm', destination: `https://jonmac.ai/?q=${'a'.repeat(2048)}`, source: 's' }), /at most 2048/);
+  await upsertPiece(db, { platform: 'youtube', external_id: 'y9', title: 'Video y9' });
+  const pieces = (await db.prepare("SELECT id, title, posted_at, target_url, short_code FROM tr_pieces WHERE platform = 'yt'").all()).results;
+  assert.equal((await autoLinks(db, pieces, { defaultDestination: 'https://jonmac.ai/free' })).length, 1);
+  const after = await db.prepare('SELECT short_code FROM tr_pieces WHERE id = ?').bind(pieces[0].id).first();
+  assert.equal(after.short_code, pieces[0].short_code, 'Track v2 keeps its own go link');
 });

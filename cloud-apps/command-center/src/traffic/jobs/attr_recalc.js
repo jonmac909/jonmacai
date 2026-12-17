@@ -8,11 +8,22 @@ import { linkPayment } from '../identity.js';
 import { paymentHooks } from '../payments.js';
 
 export const ATTR_CHUNK = 200;
+// Payments tied to a person per invocation (inline hook or one ATTR-RECALC run). Each costs about 20 D1 queries
+// (identify + recalcPerson), so a large Commas / Skool back-fill stays under D1's per-invocation query limit; the rest
+// wait for ATTR-RECALC, which also retries any payment whose link failed.
+export const LINK_CHUNK = 25;
 
 registerJob('ATTR-RECALC', {
   slot: '0 10 * * *', // nightly (10:00 UTC = 03:00 PDT)
-  note: 'tt_credits from frozen tt_order_credits; Last/First click + Linear (traced %)',
-  async run({ db, cursor, dryRun, nowMs }) {
+  note: 'links payments with no person (LINK_CHUNK a run), then tt_credits from frozen tt_order_credits; Last/First click + Linear (traced %)',
+  async run({ env, db, cursor, dryRun, nowMs }) {
+    // 1. payments with an email and no person yet: a back-fill past LINK_CHUNK, or a link that failed before.
+    const linkAfter = cursor?.link || '';
+    const open = (await db.prepare('SELECT id, email, source, person_id, is_test FROM tt_payments WHERE id > ? AND person_id IS NULL AND email IS NOT NULL AND is_test = 0 ORDER BY id LIMIT ?')
+      .bind(linkAfter, LINK_CHUNK).all()).results;
+    const link = dryRun ? { linked: 0, failed: 0 } : await linkNewPayments(env, open, { nowMs });
+    const linkNext = open.length < LINK_CHUNK ? null : open[open.length - 1].id;
+    // 2. credits, chunked by payment id
     const after = cursor?.after || '';
     const pays = (await db.prepare('SELECT id, person_id FROM tt_payments WHERE id > ? AND person_id IS NOT NULL ORDER BY id LIMIT ?')
       .bind(after, ATTR_CHUNK).all()).results;
@@ -24,23 +35,33 @@ registerJob('ATTR-RECALC', {
       rows += r.rows;
       frozen += r.frozen;
     }
-    const done = pays.length < ATTR_CHUNK;
-    return { items: rows, counts: { people: people.length, rows, frozen }, cursor: done ? null : { after: pays[pays.length - 1].id } };
+    const next = pays.length < ATTR_CHUNK ? null : pays[pays.length - 1].id;
+    return { items: rows, counts: { unlinked: open.length, linked: link.linked, link_failed: link.failed, people: people.length, rows, frozen },
+      cursor: next || linkNext ? { after: next, link: linkNext } : null };
   },
 });
 
 // Integration (P1a): pay -> identity -> attribution. Each new payment with a buyer email is tied to a person
 // (linkPayment, TDD v3 6 / 14.3) and credited inline (onNewPayment); without this no payment gets a person_id and
-// ATTR-RECALC credits nothing. Payments with no email wait for a later identify / RULES-APPLY.
-export async function linkNewPayments(env, rows, { nowMs = Date.now() } = {}) {
+// ATTR-RECALC credits nothing. Payments with no email wait for a later identify / RULES-APPLY. One failed payment
+// never stops the others (it stays unlinked and ATTR-RECALC retries it).
+export async function linkNewPayments(env, rows, { nowMs = Date.now(), max = Infinity } = {}) {
   let linked = 0;
+  let failed = 0;
+  let tried = 0;
   for (const r of rows) {
     if (r.person_id || !r.email || r.is_test) continue;
-    const res = await linkPayment(env.DB, r.id, { email: r.email, source: r.source || 'commas' });
-    if (!res.person_id) continue;
-    linked += 1;
-    await onNewPayment(env.DB, r.id, { nowMs });
+    if (tried++ >= max) break;
+    try {
+      const res = await linkPayment(env.DB, r.id, { email: r.email, source: r.source || 'commas' });
+      if (!res.person_id) continue;
+      linked += 1;
+      await onNewPayment(env.DB, r.id, { nowMs });
+    } catch (err) {
+      failed += 1;
+      console.error('payment link', r.id, String(err?.message || err).slice(0, 160));
+    }
   }
-  return { linked };
+  return { linked, failed };
 }
-paymentHooks.push((env, rows) => linkNewPayments(env, rows));
+paymentHooks.push((env, rows) => linkNewPayments(env, rows, { max: LINK_CHUNK }));

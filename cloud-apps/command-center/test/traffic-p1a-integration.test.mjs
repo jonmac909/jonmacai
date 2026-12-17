@@ -7,7 +7,12 @@ import { paymentHooks, ingestCommas, ingestSkool } from '../src/traffic/payments
 import { identify } from '../src/traffic/identity.js';
 import { dayOneData, totalSales } from '../src/traffic/view.js';
 import { NO_TOUCH } from '../src/traffic/rollup.js';
-import { linkNewPayments } from '../src/traffic/jobs/attr_recalc.js';
+import { linkNewPayments, LINK_CHUNK } from '../src/traffic/jobs/attr_recalc.js';
+import { runJob } from '../src/traffic/jobs.js';
+import { createLink, linkRedirect } from '../src/traffic/links.js';
+import { signupRoute } from '../src/signup.js';
+import { dayLocal } from '../src/traffic/time.js';
+import './dnsstub.mjs';
 
 const AT = Date.parse('2026-12-10T20:00:00Z');
 async function payRow(db, id, email) {
@@ -31,7 +36,7 @@ test('TST-16 integration: a new payment with an email gets a person and credits 
 test('integration: payments without an email or marked test are left for later', async () => {
   const { db, env } = await makeEnv();
   const row = await payRow(db, 'p2', null);
-  assert.deepEqual(await linkNewPayments(env, [row]), { linked: 0 });
+  assert.deepEqual(await linkNewPayments(env, [row]), { linked: 0, failed: 0 });
   assert.equal((await db.prepare('SELECT person_id FROM tt_payments WHERE id = ?').bind('p2').first()).person_id, null);
 });
 
@@ -60,4 +65,57 @@ test('planted: Commas, Skool and manual payments ingested for real are traced in
   assert.equal(d.header[0].traced_sales, 3, 'every real-ingest sale is traced');
   const t = await totalSales(db, { from: '2026-12-01', to: '2026-12-15', model: 'last_click' });
   assert.deepEqual(t.rows.map((r) => r.source).filter((s) => s === NO_TOUCH), [], 'no sale shows "No tracked clicks"');
+});
+
+// Planted (review a40c51a3): a failed buyer link was never retried and swallowed the rest of the hook's batch, and a big
+// back-fill linked every row inline (about 20 D1 queries each, past the per-invocation limit).
+test('planted: one failed payment link never skips the rest; the hook links at most LINK_CHUNK; ATTR-RECALC links what is left', async () => {
+  const { db, env } = await makeEnv();
+  const rows = [];
+  for (let i = 1; i <= LINK_CHUNK + 5; i++) rows.push(await payRow(db, `q${String(i).padStart(2, '0')}`, `b${i}@x.test`));
+  let boom = true; // row q01's person_id write fails once (a D1 hiccup)
+  const flaky = new Proxy(db, { get(t, k) {
+    if (k !== 'prepare') { const v = t[k]; return typeof v === 'function' ? v.bind(t) : v; }
+    return (sql) => {
+      const st = t.prepare(sql);
+      if (!/UPDATE tt_payments SET person_id/.test(sql)) return st;
+      return { bind: (...a) => (boom && a[1] === 'q01' ? (boom = false, { run: async () => { throw new Error('D1 hiccup'); } }) : st.bind(...a)) };
+    };
+  } });
+  for (const h of paymentHooks) await h({ ...env, DB: flaky }, rows);
+  const linked = async () => (await db.prepare('SELECT COUNT(*) AS n FROM tt_payments WHERE person_id IS NOT NULL').first()).n;
+  assert.equal(await linked(), LINK_CHUNK - 1, 'q01 failed, the next ones linked, the rest wait for ATTR-RECALC');
+  const out = await runJob(env, 'ATTR-RECALC');
+  assert.ok(out.ok, JSON.stringify(out));
+  assert.equal(await linked(), LINK_CHUNK + 5, 'ATTR-RECALC linked the failed payment and the rest');
+});
+
+// Gap (review a40c51a3): nothing set tt_visitors.person_id, so traced % read ~0 on live data. The hub's own email
+// forms now identify the visitor cookie with the email (TDD 6.2 / 6.4).
+test('planted: a visitor clicks a tracked link, signs up on /free, then pays on Commas with that email: the sale is traced to that click', async () => {
+  const { db, env } = await makeEnv();
+  const BROWSER = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148';
+  const { link } = await createLink(db, { type: 'smart', name: 'Meta ad 9',
+    destination: 'https://jonmac.ai/free?utm_source=facebook&utm_medium=paid&utm_id=c9&tt_adset_id=as9&tt_ad_id=ad9' });
+  const url = new URL(`https://jonmac.ai/l/${link.code}`);
+  const click = await linkRedirect(new Request(url, { headers: { 'User-Agent': BROWSER } }), env, null, url);
+  assert.equal(click.status, 302);
+  const vid = /tt_vid=([^;]+)/.exec(click.headers.get('Set-Cookie'))[1];
+  const form = await signupRoute(new Request('https://jonmac.ai/free', { method: 'POST', body: 'email=Fan%40example.com',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: `tt_vid=${vid}`, 'User-Agent': BROWSER } }), env);
+  assert.equal(form.status, 303);
+  const v = await db.prepare('SELECT person_id, reg_domain FROM tt_visitors WHERE id = ?').bind(vid).first();
+  assert.ok(v?.person_id, 'the form tied the clicking visitor to a person');
+  const paidAt = new Date(Date.now() + 60e3).toISOString();
+  const commas = async (u) => new Response(JSON.stringify({ pagination: { has_more: false }, transactions: new URL(u).searchParams.get('page') === '1'
+    ? [{ id: 'tf1', transaction_date: paidAt, amount: 300, product: { id: 'p', name: 'Course' }, fan: { email: 'fan@example.com' } }] : [] }), { status: 200 });
+  await ingestCommas({ ...env, COMMAS_API_KEY: 'k' }, { fetchFn: commas });
+  const pay = await db.prepare("SELECT person_id FROM tt_payments WHERE id = 'commas:tf1'").first();
+  assert.equal(pay.person_id, v.person_id, 'the payment found the same person by email');
+  const day = dayLocal(Date.parse(paidAt));
+  const d = await dayOneData(db, { from: day, to: day, model: 'last_click' });
+  assert.equal(d.header[0].traced_sales, 1, 'the sale is traced');
+  const credit = await db.prepare("SELECT touch_session_id, ad_id FROM tt_credits WHERE model = 'last_click' AND conversion_id IS NOT NULL").first();
+  assert.equal(credit.ad_id, 'ad9');
+  assert.match(credit.touch_session_id, /^clk:/, 'credited to the link click');
 });

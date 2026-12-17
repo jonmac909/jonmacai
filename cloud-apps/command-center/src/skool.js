@@ -5,6 +5,7 @@
 // optional email step, off by default, switched per link on /track), else the member's answer names a video, else
 // an estimate: the last click in the 24 hours before it.
 import { readSession, timingSafeEqualString } from './auth.js';
+import { identifyForm } from './traffic/identity.js';
 import { checkEmail } from './skoolcheck.js';
 import { handleUnsub, handleResendWebhook, seqOn, setSeqOn, sendTest, addressIsPlaceholder, DEFAULT_BUSINESS, seqKey } from './skoolseq.js';
 import { leadsData, leadsCsv, leadsPage, emailsPage, nav, BASE_CSS, FILTERS } from './skoolcrm.js';
@@ -121,6 +122,7 @@ export async function skoolRedirect(request, env, ctx) {
           .bind(slug, res.email, iso(now), res.check, iso(now), ip, ua).run();
       }
     } catch { console.error('skool lead save failed', slug); }
+    { const t = identifyForm(env.DB, request, res.email); if (ctx?.waitUntil) ctx.waitUntil(t); else await t; } // Callix: tie the visitor's clicks to this email
     return forward(to);
   }
   const res = forward(to); // ?ig= is never forwarded: `to` carries the utm tags only

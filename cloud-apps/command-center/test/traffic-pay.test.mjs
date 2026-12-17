@@ -227,3 +227,27 @@ test('Payments page is registered (built) and reachable at /traffic/payments', (
   const p = pageFor('/traffic/payments');
   assert.equal(p.id, 'payments'); assert.equal(p.built, true);
 });
+
+// Planted (review a40c51a3): a Commas transaction whose own type is a refund, chargeback or dispute was stored as a
+// positive 'purchase' (then a renewal), inflating sales and revenue.
+test('planted: Commas transactions typed refund / chargeback / dispute are reversal rows with negative money, never a purchase or renewal', () => {
+  const t = (id, extra) => commasRows({ id, transaction_date: '2026-12-01T18:00:00Z', amount: 49, product: { id: 'x', name: 'Course' }, fan: { email: 'a@b.co' }, ...extra });
+  const rows = orderRows([...t('p1'), ...t('r1', { type: 'refund', original_transaction_id: 'p1', transaction_date: '2026-12-03T18:00:00Z' }),
+    ...t('d1', { type: 'dispute', amount: 20, transaction_date: '2026-12-04T18:00:00Z' }), ...t('c1', { type: 'chargeback', amount: -10, transaction_date: '2026-12-05T18:00:00Z' })]);
+  const by = Object.fromEntries(rows.map((r) => [r.external_id, r]));
+  assert.deepEqual([by.r1.kind, by.r1.gross_cents, by.r1.cash_cents, by.r1.net_cents, by.r1.refund_cents, by.r1.refund_of, by.r1.first_purchase_id],
+    ['refund', -4900, -4900, -4900, 4900, 'commas:p1', null]);
+  assert.deepEqual([by.d1.kind, by.d1.net_cents, by.d1.refund_cents, by.d1.refund_of], ['chargeback', -2000, 2000, null]);
+  assert.deepEqual([by.c1.kind, by.c1.net_cents, by.c1.refund_cents], ['chargeback', -1000, 1000]);
+  assert.deepEqual(totalsByCurrency(rows).map((x) => [x.sales, x.gross_cents, x.net_cents]), [[1, 4900, 4900 - 4900 - 2000 - 1000]]);
+});
+
+test('planted: a manual refund takes its payment currency when none is sent, and cannot be more than what is left of it', async () => {
+  const env = await makeEnv();
+  assert.equal((await call(env, 'POST', '/payments', { body: { client_id: uuid(20), amount: '100', currency: 'CAD', date: '2026-12-18' } })).status, 201);
+  const r = await call(env, 'POST', '/payments', { body: { client_id: uuid(21), amount: '60', kind: 'refund', refund_of: 'manual:' + uuid(20) } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.payment.currency, 'CAD');
+  assert.equal((await call(env, 'POST', '/payments', { body: { client_id: uuid(22), amount: '50', kind: 'refund', refund_of: 'manual:' + uuid(20) } })).status, 400, 'only 40 left');
+  assert.equal((await call(env, 'POST', '/payments', { body: { client_id: uuid(23), amount: '40', kind: 'chargeback', refund_of: 'manual:' + uuid(20) } })).status, 201);
+});

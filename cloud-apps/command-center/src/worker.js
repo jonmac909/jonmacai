@@ -14,7 +14,7 @@ import { addonsPage, viralGuidePage } from './resources.js';
 import { hubPage, guideRoute } from './guides.js';
 import { skoolRedirect, skoolHome, handleTracker, isBuiltIn } from './skool.js';
 import { waDashPage } from './whatsapp.js';
-import { syncOnNewVersion, SOCIAL_SLUGS, WIDE_SLUG_ROUTES, shortWords } from './skoolroutes.js';
+import { syncOnNewVersion, SOCIAL_SLUGS, WIDE_SLUG_ROUTES, APEX_PREFIXES, shortWords } from './skoolroutes.js';
 import { runSequence, SEQ_CRON } from './skoolseq.js';
 import { FILE_PREFIX, serveProofFile, uploadProofFile } from './prooffiles.js';
 import { MONITOR, handleMonitor } from './monitor.js';
@@ -298,7 +298,7 @@ export default {
         if (known || dbDown) return skoolRedirect(request, env, ctx);
       }
       // The built-in routes are wildcards (jonmac.ai/x* so /x?fbclid=1 reaches us); any other path under them is the main site's, unchanged.
-      if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'join', 'vca', 'mf', 'hq', 'agenthq', 'chat', 'dfy', 'call', 'checkout', 'threads', 'resources', 'r/', 'apply', ...WIDE_SLUG_ROUTES, ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
+      if (env.APEX && [...SOCIAL_SLUGS, ...APEX_PREFIXES, ...WIDE_SLUG_ROUTES, ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
         try { return await env.APEX.fetch(request); } catch (err) { console.error('apex pass-through', err.message); return new Response('Bad gateway', { status: 502 }); }
       }
       // Callix smart-link vanity paths (F7 AC2): only after every existing link and route above missed.

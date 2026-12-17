@@ -7,7 +7,7 @@
 import { dayLocal } from './time.js';
 import { registerJob, writeBatches } from './jobs.js';
 import { HttpError } from './auth.js';
-import { json } from './api_core.js';
+import { json, body } from './api_core.js';
 import { CLONE_PRODUCTS } from '../trackv2_collect.js';
 
 export const BUSINESSES = Object.freeze(['macframes', 'viralview', 'hgp', 'clone', 'untagged']);
@@ -65,7 +65,8 @@ async function readMap(db, ws = 'jonmac') {
 // ---- Commas ----
 // One Commas transaction (fanbasis public API, same shape trackv2_collect.commasSale reads) -> its payment row plus one
 // reversal row per refund. Kind comes from the transaction's own type when it names one; otherwise 'purchase' and
-// orderRows() below turns later payments of the same buyer + product into renewal / rebill.
+// orderRows() below turns later payments of the same buyer + product into renewal / rebill. A transaction typed refund,
+// chargeback or dispute is itself a reversal row (negative money, refund_of = the transaction it names, else null).
 export function commasRows(t, map = {}) {
   if (t?.id == null) return [];
   const at = Date.parse(t.transaction_date);
@@ -76,13 +77,15 @@ export function commasRows(t, map = {}) {
   const type = String(t.type || t.payment_type || t.transaction_type || '');
   const kind = /chargeback|dispute/i.test(type) ? 'chargeback' : /refund/i.test(type) ? 'refund'
     : /upsell|order.?bump/i.test(type) ? 'upsell' : /install|rebill/i.test(type) ? 'rebill' : /renew|recurr/i.test(type) ? 'renewal' : null;
-  const g = cents(paid);
-  const base = paymentRow({ source: 'commas', external_id: String(t.id), kind: kind && !REVERSALS.includes(kind) ? kind : 'purchase',
-    at, product, product_id: pid, gross_cents: g, cash_cents: g, net_cents: g, currency: cur(t.currency),
+  const reversal = REVERSALS.includes(kind);
+  const g = reversal ? -Math.abs(cents(paid)) : cents(paid);
+  const parent = t.original_transaction_id ?? t.parent_transaction_id ?? t.parent_id ?? null;
+  const base = paymentRow({ source: 'commas', external_id: String(t.id), kind: kind || 'purchase', at, product, product_id: pid,
+    gross_cents: g, cash_cents: g, refund_cents: reversal ? -g : 0, net_cents: g, refund_of: reversal && parent != null ? `commas:${parent}` : null, currency: cur(t.currency),
     method: t.payment_method || t.method || null, email: lower(t.fan?.email || t.customer?.email), business: businessFor(map, pid, product),
     is_test: t.test_mode || t.is_test || t.livemode === false ? 1 : 0 });
   base.explicitKind = !!kind;
-  const refunds = (Array.isArray(t.refunds) ? t.refunds : []).map((r, i) => reversalRow(base, {
+  const refunds = (!reversal && Array.isArray(t.refunds) ? t.refunds : []).map((r, i) => reversalRow(base, {
     external_id: `${t.id}:refund:${r?.id ?? i}`, kind: /chargeback|dispute/i.test(String(r?.type || r?.reason || '')) ? 'chargeback' : 'refund',
     amountCents: cents(r?.amount || 0), at: Date.parse(r?.created_at || r?.date || r?.refunded_at) || at }));
   return [base, ...refunds.filter((r) => r.refund_cents > 0)];
@@ -94,12 +97,13 @@ export function commasRows(t, map = {}) {
 export function orderRows(rows, known = []) {
   const first = new Map();
   const key = (r) => (r.email ? `${r.email}|${r.product_id || r.product || ''}` : null);
-  for (const r of [...known, ...rows].filter((x) => !x.refund_of && key(x)).sort((a, b) => a.at - b.at)) {
+  const sale = (x) => !x.refund_of && !REVERSALS.includes(x.kind) && key(x);
+  for (const r of [...known, ...rows].filter(sale).sort((a, b) => a.at - b.at)) {
     const k = key(r);
     if (!first.has(k)) first.set(k, r.first_purchase_id || r.id);
   }
   for (const r of rows) {
-    if (r.refund_of || !key(r)) continue;
+    if (!sale(r)) continue;
     const f = first.get(key(r));
     if (f && f !== r.id) {
       r.first_purchase_id = f;
@@ -119,7 +123,7 @@ async function fetchCommasPage(env, fetchFn, page) {
 }
 
 async function knownRows(db, ws, source) {
-  return (await db.prepare('SELECT id, external_id, email, product_id, product, at, first_purchase_id, refund_of FROM tt_payments WHERE ws = ? AND source = ?')
+  return (await db.prepare('SELECT id, external_id, kind, email, product_id, product, at, first_purchase_id, refund_of FROM tt_payments WHERE ws = ? AND source = ?')
     .bind(ws, source).all()).results || [];
 }
 
@@ -239,7 +243,6 @@ export function totalsByCurrency(rows) {
 // ---- API (ING-PAY-MANUAL and the Payments page) ----
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-async function body(request) { try { return await request.json(); } catch { throw new HttpError(400, 'Send JSON'); } }
 function amountCents(b) {
   if (b.amount_cents != null) { if (!Number.isInteger(b.amount_cents)) throw new HttpError(400, 'amount_cents must be a whole number'); return b.amount_cents; }
   const s = String(b.amount ?? '').replace(/[$,\s]/g, '');
@@ -277,12 +280,15 @@ async function postPayment(request, env, ctx) {
   const [y, m, d] = day.split('-').map(Number);
   const at = Date.UTC(y, m - 1, d, 20); // noon in Vancouver, so day_local is the day given
   const common = { ws: ctx.ws, source: 'manual', external_id: clientId, at, day_local: day, is_manual: 1, method: b.method ? String(b.method).slice(0, 60) : 'manual',
-    currency: cur(b.currency), product: b.product ? String(b.product).slice(0, 200) : null, email: lower(b.email), business: b.business || null };
+    currency: b.currency ? cur(b.currency) : null, product: b.product ? String(b.product).slice(0, 200) : null, email: lower(b.email), business: b.business || null };
   let row;
   if (REVERSALS.includes(kind)) {
     const of = b.refund_of && (await db.prepare('SELECT * FROM tt_payments WHERE ws = ? AND id = ?').bind(ctx.ws, String(b.refund_of)).first());
     if (!of) throw new HttpError(400, 'A refund needs refund_of = the id of the payment it reverses');
-    if (of.currency !== common.currency) throw new HttpError(400, 'A refund is in the currency of its payment');
+    if (common.currency && of.currency !== common.currency) throw new HttpError(400, 'A refund is in the currency of its payment');
+    const back = await db.prepare('SELECT COALESCE(SUM(net_cents), 0) AS n FROM tt_payments WHERE ws = ? AND refund_of = ?').bind(ctx.ws, of.id).first();
+    if (a > of.net_cents + (back?.n || 0)) throw new HttpError(400, 'A refund cannot be more than what is left of its payment');
+    common.currency = of.currency;
     row = { ...reversalRow(of, { external_id: clientId, kind, amountCents: a, at }), ...common, id: `manual:${clientId}`, event_id: `manual:${clientId}`, product: of.product, business: of.business, email: of.email };
   } else {
     let first = null;
@@ -290,7 +296,7 @@ async function postPayment(request, env, ctx) {
       first = await db.prepare('SELECT id FROM tt_payments WHERE ws = ? AND id = ?').bind(ctx.ws, String(b.first_purchase_id)).first();
       if (!first) throw new HttpError(400, 'first_purchase_id not found');
     }
-    row = paymentRow({ ...common, kind, gross_cents: a, cash_cents: a, net_cents: a, first_purchase_id: first?.id || null });
+    row = paymentRow({ ...common, currency: common.currency || 'USD', kind, gross_cents: a, cash_cents: a, net_cents: a, first_purchase_id: first?.id || null });
   }
   await writeRows(db, [row], []);
   await runHooks(env, [row]);

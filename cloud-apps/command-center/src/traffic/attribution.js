@@ -3,6 +3,7 @@
 // Order credits are frozen (7.2, fault 2): an order = COALESCE(first_purchase_id, id); its weights per model are written ONCE
 // to tt_order_credits at the order's first payment and never rewritten. Later payments copy them; recalc only refreshes labels.
 import { writeBatches } from './jobs.js';
+import { hasTable } from './time.js';
 
 export const MODELS = ['last_click', 'first_click', 'linear', 'time_decay', 'u_shaped'];
 export const P1A_MODELS = ['last_click', 'first_click', 'linear'];
@@ -154,9 +155,6 @@ export const isTraced = (linearRows) => linearRows.some((r) => r.model === 'line
 
 // ---- D1 ----
 const SALE_KINDS = ['purchase', 'renewal', 'upsell', 'rebill', 'refund', 'chargeback'];
-async function hasTable(db, name) {
-  return !!(await db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").bind(name).first());
-}
 const inList = (n) => Array(n).fill('?').join(', ');
 
 export async function loadTouches(db, personId) {

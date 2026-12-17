@@ -8,6 +8,7 @@ import { checkEmail } from './skoolcheck.js';
 import { esc, shell, emailForm, SKOOL_URL, PAGE_HEAD, NO_STORE } from './site.js';
 import { hubPage, freeCookie, cleanNext } from './guides.js';
 import { readVid } from './trackv2.js';
+import { identifyForm } from './traffic/identity.js';
 
 const MAX_BODY = 2048; // bytes: one email field, a hidden v and the honeypot fit easily
 const MAX_PER_10_MIN = 600; // per list: backstop that stops a script from filling the table; high, since the guides open only after a sign-up
@@ -190,6 +191,7 @@ async function signup(request, env, list) {
         .bind(vid, res.email, savedAt).run();
     } catch { /* tr_visitors absent in older schemas; never fail sign-up or log email */ }
   }
+  await identifyForm(env.DB, request, res.email); // Callix: the visitor's earlier link clicks become this person's touches
   const cookie = await freeCookie(env);
   if (list === 'free') return backTo(next, v, cookie);
   const page = thanksPage(list); // waitlist: the thank-you page, and the guides open too

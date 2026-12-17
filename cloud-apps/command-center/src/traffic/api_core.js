@@ -12,7 +12,7 @@ async function settingsOf(db, ws, keys) {
   return Object.fromEntries(results.map((r) => [r.key, r.value]));
 }
 
-async function body(request) {
+export async function body(request) {
   try { const b = await request.json(); if (b && typeof b === 'object' && !Array.isArray(b)) return b; } catch { /* fall through */ }
   throw new HttpError(400, 'Body must be a JSON object');
 }

@@ -196,9 +196,22 @@ test('ING-ADS-META throttle: usage over 75% stops and pauses the account', async
 });
 
 function envWithFlag(env) {
-  env.DB.sqlite.prepare("UPDATE tt_settings SET value = '1' WHERE key = 'job_ing_ads_meta'").run();
+  env.DB.sqlite.prepare("UPDATE tt_settings SET value = '1' WHERE key IN ('job_ing_ads_meta', 'jobs_enabled')").run();
   return env;
 }
+
+// Planted (review a40c51a3): ING-ADS-META obeys the jobs_enabled master switch and is listed with the other jobs.
+test('planted: ING-ADS-META cron stays off while jobs_enabled is 0, even with its own flag on; it is in the job list', async () => {
+  const env = envWith({ flag: '1' });
+  let called = 0;
+  const out = await cronIngAdsMeta(env, NOW, async () => { called++; return {}; });
+  assert.equal(out.skipped, 'off');
+  assert.equal(called, 0);
+  await import('../src/traffic/registry.js');
+  const { JOBS } = await import('../src/traffic/jobs.js');
+  assert.ok(JOBS.has('ING-ADS-META'), 'listed in GET /jobs');
+  assert.ok(!/^[*\d]/.test(JOBS.get('ING-ADS-META').slot), 'no framework cron slot: cron.js schedules it');
+});
 
 test('ING-ADS-META cron when on: restate once a day after 08:05 Vancouver, today every 15 minutes', async () => {
   const env = envWithFlag(envWith());

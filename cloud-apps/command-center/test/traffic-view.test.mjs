@@ -252,3 +252,11 @@ test('integration: real 0096 tt_credits has the v3 label columns the F93 view re
   const cols = db.sqlite.prepare('PRAGMA table_info(tt_credits)').all().map((c) => c.name);
   for (const c of ['platform', 'channel', 'source', 'campaign_id', 'adset_id', 'ad_id', 'creative_key']) assert.ok(cols.includes(c), `tt_credits.${c}`);
 });
+
+// Planted (review a40c51a3): the TT-JOURNEYS backfill started at a fixed -08:00, 1 h off on a PDT day.
+test('planted: TT-JOURNEYS backfill_from starts at 00:00 Vancouver time (PDT in July, PST in January)', async () => {
+  const { db } = await makeEnv();
+  const since = async (day) => (await JOBS.get('TT-JOURNEYS').run({ db, dryRun: true, backfillFrom: day, nowMs: AT })).cursor.since;
+  assert.equal(await since('2026-07-01'), Date.parse('2026-07-01T07:00:00Z'));
+  assert.equal(await since('2026-01-15'), Date.parse('2026-01-15T08:00:00Z'));
+});

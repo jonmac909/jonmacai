@@ -39,5 +39,6 @@ test('widened routes pass other paths under them to the main site', () => {
   assert.ok(list, 'WIDE_SLUG_ROUTES in skoolroutes.js');
   const slugs = [...list[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
   for (const s of slugs) assert.ok(patterns.includes(`jonmac.ai/${s}*`), s);
-  assert.match(worker, /'r\/', 'apply', \.\.\.WIDE_SLUG_ROUTES,/);
+  assert.match(worker, /\.\.\.APEX_PREFIXES, \.\.\.WIDE_SLUG_ROUTES,/);
+  assert.match(skoolroutes, /export const APEX_PREFIXES = \[[^\]]*'r\/', 'apply'\]/);
 });

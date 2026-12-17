@@ -9,6 +9,7 @@
 import { readSession, timingSafeEqualString } from './auth.js';
 import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './trackfilter.js';
 import { readVid } from './trackv2.js';
+import { identifyForm } from './traffic/identity.js';
 import { serveR2 } from './prooffiles.js';
 import { applyPage, prepPage, specPage, privacyPage, termsPage, goPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL, DEMO_BOOKING_URL, APP_QUESTIONS, APP_LABELS, APP_OFFER_MIN, APP_OFFER_MAX, appScore, GO_VARIANTS, GO_DEFAULT_VARIANT } from './b2b_pages.js';
 import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterWithScript, validTz, retryFailedCancels, CALCOM_EVENT_TYPE_DEMO, CALCOM_BOOKING_TYPES, setterCallsForCrm } from './telnyx_setter.js';
@@ -331,7 +332,7 @@ export async function applyApi(request, env, ctx) {
   if (phone) await env.DB.prepare('UPDATE b2b_leads SET phone = ? WHERE id = ?').bind(phone, id).run();
   await saveConsent(env.DB, id, body, nowIso);
   // macframes.io first/last touch (src/mftrack.js): after the response when the runtime allows, never throws.
-  { const t = mfLeadTouch(env, request, id, nowIso, a); if (ctx?.waitUntil) ctx.waitUntil(t); else await t; }
+  { const t = Promise.all([mfLeadTouch(env, request, id, nowIso, a), identifyForm(env.DB, request, lead.email, { at: now })]); if (ctx?.waitUntil) ctx.waitUntil(t); else await t; }
   if (existing && ['New Lead', 'Demo Sent', 'Demo Viewed'].includes(existing.stage)) await setStage(env.DB, existing.id, 'Applied', nowIso);
   return json({ ok: true, lead_id: id, edit_key: tier === 'qualified' ? editKey : undefined, tier, next: nextFor(tier, cfg) });
 }
@@ -589,7 +590,7 @@ async function applyApp(request, env, ctx, body, cfg, now) {
       existing ? `Same email as earlier lead ${existing.id}` : null, ...keys.map((k) => cols[k] ?? null)).run();
   await linkLead(id);
   if ('sms_consent' in body) await saveConsent(db, id, body, nowIso);
-  { const t = mfLeadTouch(env, request, id, nowIso, at); if (ctx?.waitUntil) ctx.waitUntil(t); else await t; }
+  { const t = Promise.all([mfLeadTouch(env, request, id, nowIso, at), identifyForm(env.DB, request, lead.email, { at: now })]); if (ctx?.waitUntil) ctx.waitUntil(t); else await t; }
   if (tier === 'qualified') await promoteDemoLead(db, lead.email, id, nowIso);
   return done(id, editKey);
 }

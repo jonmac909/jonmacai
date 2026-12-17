@@ -3,11 +3,12 @@
 // Upserts on the tt_ad_spend primary key, so re-pulling a range replaces rows, never doubles them (TST-F27).
 // Money stays in the account's own currency (account_currency), never converted (TST-17); days are the ad
 // account's own days (timezone_name), stored with account_tz (TDD section 12 rule 7).
-// Off by default: the cron path runs only when tt_settings job_ing_ads_meta = '1' (JC-06); the token is the Worker
+// Off by default: the cron path runs only when tt_settings jobs_enabled = '1' and job_ing_ads_meta = '1' (JC-06); the token is the Worker
 // secret META_ADS_TOKEN (JC-04), read by binding name only and never written anywhere.
 // Docs (checked 2026-12-17): Graph / Marketing API v27.0 (changelog), GET /act_<id>/insights, rate-limit headers.
 
 import { botOf } from '../bots.js';
+import { addDays } from './time.js';
 
 export const JOB_NAME = 'ING-ADS-META';
 export const COLLECTOR = 'tt_ing_ads_meta'; // tr_collectors row (migration 0042)
@@ -53,11 +54,6 @@ function timeIn(tz, ms) {
   return new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ms));
 }
 
-export function addDays(day, n) {
-  const d = new Date(`${day}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-}
 
 const minDay = (a, b) => (a < b ? a : b);
 const isDay = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
@@ -173,7 +169,7 @@ export function upsertStatements(db, rows, { account, tz, now }) {
 }
 
 async function settings(db) {
-  const rows = (await db.prepare("SELECT key, value FROM tt_settings WHERE ws = ?1 AND key IN ('job_ing_ads_meta', 'meta_ad_account_id', 'meta_ads_start_date')")
+  const rows = (await db.prepare("SELECT key, value FROM tt_settings WHERE ws = ?1 AND key IN ('jobs_enabled', 'job_ing_ads_meta', 'meta_ad_account_id', 'meta_ads_start_date')")
     .bind(WS).all().catch(() => ({ results: [] }))).results || [];
   return Object.fromEntries(rows.map((r) => [r.key, r.value]));
 }
@@ -284,20 +280,17 @@ export async function runIngAdsMeta(env, opts = {}) {
   }
 }
 
-// Cron hook (handleCron's 10-minute tick): one SELECT and out while the job is off. When on: today's spend every
+// Cron hook (handleCron's 10-minute tick): one SELECT and out while the job or the jobs_enabled master switch is off. When on: today's spend every
 // 15 minutes, and once a day after 08:05 Vancouver the restate window (TDD 14: "5 15 * * *" and "*/15").
 export async function cronIngAdsMeta(env, now = Date.now(), run = runIngAdsMeta) {
   const set = await settings(env.DB);
-  if (set[FLAG_KEY] !== '1') return { ok: true, skipped: 'off' };
+  if (set.jobs_enabled !== '1' || set[FLAG_KEY] !== '1') return { ok: true, skipped: 'off' };
   const cursor = cursorOf(await collectorRow(env.DB));
   const vanToday = dayIn(TZ, now);
   if (cursor.restated_day !== vanToday && timeIn(TZ, now) >= RESTATE_AFTER) return run(env, { now, scheduled: true, mode: 'restate' });
   if (!(now - Number(cursor.today_at || 0) >= TODAY_EVERY_MS)) return { ok: true, skipped: 'recent' };
   return run(env, { now, scheduled: true, mode: 'today' });
 }
-
-// Registry entry for P0's job framework (src/traffic/jobs.js, TDD 14.0).
-export const ingAdsMetaJob = { name: JOB_NAME, flag: FLAG_KEY, collector: COLLECTOR, run: runIngAdsMeta, cron: cronIngAdsMeta };
 
 // Run once (QC): POST /traffic/api/jobs/ING-ADS-META/run (alias /api/tt/jobs/ING-ADS-META/run), developer or qc bot
 // token only. Query: dry_run=1 (count, write nothing), since/until=YYYY-MM-DD, mode=today. Runs even while the cron

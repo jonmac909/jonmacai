@@ -5,9 +5,9 @@
 //                               MacFrames history to back-fill (Jon, 12-17, FIX8 A4).
 //   yt_links   (ING-YT-LINKS, F9): one 'desc' smart link per YouTube piece with none.
 // Source tables are only read (SELECT). Every write is INSERT OR IGNORE / an upsert on a unique key, so reruns add nothing twice.
-import { WS, LINK_HOST, ulid, dayLocal, autoLinks } from './links.js';
+import { WS, LINK_HOST, ulid, autoLinks } from './links.js';
+import { dayLocal } from './time.js';
 import { registerJob } from './jobs.js';
-
 
 const BATCH = 500;
 const SOCIAL = new Set(['ig', 'tt', 'yt', 'x', 'fb', 'li', 'threads']);

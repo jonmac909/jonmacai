@@ -6,7 +6,7 @@ import { VIEW_ROUTES } from './view.js'; import './rollup.js'; // part view: F93
 import { LINK_ROUTES } from './links_api.js'; import './linkjobs.js'; // part links: F6-F9, F84, int_clicks, int_mf, yt_links
 import { PAY_ROUTES } from './payments.js'; // part pay: tt_payments, ING-PAY-* jobs, /payments
 import './jobs/attr_recalc.js'; // part attr: ATTR-RECALC
-// import { LINK_ROUTES } from './links.js'; import './jobs/links.js';   <- example for a later part
+import './jobs/ads_meta.js'; // part ads: ING-ADS-META in /jobs (scheduled by cron.js)
 
 export const ROUTES = [
   ...CORE_ROUTES,

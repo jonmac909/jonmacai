@@ -3,20 +3,13 @@
 // POST /traffic/api/jobs/<name>/run (bot token), with backfill_from=YYYY-MM-DD for a longer range.
 import { registerJob, writeBatches } from './jobs.js';
 import { HOME_WS } from './auth.js';
-import { dayLocal } from './time.js';
+import { dayLocal, dayStart, addDays, hasTable } from './time.js';
 
 export const ROLLUP_MODELS = ['last_click', 'first_click', 'linear'];
 export const SALE_KINDS = ['purchase', 'upsell', 'renewal', 'rebill'];
 export const REFUND_KINDS = ['refund', 'chargeback'];
 export const NO_TOUCH = 'No tracked clicks';
 const IN_CHUNK = 90; // D1 binds at most 100 parameters per statement
-
-export const addDays = (day, n) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
-
-export async function hasTable(db, name) {
-  const r = await db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?").bind(name).first();
-  return !!r;
-}
 
 async function sha(text) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -201,7 +194,7 @@ registerJob('TT-JOURNEYS', {
   slot: '30 9 * * *',
   note: 'JOURNEYS: tt_journeys per buyer (first purchase in the last 400 days, or since backfill_from); off by default',
   async run({ db, dryRun, backfillFrom, nowMs }) {
-    const sinceMs = backfillFrom ? Date.parse(`${backfillFrom}T00:00:00-08:00`) : nowMs - 400 * 864e5;
+    const sinceMs = backfillFrom ? dayStart(backfillFrom) : nowMs - 400 * 864e5;
     const out = await computeJourneys(db, { sinceMs, nowMs, dryRun });
     return { items: out.buyers, counts: out, cursor: { since: sinceMs } };
   },

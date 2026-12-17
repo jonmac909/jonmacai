@@ -1,12 +1,10 @@
 // Callix / traffic part links: API endpoints (TDD 15.1, F6-F8) on p0's router (src/traffic/registry.js).
 // Paths are under /traffic/api and its alias /api/tt. R = signed in or bot; W = writes (bot token, or session + X-CC: 1).
 import { HttpError } from './auth.js';
+import { body } from './api_core.js';
+import { ensureSlugRoute, removeSlugRoute } from '../skoolroutes.js';
 import { createLink, updateLink, deleteLink, listLinks, LinkError, META_UTM_TEMPLATE, MEDIUMS, PLACEMENTS, LINK_HOST } from './links.js';
 
-async function body(request) {
-  try { const b = await request.json(); if (b && typeof b === 'object' && !Array.isArray(b)) return b; } catch { /* fall through */ }
-  throw new HttpError(400, 'Body must be a JSON object');
-}
 
 // LinkError (bad input, path taken, link missing) is the caller's fault: 400 with the message the page shows.
 const guard = (fn) => async (...args) => {
@@ -17,24 +15,38 @@ const guard = (fn) => async (...args) => {
 };
 
 // GET /links?q=&cursor=&limit= : saved links, newest first, clean clicks, uniques, last click and the total (F8).
-async function getLinks(request, env) {
+async function getLinks(request, env, ctx) {
   const u = new URL(request.url);
-  return listLinks(env.DB, { q: u.searchParams.get('q') || '', offset: u.searchParams.get('cursor') || 0, limit: u.searchParams.get('limit') || 50 });
+  return listLinks(env.DB, { ws: ctx.ws, q: u.searchParams.get('q') || '', offset: u.searchParams.get('cursor') || 0, limit: u.searchParams.get('limit') || 50 });
+}
+
+// A vanity path reaches this worker only through its own exact route jonmac.ai/<path>, made and removed with the Skool
+// slug routes' API (src/skoolroutes.js: production only, dry run elsewhere; the cron and a new version re-create them).
+// The short /l/<code> URL always works, so a route that could not be made is a warning, never a failed save.
+async function removeRoute(env, path) {
+  try { return await removeSlugRoute(env, path); } catch (err) { return { route: 'none', warning: `route not removed: ${err.message}` }; }
 }
 
 async function postLink(request, env, ctx) {
-  const out = await createLink(env.DB, await body(request), { user: ctx?.actor?.id || null });
+  const out = await createLink(env.DB, await body(request), { user: ctx?.actor?.id || null, ws: ctx.ws, env });
+  if (out.link.path) out.route = await ensureSlugRoute(env, out.link.path);
   return new Response(JSON.stringify(out), { status: 201, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
 }
 
 async function patchLink(request, env, ctx, { id }) {
-  const out = await updateLink(env.DB, id, await body(request));
+  const before = await env.DB.prepare('SELECT path FROM tt_links WHERE id = ? AND ws = ?').bind(id, ctx.ws).first();
+  const out = await updateLink(env.DB, id, await body(request), { ws: ctx.ws, env });
   if (!out) throw new HttpError(404, 'Link not found');
+  if (before?.path !== out.path) {
+    if (before?.path) await removeRoute(env, before.path);
+    if (out.path) return { ...out, route: await ensureSlugRoute(env, out.path) };
+  }
   return out;
 }
 async function removeLink(request, env, ctx, { id }) {
-  if (!(await deleteLink(env.DB, id))) throw new HttpError(404, 'Link not found');
-  return { ok: true, id, archived: true };
+  const link = await deleteLink(env.DB, id, { ws: ctx.ws });
+  if (!link) throw new HttpError(404, 'Link not found');
+  return { ok: true, id, archived: true, ...(link.path ? { route: await removeRoute(env, link.path) } : {}) };
 }
 
 // The F6 Meta ads URL-parameter string (JC-05: Jon approves putting it on the ads) and the builder's option lists.

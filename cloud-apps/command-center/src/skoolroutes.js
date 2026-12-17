@@ -77,6 +77,9 @@ export const SHORT_SLUGS = Object.keys(SHORT_VARIANTS);
 export const BUILT_IN_SLUGS = [...SOCIAL_SLUGS, ...SHORT_SLUGS]; // wildcard routes in wrangler.jsonc, never a slug route
 // Slugs whose wrangler route was widened to <slug>*: worker.js passes any other path under them to the main site.
 export const WIDE_SLUG_ROUTES = ['ai-agents-hacking', 'astra-seedance', 'astra-ugc-ads', 'astra62-test', 'fable52-motion', 'jonmacbiz', 'macframes', 'mythos52', 'watchigai'];
+// Literal paths worker.js prefix-matches and passes to the main site (APEX) before any root link: jonmac.ai/joinus is
+// the apex site's, never a link of ours. worker.js adds SOCIAL_SLUGS, WIDE_SLUG_ROUTES, SIGNUP_PATHS and the words.
+export const APEX_PREFIXES = ['skool', 'reviewer-vault', 'join', 'vca', 'mf', 'hq', 'agenthq', 'chat', 'dfy', 'call', 'checkout', 'threads', 'resources', 'r/', 'apply'];
 export const RESERVED = new Set(['l', 't', 'traffic', 'dashboard', 'dashboard-2', 'dash', 'jacq', 'scripts', 'v', 's', 'track', 'go', 'monitor', 'twilio', 'api', 'www', 'skool', 'reviewer-vault', 'join', 'vca', 'mf', 'hq', 'agenthq', 'chat', 'dfy', 'call', 'checkout', 'threads', 'resources', 'r', 'apply', 'demo', ...BUILT_IN_SLUGS]);
 // Other workers' routes on the zone (GET /zones/{zone}/workers/routes, 2026-11-21). Used when the live list can't be read,
 // and always alongside it, so a slug is never let through just because the API was down.
@@ -122,12 +125,17 @@ export async function slugRefusal(env, slug, routes) {
   if (!SLUG_RE.test(slug)) return 'Slug: 2 to 40 lower-case letters, numbers or dashes';
   if (BUILT_IN_SLUGS.includes(slug)) return `jonmac.ai/${slug} is already a built-in short link`;
   if (RESERVED.has(slug)) return `"${slug}" is a dashboard path`;
-  const clash = routeClash(OTHER_ROUTES, slug) || routeClash(routes, slug);
-  if (clash) return `"${slug}" is taken by another app on jonmac.ai (${clash})`;
+  return routeRefusal(env, slug, routes);
+}
+// Why jonmac.ai/<path> can't get its own route to this worker (a slug, or a Callix vanity path), or null: another
+// worker's route catches it, or it is a real page on the apex site.
+export async function routeRefusal(env, path, routes) {
+  const clash = routeClash(OTHER_ROUTES, path) || routeClash(routes, path);
+  if (clash) return `"${path}" is taken by another app on jonmac.ai (${clash})`;
   if (!env?.APEX) return live(env) ? 'Could not check the jonmac.ai site (APEX binding missing)' : null;
   try {
-    const r = await env.APEX.fetch(new Request(`https://${patternOf(slug)}`, { redirect: 'manual', signal: AbortSignal.timeout(5000) }));
-    if (r.status !== 404) return `jonmac.ai/${slug} is already a page on the site`;
+    const r = await env.APEX.fetch(new Request(`https://${patternOf(path)}`, { redirect: 'manual', signal: AbortSignal.timeout(5000) }));
+    if (r.status !== 404) return `jonmac.ai/${path} is already a page on the site`;
   } catch (err) {
     return 'Could not check the jonmac.ai site, try again';
   }
@@ -186,6 +194,17 @@ export async function syncSlugRoutes(env) {
     try { await cf(env, '', { method: 'POST', body: JSON.stringify({ pattern, script: SCRIPT }) }); }
     catch (err) { skipped.push(word); console.error('route sync create failed', word, err.message); continue; }
     created.push(word);
+  }
+  // Callix smart-link vanity paths (src/traffic/links.js): one exact route each, like a slug.
+  let paths = [];
+  try { paths = (await env.DB.prepare("SELECT path FROM tt_links WHERE kind = 'smart' AND host = ? AND path IS NOT NULL AND deleted_at IS NULL").bind(HOST).all()).results || []; } catch { /* no table yet */ }
+  for (const { path } of paths) {
+    if (have.has(patternOf(path))) continue;
+    const why = await routeRefusal(env, path, routes);
+    if (why) { skipped.push(path); console.error('route sync skipped path', path, why); continue; }
+    try { await cf(env, '', { method: 'POST', body: JSON.stringify({ pattern: patternOf(path), script: SCRIPT }) }); }
+    catch (err) { skipped.push(path); console.error('route sync create failed', path, err.message); continue; }
+    created.push(path);
   }
   return { created, skipped };
 }
