@@ -109,4 +109,4 @@ CREATE INDEX IF NOT EXISTS tt_sessions_cx ON tt_sessions(cx);
 CREATE INDEX IF NOT EXISTS tt_sessions_click ON
   tt_sessions(click_id);
 CREATE UNIQUE INDEX IF NOT EXISTS tt_sessions_origin ON
-  tt_sessions(origin, origin_id) WHERE origin_id
+  tt_sessions(origin, origin_id) WHERE origin_id IS NOT NULL;

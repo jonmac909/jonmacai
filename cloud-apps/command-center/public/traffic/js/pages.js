@@ -9,7 +9,6 @@ export const MAIN_NAV = [
   { id: 'crm', label: 'CRM', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 8 0 0 1 16 0', built: false },
   { id: 'avatars', label: 'Avatars', icon: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M2 20a7 7 0 0 1 14 0 M16 4a3.5 3.5 0 0 1 0 7 M18 14a6 6 0 0 1 4 6', built: false },
   { id: 'tracking', label: 'Tracking', icon: 'M9 9l11 4-5 2-2 5z M4 4l2 2M9 2v3M2 9h3', built: false },
-  { id: 'links', label: 'Links', icon: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1', built: true }, // part links (F6-F8)
   { id: 'ads', label: 'Ads', icon: 'M3 10v4h4l6 4V6L7 10z M17 9a4 4 0 0 1 0 6', built: false },
   { id: 'settings', label: 'Settings', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7 7 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6A7 7 0 0 0 19 12z', built: true, target: 'settings/account' },
 ];
