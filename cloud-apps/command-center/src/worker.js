@@ -20,7 +20,7 @@ import { FILE_PREFIX, serveProofFile, uploadProofFile } from './prooffiles.js';
 import { MONITOR, handleMonitor } from './monitor.js';
 import { handleTwilioAnswer, ROUTE as TWILIO_ANSWER } from './twilioanswer.js';
 import { signupRoute, SIGNUP_PATHS } from './signup.js';
-import { withOptinVisit } from './optinvisits.js';
+import { withOptinVisit, withFreeWordVisit } from './optinvisits.js';
 // Root tracker links whose wrangler.jsonc route is <slug>* (so ?utm_source= links reach us); other paths under them pass to the main site.
 import { handleTraffic, isTrafficPath } from './traffic/index.js';
 import { runTrafficCron } from './traffic/jobs.js';
@@ -151,8 +151,13 @@ function versionResponse(env) {
   });
 }
 
-export default {
+const worker = {
+  // Every 200 GET on jonmac.ai/free-<word> (the video's free starter page, card t_59b5938ff9ed49e0) is logged for Track,
+  // whichever route serves it (src/optinvisits.js withFreeWordVisit); every other response passes unchanged.
   async fetch(request, env, ctx) {
+    return withFreeWordVisit(request, env, ctx, await worker.route(request, env, ctx));
+  },
+  async route(request, env, ctx) {
     syncOnNewVersion(env, ctx); // once per isolate: a new version puts back the Skool slug routes its deploy dropped
     const url = new URL(request.url);
     // Only the separate preview Worker (wrangler --env preview, its own D1) answers on workers.dev.
@@ -350,3 +355,4 @@ export default {
     }
   },
 };
+export default worker;

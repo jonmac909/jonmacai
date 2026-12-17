@@ -111,7 +111,8 @@ export async function runSequence(env, nowMs = Date.now(), fetchImpl = fetch) {
     if (vanHour(nowMs) !== SEND_HOUR) { out.skipped = 'not-7am'; return out; }
     const today = vanDate(nowMs);
     const rows = (await env.DB.prepare(`SELECT l.email AS email, MIN(l.at) AS first_at FROM skool_leads l
-      WHERE NOT EXISTS (SELECT 1 FROM skool_seq_stops s WHERE s.email = l.email)
+      WHERE l.slug NOT LIKE 'free-%' -- free-<word> starter page sign-ups get Olivia's own 7-day emails (card t_59b5938ff9ed49e0), never this sequence too
+        AND NOT EXISTS (SELECT 1 FROM skool_seq_stops s WHERE s.email = l.email)
         AND NOT EXISTS (SELECT 1 FROM skool_sales b WHERE b.email = l.email)
         AND l.email_check IN ('valid', 'risky')
         AND (SELECT COUNT(*) FROM skool_seq_sends q WHERE q.email = l.email AND q.status IN ('sent', 'sending')) < ${SEQUENCE_DAYS}
@@ -136,7 +137,7 @@ export async function runSequence(env, nowMs = Date.now(), fetchImpl = fetch) {
         const prev = mine.get(day - 1);
         if (prev?.status !== 'sent' || !prev.sent_at || vanDate(Date.parse(prev.sent_at)) >= today) continue; // not due until a later Vancouver date (or the last one's outcome is unknown)
       } else if (Date.parse(lead.first_at) > nowMs) continue;
-      const first = await env.DB.prepare(`SELECT l.slug AS slug, k.title AS title FROM skool_leads l LEFT JOIN skool_links k ON k.slug = l.slug WHERE l.email = ? ORDER BY l.at LIMIT 1`).bind(lead.email).first();
+      const first = await env.DB.prepare(`SELECT l.slug AS slug, k.title AS title FROM skool_leads l LEFT JOIN skool_links k ON k.slug = l.slug WHERE l.email = ? AND l.slug NOT LIKE 'free-%' ORDER BY l.at LIMIT 1`).bind(lead.email).first();
       // Claim the day. Only one winner: a second cron run or a retry finds the row and does nothing.
       const claim = row
         ? await env.DB.prepare("UPDATE skool_seq_sends SET status = 'sending', attempts = attempts + 1, error = NULL WHERE email = ? AND day = ? AND status = 'failed' AND attempts < 3").bind(lead.email, day).run()
