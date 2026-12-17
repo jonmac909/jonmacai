@@ -28,6 +28,7 @@ export const SETTINGS_NAV = [
 
 // Pages outside the sidebars (F82 Docs).
 export const OTHER_PAGES = [
+  { id: 'tracking/links', label: 'Tracking Links', icon: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1', built: true, module: 'page-tracking-links' }, // part links (F6-F8)
   { id: 'docs', label: 'Docs', icon: 'M6 3h9l4 4v14H6z M9 12h6M9 16h6', built: false },
 ];
 
