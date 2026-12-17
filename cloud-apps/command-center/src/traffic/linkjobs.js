@@ -1,13 +1,14 @@
 // Callix traffic tracker, part links: copy jobs (TDD 14.0, 14.1). All OFF by default: a cron run needs tt_settings
-// jobs_enabled = '1' AND job_<name> = '1' (switching on is Jon's click). QC runs one with the bot-token run-once endpoint.
+// jobs_enabled = '1' AND job.<name> = '1' (switching on is Jon's click). QC runs one with the bot-token run-once endpoint.
 //   int_clicks (ING-INT-CLICKS): tr_clicks + skool_clicks -> tt_clicks (origin tr / skool), each old route as a legacy tt_links row.
 //   int_mf     (ING-INT-MF):     macframes.io mf_visits page rows -> tt_visitors + tt_sessions (origin mf). Cursor from 0: no
 //                               MacFrames history to back-fill (Jon, 12-17, FIX8 A4).
 //   yt_links   (ING-YT-LINKS, F9): one 'desc' smart link per YouTube piece with none.
 // Source tables are only read (SELECT). Every write is INSERT OR IGNORE / an upsert on a unique key, so reruns add nothing twice.
 import { WS, LINK_HOST, ulid, dayLocal, autoLinks } from './links.js';
+import { registerJob } from './jobs.js';
 
-const LEASE_MS = 10 * 60_000;
+
 const BATCH = 500;
 const SOCIAL = new Set(['ig', 'tt', 'yt', 'x', 'fb', 'li', 'threads']);
 const ms = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? t : null; };
@@ -132,44 +133,17 @@ export async function ytLinks(db, _cursor = {}, { dryRun = false, limit = 50, no
   return { cursor: {}, items: made.length, read: pieces.length, more: pieces.length === limit };
 }
 
-export const JOBS = { int_clicks: intClicks, int_mf: intMf, yt_links: ytLinks };
+export const LINK_JOBS = { 'ING-INT-CLICKS': intClicks, 'ING-INT-MF': intMf, 'ING-YT-LINKS': ytLinks };
 
 export async function setting(db, key, dflt) {
   const r = await db.prepare('SELECT value FROM tt_settings WHERE ws = ? AND key = ?').bind(WS, key).first().catch(() => null);
   return r?.value ?? dflt;
 }
-export async function jobEnabled(db, name) {
-  return (await setting(db, 'jobs_enabled', '0')) === '1' && (await setting(db, `job_${name}`, '0')) === '1';
-}
 
-// One run with a 10-minute lease; an error keeps the cursor. force = run-once endpoint (ignores the OFF flag, never the lease).
-export async function runJob(db, name, { dryRun = false, force = false, reset = false, now = Date.now() } = {}) {
-  const fn = JOBS[name];
-  if (!fn) return { ok: false, error: 'unknown job' };
-  if (!force && !(await jobEnabled(db, name))) return { ok: true, skipped: 'off' };
-  await db.prepare("INSERT OR IGNORE INTO tt_job_state (name, ws, status, cursor, updated_at) VALUES (?, ?, 'idle', '{}', ?)").bind(name, WS, now).run();
-  const got = await db.prepare("UPDATE tt_job_state SET status = 'running', lease_until = ?, last_run_at = ?, updated_at = ? WHERE name = ? AND (lease_until IS NULL OR lease_until < ?)")
-    .bind(now + LEASE_MS, now, now, name, now).run();
-  if (!(got.meta?.changes > 0)) return { ok: true, skipped: 'leased' };
-  const st = await db.prepare('SELECT cursor, fails FROM tt_job_state WHERE name = ?').bind(name).first();
-  const cursor = reset ? {} : JSON.parse(st.cursor || '{}');
-  try {
-    const r = await fn(db, cursor, { dryRun, now });
-    await db.prepare("UPDATE tt_job_state SET status = 'ok', cursor = ?, items = ?, last_ok_at = ?, last_error = NULL, fails = 0, lease_until = NULL, updated_at = ? WHERE name = ?")
-      .bind(JSON.stringify(dryRun ? cursor : r.cursor), r.items, now, now, name).run();
-    return { ok: true, name, dry_run: dryRun, items: r.items, read: r.read, more: r.more, cursor: dryRun ? cursor : r.cursor };
-  } catch (err) {
-    const msg = String(err?.message || err).slice(0, 300);
-    await db.prepare("UPDATE tt_job_state SET status = 'error', last_error = ?, fails = fails + 1, lease_until = NULL, updated_at = ? WHERE name = ?").bind(msg, now, name).run();
-    return { ok: false, name, error: msg };
-  }
-}
-// Cron tick (1-minute slot): each enabled job once; one failing job never stops the others.
-export async function runTtLinkJobs(env) {
-  if (!env.DB) return [];
-  if ((await setting(env.DB, 'jobs_enabled', '0')) !== '1') return [];
-  const out = [];
-  for (const name of Object.keys(JOBS)) out.push(await runJob(env.DB, name).catch((e) => ({ ok: false, name, error: String(e?.message || e) })));
-  return out;
+// Registered on p0's job framework (src/traffic/jobs.js): lease and cursor on tr_collectors, OFF until tt_settings
+// jobs_enabled = '1' AND job.<name> = '1' (Jon's click); POST /traffic/api/jobs/<name>/run (bot token) runs one once.
+const SLOT = '*/10 * * * *';
+for (const [name, fn] of Object.entries(LINK_JOBS)) {
+  registerJob(name, { slot: SLOT, note: 'callix links', run: ({ db, cursor, dryRun, nowMs }) => fn(db, cursor || {}, { dryRun, now: nowMs }) });
 }
 export { ulid };
