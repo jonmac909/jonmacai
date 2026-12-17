@@ -66,8 +66,12 @@ test('the $500M+ track record and "10,000+ people" are allowed', () => {
 for (const [label, cfg] of [['default config', null], ['BOOKING_URL set', { BOOKING_URL: 'https://cal.com/jon/call', PRECALL_VIDEO_URL: 'https://youtu.be/abcdefghijk' }]]) {
   test(`no price on /apply, /apply/booked, /apply/spec, /demo/* (${label})`, async () => {
     const all = await pages(cfg);
-    // /spec carries SPEC_COST ($0/mo fee, optional $500/month support; Jon 2026-12-16 offer sync), nothing else.
-    for (const [k, h] of Object.entries(all)) assert.deepEqual(priceProblems(k === 'spec' ? h.split(SPEC_COST).join('') : h), [], `${k} has no price`);
+    // No prices on any page including /spec (optional $500/month retainer removed 2026-12-17).
+    for (const [k, h] of Object.entries(all)) {
+      assert.deepEqual(priceProblems(h), [], `${k} has no price`);
+      assert.doesNotMatch(h, /\$500\/month|optional support|support and tuning|mandatory monthly fee/i, `${k} has no optional retainer`);
+    }
+    assert.doesNotMatch(SPEC_COST, /\$500|\$0\/mo|optional|tuning/i);
     assert.ok(all.apply.includes('$500M+'), 'track record kept');
   });
 }
@@ -100,7 +104,7 @@ test('page: no budget step outside the popup; the Who is this for FAQ links DIYe
   assert.doesNotMatch(apply, /budget|investment|invest\b|revenue<|video spend/i);
   assert.equal(Q5.filter((v) => apply.includes(`value="${v}"`)).length, 0, 'the readiness step is gone');
   assert.match(apply, /Who is this for\?[\s\S]*?<a href="https:\/\/www\.skool\.com\/jonmac"[^>]*>AI Video Lab on Skool<\/a>/);
-  for (const s of ['No mandatory monthly fee to us', 'Zero markup', 'keep the studio, templates, SOPs and accounts', 'We don’t promise views or income']) assert.ok(apply.includes(s), s);
+  for (const s of ['No monthly retainer to us', 'Zero markup', 'keep the studio, templates, SOPs and accounts', 'We don’t promise views or income']) assert.ok(apply.includes(s), s);
 });
 
 test('form API: fit answers gate like the doc, video spend optional, readiness uses the new question', async () => {

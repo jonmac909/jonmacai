@@ -75,7 +75,7 @@ test('popup (v2 batch 2, 2026-12-12): 10 questions in order with the exact wordi
   assert.match(m, /<p class="aqhelp">One line is fine, for example: Coaching program, \$3,000\.<\/p><input class="ain" type="text" name="offer" id="a-offer" [^>]*minlength="3" maxlength="200"/);
   assert.match(m, /<p class="aqhelp">YouTube, Instagram, TikTok, or website\. Jon’s team reviews it before your call\.<\/p><input [^>]*placeholder="youtube\.com\/@yourchannel">/);
   assert.match(m, /<p class="aqhelp">So Jon’s team knows who they’re talking to\.<\/p>/);
-  assert.match(m, /<p class="aqhelp">MacFrames is installed inside your business in 7 days\. You own it, with no mandatory monthly fee to us and optional support after install\.<\/p>/);
+  assert.match(m, /<p class="aqhelp">MacFrames is installed inside your business in 7 days\. You own it, with no monthly retainer to us\.<\/p>/);
   assert.match(m, /name="first_name" autocomplete="given-name"[\s\S]*name="last_name" autocomplete="family-name"/, 'first + last on one screen');
   assert.match(m, /<select class="ain acc" id="a-cc" name="cc" autocomplete="tel-country-code"><option value="US:1">United States \+1<\/option>/);
   assert.match(m, /data-id="phone"[\s\S]*?<input type="checkbox" name="sms_consent" value="1" aria-describedby="consent-fine">[\s\S]*?data-id="revenue"/, 'the consent box stays on the cell number screen');

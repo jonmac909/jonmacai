@@ -50,7 +50,10 @@ test('dark + blue design on /apply, /apply/booked, /apply/spec, /demo/* and 404'
     demo: demoPage({ slug: 'sample-preview', first_name: 'Mike', company: 'Acme', outlier_json: '{"title":"T"}', thumbs_json: '[]', bullets_json: '[]', hook: 'h' }, 'https://cal.com/x'),
     nf: notFoundPage(),
   };
-  for (const [k, h] of Object.entries(pages)) assert.deepEqual(pageProblems(h), [], `${k} passes`);
+  for (const [k, h] of Object.entries(pages)) {
+    assert.deepEqual(pageProblems(h), [], `${k} passes`);
+    assert.doesNotMatch(h, /\$500\/month|optional support|support and tuning|mandatory monthly fee|support after install/i, `${k} has no optional retainer`);
+  }
   assert.equal(specPage(MF_PATHS), pages.spec); assert.equal(bookedPage({}, MF_PATHS), pages.booked); // served on macframes.io
 });
 
