@@ -2,6 +2,7 @@ import { handleApi } from './api.js';
 import { handleCron, trackCollectRoute, trackIngestRoute } from './cron.js';
 import { META_RUN_PATHS, metaJobRoute } from './traffic/ads_meta.js';
 import { TRACK_COLLECT_PATH, TRACK_INGEST_PATH } from './trackv2_collect.js';
+import { routeHost, withHost } from './previewhost.js';
 import { readSession } from './auth.js';
 import { withTeamCookie } from './trackfilter.js';
 import { handleCall } from './call.js';
@@ -154,7 +155,9 @@ export default {
     // Only the separate preview Worker (wrangler --env preview, its own D1) answers on workers.dev.
     if (url.hostname.endsWith('.workers.dev') && env.PREVIEW !== '1') return new Response('Not found', { status: 404 });
     // macframes.io and www (Worker custom domains): only the MacFrames funnel, before any other route (src/b2b.js macframesSite).
-    if (MF_HOSTS.has(url.hostname.replace(/\.$/, ''))) return macframesSite(request, env, ctx, url); // a trailing-dot Host (macframes.io.) too
+    // A preview Worker may answer as macframes.io for the TST-14 link compare (X-Preview-Host, src/previewhost.js); real hosts ignore it.
+    const host = routeHost(request, url, env);
+    if (MF_HOSTS.has(host.replace(/\.$/, ''))) return macframesSite(request, env, ctx, withHost(url, host)); // a trailing-dot Host (macframes.io.) too
     // Track v2 collectors' own invocation, called by the cron through the SELF service binding (src/cron.js).
     if (url.pathname === TRACK_COLLECT_PATH) return trackCollectRoute(request, env);
     if (url.pathname === TRACK_INGEST_PATH) return trackIngestRoute(request, env);
