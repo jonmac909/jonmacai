@@ -12,20 +12,22 @@ export const ATTR_CHUNK = 200;
 // (identify + recalcPerson), so a large Commas / Skool back-fill stays under D1's per-invocation query limit; the rest
 // wait for ATTR-RECALC, which also retries any payment whose link failed.
 export const LINK_CHUNK = 25;
+const DONE = '~'; // a step's cursor once it has finished this pass
 
 registerJob('ATTR-RECALC', {
   slot: '0 10 * * *', // nightly (10:00 UTC = 03:00 PDT)
   note: 'links payments with no person (LINK_CHUNK a run), then tt_credits from frozen tt_order_credits; Last/First click + Linear (traced %)',
   async run({ env, db, cursor, dryRun, nowMs }) {
+    // Each step keeps its own place in the pass; a step that is DONE waits until the other one finishes too.
     // 1. payments with an email and no person yet: a back-fill past LINK_CHUNK, or a link that failed before.
     const linkAfter = cursor?.link || '';
-    const open = (await db.prepare('SELECT id, email, source, person_id, is_test FROM tt_payments WHERE id > ? AND person_id IS NULL AND email IS NOT NULL AND is_test = 0 ORDER BY id LIMIT ?')
+    const open = linkAfter === DONE ? [] : (await db.prepare('SELECT id, email, source, person_id, is_test FROM tt_payments WHERE id > ? AND person_id IS NULL AND email IS NOT NULL AND is_test = 0 ORDER BY id LIMIT ?')
       .bind(linkAfter, LINK_CHUNK).all()).results;
     const link = dryRun ? { linked: 0, failed: 0 } : await linkNewPayments(env, open, { nowMs });
-    const linkNext = open.length < LINK_CHUNK ? null : open[open.length - 1].id;
+    const linkNext = open.length < LINK_CHUNK ? DONE : open[open.length - 1].id;
     // 2. credits, chunked by payment id
     const after = cursor?.after || '';
-    const pays = (await db.prepare('SELECT id, person_id FROM tt_payments WHERE id > ? AND person_id IS NOT NULL ORDER BY id LIMIT ?')
+    const pays = after === DONE ? [] : (await db.prepare('SELECT id, person_id FROM tt_payments WHERE id > ? AND person_id IS NOT NULL ORDER BY id LIMIT ?')
       .bind(after, ATTR_CHUNK).all()).results;
     const people = [...new Set(pays.map((p) => p.person_id))];
     let rows = 0;
@@ -35,9 +37,9 @@ registerJob('ATTR-RECALC', {
       rows += r.rows;
       frozen += r.frozen;
     }
-    const next = pays.length < ATTR_CHUNK ? null : pays[pays.length - 1].id;
+    const next = pays.length < ATTR_CHUNK ? DONE : pays[pays.length - 1].id;
     return { items: rows, counts: { unlinked: open.length, linked: link.linked, link_failed: link.failed, people: people.length, rows, frozen },
-      cursor: next || linkNext ? { after: next, link: linkNext } : null };
+      cursor: next === DONE && linkNext === DONE ? null : { after: next, link: linkNext } };
   },
 });
 

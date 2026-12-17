@@ -3,7 +3,7 @@
 // ManyChat keyword links (F84) and the Meta ads URL-parameter template. Tables: tt_links, tt_clicks (migration 0087).
 // Codes, cx ids and destinations never change after creation (Jon's brief + FIX8 fault 7); delete is soft.
 import { clickFlags, hasTeamCookie, isPrefetch, edgeCols } from '../trackfilter.js';
-import { RESERVED, BUILT_IN_SLUGS, WIDE_SLUG_ROUTES, APEX_PREFIXES, listRoutes, routeRefusal } from '../skoolroutes.js';
+import { RESERVED, BUILT_IN_SLUGS, WIDE_SLUG_ROUTES, APEX_PREFIXES, OTHER_ROUTES, listRoutes, routeRefusal } from '../skoolroutes.js';
 import { SIGNUP_PATHS } from '../signup.js';
 import { dayLocal } from './time.js';
 
@@ -70,12 +70,12 @@ function labelsOf(input) {
   return { source: clean(input.source), medium: m, campaign: clean(input.campaign), content: clean(input.content), term: clean(input.term) };
 }
 
-// Vanity path: [a-z0-9_/-], 1-64, lower-case, never a hub route, word link or reserved name (TDD 4.3). A saved path gets
-// its own exact route jonmac.ai/<path> (links_api.js, src/skoolroutes.js), so it is also refused when worker.js passes it
+// Vanity path: [a-z0-9_/-], 3-64, lower-case, never a hub route, word link or reserved name (TDD 4.3). A saved path gets
+// its own route jonmac.ai/<path>* (links_api.js, src/skoolroutes.js), so it is also refused when worker.js passes it
 // to the main site first (APEX prefixes, sign-up pages) or another worker's route / an apex page holds it (env given).
 export async function vanityProblem(db, path, env = null) {
   const p = String(path || '').trim().toLowerCase().replace(/^\/+|\/+$/g, '');
-  if (!/^[a-z0-9_/-]{1,64}$/.test(p)) return 'Path must be 1-64 characters a-z, 0-9, _, - or /';
+  if (!/^[a-z0-9_/-]{3,64}$/.test(p)) return 'Path must be 3-64 characters a-z, 0-9, _, - or /';
   const first = p.split('/')[0];
   if (LINK_RESERVED.has(first) || RESERVED.has(first)) return `"${first}" is a reserved path`;
   // Built-in short/social links and widened slug routes are wildcards matched first in worker.js (jonmac.ai/<slug>*).
@@ -89,7 +89,14 @@ export async function vanityProblem(db, path, env = null) {
   if (hit) return `"${p}" would clash with the link /${hit.w}`;
   const used = await db.prepare('SELECT id FROM tt_links WHERE host = ? AND path = ?').bind(LINK_HOST, p).first();
   if (used) return `"${p}" is taken`;
-  return routeRefusal(env, p, await listRoutes(env));
+  // Its route is jonmac.ai/<path>*, so it must not be the start of a known page, link or other app's route either.
+  const routes = await listRoutes(env);
+  const known = [...LINK_RESERVED, ...RESERVED, ...BUILT_IN_SLUGS, ...WIDE_SLUG_ROUTES, ...APEX_PREFIXES, ...SIGNUP_PATHS,
+    ...(words.results || []).map((r) => String(r.w || '').toLowerCase()),
+    ...[...OTHER_ROUTES, ...(routes || [])].map((r) => String(r?.pattern || '')).filter((x) => x.startsWith(`${LINK_HOST}/`)).map((x) => x.slice(LINK_HOST.length + 1).replace(/\*$/, ''))];
+  const under = known.find((k) => k !== p && k.startsWith(p));
+  if (under) return `"${p}" would catch jonmac.ai/${under}`;
+  return routeRefusal(env, p, routes);
 }
 
 // Create one link. input: { type: 'utm'|'smart', destination, source, medium, campaign, content, term, path, name, placement,
@@ -242,13 +249,21 @@ async function fallbackUrl(db) {
   return parseHttp(r?.value) ? r.value : FALLBACK_URL;
 }
 
+// True when a vanity path (live or archived) is a prefix of the URL path, so its route jonmac.ai/<path>* brought it here.
+export async function underVanity(db, pathname) {
+  const p = String(pathname || '').slice(1).toLowerCase();
+  const r = await db.prepare("SELECT 1 AS y FROM tt_links WHERE host = ? AND kind = 'smart' AND path IS NOT NULL AND substr(?, 1, length(path)) = path LIMIT 1")
+    .bind(LINK_HOST, p).first().catch(() => null);
+  return !!r;
+}
+
 // GET/HEAD /l/<code> (or a vanity path when vanity = true). null when the path is not a link (vanity only).
 export async function linkRedirect(request, env, ctx, url, { vanity = false } = {}) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return vanity ? null : new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
   const db = env.DB;
   let link = null;
   if (vanity) {
-    const p = url.pathname.slice(1).replace(/\/+$/, '').toLowerCase();
+    const p = url.pathname.slice(1).replace(/\/$/, '').toLowerCase(); // only /<path> or /<path>/
     if (!/^[a-z0-9_/-]{1,64}$/.test(p)) return null;
     try { link = await findLink(db, 'path', p); } catch { return null; }
     if (!link) return null;

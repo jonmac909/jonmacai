@@ -24,7 +24,7 @@ import { withOptinVisit } from './optinvisits.js';
 // Root tracker links whose wrangler.jsonc route is <slug>* (so ?utm_source= links reach us); other paths under them pass to the main site.
 import { handleTraffic, isTrafficPath } from './traffic/index.js';
 import { runTrafficCron } from './traffic/jobs.js';
-import { linkRedirect } from './traffic/links.js';
+import { linkRedirect, underVanity } from './traffic/links.js';
 import { routeB2B, sendDueReminders, retryFailedCancels, macframesSite, MF_HOSTS } from './b2b.js';
 import { sendDueSms } from './sms_flow.js';
 import { emilyCallsApi, PAGE_PATH as EMILY_PAGE, API_PATH as EMILY_API } from './emily_calls.js';
@@ -109,6 +109,10 @@ async function byteRange(request, response, type) {
 const notFound = () => new Response('Not found', { status: 404 });
 // A dashboard page: signed in gets the page plus the jm_team cookie (its later clicks on our links are never counted
 // on Track, src/trackfilter.js); signed out gets the sign-in page.
+// The main site (APEX) answers this request as it is: same method, headers and body.
+async function apexPass(request, env) {
+  try { return await env.APEX.fetch(request); } catch (err) { console.error('apex pass-through', err.message); return new Response('Bad gateway', { status: 502 }); }
+}
 async function signedInPage(request, env, page, login) {
   return (await readSession(request, env)) ? withTeamCookie(request, await asset(request, env, page)) : asset(request, env, login);
 }
@@ -184,7 +188,7 @@ export default {
     if (url.pathname.startsWith('/s/')) return skoolRedirect(request, env, ctx);
     if (url.pathname === '/skool' || url.pathname === '/skool/') return skoolHome(request, env, ctx); // jonmac.ai/skool -> AI Video Lab
     // Video description pages /free, /waitlist, /sponsor (t_fdf764ab90b54efd, src/signup.js); other paths under their wildcard routes go to the main site below.
-    { const page = await signupRoute(request, env); if (page) return withOptinVisit(request, env, ctx, page); } // GET /free, /waitlist logged; POST and /sponsor unchanged
+    { const page = await signupRoute(request, env, ctx); if (page) return withOptinVisit(request, env, ctx, page); } // GET /free, /waitlist logged; POST and /sponsor unchanged
     // Unlisted Reviewer Bonus Vault (Jon 2026-11-27): static page + 3 allowlisted downloads, X-Robots-Tag noindex.
     if (url.pathname === REVIEWER_VAULT || url.pathname.startsWith(`${REVIEWER_VAULT}/`)) {
       if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -298,11 +302,14 @@ export default {
         if (known || dbDown) return skoolRedirect(request, env, ctx);
       }
       // The built-in routes are wildcards (jonmac.ai/x* so /x?fbclid=1 reaches us); any other path under them is the main site's, unchanged.
-      if (env.APEX && [...SOCIAL_SLUGS, ...APEX_PREFIXES, ...WIDE_SLUG_ROUTES, ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
-        try { return await env.APEX.fetch(request); } catch (err) { console.error('apex pass-through', err.message); return new Response('Bad gateway', { status: 502 }); }
+      if (env.APEX && [...SOCIAL_SLUGS, ...APEX_PREFIXES, ...WIDE_SLUG_ROUTES, ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) return apexPass(request, env);
+      // Callix smart-link vanity paths (F7 AC2): only after every existing link and route above missed. Only /<path> and
+      // /<path>/ are the link; any other path under its route (jonmac.ai/<path>*) is the main site's, unchanged.
+      if (env.DB) {
+        const hit = await linkRedirect(request, env, ctx, url, { vanity: true }).catch(() => null);
+        if (hit) return hit;
+        if (env.APEX && await underVanity(env.DB, url.pathname)) return apexPass(request, env);
       }
-      // Callix smart-link vanity paths (F7 AC2): only after every existing link and route above missed.
-      if (env.DB) { const hit = await linkRedirect(request, env, ctx, url, { vanity: true }).catch(() => null); if (hit) return hit; }
       return new Response('Not found', { status: 404 });
     }
     if (url.pathname.startsWith(FILE_PREFIX)) return serveProofFile(request, env);

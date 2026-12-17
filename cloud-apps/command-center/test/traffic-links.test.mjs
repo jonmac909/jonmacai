@@ -255,7 +255,7 @@ test('planted: vanity paths the main site catches first (join*, call*, free*, ap
   assert.equal(await vanityProblem(db, 'spring-offer'), null);
 });
 
-test('planted: a saved vanity path gets its own jonmac.ai/<path> route (the Skool slug routes API), re-made by the sync, removed on delete', async () => {
+test('planted: a saved vanity path gets its own jonmac.ai/<path>* route (the Skool slug routes API), re-made by the sync, kept on delete', async () => {
   const { db, env } = await setup();
   const routes = [{ id: 'r0', pattern: 'jonmac.ai/*', script: 'elevateapp' }];
   const real = globalThis.fetch;
@@ -269,12 +269,12 @@ test('planted: a saved vanity path gets its own jonmac.ai/<path> route (the Skoo
   };
   try {
     Object.assign(env, { ROUTES_LIVE: '1', CF_ROUTES_TOKEN: 't', CF_ZONE_ID: 'z' });
-    const mine = (p) => routes.some((r) => r.pattern === `jonmac.ai/${p}` && r.script === 'jonmac-command-center');
+    const mine = (p) => routes.some((r) => r.pattern === `jonmac.ai/${p}*` && r.script === 'jonmac-command-center');
     const made = await call(env, 'POST', '/traffic/api/links', { as: 'qc', body: { type: 'smart', destination: 'https://jonmac.ai/free', path: 'spring-offer' } });
     assert.equal(made.status, 201, JSON.stringify(made.body));
     assert.equal(made.body.route?.route, 'created');
     assert.ok(mine('spring-offer'));
-    assert.ok(!routes.some((r) => r.script === 'jonmac-command-center' && /\*/.test(r.pattern)), 'no wildcard route');
+    assert.deepEqual(routes.filter((r) => r.script === 'jonmac-command-center').map((r) => r.pattern), ['jonmac.ai/spring-offer*'], 'only the path\'s own route, never a wide one');
     routes.splice(1); // a deploy drops API-made routes: the sync puts the path back
     assert.ok((await syncSlugRoutes(env)).created.includes('spring-offer'));
     assert.ok(mine('spring-offer'));
@@ -285,9 +285,15 @@ test('planted: a saved vanity path gets its own jonmac.ai/<path> route (the Skoo
     const moved = await call(env, 'PATCH', `/traffic/api/links/${made.body.link.id}`, { as: 'qc', body: { path: 'summer-offer' } });
     assert.equal(moved.body.route?.route, 'created');
     assert.ok(mine('summer-offer') && !mine('spring-offer'));
+    // TDD 4.3: an archived link's vanity URL keeps redirecting (old posts), and the sync keeps its route.
     const del = await call(env, 'DELETE', `/traffic/api/links/${made.body.link.id}`, { as: 'qc' });
-    assert.equal(del.body.route?.route, 'removed');
-    assert.ok(!mine('summer-offer'));
+    assert.equal(del.status, 200);
+    assert.ok(mine('summer-offer'), 'route kept on delete');
+    clearLinkCache();
+    assert.equal((await go(env, '/summer-offer')).status, 302, 'archived vanity URL still redirects');
+    routes.splice(1);
+    assert.ok((await syncSlugRoutes(env)).created.includes('summer-offer'));
+    assert.ok(mine('summer-offer'));
   } finally { globalThis.fetch = real; }
 });
 
@@ -309,4 +315,42 @@ test('planted: links use the workspace in use; name and destination have length 
   assert.equal((await autoLinks(db, pieces, { defaultDestination: 'https://jonmac.ai/free' })).length, 1);
   const after = await db.prepare('SELECT short_code FROM tr_pieces WHERE id = ?').bind(pieces[0].id).first();
   assert.equal(after.short_code, pieces[0].short_code, 'Track v2 keeps its own go link');
+});
+
+// ---- planted (review e4a9d009) ----
+test('planted: a vanity URL with ?fbclid= or a trailing slash is the link; a longer path under its route reaches the main site unchanged', async () => {
+  const { db, env } = await setup();
+  const seen = [];
+  env.APEX = { async fetch(req) { seen.push({ method: req.method, url: req.url, body: await req.text(), h: req.headers.get('X-Test') }); return new Response('main site', { status: 207, headers: { 'X-From': 'apex' } }); } };
+  await createLink(db, { type: 'smart', destination: 'https://jonmac.ai/free', path: 'spring-offer' });
+  const q = await go(env, '/spring-offer?fbclid=abc');
+  assert.equal(q.status, 302);
+  assert.match(q.headers.get('Location'), /fbclid=abc/);
+  assert.equal((await go(env, '/spring-offer/')).status, 302);
+  const clicks = await n(db, 'SELECT COUNT(*) AS n FROM tt_clicks');
+  assert.equal(clicks, 2);
+  const waits = [];
+  const r = await worker.fetch(new Request('https://jonmac.ai/spring-offer-terms/a?x=1', { method: 'POST', body: 'k=v', headers: { 'X-Test': 'y' }, redirect: 'manual' }), env, { waitUntil: (p) => waits.push(p) });
+  await Promise.all(waits);
+  assert.deepEqual([r.status, r.headers.get('X-From'), await r.text()], [207, 'apex', 'main site']);
+  assert.deepEqual(seen, [{ method: 'POST', url: 'https://jonmac.ai/spring-offer-terms/a?x=1', body: 'k=v', h: 'y' }]);
+  assert.equal((await go(env, '/spring-offer//')).status, 207, 'only /<path> and /<path>/ are the link');
+  assert.equal(await n(db, 'SELECT COUNT(*) AS n FROM tt_clicks'), clicks, 'pass-through is never a click');
+  assert.equal((await go(env, '/autumn-sale')).status, 404, 'a path under no vanity route is unchanged');
+});
+
+test('planted: vanity paths shorter than 3 or the start of a known page, link or app route are refused', async () => {
+  const { db } = await setup();
+  await db.prepare("INSERT INTO skool_links (slug, title, created_at) VALUES ('springtime', 'Spring', '2026-12-01')").run();
+  assert.match(await vanityProblem(db, 'ab'), /3-64/);
+  for (const p of ['sea', 'dashb', 'gener', 'wait', 'spring']) assert.match(await vanityProblem(db, p), /would catch|would go to/, p);
+  assert.equal(await vanityProblem(db, 'spring-offer'), null);
+});
+
+test('planted: tt_clicks lookups by visitor use an index (form identify, attribution)', async () => {
+  const { db } = await setup();
+  for (const sql of ["SELECT MIN(at) AS f FROM tt_clicks WHERE visitor_id = 'a'", "SELECT * FROM tt_clicks WHERE visitor_id IN ('a', 'b')"]) {
+    const plan = (await db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()).results.map((r) => r.detail).join(' | ');
+    assert.match(plan, /tt_clicks_visitor/, plan);
+  }
 });

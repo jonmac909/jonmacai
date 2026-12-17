@@ -160,10 +160,12 @@ export const TEMPLATES = [
   { n: 12, id: 'lead-journeys', name: 'Lead journeys', type: 'journeys', grouping: 'Click paths', columns: ['Path', 'Buyers', 'Sales', 'Net revenue', 'Revenue per customer', 'Clicks per buyer', 'Days to buy'], built: true },
 ];
 
-const UNASSIGNED = 'Unassigned refunds (Skool)';
-const UNASSIGNED_SQL = `SELECT p.currency, COUNT(*) AS n, SUM(p.net_cents) AS net_cents FROM tt_payments p
-  WHERE p.ws = ?1 AND p.is_test = 0 AND p.kind IN ('refund', 'chargeback') AND p.person_id IS NULL AND p.source = 'skool'
-    AND p.day_local BETWEEN ?2 AND ?3 GROUP BY p.currency`;
+// Reversals no sale nets: Skool's month-level ones (no contact) and Commas ones that name no original payment.
+const UNASSIGNED = (source) => `Unassigned refunds (${source === 'skool' ? 'Skool' : 'Commas'})`;
+const UNASSIGNED_SQL = `SELECT p.source, p.currency, COUNT(*) AS n, SUM(p.net_cents) AS net_cents FROM tt_payments p
+  WHERE p.ws = ?1 AND p.is_test = 0 AND p.kind IN ('refund', 'chargeback') AND p.day_local BETWEEN ?2 AND ?3
+    AND ((p.source = 'skool' AND p.person_id IS NULL) OR (p.source = 'commas' AND p.refund_of IS NULL))
+  GROUP BY p.source, p.currency ORDER BY p.source DESC, p.currency`;
 
 // Template 9 Total sales: one row per sale, credited source by model, newest first, pages of 100.
 export async function totalSales(db, { ws = HOME_WS, from, to, model, page = 0, business = null, nowMs = Date.now() }) {
@@ -188,7 +190,7 @@ export async function totalSales(db, { ws = HOME_WS, from, to, model, page = 0, 
   return {
     template: 9, type: 'sales', from, to, model, page: off / PAGE, more: rows.results.length > PAGE,
     rows: rows.results.slice(0, PAGE), totals: totals.results,
-    unassigned_refunds: unassigned.results.map((u) => ({ label: UNASSIGNED, ...u })),
+    unassigned_refunds: unassigned.results.map((u) => ({ label: UNASSIGNED(u.source), ...u })),
   };
 }
 
@@ -230,13 +232,17 @@ export async function leadJourneys(db, { ws = HOME_WS, from, to, tags = null, no
     db.prepare(`${sql} GROUP BY b.currency`).bind(ws, from, to, tagArg),
     db.prepare(UNASSIGNED_SQL).bind(ws, from, to),
   ]);
-  const unRows = unassigned.results.map((u) => ({ path: UNASSIGNED, currency: u.currency, buyers: 0, sales: 0, net_cents: u.net_cents, rev_per_customer_cents: null, clicks_per_buyer: 0, days_to_buy: null }));
+  const unRows = unassigned.results.map((u) => ({ path: UNASSIGNED(u.source), currency: u.currency, buyers: 0, sales: 0, net_cents: u.net_cents, rev_per_customer_cents: null, clicks_per_buyer: 0, days_to_buy: null }));
   const totals = total.results.map((t) => {
-    const u = unassigned.results.find((x) => x.currency === t.currency);
-    const net = t.net_cents + (u?.net_cents || 0);
+    const net = t.net_cents + unassigned.results.filter((x) => x.currency === t.currency).reduce((a, x) => a + x.net_cents, 0);
     return { ...t, path: 'Total', net_cents: net, rev_per_customer_cents: t.buyers ? Math.trunc(net / t.buyers) : null };
   });
-  for (const u of unassigned.results) if (!totals.find((t) => t.currency === u.currency)) totals.push({ path: 'Total', currency: u.currency, buyers: 0, sales: 0, net_cents: u.net_cents, rev_per_customer_cents: null, clicks_per_buyer: 0, days_to_buy: null });
+  for (const u of unassigned.results) {
+    if (total.results.some((t) => t.currency === u.currency)) continue; // already in that currency's total
+    const t = totals.find((x) => x.currency === u.currency);
+    if (t) t.net_cents += u.net_cents;
+    else totals.push({ path: 'Total', currency: u.currency, buyers: 0, sales: 0, net_cents: u.net_cents, rev_per_customer_cents: null, clicks_per_buyer: 0, days_to_buy: null });
+  }
   return { template: 12, type: 'journeys', from, to, rows: [...rows.results, ...unRows], totals };
 }
 

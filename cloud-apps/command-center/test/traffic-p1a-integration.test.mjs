@@ -119,3 +119,63 @@ test('planted: a visitor clicks a tracked link, signs up on /free, then pays on 
   assert.equal(credit.ad_id, 'ad9');
   assert.match(credit.touch_session_id, /^clk:/, 'credited to the link click');
 });
+
+// ---- planted (review e4a9d009) ----
+test('planted: /free redirects without waiting on identify; identify runs in waitUntil', async () => {
+  const { db, env } = await makeEnv();
+  const BROWSER = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148';
+  const { link } = await createLink(db, { type: 'smart', destination: 'https://jonmac.ai/free' });
+  const url = new URL(`https://jonmac.ai/l/${link.code}`);
+  const click = await linkRedirect(new Request(url, { headers: { 'User-Agent': BROWSER } }), env, null, url);
+  const vid = /tt_vid=([^;]+)/.exec(click.headers.get('Set-Cookie'))[1];
+  const waits = [];
+  const form = await signupRoute(new Request('https://jonmac.ai/free', { method: 'POST', body: 'email=late%40example.com',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: `tt_vid=${vid}`, 'User-Agent': BROWSER } }), env, { waitUntil: (p) => waits.push(p) });
+  assert.equal(form.status, 303);
+  assert.equal(waits.length, 1, 'identify handed to waitUntil');
+  await Promise.all(waits);
+  assert.ok((await db.prepare('SELECT person_id FROM tt_visitors WHERE id = ?').bind(vid).first())?.person_id, 'identify still ties the visitor');
+});
+
+test('planted: a Commas refund that names no original is an unassigned refund in the totals and never its own order', async () => {
+  const { db, env } = await makeEnv();
+  const at = Date.parse('2026-12-09T18:00:00Z');
+  await db.prepare("INSERT INTO tt_visitors (id, ws, reg_domain, person_id, first_seen_at, last_seen_at) VALUES ('v_r', 'jonmac', 'jonmac.ai', NULL, ?, ?)").bind(at, at).run();
+  const { person_id: pid } = await identify(db, { visitorId: 'v_r', identifiers: { email: 'r@buyer.test' }, at });
+  await db.prepare(`INSERT INTO tt_sessions (id, ws, visitor_id, person_id, started_at, last_at, day_local, landing_url, utm_source, utm_medium)
+    VALUES ('s_r', 'jonmac', 'v_r', ?, ?, ?, '2026-12-09', 'https://jonmac.ai/apply?utm_source=facebook&utm_medium=paid', 'facebook', 'paid')`).bind(pid, at, at).run();
+  const commas = async (u) => new Response(JSON.stringify({ pagination: { has_more: false }, transactions: new URL(u).searchParams.get('page') === '1' ? [
+    { id: 'tr1', transaction_date: '2026-12-10T18:00:00Z', amount: 100, product: { id: 'p', name: 'Course' }, fan: { email: 'r@buyer.test' } },
+    { id: 'tr2', type: 'refund', transaction_date: '2026-12-11T18:00:00Z', amount: 40, product: { id: 'p', name: 'Course' }, fan: { email: 'r@buyer.test' } },
+  ] : [] }), { status: 200 });
+  await ingestCommas({ ...env, COMMAS_API_KEY: 'k' }, { fetchFn: commas });
+  await runJob(env, 'ATTR-RECALC');
+  const r = await db.prepare("SELECT kind, refund_of, net_cents FROM tt_payments WHERE id = 'commas:tr2'").first();
+  assert.deepEqual([r.kind, r.refund_of, r.net_cents], ['refund', null, -4000]);
+  const t = await totalSales(db, { from: '2026-12-01', to: '2026-12-15', model: 'last_click' });
+  assert.deepEqual(t.unassigned_refunds.map((u) => [u.label, u.currency, u.net_cents]), [['Unassigned refunds (Commas)', 'USD', -4000]]);
+  assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM tt_order_credits WHERE order_id = 'commas:tr2'").first()).n, 0, 'no order of its own');
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tt_credits WHERE value_cents < 0').first()).n, 0, 'no negative credits on touches');
+});
+
+test('planted: ATTR-RECALC never redoes a step that already finished this pass', async () => {
+  const { db, env } = await makeEnv();
+  for (let i = 0; i < 205; i++) {
+    await db.prepare(`INSERT INTO tt_payments (id, ws, event_id, person_id, source, external_id, kind, at, day_local, product, gross_cents,
+      cash_cents, refund_cents, net_cents, is_test, currency, business, email) VALUES (?, 'jonmac', ?, 'pe_1', 'commas', ?, 'purchase', ?,
+      '2026-12-10', 'Course', 100, 100, 0, 100, 0, 'USD', 'jonmac', 'a@x.test')`).bind(`z${String(i).padStart(3, '0')}`, `ev_z${i}`, `ext_z${i}`, AT).run();
+  }
+  const sqls = [];
+  const spy = new Proxy(db, { get(t, k) {
+    if (k === 'prepare') return (sql) => { sqls.push(sql); return t.prepare(sql); };
+    const v = t[k]; return typeof v === 'function' ? v.bind(t) : v;
+  } });
+  const e = { ...env, DB: spy };
+  const first = await runJob(e, 'ATTR-RECALC');
+  assert.ok(first.ok && first.cursor, JSON.stringify(first));
+  sqls.length = 0;
+  const second = await runJob(e, 'ATTR-RECALC');
+  assert.ok(second.ok, JSON.stringify(second));
+  assert.equal(second.cursor, null, 'the pass ends');
+  assert.equal(sqls.filter((s) => /person_id IS NULL AND email IS NOT NULL/.test(s)).length, 0, 'the finished link step is not run again');
+});

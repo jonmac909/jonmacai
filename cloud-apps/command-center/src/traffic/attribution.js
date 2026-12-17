@@ -4,6 +4,7 @@
 // to tt_order_credits at the order's first payment and never rewritten. Later payments copy them; recalc only refreshes labels.
 import { writeBatches } from './jobs.js';
 import { hasTable } from './time.js';
+import { REVERSALS } from './payments.js';
 
 export const MODELS = ['last_click', 'first_click', 'linear', 'time_decay', 'u_shaped'];
 export const P1A_MODELS = ['last_click', 'first_click', 'linear'];
@@ -198,6 +199,7 @@ export async function recalcPerson(db, personId, { nowMs = Date.now(), models = 
   let rowsN = 0;
   let frozenN = 0;
   for (const p of pays) {
+    if (REVERSALS.includes(p.kind) && !p.refund_of) continue; // names no original: an unassigned refund in the views, never its own order
     let orderId = orderIdOf(p);
     if (p.refund_of) {
       const orig = byId.get(p.refund_of) || (await db.prepare('SELECT id, first_purchase_id FROM tt_payments WHERE id = ?').bind(p.refund_of).first());

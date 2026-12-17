@@ -151,7 +151,7 @@ function backTo(next, v, cookie) {
   return new Response(null, { status: 303, headers: h });
 }
 
-async function signup(request, env, list) {
+async function signup(request, env, list, ctx) {
   const b = await readForm(request);
   if (!b) return new Response('Too large', { status: 413, headers: { 'Cache-Control': 'no-store' } });
   const v = cleanV(b.v);
@@ -191,7 +191,7 @@ async function signup(request, env, list) {
         .bind(vid, res.email, savedAt).run();
     } catch { /* tr_visitors absent in older schemas; never fail sign-up or log email */ }
   }
-  await identifyForm(env.DB, request, res.email); // Callix: the visitor's earlier link clicks become this person's touches
+  { const t = identifyForm(env.DB, request, res.email); if (ctx?.waitUntil) ctx.waitUntil(t); else await t; } // Callix: the visitor's earlier link clicks become this person's touches
   const cookie = await freeCookie(env);
   if (list === 'free') return backTo(next, v, cookie);
   const page = thanksPage(list); // waitlist: the thank-you page, and the guides open too
@@ -216,7 +216,7 @@ function sponsorPage() {
 
 // The paths this file answers; anything else returns null so the caller carries on.
 export const SIGNUP_PATHS = ['free', 'waitlist', 'sponsor'];
-export async function signupRoute(request, env) {
+export async function signupRoute(request, env, ctx) {
   const url = new URL(request.url);
   const m = /^\/(free|waitlist|sponsor)\/?$/.exec(url.pathname);
   if (!m) return null;
@@ -224,7 +224,7 @@ export async function signupRoute(request, env) {
   const allowed = name === 'sponsor' ? ['GET', 'HEAD'] : ['GET', 'HEAD', 'POST'];
   if (!allowed.includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: allowed.join(', ') } });
   if (name === 'sponsor') return sponsorPage();
-  if (request.method === 'POST') return signup(request, env, name);
+  if (request.method === 'POST') return signup(request, env, name, ctx);
   if (name === 'free') return hubPage(request, env);
   return waitlistPage({ v: cleanV(url.searchParams.get('v')) });
 }

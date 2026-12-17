@@ -73,6 +73,9 @@ export async function shortWords(request, env) {
   return p;
 }
 export const wordPattern = (word) => `${HOST}/${word}*`; // a word's wildcard route, like jonmac.ai/neon*
+// A Callix vanity path's route, jonmac.ai/<path>* (so /<path>?fbclid=.. and /<path>/ reach us); worker.js passes any
+// longer path under it to the main site unchanged.
+export const vanityPattern = (path) => `${HOST}/${path}*`;
 export const SHORT_SLUGS = Object.keys(SHORT_VARIANTS);
 export const BUILT_IN_SLUGS = [...SOCIAL_SLUGS, ...SHORT_SLUGS]; // wildcard routes in wrangler.jsonc, never a slug route
 // Slugs whose wrangler route was widened to <slug>*: worker.js passes any other path under them to the main site.
@@ -158,8 +161,7 @@ export async function ensureSlugRoute(env, slug, routes, pattern = patternOf(slu
 }
 
 // Removes this worker's route for the slug (no delete API for links yet). {route: 'removed' | 'absent' | 'dry-run'}.
-export async function removeSlugRoute(env, slug) {
-  const pattern = patternOf(slug);
+export async function removeSlugRoute(env, slug, pattern = patternOf(slug)) {
   if (!live(env) || !env.CF_ROUTES_TOKEN || !env.CF_ZONE_ID) return { route: 'dry-run', pattern };
   const hit = (await cf(env, '')).find((r) => r.pattern === pattern && r.script === SCRIPT);
   if (!hit) return { route: 'absent', pattern };
@@ -195,14 +197,15 @@ export async function syncSlugRoutes(env) {
     catch (err) { skipped.push(word); console.error('route sync create failed', word, err.message); continue; }
     created.push(word);
   }
-  // Callix smart-link vanity paths (src/traffic/links.js): one exact route each, like a slug.
+  // Callix smart-link vanity paths (src/traffic/links.js): one jonmac.ai/<path>* route each. Archived links keep theirs
+  // (TDD 4.3: old posts keep working).
   let paths = [];
-  try { paths = (await env.DB.prepare("SELECT path FROM tt_links WHERE kind = 'smart' AND host = ? AND path IS NOT NULL AND deleted_at IS NULL").bind(HOST).all()).results || []; } catch { /* no table yet */ }
+  try { paths = (await env.DB.prepare("SELECT path FROM tt_links WHERE kind = 'smart' AND host = ? AND path IS NOT NULL").bind(HOST).all()).results || []; } catch { /* no table yet */ }
   for (const { path } of paths) {
-    if (have.has(patternOf(path))) continue;
+    if (have.has(vanityPattern(path))) continue;
     const why = await routeRefusal(env, path, routes);
     if (why) { skipped.push(path); console.error('route sync skipped path', path, why); continue; }
-    try { await cf(env, '', { method: 'POST', body: JSON.stringify({ pattern: patternOf(path), script: SCRIPT }) }); }
+    try { await cf(env, '', { method: 'POST', body: JSON.stringify({ pattern: vanityPattern(path), script: SCRIPT }) }); }
     catch (err) { skipped.push(path); console.error('route sync create failed', path, err.message); continue; }
     created.push(path);
   }
