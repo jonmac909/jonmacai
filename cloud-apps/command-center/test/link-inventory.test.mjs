@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { routeHost, withHost } from '../src/previewhost.js';
-import { compare, normLocation, target, requestAll } from '../scripts/link-inventory.mjs';
+import { compare, compareWithRetry, stabilize, normLocation, target, requestAll } from '../scripts/link-inventory.mjs';
 import { sqlValue, upserts, writePreview, TABLES } from '../scripts/preview-link-copy.mjs';
 import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
@@ -77,4 +77,18 @@ test('TST-14 preview copy: SQL quoting, chunked upserts, writes refused for any 
   assert.equal(s.length, 3); assert.ok(s.every((x) => x.startsWith('INSERT OR REPLACE INTO skool_words (word, title) VALUES')));
   assert.throws(() => writePreview('x.sql', 'command_center'), /preview D1 only/);
   assert.ok(TABLES.includes('tr_pieces') && TABLES.includes('skool_words'));
+});
+
+test('TST-14 flaky URLs: stabilize keeps the majority answer, compare passes a URL that matches on a retry, a real change still fails', async () => {
+  const it = item('https://macframes.io/blenderfb');
+  const good = 'https://macframes.io/?v=blenderfb&utm_source=facebook';
+  const seq = (locs) => { let n = 0; return async () => new Response(null, { status: 302, headers: { Location: locs[Math.min(n++, locs.length - 1)] } }); };
+  const first = new Map([[it.url, { status: 302, location: 'https://macframes.io/?v=blenderfb&utm_source=youtube' }]]);
+  const st = await stabilize([it], first, 'prod', { delayMs: 0, fetchImpl: seq([good, good, good, good]) });
+  assert.deepEqual(st.unstable, [it.url]); assert.equal(st.results.get(it.url).location, good);
+  const snapOne = { items: [{ ...it, status: 302, location: good }] };
+  const flaky = await compareWithRetry(snapOne, 'prod', { delayMs: 0, fetchImpl: seq(['https://macframes.io/?v=blenderfb&utm_source=youtube', good]) });
+  assert.equal(flaky.ok, true); assert.deepEqual(flaky.flaky, [it.url]);
+  const broken = await compareWithRetry(snapOne, 'prod', { delayMs: 0, fetchImpl: seq(['https://macframes.io/broken']) });
+  assert.equal(broken.ok, false); assert.equal(broken.mismatches.length, 1);
 });

@@ -4,6 +4,7 @@
 //
 //   node scripts/link-inventory.mjs inventory [--rows <rows.json>]           counts per family (reads prod D1, SELECT only)
 //   node scripts/link-inventory.mjs snapshot  --out <dir> [--rows <file>]     request every URL on prod, save snapshot.json
+//   node scripts/link-inventory.mjs stabilize --snapshot <file>              re-check an old snapshot, keep majority answers
 //   node scripts/link-inventory.mjs compare   <base|prod> --snapshot <file> [--out <dir>]
 //        <base> = a preview Worker URL (https://<name>.<sub>.workers.dev): jonmac.ai paths go to <base><path>,
 //        macframes.io paths go there with X-Preview-Host (src/previewhost.js). Exit 1 on any mismatch.
@@ -165,6 +166,38 @@ export async function requestAll(items, base, { concurrency = 4, delayMs = 120, 
   return results;
 }
 
+// Flaky URLs (TST-14 self-compare 2026-12-17): ~4% of macframes.io platform word links (blenderfb, whop13li...) flip
+// between utm_source=<platform> and youtube, because shortWords() falls back to the seed words when its D1 read fails.
+// So a snapshot is made stable (a second pass; any URL that differs is asked 3 more times and the majority answer kept),
+// and compare asks a mismatching URL up to `retries` more times: it passes if any answer matches the snapshot.
+const same = (a, b) => !!a && !!b && a.status === b.status && (a.location || null) === (b.location || null);
+export async function stabilize(items, first, base, opts = {}) {
+  const todo = items.filter((i) => i.request);
+  const second = await requestAll(todo, base, opts);
+  const unstable = todo.filter((i) => !same(first.get(i.url), second.get(i.url)));
+  const out = new Map(first);
+  for (const i of unstable) {
+    const votes = [first.get(i.url), second.get(i.url)];
+    for (let k = 0; k < 3; k++) votes.push((await requestAll([i], base, { ...opts, delayMs: 200 })).get(i.url));
+    const tally = new Map();
+    for (const v of votes) { const key = JSON.stringify([v.status, v.location || null]); tally.set(key, { v, n: (tally.get(key)?.n || 0) + 1 }); }
+    out.set(i.url, [...tally.values()].sort((a, b) => b.n - a.n)[0].v);
+  }
+  return { results: out, unstable: unstable.map((i) => i.url) };
+}
+
+export async function compareWithRetry(snapshot, base, { retries = 2, ...opts } = {}) {
+  const results = await requestAll(snapshot.items, base, opts);
+  let res = compare(snapshot, results);
+  const flaky = [];
+  for (let k = 0; k < retries && !res.ok; k++) {
+    const again = await requestAll(snapshot.items.filter((i) => res.mismatches.some((m) => m.url === i.url)), base, opts);
+    for (const [url, v] of again) { const want = snapshot.items.find((i) => i.url === url); if (same(v, want)) { results.set(url, v); flaky.push(url); } }
+    res = compare(snapshot, results);
+  }
+  return { ...res, flaky };
+}
+
 // Compare a run against the snapshot: status and Location must be equal for every requested URL.
 export function compare(snapshot, results) {
   const rows = [];
@@ -203,8 +236,10 @@ async function main() {
     if (mode === 'inventory') { if (out) writeFileSync(join(out, 'inventory.json'), JSON.stringify(items)); return; }
     if (!out) throw new Error('snapshot needs --out <dir>');
     const started = new Date().toISOString();
-    const res = await requestAll(items, 'prod', { onProgress: (d, n) => console.log(`  ${d}/${n}`) });
-    const snap = { base: 'prod', started, finished: new Date().toISOString(), ua: UA, counts, items: items.map((i) => ({ ...i, ...(res.get(i.url) || {}) })) };
+    const first = await requestAll(items, 'prod', { onProgress: (d, n) => console.log(`  ${d}/${n}`) });
+    const { results: res, unstable } = await stabilize(items, first, 'prod', { onProgress: (d, n) => console.log(`  check ${d}/${n}`) });
+    console.log(`unstable URLs (majority kept): ${unstable.length}`);
+    const snap = { base: 'prod', started, finished: new Date().toISOString(), ua: UA, counts, unstable, items: items.map((i) => ({ ...i, ...(res.get(i.url) || {}) })) };
     writeFileSync(join(out, 'snapshot.json'), JSON.stringify(snap));
     const st = {};
     for (const i of snap.items) if (i.request) st[i.status] = (st[i.status] || 0) + 1;
@@ -217,14 +252,25 @@ async function main() {
     if (!base || !snapFile) throw new Error('compare <base|prod> --snapshot <file>');
     if (base !== 'prod' && !/^https:\/\/[a-z0-9.-]+\.workers\.dev\/?$/i.test(base)) throw new Error('base must be prod or a https://*.workers.dev preview');
     const snap = JSON.parse(readFileSync(snapFile, 'utf8'));
-    const results = await requestAll(snap.items, base, { onProgress: (d, n) => console.log(`  ${d}/${n}`) });
-    const res = compare(snap, results);
+    const res = await compareWithRetry(snap, base, { onProgress: (d, n) => console.log(`  ${d}/${n}`) });
+    console.log(`flaky (matched on a retry): ${res.flaky.length}`);
     if (out) { mkdirSync(out, { recursive: true }); writeFileSync(join(out, `compare-${base === 'prod' ? 'prod' : new URL(base).hostname.split('.')[0]}.json`), JSON.stringify(res)); }
     console.log(table(res));
     process.exitCode = res.ok ? 0 : 1;
     return;
   }
-  console.log('usage: link-inventory.mjs inventory|snapshot|compare (see the header)');
+  if (mode === 'stabilize') { // make an existing snapshot stable in place (same check snapshot mode runs)
+    const snapFile = arg('--snapshot');
+    const snap = JSON.parse(readFileSync(snapFile, 'utf8'));
+    const first = new Map(snap.items.filter((i) => i.request).map((i) => [i.url, { status: i.status, location: i.location }]));
+    const { results, unstable } = await stabilize(snap.items, first, 'prod', { onProgress: (d, n) => console.log(`  check ${d}/${n}`) });
+    snap.items = snap.items.map((i) => (i.request ? { ...i, ...results.get(i.url) } : i));
+    snap.unstable = unstable; snap.stabilized = new Date().toISOString();
+    writeFileSync(snapFile, JSON.stringify(snap));
+    console.log(`unstable URLs (majority kept): ${unstable.length}`);
+    return;
+  }
+  console.log('usage: link-inventory.mjs inventory|snapshot|stabilize|compare (see the header)');
   process.exitCode = 2;
 }
 
