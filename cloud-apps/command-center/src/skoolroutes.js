@@ -75,6 +75,8 @@ export async function shortWords(request, env) {
 export const wordPattern = (word) => `${HOST}/${word}*`; // a word's wildcard route, like jonmac.ai/neon*
 export const SHORT_SLUGS = Object.keys(SHORT_VARIANTS);
 export const BUILT_IN_SLUGS = [...SOCIAL_SLUGS, ...SHORT_SLUGS]; // wildcard routes in wrangler.jsonc, never a slug route
+// Slugs whose wrangler route was widened to <slug>*: worker.js passes any other path under them to the main site.
+export const WIDE_SLUG_ROUTES = ['ai-agents-hacking', 'astra-seedance', 'astra-ugc-ads', 'astra62-test', 'fable52-motion', 'jonmacbiz', 'macframes', 'mythos52', 'watchigai'];
 export const RESERVED = new Set(['l', 't', 'traffic', 'dashboard', 'dashboard-2', 'dash', 'jacq', 'scripts', 'v', 's', 'track', 'go', 'monitor', 'twilio', 'api', 'www', 'skool', 'reviewer-vault', 'join', 'vca', 'mf', 'hq', 'agenthq', 'chat', 'dfy', 'call', 'checkout', 'threads', 'resources', 'r', 'apply', 'demo', ...BUILT_IN_SLUGS]);
 // Other workers' routes on the zone (GET /zones/{zone}/workers/routes, 2026-11-21). Used when the live list can't be read,
 // and always alongside it, so a slug is never let through just because the API was down.

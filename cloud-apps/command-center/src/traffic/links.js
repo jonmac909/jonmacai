@@ -3,7 +3,7 @@
 // ManyChat keyword links (F84) and the Meta ads URL-parameter template. Tables: tt_links, tt_clicks (migration 0087).
 // Codes, cx ids and destinations never change after creation (Jon's brief + FIX8 fault 7); delete is soft.
 import { clickFlags, hasTeamCookie, isPrefetch, edgeCols } from '../trackfilter.js';
-import { RESERVED } from '../skoolroutes.js';
+import { RESERVED, BUILT_IN_SLUGS, WIDE_SLUG_ROUTES } from '../skoolroutes.js';
 
 export const WS = 'jonmac';
 export const LINK_HOST = 'jonmac.ai';
@@ -70,6 +70,9 @@ export async function vanityProblem(db, path) {
   if (!/^[a-z0-9_/-]{1,64}$/.test(p)) return 'Path must be 1-64 characters a-z, 0-9, _, - or /';
   const first = p.split('/')[0];
   if (LINK_RESERVED.has(first) || RESERVED.has(first)) return `"${first}" is a reserved path`;
+  // Built-in short/social links and widened slug routes are wildcards matched first in worker.js (jonmac.ai/<slug>*).
+  const built = [...BUILT_IN_SLUGS, ...WIDE_SLUG_ROUTES].find((w) => p.startsWith(w));
+  if (built) return `"${p}" would clash with the link /${built}`;
   const words = await db.prepare('SELECT word AS w FROM skool_words UNION SELECT slug AS w FROM skool_links').all().catch(() => ({ results: [] }));
   // Word links are wildcard routes (jonmac.ai/<word>*), so any path that starts with a word is that word's.
   const hit = (words.results || []).find((r) => r.w && p.startsWith(String(r.w).toLowerCase()));

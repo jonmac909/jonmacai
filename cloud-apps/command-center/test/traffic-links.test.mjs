@@ -238,3 +238,11 @@ test('links API: 400 on bad input, 404 on a missing link, writes need X-CC with 
   assert.equal((await call(env, 'DELETE', `/traffic/api/links/${ok.body.link.id}`, { as: 'jon', xcc: true })).status, 200);
   assert.equal((await call(env, 'GET', '/traffic/api/links', { as: 'jon' })).body.total, 0);
 });
+
+// Planted (review b4007bcc): worker.js sends the code-seed short links, social bio links and widened slug routes on before
+// the vanity fallback (prefix match), so a vanity path under one of them would never fire.
+test('planted: vanity paths under built-in short, social or widened slug routes are refused', async () => {
+  const { db } = await makeEnv();
+  for (const p of ['neonx-deal', 'igreels/offer', 'macframes-sale', 'watchigai2', 'youtube-promo']) assert.match(await vanityProblem(db, p), /clash|reserved/, p);
+  assert.equal(await vanityProblem(db, 'spring-offer'), null);
+});

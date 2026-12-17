@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { sqliteD1 } from './sqlited1.mjs';
 import { normEmail, normPhone, normIg, normaliseIdentifiers, identify, mergePeople, linkPayment, livePerson } from '../src/traffic/identity.js';
 import {
-  modelWeights, allocateCents, buildTouches, creditRows, isTouchSession, touchLabels, isTraced, recalcPerson, onNewPayment,
+  modelWeights, allocateCents, buildTouches, creditRows, isTouchSession, touchLabels, isTraced, recalcPerson, onNewPayment, loadTouches,
   afterRulesApply, PENDING_MODELS, MODELS, NO_TOUCH, NO_TOUCH_LABEL,
 } from '../src/traffic/attribution.js';
 import { JOBS } from '../src/traffic/jobs.js';
@@ -296,4 +296,22 @@ test('ATTR-RECALC: dry run writes nothing; a real run writes credits; afterRules
   db.sqlite.prepare("INSERT OR REPLACE INTO tr_collectors (name, status, updated_at, cursor) VALUES ('ATTR-RECALC', 'live', 'x', 'pay1')").run();
   await afterRulesApply(db);
   assert.equal(db.sqlite.prepare("SELECT cursor FROM tr_collectors WHERE name = 'ATTR-RECALC'").get().cursor, null);
+});
+
+// Planted (review b4007bcc): D1 allows at most 100 bound parameters per statement, so a person with more than 100
+// visitors or linked clicks must still load (IN lists split into chunks).
+test('planted: loadTouches with 150 visitors and 150 link clicks stays under the D1 100-parameter limit', async () => {
+  const db = freshDb();
+  const pid = (await identify(db, { identifiers: { email: 'many@example.com' }, at: T0 })).person_id;
+  for (let i = 0; i < 150; i++) {
+    visitor(db, `vm${i}`, T0, pid);
+    session(db, { id: `sm${i}`, visitor_id: `vm${i}`, started_at: T0 + i, landing_url: YT_URL, utm_source: 'youtube', utm_medium: 'organic', link_id: `lm${i}` });
+    db.sqlite.prepare("INSERT INTO tt_clicks (id, link_id, origin, origin_id, at, day_local, visitor_id) VALUES (?, ?, 'tt', ?, ?, ?, ?)").run(`cm${i}`, `lm${i}`, `cm${i}`, T0 + i, day(T0), `vm${i}`);
+  }
+  const d1 = { ...db, prepare: (sql) => {
+    const st = db.prepare(sql);
+    return { ...st, bind: (...a) => { if (a.length > 100) throw new Error(`too many SQL variables (${a.length})`); return st.bind(...a); } };
+  } };
+  const touches = await loadTouches(d1, pid);
+  assert.equal(touches.filter((t) => t.id.startsWith('sm')).length, 150);
 });

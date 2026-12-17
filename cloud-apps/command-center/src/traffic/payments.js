@@ -34,6 +34,7 @@ export function paymentRow(p) {
     business: null, email: null, product_id: null, ...p, at };
   row.day_local = p.day_local || dayLocal(at);
   row.id = row.id || `${row.source}:${row.external_id}`;
+  row.event_id = row.event_id || row.id; // attribution credits a payment under this id (view/rollup join on it)
   if (!KINDS.includes(row.kind)) throw new Error(`bad payment kind ${row.kind}`);
   return row;
 }
@@ -282,7 +283,7 @@ async function postPayment(request, env, ctx) {
     const of = b.refund_of && (await db.prepare('SELECT * FROM tt_payments WHERE ws = ? AND id = ?').bind(ctx.ws, String(b.refund_of)).first());
     if (!of) throw new HttpError(400, 'A refund needs refund_of = the id of the payment it reverses');
     if (of.currency !== common.currency) throw new HttpError(400, 'A refund is in the currency of its payment');
-    row = { ...reversalRow(of, { external_id: clientId, kind, amountCents: a, at }), ...common, id: `manual:${clientId}`, product: of.product, business: of.business, email: of.email };
+    row = { ...reversalRow(of, { external_id: clientId, kind, amountCents: a, at }), ...common, id: `manual:${clientId}`, event_id: `manual:${clientId}`, product: of.product, business: of.business, email: of.email };
   } else {
     let first = null;
     if (b.first_purchase_id) {

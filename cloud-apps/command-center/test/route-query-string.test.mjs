@@ -9,6 +9,7 @@ const cfgFile = process.env.ROUTE_FILE || new URL('../wrangler.jsonc', import.me
 const cfg = readFileSync(cfgFile, 'utf8');
 const patterns = [...cfg.matchAll(/"pattern":\s*"(jonmac\.ai\/[^"]*)"/g)].map((m) => m[1]);
 const worker = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
+const skoolroutes = readFileSync(new URL('../src/skoolroutes.js', import.meta.url), 'utf8');
 
 // Signed-in team pages (not opened from ads or social links): their exact routes stay as they are.
 const SIGNED_IN = new Set(['dashboard', 'dashboard-2', 'dash', 'jacq', 'scripts', 'track', 'traffic', 'monitor']);
@@ -34,8 +35,8 @@ test('every public exact route also matches with a query string (no exact page p
 });
 
 test('widened routes pass other paths under them to the main site', () => {
-  const list = /const WIDE_SLUG_ROUTES = \[([^\]]*)\]/.exec(worker);
-  assert.ok(list, 'WIDE_SLUG_ROUTES in worker.js');
+  const list = /export const WIDE_SLUG_ROUTES = \[([^\]]*)\]/.exec(skoolroutes);
+  assert.ok(list, 'WIDE_SLUG_ROUTES in skoolroutes.js');
   const slugs = [...list[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
   for (const s of slugs) assert.ok(patterns.includes(`jonmac.ai/${s}*`), s);
   assert.match(worker, /'r\/', 'apply', \.\.\.WIDE_SLUG_ROUTES,/);

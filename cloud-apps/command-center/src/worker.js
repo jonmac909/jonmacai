@@ -14,7 +14,7 @@ import { addonsPage, viralGuidePage } from './resources.js';
 import { hubPage, guideRoute } from './guides.js';
 import { skoolRedirect, skoolHome, handleTracker, isBuiltIn } from './skool.js';
 import { waDashPage } from './whatsapp.js';
-import { syncOnNewVersion, SOCIAL_SLUGS, shortWords } from './skoolroutes.js';
+import { syncOnNewVersion, SOCIAL_SLUGS, WIDE_SLUG_ROUTES, shortWords } from './skoolroutes.js';
 import { runSequence, SEQ_CRON } from './skoolseq.js';
 import { FILE_PREFIX, serveProofFile, uploadProofFile } from './prooffiles.js';
 import { MONITOR, handleMonitor } from './monitor.js';
@@ -22,7 +22,6 @@ import { handleTwilioAnswer, ROUTE as TWILIO_ANSWER } from './twilioanswer.js';
 import { signupRoute, SIGNUP_PATHS } from './signup.js';
 import { withOptinVisit } from './optinvisits.js';
 // Root tracker links whose wrangler.jsonc route is <slug>* (so ?utm_source= links reach us); other paths under them pass to the main site.
-const WIDE_SLUG_ROUTES = ['ai-agents-hacking', 'astra-seedance', 'astra-ugc-ads', 'astra62-test', 'fable52-motion', 'jonmacbiz', 'macframes', 'mythos52', 'watchigai'];
 import { handleTraffic, isTrafficPath } from './traffic/index.js';
 import { runTrafficCron } from './traffic/jobs.js';
 import { linkRedirect } from './traffic/links.js';

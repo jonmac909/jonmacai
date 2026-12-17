@@ -161,12 +161,20 @@ const inList = (n) => Array(n).fill('?').join(', ');
 
 export async function loadTouches(db, personId) {
   const vis = (await db.prepare('SELECT id FROM tt_visitors WHERE person_id = ?').bind(personId).all()).results.map((r) => r.id);
-  const vq = vis.length ? ` OR visitor_id IN (${inList(vis.length)})` : '';
-  const sessions = (await db.prepare(`SELECT * FROM tt_sessions WHERE person_id = ?${vq}`).bind(personId, ...vis).all()).results;
-  const clicks = vis.length ? (await db.prepare(`SELECT * FROM tt_clicks WHERE visitor_id IN (${inList(vis.length)})`).bind(...vis).all()).results : [];
+  const sessions = (await db.prepare('SELECT * FROM tt_sessions WHERE person_id = ?').bind(personId).all()).results;
+  const seen = new Set(sessions.map((s) => s.id));
+  const clicks = [];
+  for (let i = 0; i < vis.length; i += 90) { // D1: at most 100 bound parameters per statement
+    const part = vis.slice(i, i + 90);
+    for (const s of (await db.prepare(`SELECT * FROM tt_sessions WHERE visitor_id IN (${inList(part.length)})`).bind(...part).all()).results) if (!seen.has(s.id)) { seen.add(s.id); sessions.push(s); }
+    clicks.push(...(await db.prepare(`SELECT * FROM tt_clicks WHERE visitor_id IN (${inList(part.length)})`).bind(...part).all()).results);
+  }
   const linkIds = [...new Set([...sessions.map((s) => s.link_id), ...clicks.map((c) => c.link_id)].filter(Boolean))];
   const links = new Map();
-  if (linkIds.length) for (const l of (await db.prepare(`SELECT * FROM tt_links WHERE id IN (${inList(linkIds.length)})`).bind(...linkIds).all()).results) links.set(l.id, l);
+  for (let i = 0; i < linkIds.length; i += 90) {
+    const part = linkIds.slice(i, i + 90);
+    for (const l of (await db.prepare(`SELECT * FROM tt_links WHERE id IN (${inList(part.length)})`).bind(...part).all()).results) links.set(l.id, l);
+  }
   const classes = new Map();
   if (sessions.length && (await hasTable(db, 'tt_session_class'))) {
     const ids = sessions.map((s) => s.id);
