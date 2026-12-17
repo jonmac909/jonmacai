@@ -18,6 +18,8 @@ import { FILE_PREFIX, serveProofFile, uploadProofFile } from './prooffiles.js';
 import { MONITOR, handleMonitor } from './monitor.js';
 import { handleTwilioAnswer, ROUTE as TWILIO_ANSWER } from './twilioanswer.js';
 import { signupRoute, SIGNUP_PATHS } from './signup.js';
+import { freeWordRoute } from './freeword.js';
+import { runFreeSequence } from './freeseq.js';
 import { withOptinVisit, withFreeWordVisit } from './optinvisits.js';
 // Root tracker links whose wrangler.jsonc route is <slug>* (so ?utm_source= links reach us); other paths under them pass to the main site.
 const WIDE_SLUG_ROUTES = ['ai-agents-hacking', 'astra-seedance', 'astra-ugc-ads', 'astra62-test', 'fable52-motion', 'jonmacbiz', 'macframes', 'mythos52', 'watchigai'];
@@ -180,6 +182,7 @@ const worker = {
     if (url.pathname.startsWith('/s/')) return skoolRedirect(request, env, ctx);
     if (url.pathname === '/skool' || url.pathname === '/skool/') return skoolHome(request, env, ctx); // jonmac.ai/skool -> AI Video Lab
     // Video description pages /free, /waitlist, /sponsor (t_fdf764ab90b54efd, src/signup.js); other paths under their wildcard routes go to the main site below.
+    { const fw = await freeWordRoute(request, env, ctx); if (fw) return fw; } // jonmac.ai/free-<word> starter pages (src/freeword.js)
     { const page = await signupRoute(request, env); if (page) return withOptinVisit(request, env, ctx, page); } // GET /free, /waitlist logged; POST and /sponsor unchanged
     // Unlisted Reviewer Bonus Vault (Jon 2026-11-27): static page + 3 allowlisted downloads, X-Robots-Tag noindex.
     if (url.pathname === REVIEWER_VAULT || url.pathname.startsWith(`${REVIEWER_VAULT}/`)) {
@@ -324,7 +327,10 @@ const worker = {
   async scheduled(event, env, ctx) {
     // The Skool email sequence has its own 15-minute trigger (src/skoolseq.js); the booking follow-ups the 1-minute one
     // (src/b2b_followup.js); everything else runs on the 10-minute one.
-    if (event?.cron === SEQ_CRON) ctx.waitUntil(runSequence(env));
+    if (event?.cron === SEQ_CRON) {
+      ctx.waitUntil(runSequence(env));
+      ctx.waitUntil(runFreeSequence(env)); // free-<word> emails: own switch, off until Jon turns it on
+    }
     else if (event?.cron === FOLLOWUP_CRON) ctx.waitUntil(runFollowups(env).catch((err) => console.error('followups', String(err?.message || err).slice(0, 160))));
     else {
       ctx.waitUntil(handleCron(env, ctx));

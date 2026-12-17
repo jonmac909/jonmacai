@@ -198,7 +198,7 @@ export async function handleResendWebhook(request, env, nowMs = Date.now()) {
   try { ev = JSON.parse(raw); } catch { /* ignore */ }
   const id = ev?.data?.email_id;
   if (id && typeof ev.type === 'string') {
-    const mine = await env.DB.prepare('SELECT email FROM skool_seq_sends WHERE resend_id = ?').bind(String(id)).first();
+    const mine = await env.DB.prepare('SELECT email FROM skool_seq_sends WHERE resend_id = ?1 UNION ALL SELECT email FROM free_sends WHERE resend_id = ?1 LIMIT 1').bind(String(id)).first(); // free-<word> mail stops on bounce/complaint too
     if (mine) {
       if (ev.type === 'email.opened') await env.DB.prepare('UPDATE skool_seq_sends SET opened_at = COALESCE(opened_at, ?) WHERE resend_id = ?').bind(iso(nowMs), String(id)).run();
       else if (ev.type === 'email.complained') await env.DB.prepare("INSERT INTO skool_seq_stops (email, reason, at) VALUES (?, 'complained', ?) ON CONFLICT(email) DO NOTHING").bind(mine.email, iso(nowMs)).run();
