@@ -70,7 +70,7 @@ ${img ? `<img class="thumb" src="${img}" alt="${esc(c.title || c.topic)}" width=
 <input type="email" name="email" placeholder="you@example.com" autocomplete="email" aria-label="Email" required maxlength="254" value="${esc(typed)}">
 ${hidden}<div class="hp" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
 <button class="btn block" type="submit">Send me the prompt + checklist &rarr;</button></form>
-<p class="priv small">${c.mailOn ? 'No spam. One email a day for a week with tips, unsubscribe any time.' : 'No spam. We may email you tips on this, unsubscribe any time.'} We never sell or share your email.</p></main>`;
+<p class="priv small">${c.mailOn ? 'No spam. Up to one email a day for a week with tips, unsubscribe any time.' : 'No spam. We may email you tips on this, unsubscribe any time.'} We never sell or share your email.</p></main>`;
   return new Response(shell({ title: headline(c), desc: `Free ${c.topic} starter prompt and checklist from Jon Mac.`, body, extraCss: EXTRA_CSS }), { status, headers: NO_STORE }); // never cached: the copy follows the send switch
 }
 

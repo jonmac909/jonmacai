@@ -5,6 +5,8 @@
 // Every hold is logged in resend_cap_holds. Our D1 log cannot see the account's other senders (MacFrames notes, tests), so
 // the guard sits below the plan cap: 85/day and 2,700/month by default (resend-numbers.md, 12-17). Override with the Worker
 // vars RESEND_CAP_DAILY / RESEND_CAP_MONTHLY (a paid plan with no daily cap: set RESEND_CAP_DAILY high). No key is ever read here.
+// The check is not atomic: the cron runs runSequence and runFreeSequence side by side (worker.js scheduled), so sends in flight
+// can pass the guard by a few. The 15-email margin under the plan cap (85 of 100) covers that; no lock needed now (review-606b #8).
 
 export const CAP_DAILY = 85;
 export const CAP_MONTHLY = 2700;

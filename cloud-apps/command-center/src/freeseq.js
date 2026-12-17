@@ -5,12 +5,13 @@
 // bounce, complaint (skool_seq_stops) or a Skool join (skool_sales). Every send passes the Resend cap guard (src/resendcap.js)
 // first: at the cap it stays queued for a later run, never dropped. One row per email + word + day in free_sends is claimed
 // before sending: no double sends with overlapping runs.
-// One daily series per email: the earliest free-<word> sign-up owns days 1-7; a later word gets its email 0 only. A lead who
+// One daily series per email: the earliest valid/risky free-<word> sign-up owns days 1-7; a later word gets its email 0 only. A lead who
 // also has a live /free or /waitlist (or video) series gets email 0 only (src/skoolseq.js skips free-* leads, so never both).
 import { seqOn, seqKey, addressIsPlaceholder, unsubUrl, resendSend, vanDate, vanHour, SEND_HOUR, MAX_AGE_MS, SEQ_KEY_NAME, DEFAULT_FROM, DEFAULT_REPLY_TO, DEFAULT_BUSINESS } from './skoolseq.js';
 import { SEQUENCE_DAYS } from './skoolmail.js';
 import { renderFreeEmail, FREE_LAST_DAY } from './freemail.js';
 import { capCheck, isQuotaError, logHold } from './resendcap.js';
+import { SHORT_LINKS } from './skoolroutes.js';
 
 export const FREE_PREFIX = 'free-';
 export const FREE_MAX_PER_RUN = 20; // 4 runs in the 7am hour: up to 80 dailies, under the 85/day guard
@@ -30,12 +31,20 @@ const ACCOUNT = SEQ_KEY_NAME;
 
 const sender = (env) => ({ from: env.SKOOL_FROM || DEFAULT_FROM, replyTo: env.SKOOL_REPLY_TO || DEFAULT_REPLY_TO, business: env.SKOOL_BUSINESS || DEFAULT_BUSINESS });
 
-// The page/email content of one word, or null.
+// The page/email content of one word, or null. Only a word with a Skool word link (the code seed, a D1 skool_words row or a
+// skool_links slug) counts: every email links jonmac.ai/<word>?p=emailN, which 404s for an unregistered word (review-606b #1).
+// So an unregistered word gets a 404 page and no emails, like an unknown one.
 export async function loadFreeWord(db, word) {
   if (!db || !word) return null;
+  const w = String(word).toLowerCase();
   let r = null;
-  try { r = await db.prepare('SELECT word, video_id, channel, title, topic, prompt, checklist FROM free_words WHERE word = ?').bind(String(word).toLowerCase()).first(); } catch { return null; }
-  if (!r) return null;
+  try {
+    r = await db.prepare(`SELECT word, video_id, channel, title, topic, prompt, checklist,
+      (EXISTS (SELECT 1 FROM skool_words k WHERE k.word = f.word) OR EXISTS (SELECT 1 FROM skool_links k WHERE k.slug = f.word)) AS routed
+      FROM free_words f WHERE f.word = ?`).bind(w).first();
+  } catch { return null; }
+  if (!r || !(r.routed || Object.hasOwn(SHORT_LINKS, w))) return null;
+  delete r.routed;
   let checklist = [];
   try { checklist = JSON.parse(r.checklist); } catch { /* bad row */ }
   return { ...r, checklist: Array.isArray(checklist) ? checklist.map(String) : [] };
@@ -202,7 +211,7 @@ export async function runFreeSequence(env, nowMs = Date.now(), fetchImpl = fetch
     const mine = (extra) => `EXISTS (SELECT 1 FROM free_sends f WHERE f.email = c.email AND f.word = c.word AND ${extra})`;
     const leads = (await db.prepare(`SELECT email, word FROM (
         SELECT l.email AS email, MIN(l.at) AS first_at,
-          substr((SELECT x.slug FROM skool_leads x WHERE x.email = l.email AND x.slug LIKE 'free-%' ORDER BY x.at LIMIT 1), ${FREE_PREFIX.length + 1}) AS word
+          substr((SELECT x.slug FROM skool_leads x WHERE x.email = l.email AND x.slug LIKE 'free-%' AND x.email_check IN ('valid', 'risky') ORDER BY x.at LIMIT 1), ${FREE_PREFIX.length + 1}) AS word
         FROM skool_leads l
         WHERE l.slug LIKE 'free-%' AND l.email_check IN ('valid', 'risky')
           AND NOT EXISTS (SELECT 1 FROM skool_seq_stops s WHERE s.email = l.email)
@@ -211,7 +220,7 @@ export async function runFreeSequence(env, nowMs = Date.now(), fetchImpl = fetch
       WHERE ${mine(`f.day = 0 AND (f.status IN ('sent', 'skipped') OR (f.status = 'failed' AND f.attempts >= ${MAX_ATTEMPTS}))`)}
         AND NOT ${mine(`f.day = ${FREE_LAST_DAY} AND f.status IN ('sent', 'skipped')`)}
         AND NOT ${mine(`f.day >= 1 AND f.status = 'failed' AND f.attempts >= ${MAX_ATTEMPTS}`)}
-        AND NOT ${mine("f.sent_at >= ?3")}
+        AND NOT EXISTS (SELECT 1 FROM free_sends t WHERE t.email = c.email AND t.sent_at >= ?3) -- any word: at most one free email a day
         AND NOT (${liveOtherSeries('c.email')})
       ORDER BY first_at LIMIT ${FREE_MAX_CHECK}`).bind(iso(nowMs - FREE_MAX_AGE_MS), iso(nowMs - MAX_AGE_MS), iso(vanMidnight(nowMs))).all()).results || [];
     const words = new Map(); // word -> content, read once per run

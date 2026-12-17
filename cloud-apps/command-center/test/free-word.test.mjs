@@ -9,7 +9,9 @@ import { FREE_EMAILS, renderFreeEmail } from '../src/freemail.js';
 import { sendFree, sendEmailZero, runFreeSequence, setFreeOn, freeGate, closeStale, idemKey, FREE_MAX_CHECK } from '../src/freeseq.js';
 import { unsubUrl } from '../src/skoolseq.js';
 import { sentCounts, capCheck } from '../src/resendcap.js';
-import { parseContent, upsertStatements } from '../scripts/free-content-sync.mjs';
+import { parseContent, upsertStatements, NO_ROUTE } from '../scripts/free-content-sync.mjs';
+import { freeWordRoute } from '../src/freeword.js';
+import { loadFreeWord } from '../src/freeseq.js';
 
 const SECRET = 'test-session-secret-32-bytes-ok!';
 const KEY = 're_test_key_do_not_print_123456';
@@ -19,9 +21,10 @@ const iso = (ms) => new Date(ms).toISOString();
 const ITEM = (word, extra = {}) => ({ word, videoId: 'abcDEF12345', channel: 'Jon Mac', title: `Video ${word}`, topic: 'Claude agent', prompt: `You are my ${word} agent. Do the thing.`, checklist: ['one', 'two', 'three', 'four', 'five'], ...extra });
 const WH = `whsec_${Buffer.from('webhook-test-secret').toString('base64')}`;
 const mkenv = (extra = {}) => ({ DB: sqliteD1(), SESSION_SECRET: SECRET, RESEND_WEBHOOK_SECRET: WH, RESEND_API_KEY_SKOOLSEQ: KEY, SKOOL_ADDRESS: '1 Test Street, Kelowna BC', ...extra });
-async function sync(e, json) {
+async function sync(e, json, { register = true } = {}) { // register: the word's Skool word link (/track words, skool_words)
   const { items } = parseContent(json);
   for (const s of upsertStatements(items, T0)) await e.DB.prepare(s.sql).bind(...s.args).run();
+  if (register) for (const it of items) await e.DB.prepare('INSERT OR IGNORE INTO skool_words (word, title, created_at) VALUES (?, ?, ?)').bind(it.word, `Video ${it.word}`, iso(T0)).run();
   return items.length;
 }
 async function allOn(e) {
@@ -248,7 +251,7 @@ test('cap count: a stale sending row claimed yesterday (UTC) is not in today\'s 
 });
 
 test('page copy promises daily emails only when sending is on (GET page and thanks page)', async () => {
-  const MAIL = /One email a day|inbox/;
+  const MAIL = /one email a day|inbox/i;
   const off = mkenv();
   await sync(off, { claude: ITEM('claude') });
   const offPage = await go(off, '/free-claude');
@@ -262,7 +265,7 @@ test('page copy promises daily emails only when sending is on (GET page and than
   await sync(on, { claude: ITEM('claude') });
   await allOn(on);
   const onPage = await go(on, '/free-claude');
-  assert.match(onPage.text, /One email a day/);
+  assert.match(onPage.text, /Up to one email a day/);
   assert.match(onPage.text, /inbox/);
   const onThanks = await go(on, '/free-claude', { method: 'POST', form: { email: 'on@example.com', website: '' } });
   assert.equal(onThanks.status, 200);
@@ -384,4 +387,98 @@ test('free-<word> GET page is never cached and the route is case-insensitive', a
   const r = await worker.fetch(new Request('https://jonmac.ai/FREE-Claude'), e, { waitUntil() {} });
   assert.equal(r.status, 200);
   assert.match(r.headers.get('Cache-Control') || '', /no-store/);
+});
+
+// ---- build8: review-606b #1, #4, #6 and the tracking contract (Sydney, card t_59b5938ff9ed49e0) ----
+
+test('a word with no Skool word link: sync flags it, page and form 404, no email; skool_links slug and code seed count', async () => {
+  const { items, skipped } = parseContent([ITEM('claude'), ITEM('orphan'), ITEM('neon'), ITEM('linked')], { routed: new Set(['claude', 'linked']) });
+  assert.deepEqual(items.map((i) => i.word), ['claude', 'neon', 'linked']);
+  assert.deepEqual(skipped, [{ word: 'orphan', reason: NO_ROUTE }]);
+  const e = mkenv();
+  await sync(e, { orphan: ITEM('orphan'), neon: ITEM('neon'), linked: ITEM('linked') }, { register: false });
+  await e.DB.prepare("INSERT INTO skool_links (slug, title, created_at, capture) VALUES ('linked', 'L', ?, 1)").bind(iso(T0)).run();
+  assert.equal((await go(e, '/free-orphan')).status, 404);
+  assert.equal((await go(e, '/free-orphan', { method: 'POST', form: { email: 'o@example.com' } })).status, 404);
+  assert.equal((await rows(e, 'SELECT * FROM skool_leads')).length, 0);
+  assert.equal(await loadFreeWord(e.DB, 'orphan'), null);
+  await allOn(e);
+  const f = resendMock();
+  assert.equal(await sendEmailZero(e, { email: 'o@example.com', word: 'orphan', check: 'valid' }, T0, f), 'skipped');
+  assert.equal(f.calls.length, 0);
+  assert.equal((await go(e, '/free-neon')).status, 200); // code seed
+  assert.equal((await go(e, '/free-linked')).status, 200); // skool_links slug
+});
+
+test('tracking: the router logs one page view per 200 GET on /free-<word>; 404, POST and HEAD log none; our code never logs one', async () => {
+  const e = mkenv();
+  await sync(e, { claude: ITEM('claude') });
+  const views = async () => (await rows(e, "SELECT page, path, v, placement FROM optin_visits")).map((r) => ({ ...r }));
+  await go(e, '/free-claude?p=desc', { headers: { 'User-Agent': 'Mozilla/5.0' } });
+  assert.deepEqual(await views(), [{ page: 'freeword', path: '/free-claude', v: 'claude', placement: 'desc' }]);
+  await go(e, '/free-nosuchword');
+  await go(e, '/free-claude', { method: 'HEAD' });
+  await go(e, '/free-claude', { method: 'POST', form: { email: 'v@example.com' } });
+  assert.equal((await views()).length, 1);
+  const src = readFileSync(new URL('../src/freeword.js', import.meta.url), 'utf8') + readFileSync(new URL('../src/freeseq.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /\b(saveOptinVisit|withOptinVisit|withFreeWordVisit)\s*\(|from '\.\/optinvisits\.js'|INSERT INTO optin_visits/);
+});
+
+test('tracking: saveFreeWordSignup is called exactly once per good sign-up with { word, email, check }; never for bad, bot or rate-limited', async () => {
+  const e = mkenv();
+  await sync(e, { claude: ITEM('claude') });
+  const calls = [];
+  const deps = { now: T0, save: async (req, env, o) => { calls.push(o); return { ok: true, slug: `free-${o.word}` }; }, sendZero: async () => 'queued',
+    checkEmail: async (x) => (/@/.test(x) ? { ok: true, email: x, check: 'valid' } : { ok: false, message: 'bad' }) };
+  const post = (form, ip = '192.0.2.1') => freeWordRoute(new Request('https://jonmac.ai/free-claude', { method: 'POST', body: new URLSearchParams(form), headers: { 'CF-Connecting-IP': ip } }), e, null, deps);
+  assert.equal((await post({ email: 'Good@Example.com' })).status, 200);
+  assert.deepEqual(calls, [{ word: 'claude', email: 'good@example.com', check: 'valid' }]);
+  assert.equal((await post({ email: 'nope' })).status, 400);
+  assert.equal((await post({ email: 'bot@example.com', website: 'x' })).status, 200);
+  assert.equal(calls.length, 1);
+  for (let i = 0; i < 5; i++) await e.DB.prepare("INSERT INTO skool_leads (slug, email, at, ip) VALUES ('free-claude', ?, ?, '192.0.2.9')").bind(`ip${i}@example.com`, iso(T0)).run();
+  assert.equal((await post({ email: 'late@example.com' }, '192.0.2.9')).status, 429);
+  assert.equal(calls.length, 1);
+  // The real saver: a repeat sign-up keeps one lead row (moves last_at), as the contract says.
+  for (let i = 0; i < 2; i++) await go(e, '/free-claude', { method: 'POST', form: { email: 'twice@example.com' }, headers: { 'CF-Connecting-IP': `198.51.100.${i + 1}` } });
+  assert.equal((await rows(e, "SELECT * FROM skool_leads WHERE email = 'twice@example.com'")).length, 1);
+});
+
+test('tracking: every free email links jonmac.ai/<word>?p=emailN directly; the Resend payload has no tracking or link-rewrite option', async () => {
+  const e = mkenv();
+  await sync(e, { claude: ITEM('claude') });
+  await allOn(e);
+  const content = await loadFreeWord(e.DB, 'claude');
+  for (let d = 0; d <= 7; d++) {
+    const f = resendMock();
+    assert.equal(await sendFree(e, { email: `t${d}@example.com`, day: d, content }, T0, f), 'sent');
+    const p = f.calls[0];
+    assert.deepEqual(Object.keys(p).sort(), ['from', 'headers', 'html', 'reply_to', 'subject', 'tags', 'text', 'to']);
+    assert.deepEqual(Object.keys(p.headers).sort(), ['List-Unsubscribe', 'List-Unsubscribe-Post']);
+    const links = (p.html.match(/href="([^"]+)"/g) || []).map((h) => h.slice(6, -1)).filter((u) => !u.includes('/u/') && !u.includes('unsub'));
+    assert.ok(links.length >= 1, `day ${d}`);
+    for (const u of links) assert.equal(u, `https://jonmac.ai/claude?p=email${d}`, `day ${d}`);
+  }
+});
+
+test('series word is the earliest valid/risky free sign-up; at most one free email a day across words (review-606b #4, #6)', async () => {
+  const e = mkenv();
+  await sync(e, { claude: ITEM('claude'), gemini: ITEM('gemini') });
+  await allOn(e);
+  const lead = (slug, at, check) => e.DB.prepare('INSERT INTO skool_leads (slug, email, at, email_check, v) VALUES (?, ?, ?, ?, ?)').bind(slug, 'r@example.com', iso(at), check, slug.slice(5)).run();
+  await lead('free-claude', T0 - 3 * DAY, 'invalid'); // earliest, but never got email 0
+  await lead('free-gemini', T0 - 2 * DAY, 'valid');
+  await e.DB.prepare("INSERT INTO free_sends (email, word, day, status, attempts, sent_at, created_at) VALUES ('r@example.com', 'gemini', 0, 'sent', 1, ?, ?)").bind(iso(T0 - 2 * DAY), iso(T0 - 2 * DAY)).run();
+  const f = resendMock();
+  assert.equal((await runFreeSequence(e, T0, f)).sent, 1);
+  assert.deepEqual([f.calls[0].tags.find((t) => t.name === 'word').value, f.calls[0].tags.find((t) => t.name === 'day').value], ['gemini', '1']);
+  // #6: an email 0 for another word went out today (Kelowna date) -> no daily today.
+  const e2 = mkenv();
+  await sync(e2, { claude: ITEM('claude'), gemini: ITEM('gemini') });
+  await allOn(e2);
+  await e2.DB.prepare("INSERT INTO skool_leads (slug, email, at, email_check, v) VALUES ('free-claude', 'm@example.com', ?, 'valid', 'claude'), ('free-gemini', 'm@example.com', ?, 'valid', 'gemini')").bind(iso(T0 - 2 * DAY), iso(T0 - 3600e3)).run();
+  await e2.DB.prepare("INSERT INTO free_sends (email, word, day, status, attempts, sent_at, created_at) VALUES ('m@example.com', 'claude', 0, 'sent', 1, ?1, ?1), ('m@example.com', 'gemini', 0, 'sent', 1, ?2, ?2)").bind(iso(T0 - 2 * DAY), iso(T0 - 1800e3)).run();
+  const f2 = resendMock();
+  assert.equal((await runFreeSequence(e2, T0, f2)).sent, 0);
+  assert.equal((await runFreeSequence(e2, T0 + DAY, f2)).sent, 1); // next day it goes
 });
