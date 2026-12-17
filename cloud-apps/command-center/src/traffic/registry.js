@@ -1,0 +1,10 @@
+// Callix / traffic: the one place later parts plug in. Each part adds ONE line per module here (and nowhere else in
+// the module's shared files): its routes into ROUTES, its jobs by importing the file that calls registerJob().
+import { CORE_ROUTES } from './api_core.js';
+import './jobs.js'; // framework + TT-SELFTEST
+// import { LINK_ROUTES } from './links.js'; import './jobs/links.js';   <- example for a later part
+
+export const ROUTES = [
+  ...CORE_ROUTES,
+  // ...LINK_ROUTES,
+];
