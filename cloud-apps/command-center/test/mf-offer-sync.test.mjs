@@ -49,12 +49,13 @@ test('retainer removal: optional support/tuning retainer and $500/month absent f
     const h = await page(path);
     for (const re of NO_RETAINER) assert.doesNotMatch(h, re, `${path} still has ${re}`);
   }
-  // /booked 302-redirects to /prep?booked=1 (also checked above)
+  // /booked is the thank-you page again (2026-12-17)
   const waits = [];
   const bk = await worker.fetch(new Request('https://macframes.io/booked', { redirect: 'manual' }), { DB: sqliteD1(), ASSETS, APEX }, { waitUntil: (p) => waits.push(p) });
   await Promise.all(waits);
-  assert.equal(bk.status, 302);
-  assert.equal(bk.headers.get('Location'), 'https://macframes.io/prep?booked=1');
+  assert.equal(bk.status, 200);
+  const bkh = await bk.text();
+  for (const re of NO_RETAINER) assert.doesNotMatch(bkh, re, `/booked still has ${re}`);
   // Agency retainer contrast wording stays intact
   assert.ok((await page('/spec')).includes('not another course or forever agency retainer'));
   assert.ok((await page('/home')).includes('MacFrames vs Agency Retainer'));

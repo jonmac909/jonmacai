@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
-import { b2bCall, bookedRes, BOOKED_PAGE } from './mfsite.mjs';
+import { b2bCall } from './mfsite.mjs';
 import { signSession, COOKIE } from '../src/auth.js';
 import * as pages from '../src/b2b_pages.js';
 import * as b2b from '../src/b2b.js';
@@ -12,7 +12,7 @@ import * as dash from '../public/d3/js/b2b.js';
 import { priceProblems } from './apply-offer.test.mjs';
 
 const call = (env, path, init) => b2bCall('https://jonmac.ai', path, init, env);
-const mf = (env, path, init) => BOOKED_PAGE.test(path) ? bookedRes(env, path) : b2b.macframesSite(new Request(`https://macframes.io${path}`, init), env, undefined, new URL(`https://macframes.io${path}`));
+const mf = (env, path, init) => b2b.macframesSite(new Request(`https://macframes.io${path}`, init), env, undefined, new URL(`https://macframes.io${path}`));
 const page = async (env = { DB: sqliteD1() }, q = '') => (await mf(env, `/booked${q}`)).text();
 const txt = (h) => h.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 let ipN = 0;
@@ -37,8 +37,7 @@ test('page: noindex, cloned layout (Jon 2026-12-14): logo, calendar H1, video, N
     "<li>Google may send the invite as 'Invitation from an unknown sender'. Open it, click Add to calendar, then Yes.</li>",
     '<li>This is a video call. Join from a computer, somewhere quiet, with your camera on, not while driving. Plan for 30 minutes.</li>',
     '<li>If someone decides with you, like a partner, open the event in your calendar and add them to the invite.</li>',
-    '<p class="vprep vc-in" id="prepCta"><a href="/prep#optional" data-prep="#optional">Optional: help Jon prepare for your call</a> Send 3 questions and your channel links on the prep page.</p>',
-    'The agenda, how MacFrames works, and what to have ready. Also at <a href="/prep" data-prep="">macframes.io/prep</a>.',
+    '<p class="vprep vc-in" id="prepCta"><a class="btn" href="https://macframes.io/prep" data-prep="">Before our call: watch the prep video and send Jon your questions</a></p>',
   ]) assert.ok(t.includes(s), s);
   // the optional forms moved unchanged to /prep#optional (card t_4e9e4ddf18e54f39)
   const pt = txt(await (await mf({ DB: sqliteD1() }, '/prep')).text());
@@ -77,12 +76,16 @@ test('Step 3 grades (now on /prep): 4 areas x Good / OK / Needs work with the ex
 
 test('Step 3 prep video: blank THANKS_VSL_URL = dark placeholder; the setting is read per request; YouTube/Vimeo/mp4/Loom players, no speed buttons', async () => {
   const db = sqliteD1(); const env = { DB: db };
-  let h = await page(env);
-  const s1 = (x) => x.match(/<section class="bs vc-in" id="video"[\s\S]*?<\/section>/)[0];
+  // the THANKS_VSL_URL prep video plays on /prep; /booked always plays BOOKED_VIDEO_SRC (2026-12-17)
+  const prep = async (e) => (await mf(e, '/prep')).text();
+  assert.ok((await page(env)).includes(`src="${pages.BOOKED_VIDEO_SRC}#t=0.1"`));
+  let h = await prep(env);
+  const s1 = (x) => x.match(/<div class="vsl"[\s\S]*?<\/div>/)[0];
   assert.match(s1(h), /data-vsl="placeholder"/); assert.ok(s1(h).includes('Watch your 2-minute call prep video — coming right up'));
   assert.doesNotMatch(s1(h), /class="speed"/);
   await db.prepare("INSERT INTO b2b_config (key, value, updated_at) VALUES ('THANKS_VSL_URL', 'https://youtu.be/abcdefghijk', 'x')").run();
-  h = await page(env);
+  h = await prep(env);
+  assert.ok((await page(env)).includes(`src="${pages.BOOKED_VIDEO_SRC}#t=0.1"`), '/booked ignores THANKS_VSL_URL');
   assert.match(s1(h), /<div class="vsl"><iframe src="https:\/\/www\.youtube-nocookie\.com\/embed\/abcdefghijk\?[^"]*&amp;playsinline=1"/);
   assert.match(pages.thanksVsl('https://example.com/v/prep.mp4'), /<div class="vsl"><video src="https:\/\/example\.com\/v\/prep\.mp4#t=0\.1"/);
   assert.match(pages.thanksVsl('https://vimeo.com/123456789'), /<div class="vsl"><iframe src="https:\/\/player\.vimeo\.com\/video\/123456789"/);

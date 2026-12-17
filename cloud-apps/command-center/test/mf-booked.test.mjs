@@ -56,9 +56,9 @@ const view = (db, q = '') => M.mfTrackView(db, new URLSearchParams(q), range());
 test('a /booked page view, a refresh of it, a Cal.com click and the page\'s own booked beacon are not a booking', async () => {
   const db = sqliteD1();
   const L = await visitAndLead(db);
-  for (let i = 0; i < 2; i++) await call(`https://macframes.io/prep?booked=1&lead=${L.id}&utm_campaign=x`, { db, headers: { Cookie: L.ck } });
+  for (let i = 0; i < 2; i++) await call(`https://macframes.io/booked?lead=${L.id}&utm_campaign=x`, { db, headers: { Cookie: L.ck } });
   for (const ev of ['cta_click', 'book_click', 'cal_shown', 'cal_booked']) await call('https://macframes.io/api/mf/e', { db, method: 'POST', headers: { Cookie: L.ck, 'Content-Type': 'text/plain' }, body: JSON.stringify({ n: ev, p: '/' }) });
-  assert.ok(rows(db, "SELECT COUNT(*) AS n FROM mf_visits WHERE path = '/prep'")[0].n >= 2, 'the /prep?booked=1 views were logged');
+  assert.ok(rows(db, "SELECT COUNT(*) AS n FROM mf_visits WHERE path = '/booked'")[0].n >= 2, 'the /booked views were logged');
   const d = await view(db);
   assert.equal(d.totals.leads, 1);
   assert.equal(d.totals.booked, 0, '/booked views and clicks are not Booked');
@@ -73,8 +73,8 @@ test('one signed Cal.com booking counts once: duplicate webhook, refresh of /boo
   const r1 = await hook(db, 'BOOKING_CREATED', { uid: 'bkA1', lead: L.id, email: L.email });
   assert.equal(r1.status, 200);
   assert.equal((await hook(db, 'BOOKING_CREATED', { uid: 'bkA1', lead: L.id, email: L.email })).status, 200); // retried delivery
-  await call(`https://macframes.io/prep?booked=1&lead=${L.id}`, { db, headers: { Cookie: L.ck } });
-  await call(`https://macframes.io/prep?booked=1&lead=${L.id}`, { db, headers: { Cookie: L.ck } });
+  await call(`https://macframes.io/booked?lead=${L.id}`, { db, headers: { Cookie: L.ck } });
+  await call(`https://macframes.io/booked?lead=${L.id}`, { db, headers: { Cookie: L.ck } });
   let d = await view(db);
   assert.equal(d.totals.leads, 1);
   assert.equal(d.totals.booked, 1);

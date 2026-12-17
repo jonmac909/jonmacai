@@ -334,7 +334,7 @@ export function decide(conv, text, links, bookings, tz) {
   if (bookings.length >= 2) return { replies: ['Sounds good', bookingsLine(bookings, tz)], state: 'await_pick', flag: null };
   if (bookings.length === 1) {
     const b = bookings[0];
-    return { replies: ['Sounds good', `Got you down for ${dayName(b.startMs, tz)} at ${timeShort(b.startMs, tz)} your time. Knock out the quick 2-min prep on macframes.io/booked when you get a chance!`], state: 'await_ack', flag: null };
+    return { replies: ['Sounds good', `Got you down for ${dayName(b.startMs, tz)} at ${timeShort(b.startMs, tz)} your time. Knock out the quick 2-min prep on macframes.io/prep when you get a chance!`], state: 'await_ack', flag: null };
   }
   return { replies: [], state, flag: 'no upcoming booking found' };
 }

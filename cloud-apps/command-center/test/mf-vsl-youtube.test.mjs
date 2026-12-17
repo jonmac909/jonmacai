@@ -145,8 +145,8 @@ test('macframes.io/ homepage ONLY swaps YouTube embed to tnQAL3lScQE; /go, /home
   const bookedWaits = [];
   const booked = await worker.fetch(new Request('https://macframes.io/booked'), { DB: sqliteD1(), ASSETS, APEX }, { waitUntil: (p) => bookedWaits.push(p) });
   await Promise.all(bookedWaits);
-  assert.equal(booked.status, 302, '/booked redirect untouched');
-  assert.equal(booked.headers.get('Location'), 'https://macframes.io/prep?booked=1');
+  assert.equal(booked.status, 200, '/booked thank-you page (2026-12-17)');
+  assert.doesNotMatch(await booked.text(), /tnQAL3lScQE|4irf__IJNHc/, '/booked is untouched');
 });
 
 test('every jonmac.ai/clone page with the vv-hero player has the same auto-hide fix', async () => {

@@ -228,7 +228,7 @@ test('inbound links: URLs and handles saved to the lead links (same table as /bo
   assert.equal(pc.length, 1);
   assert.deepEqual(JSON.parse(pc[0].links_json).sort(), ['https://dana.com/about', 'https://www.instagram.com/dana.studio', 'https://youtube.com/@danafit'].sort());
   const s = sends().map((x) => x.body.text);
-  assert.deepEqual(s, ['Sounds good', `Got you down for ${dayName(at, 'America/Vancouver')} at 5pm your time. Knock out the quick 2-min prep on macframes.io/booked when you get a chance!`]);
+  assert.deepEqual(s, ['Sounds good', `Got you down for ${dayName(at, 'America/Vancouver')} at 5pm your time. Knock out the quick 2-min prep on macframes.io/prep when you get a chance!`]);
   const gap = sends()[1].at - sends()[0].at; assert.ok(gap >= 2000 && gap <= 3000, 'reply bubbles 2-3 s apart');
   // a second text with more links merges into the same row
   await say(env, lead.phone, 'tiktok.com/@dana');

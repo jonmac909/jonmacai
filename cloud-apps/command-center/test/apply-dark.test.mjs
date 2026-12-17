@@ -84,11 +84,12 @@ test('static assets: studio WebPs and Poppins come from ASSETS with a cache head
   assert.equal(seen.length, 2);
 });
 
-test('booked page (4-step page, 2026-12-10): no Step 1 video set shows the placeholder card, never a broken player; with one it shows it', () => {
-  const none = bookedPage({});
-  assert.match(none, /data-vsl="placeholder"/); assert.doesNotMatch(none, /<iframe/);
-  const withVid = bookedPage({ THANKS_VSL_URL: 'https://youtu.be/abcdefghijk' });
-  assert.match(withVid, /youtube-nocookie\.com\/embed\/abcdefghijk/); assert.doesNotMatch(withVid, /data-vsl="placeholder"/);
+test('booked page (2026-12-17): always plays its own R2 video (BOOKED_VIDEO_SRC), never the /prep THANKS_VSL_URL clip or a placeholder', () => {
+  for (const cfg of [{}, { THANKS_VSL_URL: 'https://youtu.be/abcdefghijk' }]) {
+    const h = bookedPage(cfg);
+    assert.match(h, /<video src="\/media\/booked-1215-v5\.mp4#t=0\.1" poster="\/media\/booked-1215-v5\.jpg"/);
+    assert.doesNotMatch(h, /data-vsl="placeholder"/); assert.doesNotMatch(h, /<iframe|abcdefghijk/);
+  }
 });
 
 test('review fixes: asset 304 revalidation passes through; proof caption follows EXAMPLE_URLS', async () => {

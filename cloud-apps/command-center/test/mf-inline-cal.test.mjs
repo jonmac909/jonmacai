@@ -100,13 +100,13 @@ test('phone prefill: +E.164, 10 digits and 11 digits starting with 1 all become 
   assert.equal(new URL(bookingUrl(CAL, { id: 'l_x', phone: '12' })).searchParams.get('attendeePhoneNumber'), null);
 });
 
-test('bookingSuccessful (simulated): goes to macframes.io/prep?booked=1&lead=<id> once', () => {
+test('bookingSuccessful (simulated): goes to macframes.io/booked?lead=<id> once', () => {
   const t = harness();
   t.ctx.window.mfBook(URL_IN, 'l_0123456789abcdef', { win: t.W });
   const [v2] = t.handlers('bookingSuccessfulV2'); const [v1] = t.handlers('bookingSuccessful');
   assert.ok(v2 && v1, 'both event names handled');
   v2({ detail: { data: {} } });
-  assert.equal(t.W.location.href, 'https://macframes.io/prep?booked=1&lead=l_0123456789abcdef');
+  assert.equal(t.W.location.href, 'https://macframes.io/booked?lead=l_0123456789abcdef');
   t.W.location.href = 'x'; v1({});
   assert.equal(t.W.location.href, 'x', 'second event does not navigate again');
   assert.equal(t.fb.hidden, true, 'no fallback after a booking');
