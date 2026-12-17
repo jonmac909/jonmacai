@@ -16,6 +16,6 @@ export function hoursInDay(day) {
     while (hi - lo > 1000) { const mid = Math.floor((lo + hi) / 2); if (dayLocal(mid) < d) lo = mid; else hi = mid; }
     return hi;
   };
-  const next = new Date(Date.parse(`${d}T12:00:00Z`) + 864e5).toISOString().slice(0, 10);
+  const next = new Date(Date.parse(`${day}T12:00:00Z`) + 864e5).toISOString().slice(0, 10);
   return Math.round((startOf(next) - startOf(day)) / 3600e3);
 }
