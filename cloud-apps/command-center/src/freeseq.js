@@ -7,7 +7,7 @@
 // before sending: no double sends with overlapping runs.
 // One daily series per email: the earliest free-<word> sign-up owns days 1-7; a later word gets its email 0 only. A lead who
 // also has a live /free or /waitlist (or video) series gets email 0 only (src/skoolseq.js skips free-* leads, so never both).
-import { seqOn, seqKey, addressIsPlaceholder, unsubUrl, resendSend, vanDate, vanHour, SEND_HOUR, SEQ_KEY_NAME, DEFAULT_FROM, DEFAULT_REPLY_TO, DEFAULT_BUSINESS } from './skoolseq.js';
+import { seqOn, seqKey, addressIsPlaceholder, unsubUrl, resendSend, vanDate, vanHour, SEND_HOUR, MAX_AGE_MS, SEQ_KEY_NAME, DEFAULT_FROM, DEFAULT_REPLY_TO, DEFAULT_BUSINESS } from './skoolseq.js';
 import { SEQUENCE_DAYS } from './skoolmail.js';
 import { renderFreeEmail, FREE_LAST_DAY } from './freemail.js';
 import { capCheck, isQuotaError, logHold } from './resendcap.js';
@@ -15,7 +15,9 @@ import { capCheck, isQuotaError, logHold } from './resendcap.js';
 export const FREE_PREFIX = 'free-';
 export const FREE_MAX_PER_RUN = 20; // 4 runs in the 7am hour: up to 80 dailies, under the 85/day guard
 export const FREE_MAX_AGE_MS = 21 * 864e5; // leads older than this are left out of the daily query
-export const ZERO_MAX_AGE_MS = 7 * 864e5; // a queued email 0 older than this is not sent late
+export const ZERO_MAX_AGE_MS = 7 * 864e5; // a queued email 0 older than this is not sent late: it is closed 'skipped' ('aged-out')
+export const FREE_MAX_CHECK = 150; // leads read per daily run (finished, blocked and not-due leads are filtered out in SQL)
+export const AGED_OUT = 'aged-out';
 const MAX_ATTEMPTS = 3;
 // A run that dies mid-send (Worker killed, waitUntil timeout) leaves its row 'sending'. After STALE_SENDING_MS the claim is
 // taken again: the retry reuses the same Resend Idempotency-Key, which Resend honours for 24 h, so a mail that did go out is
@@ -94,8 +96,23 @@ export async function closeStale(db, nowMs = Date.now()) {
     WHERE status = 'sending' AND (claimed_at IS NULL OR claimed_at < ? OR (attempts >= ${MAX_ATTEMPTS} AND claimed_at < ?))`)
     .bind(iso(nowMs - RETRY_WINDOW_MS), iso(nowMs - STALE_SENDING_MS)).run();
 }
+// Close email 0s that will never go out, with a reason: queued (or failed, retryable) for longer than ZERO_MAX_AGE_MS
+// ('aged-out', e.g. the switch was turned on late), or out of attempts ('gave-up: <last error>'). Days 1-7 then start
+// for that lead (see runFreeSequence). Runs on every cron, also while sending is switched off.
+export async function closeZeros(db, nowMs = Date.now()) {
+  await db.prepare(`UPDATE free_sends SET status = 'skipped', error = '${AGED_OUT}'
+    WHERE day = 0 AND created_at < ? AND (status = 'queued' OR (status = 'failed' AND attempts < ${MAX_ATTEMPTS}))`).bind(iso(nowMs - ZERO_MAX_AGE_MS)).run();
+  await db.prepare(`UPDATE free_sends SET status = 'skipped', error = 'gave-up: ' || COALESCE(error, '')
+    WHERE day = 0 AND status = 'failed' AND attempts >= ${MAX_ATTEMPTS}`).run();
+}
 const reclaimable = (row, nowMs) => row?.status === 'sending' && row.attempts < MAX_ATTEMPTS && !!row.claimed_at
   && Date.parse(row.claimed_at) < nowMs - STALE_SENDING_MS && Date.parse(row.claimed_at) >= nowMs - RETRY_WINDOW_MS;
+
+// The Resend Idempotency-Key of one send: no email address in it (it is logged by Resend), a short hash instead.
+export async function idemKey(email, word, day) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(email).toLowerCase())));
+  return `free-seq/${[...h].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 32)}/${word}/${day}`;
+}
 
 const stopped = async (db, email) => !!(await db.prepare('SELECT (SELECT COUNT(*) FROM skool_sales WHERE email = ?1) + (SELECT COUNT(*) FROM skool_seq_stops WHERE email = ?1) AS n').bind(email).first())?.n;
 
@@ -107,7 +124,7 @@ export async function sendFree(env, { email, day, content }, nowMs = Date.now(),
   if (!cap.ok) { await queueRow(db, email, word, day, nowMs, cap.reason); await logHold(db, { account: ACCOUNT, email, word, day, reason: cap.reason }, nowMs); return 'held'; }
   if (!(await claim(db, email, word, day, nowMs))) return 'busy';
   if (await stopped(db, email)) { await db.prepare("UPDATE free_sends SET status = 'skipped', error = 'stopped' WHERE email = ? AND word = ? AND day = ?").bind(email, word, day).run(); return 'skipped'; }
-  const res = await resendSend(env, await message(env, email, day, content), fetchImpl, `free-seq/${email}/${word}/${day}`);
+  const res = await resendSend(env, await message(env, email, day, content), fetchImpl, await idemKey(email, word, day));
   if (res.ok) {
     await db.prepare("UPDATE free_sends SET status = 'sent', resend_id = ?, sent_at = ?, error = NULL WHERE email = ? AND word = ? AND day = ?").bind(res.id, iso(nowMs), email, word, day).run();
     return 'sent';
@@ -139,12 +156,22 @@ export async function sendEmailZero(env, { email, word, check = null }, nowMs = 
   } catch (err) { console.error('free email 0', err?.message || err); return 'error'; }
 }
 
-// Has this email a live series in the 7-day Skool sequence (a /free, /waitlist or video lead it has not finished)?
-async function inOtherSeries(db, email) {
-  const r = await db.prepare(`SELECT
-      (SELECT COUNT(*) FROM skool_leads WHERE email = ?1 AND slug NOT LIKE 'free-%' AND email_check IN ('valid', 'risky')) AS other,
-      (SELECT COUNT(*) FROM skool_seq_sends WHERE email = ?1 AND status = 'sent') AS done`).bind(email).first();
-  return (r?.other || 0) > 0 && (r?.done || 0) < SEQUENCE_DAYS;
+// A live series in the 7-day Skool sequence for email column `col`: the exact pick rule of skoolseq.runSequence (a non-free
+// valid/risky lead whose first sign-up is inside MAX_AGE_MS, under SEQUENCE_DAYS sent/sending, none given up). Stops and
+// Skool joins are already filtered out by the caller. Binds ?2 = now - MAX_AGE_MS. An old lead that series never picks up
+// again does not block the free emails.
+const liveOtherSeries = (col) => `EXISTS (SELECT 1 FROM skool_leads o WHERE o.email = ${col} AND o.slug NOT LIKE 'free-%' AND o.email_check IN ('valid', 'risky')
+      GROUP BY o.email HAVING MIN(o.at) >= ?2)
+    AND (SELECT COUNT(*) FROM skool_seq_sends q WHERE q.email = ${col} AND q.status IN ('sent', 'sending')) < ${SEQUENCE_DAYS}
+    AND NOT EXISTS (SELECT 1 FROM skool_seq_sends q WHERE q.email = ${col} AND q.status = 'failed' AND q.attempts >= 3)`;
+
+// The UTC instant the Kelowna date of nowMs began (offsets are whole hours, DST-safe).
+export function vanMidnight(nowMs) {
+  const today = vanDate(nowMs);
+  let m = nowMs - (nowMs % 3600e3) - vanHour(nowMs) * 3600e3;
+  while (vanDate(m - 1) === today) m -= 3600e3;
+  while (vanDate(m) !== today) m += 3600e3;
+  return m;
 }
 
 // The cron part (every 15 minutes): queued email 0s at any hour, days 1-7 in the 7am Kelowna hour. Never throws.
@@ -152,10 +179,10 @@ export async function runFreeSequence(env, nowMs = Date.now(), fetchImpl = fetch
   const out = { sent: 0, failed: 0, held: 0, skipped: '' };
   const count = (r) => { if (r === 'sent') out.sent++; else if (r === 'failed') out.failed++; else if (r === 'held') out.held++; };
   try {
+    const db = env?.DB;
+    if (db) { try { await closeStale(db, nowMs); await closeZeros(db, nowMs); } catch (err) { console.error('free close', err?.message || err); } }
     const gate = await freeGate(env);
     if (gate) { out.skipped = gate; return out; }
-    const db = env.DB;
-    await closeStale(db, nowMs);
     // 1. Email 0s waiting (switch was off, cap, Resend 429, a failed try, or a send cut off mid-way).
     const zeros = (await db.prepare(`SELECT email, word FROM free_sends WHERE day = 0 AND created_at >= ?
       AND (status = 'queued' OR (status = 'failed' AND attempts < ${MAX_ATTEMPTS})
@@ -169,29 +196,44 @@ export async function runFreeSequence(env, nowMs = Date.now(), fetchImpl = fetch
       if (r === 'held') return out; // at the cap: the rest wait too
     }
     if (vanHour(nowMs) !== SEND_HOUR) { out.skipped = 'not-7am'; return out; }
-    // 2. Days 1-7, one per lead per Kelowna date, the day after the one before.
+    // 2. Days 1-7, one per lead per Kelowna date, the day after the one before. SQL drops finished, blocked, already
+    // mailed today and live-other-series leads, so a run reads at most FREE_MAX_CHECK leads.
     const today = vanDate(nowMs);
-    const leads = (await db.prepare(`SELECT l.email AS email, MIN(l.at) AS first_at FROM skool_leads l
-      WHERE l.slug LIKE 'free-%' AND l.email_check IN ('valid', 'risky')
-        AND NOT EXISTS (SELECT 1 FROM skool_seq_stops s WHERE s.email = l.email)
-        AND NOT EXISTS (SELECT 1 FROM skool_sales b WHERE b.email = l.email)
-      GROUP BY l.email HAVING MIN(l.at) >= ? ORDER BY MIN(l.at) LIMIT 2000`).bind(iso(nowMs - FREE_MAX_AGE_MS)).all()).results || [];
+    const mine = (extra) => `EXISTS (SELECT 1 FROM free_sends f WHERE f.email = c.email AND f.word = c.word AND ${extra})`;
+    const leads = (await db.prepare(`SELECT email, word FROM (
+        SELECT l.email AS email, MIN(l.at) AS first_at,
+          substr((SELECT x.slug FROM skool_leads x WHERE x.email = l.email AND x.slug LIKE 'free-%' ORDER BY x.at LIMIT 1), ${FREE_PREFIX.length + 1}) AS word
+        FROM skool_leads l
+        WHERE l.slug LIKE 'free-%' AND l.email_check IN ('valid', 'risky')
+          AND NOT EXISTS (SELECT 1 FROM skool_seq_stops s WHERE s.email = l.email)
+          AND NOT EXISTS (SELECT 1 FROM skool_sales b WHERE b.email = l.email)
+        GROUP BY l.email HAVING MIN(l.at) >= ?1) c
+      WHERE ${mine(`f.day = 0 AND (f.status IN ('sent', 'skipped') OR (f.status = 'failed' AND f.attempts >= ${MAX_ATTEMPTS}))`)}
+        AND NOT ${mine(`f.day = ${FREE_LAST_DAY} AND f.status IN ('sent', 'skipped')`)}
+        AND NOT ${mine(`f.day >= 1 AND f.status = 'failed' AND f.attempts >= ${MAX_ATTEMPTS}`)}
+        AND NOT ${mine("f.sent_at >= ?3")}
+        AND NOT (${liveOtherSeries('c.email')})
+      ORDER BY first_at LIMIT ${FREE_MAX_CHECK}`).bind(iso(nowMs - FREE_MAX_AGE_MS), iso(nowMs - MAX_AGE_MS), iso(vanMidnight(nowMs))).all()).results || [];
+    const words = new Map(); // word -> content, read once per run
     let done = 0;
     for (const lead of leads) {
       if (done >= FREE_MAX_PER_RUN) break;
-      const owner = await db.prepare("SELECT slug FROM skool_leads WHERE email = ? AND slug LIKE 'free-%' ORDER BY at LIMIT 1").bind(lead.email).first();
-      const word = String(owner?.slug || '').slice(FREE_PREFIX.length);
+      const word = String(lead.word || '');
       if (!word) continue;
-      const rows = new Map(((await db.prepare('SELECT day, status, attempts, sent_at, claimed_at FROM free_sends WHERE email = ? AND word = ?').bind(lead.email, word).all()).results || []).map((r) => [r.day, r]));
+      const rows = new Map(((await db.prepare('SELECT day, status, attempts, sent_at, claimed_at, created_at FROM free_sends WHERE email = ? AND word = ?').bind(lead.email, word).all()).results || []).map((r) => [r.day, r]));
       let day = 1;
       while (day <= FREE_LAST_DAY && ['sent', 'skipped'].includes(rows.get(day)?.status)) day++;
       if (day > FREE_LAST_DAY) continue; // finished
       const row = rows.get(day);
       if ((row?.status === 'sending' && !reclaimable(row, nowMs)) || (row?.status === 'failed' && row.attempts >= MAX_ATTEMPTS)) continue;
+      // Due on a Kelowna date after the one before: sent (its send date), or closed without sending (skipped or out of
+      // attempts: its created date, e.g. an email 0 that aged out after a late switch-on).
       const prev = rows.get(day - 1);
-      if (prev?.status !== 'sent' || !prev.sent_at || vanDate(Date.parse(prev.sent_at)) >= today) continue; // not due yet
-      if (await inOtherSeries(db, lead.email)) continue; // dedupe: the other series is still running; email 0 was theirs
-      const content = await loadFreeWord(db, word);
+      const closed = prev?.status === 'skipped' || (prev?.status === 'failed' && prev.attempts >= MAX_ATTEMPTS);
+      const prevAt = prev?.status === 'sent' ? prev.sent_at : closed ? prev.created_at : null;
+      if (!prevAt || vanDate(Date.parse(prevAt)) >= today) continue; // not due yet
+      if (!words.has(word)) words.set(word, await loadFreeWord(db, word));
+      const content = words.get(word);
       if (!content) continue;
       const r = await sendFree(env, { email: lead.email, day, content }, nowMs, fetchImpl);
       count(r);

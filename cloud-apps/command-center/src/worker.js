@@ -327,8 +327,10 @@ const worker = {
   async scheduled(event, env, ctx) {
     // The Skool email sequence has its own 15-minute trigger (src/skoolseq.js); the booking follow-ups the 1-minute one
     // (src/b2b_followup.js); everything else runs on the 10-minute one.
-    if (event?.cron === SEQ_CRON) ctx.waitUntil(runSequence(env));
-    if (event?.cron === SEQ_CRON) ctx.waitUntil(runFreeSequence(env)); // free-<word> emails: own switch, off until Jon turns it on
+    if (event?.cron === SEQ_CRON) {
+      ctx.waitUntil(runSequence(env));
+      ctx.waitUntil(runFreeSequence(env)); // free-<word> emails: own switch, off until Jon turns it on
+    }
     else if (event?.cron === FOLLOWUP_CRON) ctx.waitUntil(runFollowups(env).catch((err) => console.error('followups', String(err?.message || err).slice(0, 160))));
     else {
       ctx.waitUntil(handleCron(env, ctx));

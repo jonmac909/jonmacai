@@ -21,7 +21,7 @@ export const ACCOUNT_LOGS = {
   RESEND_API_KEY_SKOOLSEQ: [
     "SELECT COUNT(*) AS n FROM skool_seq_sends WHERE sent_at >= ?",
     // 'sending' and closed stale sends may have gone out: they count for the period they were claimed in, not forever.
-    "SELECT COUNT(*) AS n FROM free_sends WHERE (status = 'sent' AND sent_at >= ?1) OR ((status = 'sending' OR error = 'stale-sending') AND claimed_at >= ?1)",
+    "SELECT COUNT(*) AS n FROM free_sends WHERE (status = 'sent' AND sent_at >= ?1) OR ((status = 'sending' OR error LIKE '%stale-sending') AND claimed_at >= ?1)",
     "SELECT COUNT(*) AS n FROM b2b_followup WHERE channel = 'email' AND sent_at >= ? AND COALESCE(is_test, 0) = 0",
   ],
 };

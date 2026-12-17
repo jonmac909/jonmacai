@@ -6,12 +6,12 @@
 // video id, channel and utm here. The prompt + checklist show on screen at once and email 0 is sent (or queued: src/freeseq.js).
 // Page views are logged by the router (src/optinvisits.js withFreeWordVisit), so nothing here logs a view.
 import { checkEmail } from './skoolcheck.js';
-import { esc, shell, PAGE_HEAD, NO_STORE } from './site.js';
+import { esc, shell, NO_STORE } from './site.js';
 import { cleanWord } from './guides.js';
 import { saveFreeWordSignup } from './freefunnel.js';
 import { loadFreeWord, sendEmailZero, freeGate } from './freeseq.js';
 
-export const FREE_WORD_PATH = /^\/free-([a-z0-9][a-z0-9-]{0,39})\/?$/;
+export const FREE_WORD_PATH = /^\/free-([a-z0-9][a-z0-9-]{0,39})\/?$/i;
 const MAX_BODY = 2048; // bytes: first name, email, utm fields and the honeypot fit easily
 const MAX_PER_10_MIN = 600; // all free-<word> pages together, like signup.js per list
 const MAX_PER_IP_10_MIN = 5; // per IP across all free-<word> pages
@@ -71,12 +71,12 @@ ${img ? `<img class="thumb" src="${img}" alt="${esc(c.title || c.topic)}" width=
 ${hidden}<div class="hp" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
 <button class="btn block" type="submit">Send me the prompt + checklist &rarr;</button></form>
 <p class="priv small">${c.mailOn ? 'No spam. One email a day for a week with tips, unsubscribe any time.' : 'No spam. We may email you tips on this, unsubscribe any time.'} We never sell or share your email.</p></main>`;
-  return new Response(shell({ title: headline(c), desc: `Free ${c.topic} starter prompt and checklist from Jon Mac.`, body, extraCss: EXTRA_CSS }), { status, headers: status === 200 ? PAGE_HEAD : NO_STORE });
+  return new Response(shell({ title: headline(c), desc: `Free ${c.topic} starter prompt and checklist from Jon Mac.`, body, extraCss: EXTRA_CSS }), { status, headers: NO_STORE }); // never cached: the copy follows the send switch
 }
 
 function contentPage(c) {
   const body = `<main class="fw"><h1>Here's your ${esc(c.topic)} starter prompt</h1>
-<p class="copy">${c.mailOn ? "It's on its way to your inbox too. " : ''}Copy the prompt below into your AI tool, then follow the checklist.</p>
+<p class="copy">${c.mailing ? "We'll email you a copy too. " : ''}Copy the prompt below into your AI tool, then follow the checklist.</p>
 <pre>${esc(c.prompt)}</pre>
 <h2>Checklist</h2><ol>${c.checklist.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></main>`;
   return new Response(shell({ title: headline(c), desc: headline(c), body, extraCss: EXTRA_CSS }), { status: 200, headers: NO_STORE });
@@ -130,5 +130,5 @@ export async function freeWordRoute(request, env, ctx, deps = {}) {
   } catch { console.error('free word extra fields failed', c.word); } // never the email
   const send = (deps.sendZero || sendEmailZero)(env, { email: res.email, word: c.word, check: res.check });
   if (ctx?.waitUntil) ctx.waitUntil(send); else await send;
-  return contentPage(c);
+  return contentPage({ ...c, mailing: c.mailOn && ['valid', 'risky'].includes(res.check) }); // email 0 goes out (or is queued) only for these
 }
