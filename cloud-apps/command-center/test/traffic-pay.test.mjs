@@ -18,13 +18,14 @@ const TOKEN = 'ccb_' + 'a'.repeat(48);
 async function makeEnv() {
   const DB = sqliteD1();
   await DB.prepare("INSERT INTO bot_tokens (token_hash, bot, created_at) VALUES (?, 'olivia', '2026-12-17')").bind(await sha256Hex(TOKEN)).run();
+  await DB.prepare("INSERT OR REPLACE INTO tt_members (ws, id, kind, name, role, created_at) VALUES ('jonmac', 'olivia', 'bot', 'Olivia', 'admin', 0)").run();
   return { DB, SESSION_SECRET: SECRET, COMMAS_API_KEY: 'k' };
 }
 async function call(env, method, path, { body, bot = true, xcc = true } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (bot) headers.Authorization = `Bearer ${TOKEN}`;
   else { headers.Cookie = `${COOKIE}=${await signSession(SECRET, Math.floor(Date.now() / 1000) + 3600)}`; if (xcc) headers['X-CC'] = '1'; }
-  const res = await handleApiRoute(new Request(`https://jonmac.ai/traffic/api${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined }), env, path);
+  const res = await handleApiRoute(new Request(`https://jonmac.ai/traffic/api${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined }), env, path.split('?')[0]);
   return { status: res.status, data: await res.json() };
 }
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
