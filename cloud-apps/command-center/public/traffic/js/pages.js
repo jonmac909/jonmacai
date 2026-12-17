@@ -28,6 +28,7 @@ export const SETTINGS_NAV = [
 
 // Pages outside the sidebars (F82 Docs).
 export const OTHER_PAGES = [
+  { id: 'payments', label: 'Payments', icon: 'M3 6h18v12H3z M3 10h18M7 15h3', built: true }, // part pay: manual payments + Commas business tags
   { id: 'docs', label: 'Docs', icon: 'M6 3h9l4 4v14H6z M9 12h6M9 16h6', built: false },
 ];
 
