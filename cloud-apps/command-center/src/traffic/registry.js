@@ -2,9 +2,11 @@
 // the module's shared files): its routes into ROUTES, its jobs by importing the file that calls registerJob().
 import { CORE_ROUTES } from './api_core.js';
 import './jobs.js'; // framework + TT-SELFTEST
+import { VIEW_ROUTES } from './view.js'; import './rollup.js'; // part view: F93 day-one view, templates 9 + 12, ROLLUP, JOURNEYS
 // import { LINK_ROUTES } from './links.js'; import './jobs/links.js';   <- example for a later part
 
 export const ROUTES = [
   ...CORE_ROUTES,
+  ...VIEW_ROUTES,
   // ...LINK_ROUTES,
 ];

@@ -3,8 +3,8 @@
 // Order is the sidebar order. Icons are SVG path data (24x24, stroke).
 export const MAIN_NAV = [
   { id: 'new-chat', label: 'New chat', icon: 'M12 5v14M5 12h14', built: false },
-  { id: 'dashboard', label: 'Dashboard', icon: 'M5 20V10M12 20V4M19 20v-7', built: false },
-  { id: 'reports', label: 'Reports', icon: 'M12 3a9 9 0 1 0 9 9h-9z M14 2v8h8a8 8 0 0 0-8-8', built: false },
+  { id: 'dashboard', label: 'Dashboard', icon: 'M5 20V10M12 20V4M19 20v-7', built: true },
+  { id: 'reports', label: 'Reports', icon: 'M12 3a9 9 0 1 0 9 9h-9z M14 2v8h8a8 8 0 0 0-8-8', built: true },
   { id: 'deal-analysis', label: 'Deal Analysis', icon: 'M6 3h9l4 4v14H6z M9 17v-3M12 17v-6M15 17v-4', built: false },
   { id: 'crm', label: 'CRM', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 8 0 0 1 16 0', built: false },
   { id: 'avatars', label: 'Avatars', icon: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M2 20a7 7 0 0 1 14 0 M16 4a3.5 3.5 0 0 1 0 7 M18 14a6 6 0 0 1 4 6', built: false },
