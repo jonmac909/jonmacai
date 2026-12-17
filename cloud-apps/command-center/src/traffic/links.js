@@ -75,6 +75,15 @@ function labelsOf(input) {
 // to the main site first (APEX prefixes, sign-up pages) or another worker's route / an apex page holds it (env given).
 export async function vanityProblem(db, path, env = null) {
   const p = String(path || '').trim().toLowerCase().replace(/^\/+|\/+$/g, '');
+  const routes = await listRoutes(env);
+  const clash = await vanityClash(db, p, routes);
+  if (clash) return clash;
+  const used = await db.prepare('SELECT id FROM tt_links WHERE host = ? AND path = ?').bind(LINK_HOST, p).first();
+  if (used) return `"${p}" is taken`;
+  return routeRefusal(env, p, routes);
+}
+// The checks a stored path must still pass before the route sync (src/skoolroutes.js) makes its jonmac.ai/<path>* route.
+export async function vanityClash(db, p, routes) {
   if (!/^[a-z0-9_/-]{3,64}$/.test(p)) return 'Path must be 3-64 characters a-z, 0-9, _, - or /';
   const first = p.split('/')[0];
   if (LINK_RESERVED.has(first) || RESERVED.has(first)) return `"${first}" is a reserved path`;
@@ -87,16 +96,12 @@ export async function vanityProblem(db, path, env = null) {
   // Word links are wildcard routes (jonmac.ai/<word>*), so any path that starts with a word is that word's.
   const hit = (words.results || []).find((r) => r.w && p.startsWith(String(r.w).toLowerCase()));
   if (hit) return `"${p}" would clash with the link /${hit.w}`;
-  const used = await db.prepare('SELECT id FROM tt_links WHERE host = ? AND path = ?').bind(LINK_HOST, p).first();
-  if (used) return `"${p}" is taken`;
   // Its route is jonmac.ai/<path>*, so it must not be the start of a known page, link or other app's route either.
-  const routes = await listRoutes(env);
   const known = [...LINK_RESERVED, ...RESERVED, ...BUILT_IN_SLUGS, ...WIDE_SLUG_ROUTES, ...APEX_PREFIXES, ...SIGNUP_PATHS,
     ...(words.results || []).map((r) => String(r.w || '').toLowerCase()),
-    ...[...OTHER_ROUTES, ...(routes || [])].map((r) => String(r?.pattern || '')).filter((x) => x.startsWith(`${LINK_HOST}/`)).map((x) => x.slice(LINK_HOST.length + 1).replace(/\*$/, ''))];
+    ...[...OTHER_ROUTES, ...(routes || [])].map((r) => String(r?.pattern ?? r)).filter((x) => x.startsWith(`${LINK_HOST}/`)).map((x) => x.slice(LINK_HOST.length + 1).replace(/\*$/, ''))];
   const under = known.find((k) => k !== p && k.startsWith(p));
-  if (under) return `"${p}" would catch jonmac.ai/${under}`;
-  return routeRefusal(env, p, routes);
+  return under ? `"${p}" would catch jonmac.ai/${under}` : null;
 }
 
 // Create one link. input: { type: 'utm'|'smart', destination, source, medium, campaign, content, term, path, name, placement,
@@ -218,16 +223,27 @@ export const chipsOf = (r) => [r.kind === 'legacy' ? 'Legacy' : r.kind === 'smar
 // ---- Redirect (GET/HEAD /l/<code> and vanity paths) ----
 const cache = new Map(); // isolate cache, 60 s (TDD 4.3)
 const CACHE_MS = 60_000;
-async function findLink(db, field, value) {
-  const k = `${field}:${value}`;
+async function findLink(db, code) {
+  const k = `code:${code}`;
   const hit = cache.get(k);
   if (hit && hit.until > Date.now()) return hit.link;
-  const link = await db.prepare(`SELECT * FROM tt_links WHERE host = ? AND ${field === 'code' ? 'code' : 'path'} = ? AND kind = 'smart'`).bind(LINK_HOST, value).first();
+  const link = await db.prepare(`SELECT * FROM tt_links WHERE host = ? AND code = ? AND kind = 'smart'`).bind(LINK_HOST, code).first();
   cache.set(k, { link, until: Date.now() + CACHE_MS });
   if (cache.size > 2000) cache.delete(cache.keys().next().value);
   return link;
 }
-export const clearLinkCache = () => cache.clear();
+// Vanity links (live and archived), per isolate: re-read from D1 every 60 s. A failed read keeps the last copy, so a
+// vanity URL and the main-site pages under its route work while D1 is down; null when this isolate never read them.
+let vanity = null;
+export async function vanityLinks(db) {
+  if (vanity && vanity.until > Date.now()) return vanity.links;
+  try {
+    const { results } = await db.prepare("SELECT * FROM tt_links WHERE host = ? AND kind = 'smart' AND path IS NOT NULL").bind(LINK_HOST).all();
+    vanity = { links: new Map((results || []).map((l) => [l.path, l])), until: Date.now() + CACHE_MS };
+  } catch (err) { console.error('tt vanity links', String(err?.message || err).slice(0, 200)); }
+  return vanity?.links || null;
+}
+export const clearLinkCache = () => { cache.clear(); vanity = null; };
 
 export const PREVIEW_UA_RE = /facebookexternalhit|facebot|twitterbot|slackbot|discordbot|linkedinbot|whatsapp|telegrambot|skypeuripreview|redditbot|applebot|embedly|iframely|pinterest|vkshare|google-structured|bingpreview|snapchat|viber|line-poker|mastodon/i;
 
@@ -249,12 +265,12 @@ async function fallbackUrl(db) {
   return parseHttp(r?.value) ? r.value : FALLBACK_URL;
 }
 
-// True when a vanity path (live or archived) is a prefix of the URL path, so its route jonmac.ai/<path>* brought it here.
-export async function underVanity(db, pathname) {
+// True when a vanity path is a prefix of the URL path, so its route jonmac.ai/<path>* brought it here; null when unknown
+// (links = vanityLinks(), null when D1 was never read in this isolate).
+export function underVanity(links, pathname) {
+  if (!links) return null;
   const p = String(pathname || '').slice(1).toLowerCase();
-  const r = await db.prepare("SELECT 1 AS y FROM tt_links WHERE host = ? AND kind = 'smart' AND path IS NOT NULL AND substr(?, 1, length(path)) = path LIMIT 1")
-    .bind(LINK_HOST, p).first().catch(() => null);
-  return !!r;
+  return [...links.keys()].some((k) => p.startsWith(k));
 }
 
 // GET/HEAD /l/<code> (or a vanity path when vanity = true). null when the path is not a link (vanity only).
@@ -265,11 +281,11 @@ export async function linkRedirect(request, env, ctx, url, { vanity = false } = 
   if (vanity) {
     const p = url.pathname.slice(1).replace(/\/$/, '').toLowerCase(); // only /<path> or /<path>/
     if (!/^[a-z0-9_/-]{1,64}$/.test(p)) return null;
-    try { link = await findLink(db, 'path', p); } catch { return null; }
+    link = (await vanityLinks(db))?.get(p);
     if (!link) return null;
   } else {
     const m = /^\/l\/([A-Za-z0-9]{7})\/?$/.exec(url.pathname);
-    try { link = m ? await findLink(db, 'code', m[1]) : null; } catch { link = null; }
+    try { link = m ? await findLink(db, m[1]) : null; } catch { link = null; }
     if (!link) return new Response(null, { status: 302, headers: { Location: await fallbackUrl(db), 'Cache-Control': 'no-store' } }); // not stored as a click
   }
   const headers = new Headers({ Location: targetOf(link, url), 'Cache-Control': 'no-store' });

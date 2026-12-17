@@ -158,6 +158,27 @@ test('planted: a Commas refund that names no original is an unassigned refund in
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tt_credits WHERE value_cents < 0').first()).n, 0, 'no negative credits on touches');
 });
 
+test('planted: a Commas refund of a sale that was never imported is an unassigned refund and never its own order', async () => {
+  const { db, env } = await makeEnv();
+  const at = Date.parse('2026-12-09T18:00:00Z');
+  await db.prepare("INSERT INTO tt_visitors (id, ws, reg_domain, person_id, first_seen_at, last_seen_at) VALUES ('v_m', 'jonmac', 'jonmac.ai', NULL, ?, ?)").bind(at, at).run();
+  const { person_id: pid } = await identify(db, { visitorId: 'v_m', identifiers: { email: 'm@buyer.test' }, at });
+  await db.prepare(`INSERT INTO tt_sessions (id, ws, visitor_id, person_id, started_at, last_at, day_local, landing_url, utm_source, utm_medium)
+    VALUES ('s_m', 'jonmac', 'v_m', ?, ?, ?, '2026-12-09', 'https://jonmac.ai/apply?utm_source=facebook&utm_medium=paid', 'facebook', 'paid')`).bind(pid, at, at).run();
+  const commas = async (u) => new Response(JSON.stringify({ pagination: { has_more: false }, transactions: new URL(u).searchParams.get('page') === '1' ? [
+    { id: 'tr1', transaction_date: '2026-12-10T18:00:00Z', amount: 100, product: { id: 'p', name: 'Course' }, fan: { email: 'm@buyer.test' } },
+    { id: 'tr2', type: 'refund', original_transaction_id: 'tr0', transaction_date: '2026-12-11T18:00:00Z', amount: 40, product: { id: 'p', name: 'Course' }, fan: { email: 'm@buyer.test' } },
+  ] : [] }), { status: 200 });
+  await ingestCommas({ ...env, COMMAS_API_KEY: 'k' }, { fetchFn: commas });
+  await runJob(env, 'ATTR-RECALC');
+  const r = await db.prepare("SELECT kind, refund_of, net_cents FROM tt_payments WHERE id = 'commas:tr2'").first();
+  assert.deepEqual([r.kind, r.refund_of, r.net_cents], ['refund', 'commas:tr0', -4000], 'names a sale from before the import');
+  const t = await totalSales(db, { from: '2026-12-01', to: '2026-12-15', model: 'last_click' });
+  assert.deepEqual(t.unassigned_refunds.map((u) => [u.label, u.currency, u.net_cents]), [['Unassigned refunds (Commas)', 'USD', -4000]]);
+  assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM tt_order_credits WHERE order_id IN ('commas:tr2', 'commas:tr0')").first()).n, 0, 'no order of its own');
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM tt_credits WHERE value_cents < 0').first()).n, 0, 'no negative credits on touches');
+});
+
 test('planted: ATTR-RECALC never redoes a step that already finished this pass', async () => {
   const { db, env } = await makeEnv();
   for (let i = 0; i < 205; i++) {

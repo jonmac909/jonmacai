@@ -199,11 +199,13 @@ export async function syncSlugRoutes(env) {
   }
   // Callix smart-link vanity paths (src/traffic/links.js): one jonmac.ai/<path>* route each. Archived links keep theirs
   // (TDD 4.3: old posts keep working).
+  const { vanityClash } = await import('./traffic/links.js'); // links.js imports this file
   let paths = [];
   try { paths = (await env.DB.prepare("SELECT path FROM tt_links WHERE kind = 'smart' AND host = ? AND path IS NOT NULL").bind(HOST).all()).results || []; } catch { /* no table yet */ }
   for (const { path } of paths) {
     if (have.has(vanityPattern(path))) continue;
-    const why = await routeRefusal(env, path, routes);
+    // Checked again: a path under 3 characters or one a later page, link or route starts with would get a wide route.
+    const why = await vanityClash(env.DB, path, routes) || await routeRefusal(env, path, routes);
     if (why) { skipped.push(path); console.error('route sync skipped path', path, why); continue; }
     try { await cf(env, '', { method: 'POST', body: JSON.stringify({ pattern: vanityPattern(path), script: SCRIPT }) }); }
     catch (err) { skipped.push(path); console.error('route sync create failed', path, err.message); continue; }

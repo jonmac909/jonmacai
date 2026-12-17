@@ -204,6 +204,7 @@ export async function recalcPerson(db, personId, { nowMs = Date.now(), models = 
     if (p.refund_of) {
       const orig = byId.get(p.refund_of) || (await db.prepare('SELECT id, first_purchase_id FROM tt_payments WHERE id = ?').bind(p.refund_of).first());
       if (orig) orderId = orderIdOf(orig);
+      else if (REVERSALS.includes(p.kind)) continue; // its original was never imported: an unassigned refund too
     }
     const ws = p.ws || 'jonmac';
     let weights = orderCache.get(orderId);

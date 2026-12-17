@@ -354,3 +354,55 @@ test('planted: tt_clicks lookups by visitor use an index (form identify, attribu
     assert.match(plan, /tt_clicks_visitor/, plan);
   }
 });
+
+// D1 down: every read fails, as a D1 outage does.
+const downDb = (db) => new Proxy(db, { get(t, k) {
+  if (k === 'prepare') return () => { const fail = async () => { throw new Error('D1 down'); }; const st = { bind: () => st, first: fail, all: fail, run: fail }; return st; };
+  const v = t[k]; return typeof v === 'function' ? v.bind(t) : v;
+} });
+
+test('planted: with D1 down, main-site pages under a vanity route reach the main site, the vanity URL uses the cached copy, never Skool', async () => {
+  const { db, env } = await setup();
+  const seen = [];
+  env.APEX = { async fetch(req) { seen.push(new URL(req.url).pathname); return new Response('main site', { status: 200 }); } };
+  await createLink(db, { type: 'smart', destination: 'https://jonmac.ai/free', path: 'promo' });
+  await db.prepare("INSERT INTO skool_links (slug, title, created_at) VALUES ('springtime', 'Spring', '2026-12-01')").run();
+  assert.equal((await go(env, '/promo')).status, 302); // this isolate now has the vanity copy
+  const realNow = Date.now;
+  Date.now = () => realNow() + 120_000; // the copy is stale, so the next request reads D1 again
+  try {
+    const down = { ...env, DB: downDb(db) };
+    for (const p of ['/promotions', '/promo/x/y']) assert.equal((await go(down, p)).status, 200, p);
+    assert.deepEqual(seen, ['/promotions', '/promo/x/y'], 'the main site gets them unchanged');
+    const hit = await go(down, '/promo');
+    assert.equal(hit.status, 302);
+    assert.match(hit.headers.get('Location'), /^https:\/\/jonmac\.ai\/free\?cx=/, 'the vanity link from the cached copy');
+    assert.match((await go(down, '/springtime')).headers.get('Location') || '', /skool\.com/, 'a Skool slug still goes to Skool');
+    clearLinkCache(); // a new isolate with D1 down: a longer path can only have come through a vanity route
+    assert.equal((await go(down, '/promo/x/y')).status, 200);
+    assert.match((await go(down, '/springtime')).headers.get('Location') || '', /skool\.com/);
+  } finally { Date.now = realNow; }
+  assert.equal((await go(env, '/autumn-sale')).status, 404, 'healthy: a path under no vanity route is unchanged');
+});
+
+test('planted: the route sync checks stored vanity paths again and makes no route for a short one or one that catches a known page', async () => {
+  const { db, env } = await setup();
+  const routes = [{ id: 'r0', pattern: 'jonmac.ai/*', script: 'elevateapp' }];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => { // the Cloudflare routes API, mocked: no real route is ever touched
+    const u = String(input?.url || input);
+    if (!u.startsWith('https://api.cloudflare.com/')) return real(input, init);
+    if ((init.method || 'GET') === 'POST') { const b = JSON.parse(init.body); routes.push({ id: `r${routes.length}`, ...b }); return Response.json({ success: true, result: b }); }
+    return Response.json({ success: true, result: routes });
+  };
+  try {
+    Object.assign(env, { ROUTES_LIVE: '1', CF_ROUTES_TOKEN: 't', CF_ZONE_ID: 'z' });
+    for (const [path, stored] of [['spring-offer', 'spring-offer'], ['offer-two', 'ab'], ['offer-three', 'dashb']]) {
+      const { link } = await createLink(db, { type: 'smart', destination: 'https://jonmac.ai/free', path });
+      await db.prepare('UPDATE tt_links SET path = ? WHERE id = ?').bind(stored, link.id).run();
+    }
+    const r = await syncSlugRoutes(env);
+    assert.deepEqual([r.created, r.skipped], [['spring-offer'], ['ab', 'dashb']]);
+    assert.deepEqual(routes.filter((x) => x.script === 'jonmac-command-center').map((x) => x.pattern), ['jonmac.ai/spring-offer*']);
+  } finally { globalThis.fetch = real; }
+});

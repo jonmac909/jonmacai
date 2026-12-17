@@ -24,7 +24,7 @@ import { withOptinVisit } from './optinvisits.js';
 // Root tracker links whose wrangler.jsonc route is <slug>* (so ?utm_source= links reach us); other paths under them pass to the main site.
 import { handleTraffic, isTrafficPath } from './traffic/index.js';
 import { runTrafficCron } from './traffic/jobs.js';
-import { linkRedirect, underVanity } from './traffic/links.js';
+import { linkRedirect, underVanity, vanityLinks } from './traffic/links.js';
 import { routeB2B, sendDueReminders, retryFailedCancels, macframesSite, MF_HOSTS } from './b2b.js';
 import { sendDueSms } from './sms_flow.js';
 import { emilyCallsApi, PAGE_PATH as EMILY_PAGE, API_PATH as EMILY_API } from './emily_calls.js';
@@ -299,7 +299,8 @@ export default {
         let known = null;
         let dbDown = failed; // a failed read must never turn a real link into a 404: forward to Skool instead (t_ed1892c74ff14862)
         try { known = await env.DB.prepare('SELECT slug FROM skool_links WHERE slug = ?').bind(m[1].toLowerCase()).first(); } catch { dbDown = true; }
-        if (known || dbDown) return skoolRedirect(request, env, ctx);
+        // D1 down: a path under a vanity link's route (links.js keeps a copy) is that link's or the main site's, never Skool's.
+        if (known || (dbDown && !underVanity(await vanityLinks(env.DB), url.pathname))) return skoolRedirect(request, env, ctx);
       }
       // The built-in routes are wildcards (jonmac.ai/x* so /x?fbclid=1 reaches us); any other path under them is the main site's, unchanged.
       if (env.APEX && [...SOCIAL_SLUGS, ...APEX_PREFIXES, ...WIDE_SLUG_ROUTES, ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) return apexPass(request, env);
@@ -308,7 +309,8 @@ export default {
       if (env.DB) {
         const hit = await linkRedirect(request, env, ctx, url, { vanity: true }).catch(() => null);
         if (hit) return hit;
-        if (env.APEX && await underVanity(env.DB, url.pathname)) return apexPass(request, env);
+        // Under a vanity route, or D1 can't say (only a vanity route brings a longer path this far): the main site's.
+        if (env.APEX && underVanity(await vanityLinks(env.DB), url.pathname) !== false) return apexPass(request, env);
       }
       return new Response('Not found', { status: 404 });
     }

@@ -160,11 +160,11 @@ export const TEMPLATES = [
   { n: 12, id: 'lead-journeys', name: 'Lead journeys', type: 'journeys', grouping: 'Click paths', columns: ['Path', 'Buyers', 'Sales', 'Net revenue', 'Revenue per customer', 'Clicks per buyer', 'Days to buy'], built: true },
 ];
 
-// Reversals no sale nets: Skool's month-level ones (no contact) and Commas ones that name no original payment.
+// Reversals no sale nets: Skool's month-level ones (no contact) and Commas ones that name no original payment or one never imported.
 const UNASSIGNED = (source) => `Unassigned refunds (${source === 'skool' ? 'Skool' : 'Commas'})`;
 const UNASSIGNED_SQL = `SELECT p.source, p.currency, COUNT(*) AS n, SUM(p.net_cents) AS net_cents FROM tt_payments p
   WHERE p.ws = ?1 AND p.is_test = 0 AND p.kind IN ('refund', 'chargeback') AND p.day_local BETWEEN ?2 AND ?3
-    AND ((p.source = 'skool' AND p.person_id IS NULL) OR (p.source = 'commas' AND p.refund_of IS NULL))
+    AND ((p.source = 'skool' AND p.person_id IS NULL) OR (p.source = 'commas' AND (p.refund_of IS NULL OR NOT EXISTS (SELECT 1 FROM tt_payments o WHERE o.id = p.refund_of))))
   GROUP BY p.source, p.currency ORDER BY p.source DESC, p.currency`;
 
 // Template 9 Total sales: one row per sale, credited source by model, newest first, pages of 100.
