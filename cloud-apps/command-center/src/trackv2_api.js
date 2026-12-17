@@ -13,7 +13,7 @@ import { clickFilter, clickAudit, hiddenLead, uniqueCols, uniqueClicks, countBy 
 import { mrrView } from './mrr.js';
 import { mfTrackView, sourceLabel } from './mftrack.js';
 import { landingTable } from './tracklanding.js';
-import { funnelSplit, emptySplit, SPLIT_KEYS } from './freefunnel.js';
+import { funnelSplit, emptySplit, SPLIT_KEYS, freeLeadWord } from './freefunnel.js';
 import { readOptinVisits, optinCounts, visitScope, visitIndex, leadScope, OPTIN_RULE } from './optinvisits.js';
 import { formReplies, formRepliesCsv } from './mf_replies.js';
 import { isPlaceholder } from './shortlinks.js';
@@ -426,8 +426,8 @@ async function applyLeadMatches(db, candidates) {
               } catch { /* older schema without ip */ }
             }
           }
-        } else if (codeOf.has(r.slug)) {
-          slug = r.slug;
+        } else if (codeOf.has(freeLeadWord(r.slug) || r.slug)) {
+          slug = freeLeadWord(r.slug) || r.slug; // a free-<word> sign-up is its word's lead (src/freefunnel.js)
         }
         if (slug) { x.by = 'email'; x.code = codeOf.get(slug); x.slug = slug; x.lead_page = r.slug; x.lead_at = r.at; break; } // lead_page, lead_at: where and when the email was given (Landing pages tab)
       }
@@ -1325,10 +1325,11 @@ async function leadClicks(db, from, sale) {
           if (cs.length) cands.push({ lead: r, slug: null, hits: cs });
         }
       } else {
+        const s = freeLeadWord(r.slug) || r.slug; // a free-<word> sign-up is its word's lead (src/freefunnel.js)
         const cs = await ipClicksFor(r);
-        const hit = cs.find((c) => c.slug === r.slug) || null;
-        slugs.add(r.slug);
-        cands.push({ lead: r, slug: r.slug, hit });
+        const hit = cs.find((c) => c.slug === s) || null;
+        slugs.add(s);
+        cands.push({ lead: r, slug: s, hit });
       }
     }
     if (!slugs.size) return [];

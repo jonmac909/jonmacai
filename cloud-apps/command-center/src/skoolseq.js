@@ -137,7 +137,7 @@ export async function runSequence(env, nowMs = Date.now(), fetchImpl = fetch) {
         const prev = mine.get(day - 1);
         if (prev?.status !== 'sent' || !prev.sent_at || vanDate(Date.parse(prev.sent_at)) >= today) continue; // not due until a later Vancouver date (or the last one's outcome is unknown)
       } else if (Date.parse(lead.first_at) > nowMs) continue;
-      const first = await env.DB.prepare(`SELECT l.slug AS slug, k.title AS title FROM skool_leads l LEFT JOIN skool_links k ON k.slug = l.slug WHERE l.email = ? ORDER BY l.at LIMIT 1`).bind(lead.email).first();
+      const first = await env.DB.prepare(`SELECT l.slug AS slug, k.title AS title FROM skool_leads l LEFT JOIN skool_links k ON k.slug = l.slug WHERE l.email = ? AND l.slug NOT LIKE 'free-%' ORDER BY l.at LIMIT 1`).bind(lead.email).first();
       // Claim the day. Only one winner: a second cron run or a retry finds the row and does nothing.
       const claim = row
         ? await env.DB.prepare("UPDATE skool_seq_sends SET status = 'sending', attempts = attempts + 1, error = NULL WHERE email = ? AND day = ? AND status = 'failed' AND attempts < 3").bind(lead.email, day).run()

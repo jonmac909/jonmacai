@@ -479,7 +479,7 @@ export async function trackerData(db, nowMs = Date.now()) {
   const captured = new Map(); // slug -> emails captured
   for (const x of leads.results || []) {
     if (hiddenLead(x)) continue;
-    let slug = x.slug;
+    let slug = freeLeadWord(x.slug) || x.slug; // a free-<word> sign-up is its word's lead, as in linkStats
     if (GENERIC_LEADS.has(slug)) {
       const v = low(x.v);
       slug = v && !GENERIC_LEADS.has(v) ? (known.has(v) ? v : null) : await ipLeadSlug(x);

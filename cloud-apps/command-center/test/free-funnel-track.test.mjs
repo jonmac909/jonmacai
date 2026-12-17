@@ -145,3 +145,24 @@ test('planted: the Skool email sequence skips free-<word> sign-ups (they get the
   await runSequence(env, T0 + 60e3, async (url, init) => { sent.push(JSON.parse(init.body).to); return new Response(JSON.stringify({ id: `re-${sent.length}` }), { status: 200 }); });
   assert.deepEqual(sent.flat(), ['word.lead@gmail.com']);
 });
+
+test('planted: a Skool join by the email of a free-<word> sign-up credits the word\'s video (another browser, no shared cookie)', async () => {
+  const { matchSale } = await import('../src/trackv2_api.js');
+  const env = mkenv();
+  const id = await seedVideo(env);
+  const at = (h) => iso(Date.now() - h * 3600e3);
+  await FF.saveFreeWordSignup(new Request('https://jonmac.ai/free-vid', { method: 'POST', headers: { 'User-Agent': UA, 'CF-Connecting-IP': '24.85.1.7' } }), env, { word: 'vid', email: 'buyer@gmail.com', check: 'valid' }, Date.now() - 5 * 3600e3);
+  await env.DB.prepare("INSERT INTO tr_sales (id, source, kind, amount, currency, email, at, created_at) VALUES ('skool:b1:join', 'skool', 'join', 9, 'USD', 'buyer@gmail.com', ?, 'x')").bind(at(1)).run();
+  assert.equal((await matchSale(env.DB, 'skool:b1:join')).piece_id, id);
+});
+
+test('planted: bot and ?qc free-<word> views are stored flagged and never counted', withFreePage(async () => {
+  const env = mkenv();
+  const id = await seedVideo(env);
+  await go(env, '/free-vid', { ua: 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' });
+  await go(env, '/free-vid?qc=1');
+  const rows = (await env.DB.prepare('SELECT is_bot, is_test, team FROM optin_visits ORDER BY id').all()).results;
+  assert.deepEqual(rows.map((x) => [x.is_bot, x.is_test, x.team]), [[1, 0, null], [0, 1, 1]]);
+  const pl = (await api(env, `/pieces/${id}?range=7d`)).body.placements;
+  assert.deepEqual([pl.free_views, pl.free_unique_views], [0, 0]);
+}));
