@@ -3,7 +3,9 @@
 // re-run in full after RULES-APPLY (afterRulesApply resets the cursor). OFF by default: needs tt_settings
 // jobs_enabled = 1 and job.ATTR-RECALC = 1 (Jon's click, JC-06). Run once: POST /traffic/api/jobs/ATTR-RECALC/run.
 import { registerJob } from '../jobs.js';
-import { recalcPerson } from '../attribution.js';
+import { recalcPerson, onNewPayment } from '../attribution.js';
+import { linkPayment } from '../identity.js';
+import { paymentHooks } from '../payments.js';
 
 export const ATTR_CHUNK = 200;
 
@@ -26,3 +28,19 @@ registerJob('ATTR-RECALC', {
     return { items: rows, counts: { people: people.length, rows, frozen }, cursor: done ? null : { after: pays[pays.length - 1].id } };
   },
 });
+
+// Integration (P1a): pay -> identity -> attribution. Each new payment with a buyer email is tied to a person
+// (linkPayment, TDD v3 6 / 14.3) and credited inline (onNewPayment); without this no payment gets a person_id and
+// ATTR-RECALC credits nothing. Payments with no email wait for a later identify / RULES-APPLY.
+export async function linkNewPayments(env, rows, { nowMs = Date.now() } = {}) {
+  let linked = 0;
+  for (const r of rows) {
+    if (r.person_id || !r.email || r.is_test) continue;
+    const res = await linkPayment(env.DB, r.id, { email: r.email, source: r.source || 'commas' });
+    if (!res.person_id) continue;
+    linked += 1;
+    await onNewPayment(env.DB, r.id, { nowMs });
+  }
+  return { linked };
+}
+paymentHooks.push((env, rows) => linkNewPayments(env, rows));
