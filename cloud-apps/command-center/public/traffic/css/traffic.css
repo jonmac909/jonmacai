@@ -41,3 +41,12 @@
 .tt-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
 .tt-crumb{color:var(--muted);font-size:13px;margin-bottom:8px}
 .tt-msg{color:var(--muted);font-size:13px;margin-left:8px}
+/* Dashboard day-one view and Reports (Callix view part) */
+.tt-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0 16px}
+.tt-bar input,.tt-bar select{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+.tt-kpis{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px}
+.tt-kpi{border:1px solid var(--line);border-radius:16px;padding:14px 16px;min-width:240px}
+.tt-kpi-l{font-weight:600}.tt-kpi-v{font-size:26px;font-weight:700;margin:4px 0}.tt-kpi-s{opacity:.7;font-size:13px}
+.tt-badge{font-size:12px;border-radius:8px;padding:2px 8px;vertical-align:middle}.tt-badge.ok{background:#d9f5e3;color:#11643a}.tt-badge.bad{background:#fde2e1;color:#9b1c1c}
+.tt-table{width:100%;border-collapse:collapse;margin-bottom:20px;font-size:14px}
+.tt-table th,.tt-table td{text-align:left;padding:8px 10px;border-top:1px solid var(--line)}.tt-table th{font-weight:600;opacity:.75}

@@ -14,6 +14,7 @@ export function sqliteD1() {
   }
   const plain = (row) => (row ? { ...row } : null);
   const statement = (sql, args = []) => ({
+    sql,
     bind: (...next) => statement(sql, next),
     async first() { return plain(db.prepare(sql).get(...args)); },
     async all() { return { success: true, results: db.prepare(sql).all(...args).map(plain) }; },
@@ -29,7 +30,7 @@ export function sqliteD1() {
       db.exec('BEGIN');
       try {
         const out = [];
-        for (const s of list) out.push(await s.run());
+        for (const s of list) out.push(/^\s*(SELECT|WITH)\b/i.test(s.sql) ? await s.all() : await s.run()); // D1 batch returns rows for reads
         db.exec('COMMIT');
         return out;
       } catch (err) {
