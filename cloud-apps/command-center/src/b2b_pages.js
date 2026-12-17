@@ -440,6 +440,8 @@ export function vslPlayer(url) {
 // 2026-12-15 (Jon, card t_df276b5989704969): the hero is the new VSL 4irf__IJNHc (unlisted, 6:40). oDKNMi1-Lfs keeps its
 // full screen mp4 below (it is not this video); the new id has its own one there (vsl-4irf-1215.mp4, 2026-12-15).
 export const VSL_YOUTUBE_ID = '4irf__IJNHc';
+// 2026-12-17 (Jon): homepage macframes.io/ ONLY swaps to tnQAL3lScQE; /go, /home, /apply and /prep stay untouched.
+export const HOME_VSL_YOUTUBE_ID = 'tnQAL3lScQE';
 export const VSL_YOUTUBE_FALLBACK_ID = 'gJbLp3wLqUY';
 export const vslYouTubeSrc = (id) => `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&mute=1&controls=0&loop=1&playlist=${id}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&cc_load_policy=3&cc_lang_pref=invalid&enablejsapi=1&vq=hd1080&start=0`;
 // Real full screen on iPhone (Jon 2026-12-13, card t_06eb34c02fbf4e45): iPhone Safari has no element full screen and a page
@@ -1260,11 +1262,12 @@ export function goPage(cfg = {}, variant = GO_DEFAULT_VARIANT, paths = MF_PATHS,
   const v = GO_VARIANTS[variant] ? variant : GO_DEFAULT_VARIANT; const g = GO_VARIANTS[v];
   let sub = esc(g.sub).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
   if (sub.endsWith('*')) sub = `${sub.slice(0, -1)}<a class="ast" href="${paths.terms || '/terms'}#guarantee" aria-label="Guarantee terms">*</a>`;
+  const vslId = cfg.VSL_YOUTUBE_ID ?? (pagePath === '/' ? HOME_VSL_YOUTUBE_ID : VSL_YOUTUBE_ID);
   const body = `<main>
 <section class="wrap go" id="top" data-variant="${v}"><span class="anc" id="qualify"></span><span class="anc" id="apply"></span>
 <h1>${goHighlight(g.h1)}</h1>
 <p class="sub">${sub}</p>
-<div class="stage">${vslYouTube(cfg.VSL_YOUTUBE_ID ?? VSL_YOUTUBE_ID) || vslYouTube(VSL_YOUTUBE_FALLBACK_ID)}</div>
+<div class="stage">${vslYouTube(vslId) || vslYouTube(VSL_YOUTUBE_FALLBACK_ID)}</div>
 <p class="cta"><a class="btn lg xl" href="#qualify" data-app-open>${esc(g.cta || GO_CTA)}</a></p>
 </section>
 </main>

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
-import { VSL_YOUTUBE_ID, VSL_YOUTUBE_FALLBACK_ID, vslYouTube, vslYouTubeSrc, VV_CSS, VV_JS, VV_TRACK_JS } from '../src/b2b_pages.js';
+import { HOME_VSL_YOUTUBE_ID, VSL_YOUTUBE_ID, VSL_YOUTUBE_FALLBACK_ID, vslYouTube, vslYouTubeSrc, VV_CSS, VV_JS, VV_TRACK_JS } from '../src/b2b_pages.js';
 
 // 2026-12-12: vsl-v2 (VSL + testimonial reel) was the live id; 2026-12-15 (card t_df276b5989704969): the new VSL
 // 4irf__IJNHc is. Planted: fails on 974610ef (oDKNMi1-Lfs), passes now. The first upload stays as the fallback.
@@ -106,6 +106,47 @@ test('vv-hero script: muted Watch stays; playing hides the pill 1.5 s after a ta
   p.move(); p.tick(60000); assert.ok(p.shown(), 'Play stays until tapped');
   p.tap(); assert.equal(p.h.dataset.state, 'playing'); assert.equal(p.l.textContent, 'Pause'); assert.ok(p.shown());
   p.tick(1600); assert.ok(!p.shown(), 'resumed: fades again');
+});
+
+test('macframes.io/ homepage ONLY swaps YouTube embed to tnQAL3lScQE; /go, /home, /apply, /prep, /booked and /spec stay untouched (2026-12-17)', async () => {
+  const HOME_ID = 'tnQAL3lScQE';
+  const HOME_SRC = vslYouTubeSrc(HOME_ID).replace(/&/g, '&amp;');
+  assert.equal(HOME_VSL_YOUTUBE_ID, HOME_ID);
+  assert.ok(HOME_SRC.includes(`youtube-nocookie.com/embed/${HOME_ID}?`) && HOME_SRC.includes(`playlist=${HOME_ID}`));
+
+  const get = async (path) => {
+    const DB = sqliteD1();
+    const waits = [];
+    const r = await worker.fetch(new Request(`https://macframes.io${path}`), { DB, ASSETS, APEX }, { waitUntil: (p) => waits.push(p) });
+    await Promise.all(waits);
+    assert.equal(r.status, 200, path);
+    return r.text();
+  };
+
+  const root = await get('/');
+  assert.ok(root.includes(`<iframe src="${HOME_SRC}"`), 'homepage serves tnQAL3lScQE in src and playlist=');
+  assert.doesNotMatch(root, /4irf__IJNHc/, 'homepage has zero occurrences of 4irf__IJNHc');
+  assert.doesNotMatch(root, /vsl-4irf-1215\.mp4/, 'homepage never binds the old 4irf__IJNHc iOS mp4');
+  assert.doesNotMatch(root, /class="vv-fs"[^>]*data-src=/, 'homepage binds no iOS full-screen mp4 override to tnQAL3lScQE');
+
+  const go = await get('/go');
+  assert.ok(go.includes(`<iframe src="${SRC}"`), '/go stays on 4irf__IJNHc');
+  assert.doesNotMatch(go, /tnQAL3lScQE/, '/go is untouched');
+
+  const home = await get('/home');
+  assert.ok(home.includes(`<iframe src="${SRC}"`), '/home stays on 4irf__IJNHc');
+  assert.doesNotMatch(home, /tnQAL3lScQE/, '/home is untouched');
+
+  for (const p of ['/apply', '/prep', '/spec']) {
+    const html = await get(p);
+    assert.doesNotMatch(html, /tnQAL3lScQE|4irf__IJNHc/, `${p} is untouched`);
+  }
+
+  const bookedWaits = [];
+  const booked = await worker.fetch(new Request('https://macframes.io/booked'), { DB: sqliteD1(), ASSETS, APEX }, { waitUntil: (p) => bookedWaits.push(p) });
+  await Promise.all(bookedWaits);
+  assert.equal(booked.status, 302, '/booked redirect untouched');
+  assert.equal(booked.headers.get('Location'), 'https://macframes.io/prep?booked=1');
 });
 
 test('every jonmac.ai/clone page with the vv-hero player has the same auto-hide fix', async () => {
