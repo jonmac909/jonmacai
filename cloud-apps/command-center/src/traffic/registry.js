@@ -2,6 +2,7 @@
 // the module's shared files): its routes into ROUTES, its jobs by importing the file that calls registerJob().
 import { CORE_ROUTES } from './api_core.js';
 import './jobs.js'; // framework + TT-SELFTEST
+import './jobs/attr_recalc.js'; // part attr: ATTR-RECALC
 // import { LINK_ROUTES } from './links.js'; import './jobs/links.js';   <- example for a later part
 
 export const ROUTES = [
