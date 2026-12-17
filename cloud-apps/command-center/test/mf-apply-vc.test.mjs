@@ -67,6 +67,8 @@ test('the page: MacFrames brand, the reference layout, verified copy only, nothi
   const main = t.slice(0, t.indexOf('<form')) + t.slice(t.indexOf('</form>'), t.indexOf('class="vfoot"'));
   assert.doesNotMatch(main, /testimonial|\breviews\b|★|&#9733;|\bstars\b|success stor/i, 'no reviews or testimonials above the legal footer');
   assert.doesNotMatch(main.replace(/\$500M\+/g, ''), /\$\s?\d/, 'no price or money figure other than the verified $500M+ track record');
+  assert.doesNotMatch(t, /\$500\/month|optional support|support and tuning|mandatory monthly fee|support after install/i, 'no optional support/tuning retainer');
+  assert.ok(t.includes('no monthly retainer to us'), 'states no monthly retainer to us');
   assert.doesNotMatch(t, /commas\.com|stripe\.com|checkout/i, 'no checkout or payment on this page');
   for (const v of ['uRjnlGfEaAw', 'ovYXeFqtwqE', 'kTNfbv52Prw', 'S-E4V9dO_ek']) assert.ok(t.includes(`data-yt="${v}"`), `proof video ${v}`);
   assert.match(t, /<a href="\/privacy">Privacy Policy<\/a>/); assert.match(t, /href="\/terms#sms"/);

@@ -328,7 +328,7 @@ ${vcaForm(cfg, paths)}
 <section class="vstats" aria-label="About Jon Mac and MacFrames">${VCA_STATS.map(([k, n, d]) => `<div class="vstat"><p class="k">${k}</p><p class="n">${n}</p><p class="d">${d}</p></div>`).join('')}</section>
 <section class="vsec" id="how-it-works">
 <h2>We install your AI content machine<br>inside your business</h2>
-<p class="sub">Installed in 7 days. 30 approved videos live in Month 1. Fully yours, with no mandatory monthly fee.</p>
+<p class="sub">Installed in 7 days. 30 approved videos live in Month 1. Fully yours, with no monthly retainer to us.</p>
 <ol class="vsteps">${HOW.map(([m, t, s], i) => `<li class="vstep"><span class="num" aria-hidden="true">${i + 1}</span><div class="txt"><span class="m">${esc(m)}</span><h3>${esc(t)}</h3><p>${esc(s)}</p></div></li>`).join('')}</ol>
 <p class="vguar"><b>30-Video Guarantee:</b> ${esc(GUARANTEE)} <a href="${paths.terms || '/terms'}#guarantee">Terms</a></p>
 <p class="vcta"><a class="vbtn" href="#qualify">${VCA_CTA}</a></p>

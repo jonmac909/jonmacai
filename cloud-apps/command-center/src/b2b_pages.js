@@ -355,12 +355,11 @@ window.mfBook=function(url,lead,opt){
 
 // Copy from Jon's offer doc (Transfers/fac93a67.../jon-offer-doc.txt) and Neon's spec (msg fac93a67, 12-10).
 // Jon's rules: never mention the price; every CTA is "Book a Call". The only money figure allowed is his $500M+ track record.
-// Exception (Jon 2026-12-16, offer sync): macframes.io/spec carries SPEC_COST below, nothing else does (no install price until Jon confirms one),
-// and no page ever shows the 2-pay split. Offer terms locked 2026-12-15: install in 7 days, 30 approved videos live in
-// Month 1 or a full refund of the install fee, the client owns the machine (no mandatory monthly fee, own API costs),
-// optional support retainer after install.
+// Offer terms (Jon 2026-12-16 offer sync; optional support/tuning retainer removed 2026-12-17): install in 7 days,
+// 30 approved videos live in Month 1 or a full refund of the install fee, the client owns the machine (no monthly retainer
+// to MacFrames, own API costs), no install price anywhere until Jon confirms one, and no page ever shows the 2-pay split.
 const CTA_TEXT = 'Book a Call';
-export const SPEC_COST = '$0/mo mandatory fee to MacFrames: you pay your API costs directly. After install, support and tuning is optional at $500/month.';
+export const SPEC_COST = 'No monthly retainer to MacFrames: you pay your API costs directly.';
 
 export const GET = [
   ['Your Private MacFrames Studio (1 Brand/Channel)', 'Jon Mac’s video engine set up for your brand: your Long & Short styles, real logos, and scripts written to sound like you.'],
@@ -369,7 +368,6 @@ export const GET = [
   ['Outlier Scout & Packaging Studio', 'Finds videos beating their channel average in your niche, plus 10 title ideas and 10 thumbnails for every Long video.'],
   ['Comment-to-DM Lead Engine', '1 social account, 3 keyword flows: someone comments your word and automatically gets your link or booking page in DMs.'],
   ['Launch Batch: 30 Videos in Month 1', 'We make, check, and ship 30 approved videos live in Month 1, or you don’t pay (full refund of the install fee).'],
-  ['Optional Support Retainer', 'After install, support and tuning is optional on a monthly retainer. You own the machine, so it is never required.'],
   ['Bonus: Comment-to-Call DM Scripts', 'Ready-made DM and follow-up scripts.', true],
 ];
 
@@ -377,7 +375,7 @@ export const MONTHS = [
   ['Week 1', 'Install', ['Kickoff call, your style & voice locked', 'Studio & DM flows set up inside your business', 'You approve sample clips', 'Install completed in 7 days']],
   ['Month 1', 'Launch', ['30 approved videos live in Month 1, or you don’t pay (full refund of the install fee)']],
   ['Hand Off', 'Train Your Team', ['Live 60-minute training for your VA or team', 'A library of short how-to SOP videos for your setup']],
-  ['After Install', 'Full Ownership', ['You own the studio, templates, SOPs and accounts', 'No mandatory monthly fee to us', 'Optional support and tuning retainer']],
+  ['After Install', 'Full Ownership', ['You own the studio, templates, SOPs and accounts', 'No monthly retainer to us', 'You pay your API costs directly']],
 ];
 
 const FIT = ['Are serious about building a brand, channel, or business with video', 'Want steady video and inbound leads without spending 20 hours/week editing', 'Want a system you own (not another course or forever agency retainer)', 'Have (or will have) a VA or team member who can run it after install'];
@@ -751,7 +749,7 @@ export const APP_QUESTIONS = [
   { id: 'offer', step: 'q06_offer', type: 'line', q: 'What do you sell, and at what price?', help: 'One line is fine, for example: Coaching program, $3,000.', ph: 'What you sell, and the price' },
   { id: 'position', step: 'q07_position', type: 'single', q: 'What’s your role?', opts: [['owner', 'Owner or CEO'], ['cofounder', 'Co-founder or partner'], ['marketing', 'Marketing or content lead'], ['other', 'Other']] },
   { id: 'link', step: 'q08_link', type: 'text', q: 'Drop your main channel or website link', help: 'YouTube, Instagram, TikTok, or website. Jon’s team reviews it before your call.', ph: 'youtube.com/@yourchannel' },
-  { id: 'invest', step: 'q09_invest', type: 'single', q: 'If MacFrames is a fit, are you ready to invest in installing it in your business?', help: 'MacFrames is installed inside your business in 7 days. You own it, with no mandatory monthly fee to us and optional support after install.', opts: [['ready', 'Yes, I have the budget ready'], ['free_up', 'Yes, but I’d need to free up budget or use financing'], ['no', 'No, not right now']] },
+  { id: 'invest', step: 'q09_invest', type: 'single', q: 'If MacFrames is a fit, are you ready to invest in installing it in your business?', help: 'MacFrames is installed inside your business in 7 days. You own it, with no monthly retainer to us.', opts: [['ready', 'Yes, I have the budget ready'], ['free_up', 'Yes, but I’d need to free up budget or use financing'], ['no', 'No, not right now']] },
   { id: 'timeline', step: 'q10_timeline', type: 'single', q: 'How soon do you want your first videos live?', opts: [['this_week', 'This week'], ['30_days', 'Within 30 days'], ['1_3_months', '1 to 3 months'], ['exploring', 'Just exploring']] },
 ];
 // The v1 questions that are gone from the popup (platforms, presence, blocker, the show-up box): old rows still show them.
@@ -1157,13 +1155,13 @@ export const WHAT = [
   ['Private MacFrames Studio & Launch Batch', '30 approved videos live in Month 1, or you don’t pay. An AI clone of you, your own clips, or fully faceless, with your voice matched and licensed music & sound effects.'],
   ['Outlier Scout & 10-Pack Packaging', 'Finds the breakout videos in your niche, plus 10 titles and 10 thumbnails for every Long video.'],
   ['Comment-to-DM Lead Engine', '1 social account, 3 keyword flows: video comments turn into automatic DMs with your booking link, plus ready-made DM scripts.'],
-  ['Token-Saver Router & Full Ownership', 'Jobs split across Gemini, Claude & Codex so you stop hitting AI usage caps. You own the machine, with no mandatory monthly fee to us and optional support after install.'],
+  ['Token-Saver Router & Full Ownership', 'Jobs split across Gemini, Claude & Codex so you stop hitting AI usage caps. You own the machine, with no monthly retainer to us.'],
 ];
 export const HOW = [
   ['Week 1', 'Install', 'Studio & DM flows set up inside your business, installed in 7 days. Only 2–3 hrs of your time.'],
   ['Month 1', 'Launch', '30 approved videos live in Month 1, or you don’t pay (full refund of the install fee).'],
   ['Hand Off', 'Train Your Team', 'Live 60-minute training for your VA or team, plus short how-to SOP videos.'],
-  ['After Install', 'You Own It', 'No mandatory monthly fee to us: you pay your API costs directly. Support after install is optional.'],
+  ['After Install', 'You Own It', 'No monthly retainer to us: you pay your API costs directly.'],
 ];
 const CRED_LINE = ['Online since 2013', 'Founder of CommerceHQ (sold 2025)', 'Helped 10,000+ generate $500M+', 'AI Video Lab 1,000+ members'];
 
