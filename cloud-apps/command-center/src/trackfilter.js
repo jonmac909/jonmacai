@@ -80,7 +80,8 @@ export const isPrefetch = (request) => /prefetch|prerender|preview/i.test(['Purp
   .map((h) => request.headers.get(h) || '').join(' '));
 // Placement tag ?p= on a word or /go link: where the link sat (Description, Pinned comment, DM, Bio). Stored per click, never
 // forwarded (the redirect is built from scratch, like ?ig=). Any other value is stored as null.
-export const PLACEMENTS = ['desc', 'pin', 'dm', 'bio'];
+// email0..email7: the Skool links in the free-<word> 7-day emails (email 0 instant, days 1-7; card t_59b5938ff9ed49e0).
+export const PLACEMENTS = ['desc', 'pin', 'dm', 'bio', 'email0', 'email1', 'email2', 'email3', 'email4', 'email5', 'email6', 'email7'];
 export const placementOf = (url) => {
   const p = String(new URL(url).searchParams.get('p') || '').trim().toLowerCase();
   return PLACEMENTS.includes(p) ? p : null;
