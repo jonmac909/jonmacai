@@ -11,7 +11,7 @@ const patterns = [...cfg.matchAll(/"pattern":\s*"(jonmac\.ai\/[^"]*)"/g)].map((m
 const worker = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
 
 // Signed-in team pages (not opened from ads or social links): their exact routes stay as they are.
-const SIGNED_IN = new Set(['dashboard', 'dashboard-2', 'dash', 'jacq', 'scripts', 'track', 'monitor']);
+const SIGNED_IN = new Set(['dashboard', 'dashboard-2', 'dash', 'jacq', 'scripts', 'track', 'traffic', 'monitor']);
 const glob = (p) => new RegExp(`^${p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
 
 test('/apply route is a wildcard, so /apply?utm_source=x reaches the worker', () => {

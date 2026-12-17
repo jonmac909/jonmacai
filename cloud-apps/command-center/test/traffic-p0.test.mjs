@@ -7,6 +7,7 @@ import { MAIN_NAV, SETTINGS_NAV, pageFor } from '../public/traffic/js/pages.js';
 import { navHtml, headHtml, footHtml, topHtml, viewAsHtml, laterHtml, accountHtml, LOADING, LATER } from '../public/traffic/js/shell.js';
 import { relTime } from '../public/traffic/js/format.js';
 import { dayLocal } from '../src/traffic/time.js';
+import { RESERVED } from '../src/skoolroutes.js';
 
 const PNG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
 
@@ -164,4 +165,12 @@ test('TST-F83: "Edited 1d ago", "Analyzed 2d ago" from Vancouver now; loading st
   const settings = pageFor('/traffic/settings/account');
   assert.ok(!navHtml(settings, false).includes('Journey map'));
   assert.ok(navHtml(settings, true).includes('Journey map'));
+});
+
+test('TST-F22 planted: /traffic is a reserved slug and a signed-in route, so no word link can take it', async () => {
+  // Old code: RESERVED lacked 'traffic', so the wrangler route check failed and a word link could claim /traffic.
+  assert.ok(RESERVED.has('traffic'));
+  const { readFileSync } = await import('node:fs');
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.match(cfg, /"pattern":\s*"jonmac\.ai\/traffic\/\*"/);
 });
