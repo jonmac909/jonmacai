@@ -1,5 +1,6 @@
 import { handleApi } from './api.js';
 import { handleCron, trackCollectRoute, trackIngestRoute } from './cron.js';
+import { META_RUN_PATHS, metaJobRoute } from './traffic/ads_meta.js';
 import { TRACK_COLLECT_PATH, TRACK_INGEST_PATH } from './trackv2_collect.js';
 import { readSession } from './auth.js';
 import { withTeamCookie } from './trackfilter.js';
@@ -157,6 +158,7 @@ export default {
     // Track v2 collectors' own invocation, called by the cron through the SELF service binding (src/cron.js).
     if (url.pathname === TRACK_COLLECT_PATH) return trackCollectRoute(request, env);
     if (url.pathname === TRACK_INGEST_PATH) return trackIngestRoute(request, env);
+    if (META_RUN_PATHS.has(url.pathname)) return metaJobRoute(request, env); // Callix ING-ADS-META run once (src/traffic/ads_meta.js)
     if (isTrafficPath(url.pathname)) return handleTraffic(request, env, ctx, url); // Callix / traffic app and API (src/traffic/README.md)
     if (url.pathname.startsWith('/v/')) return trackRedirect(request, env, ctx);
     // Track v2 short links jonmac.ai/go/<platform>-<id> (src/trackv2.js).

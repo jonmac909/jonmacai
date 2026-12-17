@@ -12,6 +12,7 @@ import { pullFx } from './fx.js';
 import { syncSlugRoutes } from './skoolroutes.js';
 import { syncScannerFlags } from './trackfilter.js';
 import { runTick as runTrackCollectors, TRACK_COLLECT_PATH, ingestPublic } from './trackv2_collect.js';
+import { cronIngAdsMeta } from './traffic/ads_meta.js';
 
 const SCANNER_SYNC_DAYS = 3; // clicks re-synced each run: the last 3 days, every buyer's click, slugs with a lead in that time
 const VIRAL_URL = 'https://app.viralview.io/api/internal/dashboard-summary';
@@ -153,6 +154,7 @@ export async function handleCron(env, ctx, { trackRun } = {}) {
   jobs.push(syncReach(env).catch((err) => console.error('youtube reach', err.message))); // impressions and CTR, 6-hourly a channel
   jobs.push(syncStats(env).catch((err) => console.error('youtube stats', err.message))); // views, status, subs, hourly a channel
   startTrackCollectors(env, ctx, trackRun); // Track v2: new posts on every platform each tick (YouTube and TikTok pages hourly), then after 07:00 Kelowna each tick until the day is complete; not awaited here
+  jobs.push(cronIngAdsMeta(env).catch((err) => console.error('ing-ads-meta', err.message))); // Callix Meta spend; off until tt_settings job_ing_ads_meta = '1' (JC-06)
   jobs.push(syncSlugRoutes(env).catch((err) => console.error('slug routes', err.message))); // a deploy drops API-made Skool slug routes
   await Promise.allSettled(jobs);
   const snap = mergeSnapshot(snapshot, await listSnapshots(env.DB), Date.now());
