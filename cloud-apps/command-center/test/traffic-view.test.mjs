@@ -1,10 +1,7 @@
 // Callix view part: day-one Dashboard view (F93), rollup and journeys jobs, report templates 9 and 12.
-// Other parts' tables (pay, attr, links, meta) load from test/fixtures/traffic-view-parts.sql (copies of their
-// migrations; statements that already exist after the integrator's merge are skipped).
+// Other parts' tables (pay, attr, links, meta) load from the repo's real migrations via sqlited1.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { makeEnv, call, ROOT } from './traffic-harness.mjs';
 import { dayOneData, totalSales, leadJourneys, TARGET_PCT } from '../src/traffic/view.js';
 import { computeRollup, computeJourneys, buildPath, NO_TOUCH } from '../src/traffic/rollup.js';
@@ -18,12 +15,7 @@ const AT = Date.parse('2026-12-10T20:00:00Z');
 const R = { from: '2026-12-01', to: '2026-12-15' };
 
 async function makeViewEnv() {
-  const out = await makeEnv();
-  const sql = readFileSync(join(ROOT, 'test/fixtures/traffic-view-parts.sql'), 'utf8').replace(/--[^\n]*/g, '');
-  for (const s of sql.split(/;\s*$/m).map((x) => x.trim()).filter(Boolean)) {
-    try { out.db.sqlite.exec(s); } catch (e) { if (!/already exists|duplicate column/i.test(e.message)) throw e; }
-  }
-  return out;
+  return makeEnv(); // pay, attr, links and meta tables come from the real migrations (integrated branch)
 }
 
 const q = (db, sql, ...a) => db.prepare(sql).bind(...a).run();
@@ -253,4 +245,10 @@ test('sqliteD1 stand-in: batch returns rows for reads like D1 (planted: run() ga
     db.prepare("SELECT value FROM tt_settings WHERE key = 'x.test'")]);
   assert.equal(w.meta.changes, 1);
   assert.deepEqual(r.results, [{ value: '1' }]);
+});
+
+test('integration: real 0096 tt_credits has the v3 label columns the F93 view reads (no test-only column adds)', async () => {
+  const { db } = await makeEnv();
+  const cols = db.sqlite.prepare('PRAGMA table_info(tt_credits)').all().map((c) => c.name);
+  for (const c of ['platform', 'channel', 'source', 'campaign_id', 'adset_id', 'ad_id', 'creative_key']) assert.ok(cols.includes(c), `tt_credits.${c}`);
 });
