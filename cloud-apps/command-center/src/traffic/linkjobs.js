@@ -124,10 +124,10 @@ export async function intMf(db, cursor = {}, { dryRun = false, limit = BATCH } =
   return { cursor: next, items: sessions.length, read: rows.length, more: rows.length === limit };
 }
 
-// ING-YT-LINKS (F9). Destination fallback: tt_settings yt_default_destination.
+// ING-YT-LINKS (F9). tr_pieces stores YouTube as platform 'yt' (trackv2 platformCode). Destination fallback: tt_settings yt_default_destination.
 export async function ytLinks(db, _cursor = {}, { dryRun = false, limit = 50, now = Date.now() } = {}) {
   const def = await setting(db, 'yt_default_destination', null);
-  const pieces = (await db.prepare(`SELECT p.id, p.title, p.posted_at, p.target_url FROM tr_pieces p WHERE p.platform = 'youtube'
+  const pieces = (await db.prepare(`SELECT p.id, p.title, p.posted_at, p.target_url FROM tr_pieces p WHERE p.platform IN ('yt', 'youtube')
     AND NOT EXISTS (SELECT 1 FROM tt_links l WHERE l.ws = ? AND l.piece_id = CAST(p.id AS TEXT) AND l.placement = 'desc') ORDER BY p.id LIMIT ?`).bind(WS, limit).all()).results;
   const made = await autoLinks(db, pieces, { now, defaultDestination: def, dryRun });
   return { cursor: {}, items: made.length, read: pieces.length, more: pieces.length === limit };
