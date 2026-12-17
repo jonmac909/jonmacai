@@ -5,6 +5,7 @@
 // optional email step, off by default, switched per link on /track), else the member's answer names a video, else
 // an estimate: the last click in the 24 hours before it.
 import { readSession, timingSafeEqualString } from './auth.js';
+import { freeLeadWord } from './freefunnel.js';
 import { checkEmail } from './skoolcheck.js';
 import { handleUnsub, handleResendWebhook, seqOn, setSeqOn, sendTest, addressIsPlaceholder, DEFAULT_BUSINESS, seqKey } from './skoolseq.js';
 import { leadsData, leadsCsv, leadsPage, emailsPage, nav, BASE_CSS, FILTERS } from './skoolcrm.js';
@@ -542,7 +543,9 @@ export async function linkStats(db, fromUtc = '', toUtc = '9999') {
   for (const x of leads.results || []) {
     if (hiddenLead(x)) continue;
     const v = String(x.v || '').trim().toLowerCase();
-    const slug = GENERIC_LEADS.has(x.slug) ? (v && !GENERIC_LEADS.has(v) && known.has(v) ? v : null) : x.slug;
+    // A free-<word> starter page sign-up (src/freefunnel.js) is a lead of its word's link, like a /free sign-up with ?v=<word>.
+    const fw = freeLeadWord(x.slug);
+    const slug = fw ? (known.has(fw) ? fw : null) : GENERIC_LEADS.has(x.slug) ? (v && !GENERIC_LEADS.has(v) && known.has(v) ? v : null) : x.slug;
     if (slug) E.set(slug, (E.get(slug) || 0) + 1);
   }
   return L.map((l) => {

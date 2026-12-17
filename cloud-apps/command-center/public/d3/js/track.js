@@ -465,7 +465,7 @@ function platformView(code, body, tk, now, route = {}) {
 <label>Tag ${sel('tkftag', tk.ftag, [['', 'All tags'], ...tagOpts.map((t) => [tagToken(t), t.key ? `${TAG_LABEL[t.key] || t.key}: ${t.value}` : t.value])])}</label>
 <label>Posted ${sel('tkfposted', tk.fposted, POSTED)}</label>
 <label>Format ${sel('tkfformat', tk.fformat, [['', 'All formats'], ...fmts.map((f) => [f, f[0].toUpperCase() + f.slice(1)])])}</label></div>`;
-  const cols = [['title', 'Piece'], ['posted', 'Posted'], ['', 'Tags'], ['views', 'Views'], ...(yt ? [['impressions', 'Impressions'], ['ctr', 'CTR'], ['avd', 'AVD'], ['avp', 'AVP']] : []), ['clicks', 'Total Clicks'], ['unique_clicks', 'Unique Clicks'], ['vcr', 'Click Rate V\u2192C'], ['joins', 'Sales'], ['cr', 'Sales CR C\u2192S'], ['upsells', 'Upsells'], ['revenue', 'Revenue'], ['rpm', 'Rev / 1K views']];
+  const cols = [['title', 'Piece'], ['posted', 'Posted'], ['', 'Tags'], ['views', 'Views'], ...(yt ? [['impressions', 'Impressions'], ['ctr', 'CTR'], ['avd', 'AVD'], ['avp', 'AVP']] : []), ['clicks', 'Total Clicks'], ['unique_clicks', 'Unique Clicks'], ...(yt ? FUNNEL_COLS : []), ['vcr', 'Click Rate V\u2192C'], ['joins', 'Sales'], ['cr', 'Sales CR C\u2192S'], ['upsells', 'Upsells'], ['revenue', 'Revenue'], ['rpm', 'Rev / 1K views']];
   const th = cols.map(([k, l]) => {
     if (!k) return `<th>${l}</th>`;
     const on = tk.sort === k;
@@ -478,7 +478,7 @@ function platformView(code, body, tk, now, route = {}) {
 <td class="tkpiece">${thumb ? `<img class="tkthumb" src="${esc(thumb)}" alt="" loading="lazy">` : '<span class="tkthumb none"></span>'}<span class="tkt">${esc(p.title || 'Untitled')}</span></td>
 <td class="nowrap">${esc(day(p.posted_at))}</td><td>${tagPills(p.tags)}</td><td class="r">${viewsCell(p)}</td>
 ${yt ? ytCells(p) : ''}
-<td class="r">${int(p.clicks)}</td><td class="r">${int(p.unique_clicks)}</td><td class="r">${viewCr(p.clicks, p.views)}</td><td class="r">${int(p.joins)}</td><td class="r">${crPct(p.joins, p.clicks)}</td><td class="r">${upsellsOf(p.upsells, body.wired)}</td><td class="r">${money(p.revenue)}${renewalNote(p)}</td><td class="r">${rpm(p.revenue, p.views, p.views_partial)}</td></tr>`;
+<td class="r">${int(p.clicks)}</td><td class="r">${int(p.unique_clicks)}</td>${yt ? `<td class="r">${int(p.email_clicks)}</td><td class="r">${int(p.free_signups)}</td>` : ''}<td class="r">${viewCr(p.clicks, p.views)}</td><td class="r">${int(p.joins)}</td><td class="r">${crPct(p.joins, p.clicks)}</td><td class="r">${upsellsOf(p.upsells, body.wired)}</td><td class="r">${money(p.revenue)}${renewalNote(p)}</td><td class="r">${rpm(p.revenue, p.views, p.views_partial)}</td></tr>`;
   }).join('');
   // IG: clicks and sales no post owns (bio link, unmapped DM links), so piece rows plus this row equal the tile. Unfiltered only.
   const sh = body.shared && !tk.ftag && !tk.fposted && !tk.fformat ? body.shared : null;
@@ -489,6 +489,21 @@ ${yt ? ytCells(p) : ''}
     : empty(all.length ? 'No pieces match these filters' : 'No data yet');
   const name = body.platform?.name || body.name || platformLabel(code);
   return `<p class="tkcrumb"><a href="#track${esc(fq)}">All platforms</a> / ${esc(name)}</p>${card(name, `${totalsRow(body.kpis || body.totals, body.wired)}${yt ? ytKpiRow(body.kpis || body.totals) : ''}`)}${card('Pieces', `${filters}${table}`, `<span class="mut">${int(shown.length)} of ${int(all.length)}</span>`)}${unmatchedCard(code, body, !!(tk.ftag || tk.fformat || tk.fposted))}`;
+}
+
+// The description funnel (card t_59b5938ff9ed49e0): word clicks by ?p= (description, the 7-day emails, pin, DM, bio, no tag)
+// and the free-<word> starter page. YouTube list columns: email clicks (email0..7) and free page sign-ups.
+const FUNNEL_COLS = [['email_clicks', 'Email Clicks'], ['free_signups', 'Free Sign-ups']];
+const PLACEMENT_LABEL = { desc: 'Description', pin: 'Pinned comment', dm: 'DM', bio: 'Bio', none: 'No ?p= tag' };
+const placementLabel = (k) => PLACEMENT_LABEL[k] || (/^email[0-7]$/.test(k) ? `Email ${k.slice(5)}${k === 'email0' ? ' (instant)' : ''}` : k);
+export function placementCard(pl) {
+  if (!pl || !Array.isArray(pl.keys)) return '';
+  const c = pl.clicks || {}, u = pl.unique_clicks || {};
+  const rows = pl.keys.map((k) => `<tr><td>${esc(placementLabel(k))}</td><td class="r">${int(c[k] || 0)}</td><td class="r">${int(u[k] || 0)}</td></tr>`).join('');
+  const free = `<tr><td>Free page views (jonmac.ai/free-&lt;word&gt;)</td><td class="r">${int(pl.free_views)}</td><td class="r">${int(pl.free_unique_views)}</td></tr>
+<tr><td>Free page sign-ups</td><td class="r">${int(pl.free_signups)}</td><td class="r"></td></tr>`;
+  const words = arr(pl.words).length ? `<p class="mut">Words: ${esc(arr(pl.words).join(', '))}. Team, bots and tests left out.</p>` : '<p class="mut">No word link owned by this piece.</p>';
+  return card('Clicks by link', `${words}<div class="tkwrap"><table class="tktable"><thead><tr><th>Where</th><th class="r">Total Clicks</th><th class="r">Unique</th></tr></thead><tbody>${rows}${free}</tbody></table></div>`);
 }
 
 function pieceView(body, tk, skool, rg = {}) {
@@ -512,6 +527,7 @@ function pieceView(body, tk, skool, rg = {}) {
   const rq = filterQs(rg);
   return `<p class="tkcrumb"><a href="#track${esc(rq)}">All platforms</a>${plat ? ` / <a href="#track/${esc(plat)}${esc(rq)}">${esc(platformLabel(plat))}</a>` : ''} / ${esc(p.title || 'Piece')}</p>
 ${card(p.title || 'Piece', `<p class="mut">${esc(meta)}${url ? ` <a href="${esc(url)}" target="_blank" rel="noopener">Open post</a>` : ''}</p>${life}<div class="tkfunnel">${steps}</div>`)}
+${placementCard(body.placements)}
 ${card('Day by day', dayChart(body.daily))}
 ${Array.isArray(body.sales) ? card('How matched', howMatchedTable(body.sales)) : ''}
 ${card('Tracking link', linkBox)}

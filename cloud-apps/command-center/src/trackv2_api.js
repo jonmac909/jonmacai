@@ -13,6 +13,7 @@ import { clickFilter, clickAudit, hiddenLead, uniqueCols, uniqueClicks, countBy 
 import { mrrView } from './mrr.js';
 import { mfTrackView, sourceLabel } from './mftrack.js';
 import { landingTable } from './tracklanding.js';
+import { funnelSplit, emptySplit, SPLIT_KEYS } from './freefunnel.js';
 import { readOptinVisits, optinCounts, visitScope, visitIndex, leadScope, OPTIN_RULE } from './optinvisits.js';
 import { formReplies, formRepliesCsv } from './mf_replies.js';
 import { isPlaceholder } from './shortlinks.js';
@@ -25,7 +26,7 @@ const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 const VID_RE = /^[0-9a-f]{32}$/;
 const FORMATS = ['long', 'short', 'carousel', 'post'];
 const RANGES = { '7d': 7, '30d': 30, '90d': 90 };
-const SORTS = ['revenue', 'clicks', 'views', 'impressions', 'ctr', 'avd', 'avp', 'joins', 'upsells', 'rpm', 'posted_at', 'title'];
+const SORTS = ['revenue', 'clicks', 'views', 'impressions', 'ctr', 'avd', 'avp', 'joins', 'upsells', 'rpm', 'posted_at', 'title', 'email_clicks', 'free_signups'];
 const PAID = "('join', 'renewal', 'upsell')";
 // Renewals never take a piece's credit (Dec 6 insights): Skool's renewal source is the member's old join, and the 24 h
 // last click is anyone's. Read time only: a renewal is "Renewal, no source", whatever tr_sales stores (rows never change).
@@ -718,6 +719,14 @@ async function linkOwners(db, pieces, links, held = null) {
   tie(true);
   return own;
 }
+// The description funnel split (src/freefunnel.js) of the given pieces over the range, from the /track reset like linkStats.
+// own: linkOwners' slug -> piece id. Map(piece id -> split).
+async function splitOf(db, rg, own, ids) {
+  const since = await statsResetAt(db);
+  const from = since && since > rg.fromUtc ? since : rg.fromUtc;
+  const owners = new Map([...own].filter(([, id]) => ids.has(id)));
+  return funnelSplit(db, owners, from, rg.toUtc);
+}
 // The Track attribution rule's link test (src/trackv2.js isContentPiece, Jon 2026-12-10): a short link is a content link
 // when the piece that owns it (linkOwners, per platform) has a real video or post id, or it is a YouTube link that names
 // a video id. Everything else (hubs such as /free or /macframes, /youtube, bio links, campaign links) is fallback only.
@@ -981,13 +990,16 @@ async function platformView(db, code, sp, rg, origin, nowMs = Date.now(), sc = N
   const per = await pieceMetrics(db, rg, null, nowMs);
   const [links, loose] = await Promise.all([linkStats(db, rg.fromUtc, rg.toUtc).then((ls) => ls.filter((l) => l.code === code)), looseSales(db, rg, nowMs)]);
   const own = await linkOwners(db, all, links); // a short link (and its sales) counts on one piece only, so totals never double
+  const split = await splitOf(db, rg, own, new Set(rows.map((p) => p.id)));
   const kpis = sum0();
   const list = rows.map((p) => {
     const m = { ...(per.get(p.id) || blank()) };
     addLinks(m, links.filter((l) => own.get(l.slug) === p.id));
     for (const x of loose) if (x.code === code && loosePiece(x, own) === p.id) addSale(m, x);
     add(kpis, m);
-    return { ...pieceOut(origin, p), ...finish(m) };
+    // The description funnel (card t_59b5938ff9ed49e0): word clicks from the description and the 7-day emails, free page sign-ups.
+    const f = split.get(p.id) || emptySplit();
+    return { ...pieceOut(origin, p), ...finish(m), desc_clicks: f.clicks.desc, email_clicks: f.email_clicks, free_views: f.free_unique_views, free_signups: f.free_signups };
   });
   let shared = null;
   if (!format && !wants.length && !pf && !pt && !acct) { // unfiltered: the platform's other short links and its Joined-from sales count too
@@ -1022,6 +1034,11 @@ async function pieceView(db, id, rg, origin, nowMs) {
   for (const x of loose) if (x.code === p.platform && loosePiece(x, own) === p.id) addSale(raw, x);
   const sales = (await salesExplained(db, p.platform, rg, { all, links, loose, own }, nowMs)).byPiece.get(p.id) || [];
   const funnel = finish(raw);
+  // Split by where the click came from (?p=) plus the free-<word> page (card t_59b5938ff9ed49e0); clicks here are part of funnel.clicks.
+  const f = (await splitOf(db, rg, own, new Set([p.id]))).get(p.id) || emptySplit();
+  const words = [...own].filter(([, id]) => id === p.id).map(([slug]) => slug).sort();
+  const placements = { words, keys: SPLIT_KEYS, clicks: f.clicks, unique_clicks: f.unique, email_clicks: f.email_clicks, email_unique_clicks: f.email_unique,
+    free_views: f.free_views, free_unique_views: f.free_unique_views, free_signups: f.free_signups };
   let from = rg.from;
   if (!from) {
     const first = await db.prepare('SELECT MIN(date) d FROM tr_daily WHERE piece_id = ?').bind(p.id).first();
@@ -1034,7 +1051,7 @@ async function pieceView(db, id, rg, origin, nowMs) {
   const s = await series(db, from, rg.to, 'piece', p.id, nowMs);
   const life = await db.prepare('SELECT date, views_total, likes, comments FROM tr_daily WHERE piece_id = ? AND views_total IS NOT NULL ORDER BY date DESC LIMIT 1').bind(p.id).first();
   const lifetime = life ? { as_of: life.date, views: life.views_total, likes: life.likes, comments: life.comments } : null;
-  return { ok: true, ...rangeOut(rg), piece: pieceOut(origin, p), funnel, lifetime, daily: fill(s[p.id], days(from, rg.to)), sales, wired: await wiredOf(db) };
+  return { ok: true, ...rangeOut(rg), piece: pieceOut(origin, p), funnel, placements, lifetime, daily: fill(s[p.id], days(from, rg.to)), sales, wired: await wiredOf(db) };
 }
 
 // Click audit (t_track-click-audit): every stored Track click in the range (/go piece clicks and jonmac.ai short-link

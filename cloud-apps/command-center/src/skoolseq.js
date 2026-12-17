@@ -111,7 +111,8 @@ export async function runSequence(env, nowMs = Date.now(), fetchImpl = fetch) {
     if (vanHour(nowMs) !== SEND_HOUR) { out.skipped = 'not-7am'; return out; }
     const today = vanDate(nowMs);
     const rows = (await env.DB.prepare(`SELECT l.email AS email, MIN(l.at) AS first_at FROM skool_leads l
-      WHERE NOT EXISTS (SELECT 1 FROM skool_seq_stops s WHERE s.email = l.email)
+      WHERE l.slug NOT LIKE 'free-%' -- free-<word> starter page sign-ups get Olivia's own 7-day emails (card t_59b5938ff9ed49e0), never this sequence too
+        AND NOT EXISTS (SELECT 1 FROM skool_seq_stops s WHERE s.email = l.email)
         AND NOT EXISTS (SELECT 1 FROM skool_sales b WHERE b.email = l.email)
         AND l.email_check IN ('valid', 'risky')
         AND (SELECT COUNT(*) FROM skool_seq_sends q WHERE q.email = l.email AND q.status IN ('sent', 'sending')) < ${SEQUENCE_DAYS}

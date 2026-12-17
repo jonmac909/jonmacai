@@ -11,8 +11,13 @@ import { isPrefetch, edgeCols, clickFlags, hasTeamCookie, isTeamRow, rowBotReaso
 import { freeUnlocked, cleanWord } from './guides.js';
 
 const PATH_RE = /^\/(free(?:\/[a-z0-9][a-z0-9-]{0,59})?|waitlist|resources(?:\/(?:viral|addons))?)\/?$/i;
-// { page, path } of an opt-in page path, else null. /sponsor and anything else is not one.
+// jonmac.ai/free-<word>: a video's free starter page (card t_59b5938ff9ed49e0, Olivia's route). page 'freeword', v = <word>
+// (from the path, never ?v=), so Track credits the word's video (src/freefunnel.js). Its sign-ups: skool_leads slug free-<word>.
+export const FREE_WORD_RE = /^\/free-([a-z0-9][a-z0-9-]{0,39})\/?$/i;
+// { page, path, word? } of an opt-in page path, else null. /sponsor and anything else is not one.
 export function optinPathOf(pathname) {
+  const f = FREE_WORD_RE.exec(String(pathname || ''));
+  if (f) { const word = f[1].toLowerCase(); return { page: 'freeword', path: `/free-${word}`, word }; }
   const m = PATH_RE.exec(String(pathname || ''));
   if (!m) return null;
   const path = `/${m[1].toLowerCase()}`;
@@ -30,7 +35,7 @@ export function optinVisitRow(request, o, vid, unlocked, nowMs = Date.now()) {
   let referrer = null;
   try { const r = new URL(request.headers.get('Referer') || ''); referrer = (r.host + r.pathname).slice(0, 200); } catch { /* none */ }
   const row = {
-    at: new Date(nowMs).toISOString(), page: o.page, path: o.path, v: cleanWord(url.searchParams.get('v')), src: cleanSrc(url.searchParams.get('src')),
+    at: new Date(nowMs).toISOString(), page: o.page, path: o.path, v: o.word ? cleanWord(o.word) : cleanWord(url.searchParams.get('v')), src: cleanSrc(url.searchParams.get('src')),
     referrer, country: typeof request.cf?.country === 'string' ? request.cf.country.slice(0, 2) : null, city: cfCity(request),
     ip: (request.headers.get('CF-Connecting-IP') || '').slice(0, 64) || null, ua: (request.headers.get('User-Agent') || '').slice(0, 300) || null,
     visitor_id: vid || null, team: hasTeamCookie(request) || qc ? 1 : null, unlocked: unlocked ? 1 : 0, is_test: qc ? 1 : 0, ...edgeCols(request),
@@ -50,10 +55,13 @@ export async function saveOptinVisit(request, env, o, vid, nowMs = Date.now()) {
 }
 
 // The opt-in page response, with the jm_vid cookie, and its visit stored in the background. Anything else passes unchanged.
+// A request is logged at most once (the router's free-<word> wrap and a handler's own wrap may both see it).
+const LOGGED = new WeakSet();
 export function withOptinVisit(request, env, ctx, response) {
-  if (!response || request.method !== 'GET' || response.status !== 200) return response;
+  if (!response || request.method !== 'GET' || response.status !== 200 || LOGGED.has(request)) return response;
   const o = optinPathOf(new URL(request.url).pathname);
   if (!o) return response;
+  LOGGED.add(request);
   const headers = new Headers(response.headers);
   let vid = null;
   try { vid = visitorCookie(request, headers); } catch { /* no cookie, the page still goes out */ }
@@ -65,6 +73,11 @@ export function withOptinVisit(request, env, ctx, response) {
     ctx.waitUntil(saveOptinVisit(request, env, o, vid).catch((err) => console.error('optin visit', String(err?.message || err).slice(0, 120))));
   } catch (err) { console.error('optin visit', String(err?.message || err).slice(0, 120)); }
   return out;
+}
+// The router's wrap (src/worker.js): any 200 GET on jonmac.ai/free-<word> is logged, whatever handler served it. Other paths pass unchanged.
+export function withFreeWordVisit(request, env, ctx, response) {
+  try { if (!FREE_WORD_RE.test(new URL(request.url).pathname)) return response; } catch { return response; }
+  return withOptinVisit(request, env, ctx, response);
 }
 
 // ---- Track reads ----
