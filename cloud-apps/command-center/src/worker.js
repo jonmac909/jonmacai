@@ -21,6 +21,8 @@ import { signupRoute, SIGNUP_PATHS } from './signup.js';
 import { withOptinVisit } from './optinvisits.js';
 // Root tracker links whose wrangler.jsonc route is <slug>* (so ?utm_source= links reach us); other paths under them pass to the main site.
 const WIDE_SLUG_ROUTES = ['ai-agents-hacking', 'astra-seedance', 'astra-ugc-ads', 'astra62-test', 'fable52-motion', 'jonmacbiz', 'macframes', 'mythos52', 'watchigai'];
+import { handleTraffic, isTrafficPath } from './traffic/index.js';
+import { runTrafficCron } from './traffic/jobs.js';
 import { routeB2B, sendDueReminders, retryFailedCancels, macframesSite, MF_HOSTS } from './b2b.js';
 import { sendDueSms } from './sms_flow.js';
 import { emilyCallsApi, PAGE_PATH as EMILY_PAGE, API_PATH as EMILY_API } from './emily_calls.js';
@@ -154,6 +156,7 @@ export default {
     // Track v2 collectors' own invocation, called by the cron through the SELF service binding (src/cron.js).
     if (url.pathname === TRACK_COLLECT_PATH) return trackCollectRoute(request, env);
     if (url.pathname === TRACK_INGEST_PATH) return trackIngestRoute(request, env);
+    if (isTrafficPath(url.pathname)) return handleTraffic(request, env, ctx, url); // Callix / traffic app and API (src/traffic/README.md)
     if (url.pathname.startsWith('/v/')) return trackRedirect(request, env, ctx);
     // Track v2 short links jonmac.ai/go/<platform>-<id> (src/trackv2.js).
     if (url.pathname.startsWith('/go/')) return goRedirect(request, env, ctx);
@@ -304,7 +307,7 @@ export default {
     if (url.pathname.startsWith(`${PREFIX}/api/`)) return handleApi(request, env, ctx);
 
     let assetPath = url.pathname.slice(PREFIX.length) || '/';
-    if (/^\/(d[23]|monitor|reviewer-vault|join|vca|mf|mf-join)(\/|$)/i.test(assetTarget(assetPath))) return notFound(); // Dashboard 2's and 3's files only behind /dashboard-2 and /dash, the monitor's behind /monitor
+    if (/^\/(d[23]|monitor|reviewer-vault|join|vca|mf|mf-join|traffic)(\/|$)/i.test(assetTarget(assetPath))) return notFound(); // Dashboard 2's and 3's files only behind /dashboard-2 and /dash, the monitor's behind /monitor
     if (assetPath === '/') assetPath = '/index.html';
     if (assetPath === '/call') assetPath = '/call.html';
     if (assetPath === '/privacy') assetPath = '/privacy.html'; // public: Google's consent screen links here
@@ -317,6 +320,7 @@ export default {
     try { await handleInboundEmail(message, env, ctx); } catch (err) { console.error('inbound email', String(err?.message || err).slice(0, 160)); }
   },
   async scheduled(event, env, ctx) {
+    ctx.waitUntil(runTrafficCron(env, ctx, event?.cron).catch((err) => console.error('traffic jobs', String(err?.message || err).slice(0, 160)))); // off until tt_settings jobs_enabled = '1'
     // The Skool email sequence has its own 15-minute trigger (src/skoolseq.js); the booking follow-ups the 1-minute one
     // (src/b2b_followup.js); everything else runs on the 10-minute one.
     if (event?.cron === SEQ_CRON) ctx.waitUntil(runSequence(env));
