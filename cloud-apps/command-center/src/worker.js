@@ -23,6 +23,7 @@ import { withOptinVisit } from './optinvisits.js';
 const WIDE_SLUG_ROUTES = ['ai-agents-hacking', 'astra-seedance', 'astra-ugc-ads', 'astra62-test', 'fable52-motion', 'jonmacbiz', 'macframes', 'mythos52', 'watchigai'];
 import { handleTraffic, isTrafficPath } from './traffic/index.js';
 import { runTrafficCron } from './traffic/jobs.js';
+import { linkRedirect } from './traffic/links.js';
 import { routeB2B, sendDueReminders, retryFailedCancels, macframesSite, MF_HOSTS } from './b2b.js';
 import { sendDueSms } from './sms_flow.js';
 import { emilyCallsApi, PAGE_PATH as EMILY_PAGE, API_PATH as EMILY_API } from './emily_calls.js';
@@ -159,6 +160,7 @@ export default {
     if (isTrafficPath(url.pathname)) return handleTraffic(request, env, ctx, url); // Callix / traffic app and API (src/traffic/README.md)
     if (url.pathname.startsWith('/v/')) return trackRedirect(request, env, ctx);
     // Track v2 short links jonmac.ai/go/<platform>-<id> (src/trackv2.js).
+    if (url.pathname.startsWith('/l/')) return linkRedirect(request, env, ctx, url); // Callix smart links jonmac.ai/l/<code> (src/traffic/links.js)
     if (url.pathname.startsWith('/go/')) return goRedirect(request, env, ctx);
     if (url.pathname === '/hq') return hqRedirect(request, env, ctx); // AgentHQ DFY checkout, tracked; every other path under the hq* route is the main site's
     if (url.pathname === '/agenthq') return agenthqRedirect(request, env, ctx); // same as /hq, own piece
@@ -295,6 +297,8 @@ export default {
       if (env.APEX && [...SOCIAL_SLUGS, 'skool', 'reviewer-vault', 'join', 'vca', 'mf', 'hq', 'agenthq', 'chat', 'dfy', 'call', 'checkout', 'threads', 'resources', 'r/', 'apply', ...WIDE_SLUG_ROUTES, ...SIGNUP_PATHS, ...Object.keys(words)].some((s) => url.pathname.toLowerCase().startsWith(`/${s}`))) {
         try { return await env.APEX.fetch(request); } catch (err) { console.error('apex pass-through', err.message); return new Response('Bad gateway', { status: 502 }); }
       }
+      // Callix smart-link vanity paths (F7 AC2): only after every existing link and route above missed.
+      if (env.DB) { const hit = await linkRedirect(request, env, ctx, url, { vanity: true }).catch(() => null); if (hit) return hit; }
       return new Response('Not found', { status: 404 });
     }
     if (url.pathname.startsWith(FILE_PREFIX)) return serveProofFile(request, env);
