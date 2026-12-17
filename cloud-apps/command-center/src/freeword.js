@@ -9,7 +9,7 @@ import { checkEmail } from './skoolcheck.js';
 import { esc, shell, PAGE_HEAD, NO_STORE } from './site.js';
 import { cleanWord } from './guides.js';
 import { saveFreeWordSignup } from './freefunnel.js';
-import { loadFreeWord, sendEmailZero } from './freeseq.js';
+import { loadFreeWord, sendEmailZero, freeGate } from './freeseq.js';
 
 export const FREE_WORD_PATH = /^\/free-([a-z0-9][a-z0-9-]{0,39})\/?$/;
 const MAX_BODY = 2048; // bytes: first name, email, utm fields and the honeypot fit easily
@@ -64,19 +64,19 @@ export function freeWordPage(c, { error = '', typed = '', name = '', utm = {} } 
   const hidden = UTM_KEYS.filter((k) => utm[k]).map((k) => `<input type="hidden" name="${k}" value="${esc(String(utm[k]).slice(0, 100))}">`).join('');
   const body = `<main class="fw"><h1>${esc(headline(c))}</h1>
 ${img ? `<img class="thumb" src="${img}" alt="${esc(c.title || c.topic)}" width="480" height="360" loading="eager">` : ''}${c.title ? `<p class="vt">${esc(c.title)}</p>` : ''}
-<p class="copy">Get the starter prompt and the step-by-step checklist from the video. It shows on screen right away and lands in your inbox.</p>
+<p class="copy">Get the starter prompt and the step-by-step checklist from the video. It shows on screen right away${c.mailOn ? ' and lands in your inbox' : ''}.</p>
 <form class="form" method="post" action="/free-${esc(c.word)}">${error ? `<p class="err" role="alert">${esc(error)}</p>` : ''}
 <input type="text" name="first_name" placeholder="First name" autocomplete="given-name" aria-label="First name" maxlength="60" value="${esc(name)}">
 <input type="email" name="email" placeholder="you@example.com" autocomplete="email" aria-label="Email" required maxlength="254" value="${esc(typed)}">
 ${hidden}<div class="hp" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
 <button class="btn block" type="submit">Send me the prompt + checklist &rarr;</button></form>
-<p class="priv small">No spam. One email a day for a week with tips, unsubscribe any time. We never sell or share your email.</p></main>`;
+<p class="priv small">${c.mailOn ? 'No spam. One email a day for a week with tips, unsubscribe any time.' : 'No spam. We may email you tips on this, unsubscribe any time.'} We never sell or share your email.</p></main>`;
   return new Response(shell({ title: headline(c), desc: `Free ${c.topic} starter prompt and checklist from Jon Mac.`, body, extraCss: EXTRA_CSS }), { status, headers: status === 200 ? PAGE_HEAD : NO_STORE });
 }
 
 function contentPage(c) {
   const body = `<main class="fw"><h1>Here's your ${esc(c.topic)} starter prompt</h1>
-<p class="copy">It's on its way to your inbox too. Copy the prompt below into your AI tool, then follow the checklist.</p>
+<p class="copy">${c.mailOn ? "It's on its way to your inbox too. " : ''}Copy the prompt below into your AI tool, then follow the checklist.</p>
 <pre>${esc(c.prompt)}</pre>
 <h2>Checklist</h2><ol>${c.checklist.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></main>`;
   return new Response(shell({ title: headline(c), desc: headline(c), body, extraCss: EXTRA_CSS }), { status: 200, headers: NO_STORE });
@@ -98,6 +98,7 @@ export async function freeWordRoute(request, env, ctx, deps = {}) {
   const word = cleanWord(m[1]);
   const c = word ? await loadFreeWord(env?.DB, word) : null;
   if (!c || !c.prompt || !c.checklist.length) return notFoundWordPage();
+  c.mailOn = !(await freeGate(env)); // the page promises emails only when they can actually go out
   if (request.method !== 'POST') return freeWordPage(c, { utm: Object.fromEntries(UTM_KEYS.map((k) => [k, url.searchParams.get(k)]).filter(([, v]) => v)) });
 
   const b = await readForm(request);

@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS free_sends (
   sent_at TEXT,
   error TEXT,                     -- short reason, never a key
   created_at TEXT NOT NULL,
+  claimed_at TEXT,                -- when a run last took this row to send ('sending'): a stale claim is retried or closed
   PRIMARY KEY (email, word, day)
 );
 CREATE INDEX IF NOT EXISTS free_sends_status ON free_sends(status, day);

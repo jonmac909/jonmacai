@@ -6,7 +6,8 @@ import worker from '../src/worker.js';
 import { sqliteD1 } from './sqlited1.mjs';
 import './dnsstub.mjs';
 import { FREE_EMAILS, renderFreeEmail } from '../src/freemail.js';
-import { sendFree, sendEmailZero, runFreeSequence, setFreeOn, freeGate } from '../src/freeseq.js';
+import { sendFree, sendEmailZero, runFreeSequence, setFreeOn, freeGate, closeStale } from '../src/freeseq.js';
+import { sentCounts, capCheck } from '../src/resendcap.js';
 import { parseContent, upsertStatements } from '../scripts/free-content-sync.mjs';
 
 const SECRET = 'test-session-secret-32-bytes-ok!';
@@ -59,17 +60,17 @@ test('unknown word is a real 404 page; a synced word is a 200 page with headline
   assert.doesNotMatch(ok.text, /You are my claude agent/); // the prompt only after sign-up
 });
 
-test('email copy: AI Agents Lab only, never AI Video Lab / AI Income Lab', () => {
+test('email copy: AI Agents Lab only, never the two old group names', () => {
   assert.equal(FREE_EMAILS.length, 8);
   let agents = 0;
   for (let d = 0; d < FREE_EMAILS.length; d++) {
     const m = renderFreeEmail(d, { word: 'claude', topic: 'Claude agent', prompt: 'P', checklist: ['a', 'b', 'c', 'd', 'e'], unsubUrl: 'https://jonmac.ai/u/x', business: 'Jon Mac' });
     const all = `${m.subject}\n${m.text}\n${m.html}`;
-    assert.doesNotMatch(all, /AI Video Lab|AI Income Lab/i, `day ${d}`);
+    assert.doesNotMatch(all, /AI (Video|Income) Lab/i, `day ${d}`);
     if (/AI Agents Lab/.test(all)) agents++;
   }
   assert.ok(agents >= 7, `AI Agents Lab named in ${agents} of 8`);
-  assert.doesNotMatch(readFileSync(new URL('../src/freemail.js', import.meta.url), 'utf8'), /AI Video Lab|AI Income Lab/);
+  assert.doesNotMatch(readFileSync(new URL('../src/freemail.js', import.meta.url), 'utf8'), /AI (Video|Income) Lab/);
 });
 
 test('no bare skool.com link in any free email; every link is the tracked jonmac.ai/<word>?p=emailN', () => {
@@ -180,4 +181,86 @@ test('dedupe: one daily series per email; a live /free series means email 0 only
   assert.deepEqual(f.calls.map((c) => [c.to[0], c.tags.find((t) => t.name === 'word').value, c.tags.find((t) => t.name === 'day').value]), [['two@example.com', 'claude', '1']]);
   // Same Kelowna day again: nothing more (one email per day).
   assert.equal((await runFreeSequence(e, T0 + 900e3, f)).sent, 0);
+});
+
+// A Resend mock that keeps the Idempotency-Key header of each call.
+function keyMock() {
+  const keys = []; let n = 0;
+  const fn = async (url, init) => { keys.push(new Headers(init.headers).get('Idempotency-Key')); return new Response(JSON.stringify({ id: `re-${++n}` })); };
+  fn.keys = keys;
+  return fn;
+}
+const sending = (e, email, claimedMs, attempts = 1) => e.DB.prepare("INSERT INTO free_sends (email, word, day, status, attempts, created_at, claimed_at) VALUES (?, 'claude', 0, 'sending', ?, ?, ?)").bind(email, attempts, iso(claimedMs), iso(claimedMs)).run();
+
+test('stale sending row (claimed 31 min ago) is retried and sent exactly once with the same Idempotency-Key', async () => {
+  const e = mkenv();
+  await sync(e, { claude: ITEM('claude') });
+  await allOn(e);
+  await sending(e, 'cut@example.com', T0 - 31 * 60e3);
+  const f = keyMock();
+  assert.equal((await runFreeSequence(e, T0, f)).sent, 1);
+  assert.deepEqual(f.keys, ['free-seq/cut@example.com/claude/0']);
+  assert.deepEqual(await rows(e, "SELECT status, attempts FROM free_sends WHERE email = 'cut@example.com'"), [{ status: 'sent', attempts: 2 }]);
+  assert.equal((await runFreeSequence(e, T0 + 900e3, f)).sent, 0);
+  assert.equal(f.keys.length, 1);
+});
+
+test('fresh sending row (claimed 5 min ago) is not retried, a 31 min one next to it is', async () => {
+  const e = mkenv();
+  await sync(e, { claude: ITEM('claude') });
+  await allOn(e);
+  await sending(e, 'busy@example.com', T0 - 5 * 60e3);
+  await sending(e, 'cut@example.com', T0 - 31 * 60e3);
+  const f = keyMock();
+  assert.equal((await runFreeSequence(e, T0, f)).sent, 1);
+  assert.deepEqual(f.keys, ['free-seq/cut@example.com/claude/0']);
+  assert.deepEqual(await rows(e, "SELECT status FROM free_sends WHERE email = 'busy@example.com'"), [{ status: 'sending' }]);
+});
+
+test('sending row claimed 21 h ago is closed as failed stale-sending and never sent', async () => {
+  const e = mkenv();
+  await sync(e, { claude: ITEM('claude') });
+  await allOn(e);
+  await sending(e, 'old@example.com', T0 - 21 * 3600e3);
+  const f = keyMock();
+  assert.equal((await runFreeSequence(e, T0, f)).sent, 0);
+  assert.equal(f.keys.length, 0);
+  assert.deepEqual(await rows(e, "SELECT status, error FROM free_sends WHERE email = 'old@example.com'"), [{ status: 'failed', error: 'stale-sending' }]);
+  assert.equal((await runFreeSequence(e, T0 + 3600e3, f)).sent, 0);
+  assert.equal(f.keys.length, 0);
+});
+
+test('cap count: a stale sending row claimed yesterday (UTC) is not in today\'s count; one claimed today is', async () => {
+  const e = mkenv();
+  await sending(e, 'y@example.com', T0 - 15 * 3600e3); // 23:00 UTC the day before
+  await closeStale(e.DB, T0);
+  assert.equal((await sentCounts(e.DB, 'RESEND_API_KEY_SKOOLSEQ', T0)).day, 0);
+  assert.equal((await capCheck(e, 'RESEND_API_KEY_SKOOLSEQ', T0)).used.day, 0);
+  const e2 = mkenv();
+  await sending(e2, 'y@example.com', T0 - 15 * 3600e3); // still 'sending' (never closed): yesterday's, not today's
+  assert.equal((await capCheck(e2, 'RESEND_API_KEY_SKOOLSEQ', T0)).used.day, 0);
+  await sending(e2, 't@example.com', T0 - 3600e3);
+  assert.equal((await capCheck(e2, 'RESEND_API_KEY_SKOOLSEQ', T0)).used.day, 1);
+});
+
+test('page copy promises daily emails only when sending is on (GET page and thanks page)', async () => {
+  const MAIL = /One email a day|inbox/;
+  const off = mkenv();
+  await sync(off, { claude: ITEM('claude') });
+  const offPage = await go(off, '/free-claude');
+  assert.equal(offPage.status, 200);
+  assert.doesNotMatch(offPage.text, MAIL);
+  assert.match(offPage.text, /We may email you tips/);
+  const offThanks = await go(off, '/free-claude', { method: 'POST', form: { email: 'off@example.com', website: '' } });
+  assert.equal(offThanks.status, 200);
+  assert.doesNotMatch(offThanks.text, MAIL);
+  const on = mkenv();
+  await sync(on, { claude: ITEM('claude') });
+  await allOn(on);
+  const onPage = await go(on, '/free-claude');
+  assert.match(onPage.text, /One email a day/);
+  assert.match(onPage.text, /inbox/);
+  const onThanks = await go(on, '/free-claude', { method: 'POST', form: { email: 'on@example.com', website: '' } });
+  assert.equal(onThanks.status, 200);
+  assert.match(onThanks.text, /inbox/);
 });

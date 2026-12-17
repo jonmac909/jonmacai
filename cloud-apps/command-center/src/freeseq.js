@@ -17,6 +17,12 @@ export const FREE_MAX_PER_RUN = 20; // 4 runs in the 7am hour: up to 80 dailies,
 export const FREE_MAX_AGE_MS = 21 * 864e5; // leads older than this are left out of the daily query
 export const ZERO_MAX_AGE_MS = 7 * 864e5; // a queued email 0 older than this is not sent late
 const MAX_ATTEMPTS = 3;
+// A run that dies mid-send (Worker killed, waitUntil timeout) leaves its row 'sending'. After STALE_SENDING_MS the claim is
+// taken again: the retry reuses the same Resend Idempotency-Key, which Resend honours for 24 h, so a mail that did go out is
+// not sent twice. Past RETRY_WINDOW_MS a second try could double-send, so the row is closed as failed ('stale-sending').
+export const STALE_SENDING_MS = 30 * 60e3;
+export const RETRY_WINDOW_MS = 20 * 3600e3;
+export const STALE_ERROR = 'stale-sending';
 const iso = (ms) => new Date(ms).toISOString();
 const ACCOUNT = SEQ_KEY_NAME;
 
@@ -66,16 +72,30 @@ async function message(env, email, day, content) {
 }
 
 const queueRow = (db, email, word, day, nowMs, error = null) => db.prepare(`INSERT INTO free_sends (email, word, day, status, attempts, error, created_at) VALUES (?, ?, ?, 'queued', 0, ?, ?)
-  ON CONFLICT(email, word, day) DO UPDATE SET status = 'queued', error = excluded.error WHERE free_sends.status IN ('queued', 'failed')`).bind(email, word, day, error, iso(nowMs)).run();
+  ON CONFLICT(email, word, day) DO UPDATE SET status = 'queued', error = excluded.error
+    WHERE free_sends.status = 'queued' OR (free_sends.status = 'failed' AND free_sends.attempts < ${MAX_ATTEMPTS})`).bind(email, word, day, error, iso(nowMs)).run();
 
-// Claim one send: a new row, or a queued one, or a failed one under the attempt limit. Only one claimer wins.
+// Claim one send: a new row, a queued one, a failed one under the attempt limit, or a stale 'sending' one inside the
+// retry window (see STALE_SENDING_MS). Only one claimer wins.
 async function claim(db, email, word, day, nowMs) {
-  const ins = await db.prepare("INSERT OR IGNORE INTO free_sends (email, word, day, status, attempts, created_at) VALUES (?, ?, ?, 'sending', 1, ?)").bind(email, word, day, iso(nowMs)).run();
+  const ins = await db.prepare("INSERT OR IGNORE INTO free_sends (email, word, day, status, attempts, created_at, claimed_at) VALUES (?, ?, ?, 'sending', 1, ?, ?)").bind(email, word, day, iso(nowMs), iso(nowMs)).run();
   if (ins.meta?.changes) return true;
-  const up = await db.prepare(`UPDATE free_sends SET status = 'sending', attempts = attempts + 1, error = NULL WHERE email = ? AND word = ? AND day = ?
-    AND (status = 'queued' OR (status = 'failed' AND attempts < ${MAX_ATTEMPTS}))`).bind(email, word, day).run();
+  const up = await db.prepare(`UPDATE free_sends SET status = 'sending', attempts = attempts + 1, error = NULL, claimed_at = ? WHERE email = ? AND word = ? AND day = ?
+    AND (status = 'queued' OR (status = 'failed' AND attempts < ${MAX_ATTEMPTS})
+      OR (status = 'sending' AND attempts < ${MAX_ATTEMPTS} AND claimed_at < ? AND claimed_at >= ?))`)
+    .bind(iso(nowMs), email, word, day, iso(nowMs - STALE_SENDING_MS), iso(nowMs - RETRY_WINDOW_MS)).run();
   return !!up.meta?.changes;
 }
+
+// Close 'sending' rows that can no longer be retried safely: out of the retry window, out of attempts, or with no claim time.
+// They stay counted against the cap for the day they were claimed (they may have gone out).
+export async function closeStale(db, nowMs = Date.now()) {
+  await db.prepare(`UPDATE free_sends SET status = 'failed', attempts = MAX(attempts, ${MAX_ATTEMPTS}), error = '${STALE_ERROR}'
+    WHERE status = 'sending' AND (claimed_at IS NULL OR claimed_at < ? OR (attempts >= ${MAX_ATTEMPTS} AND claimed_at < ?))`)
+    .bind(iso(nowMs - RETRY_WINDOW_MS), iso(nowMs - STALE_SENDING_MS)).run();
+}
+const reclaimable = (row, nowMs) => row?.status === 'sending' && row.attempts < MAX_ATTEMPTS && !!row.claimed_at
+  && Date.parse(row.claimed_at) < nowMs - STALE_SENDING_MS && Date.parse(row.claimed_at) >= nowMs - RETRY_WINDOW_MS;
 
 const stopped = async (db, email) => !!(await db.prepare('SELECT (SELECT COUNT(*) FROM skool_sales WHERE email = ?1) + (SELECT COUNT(*) FROM skool_seq_stops WHERE email = ?1) AS n').bind(email).first())?.n;
 
@@ -135,9 +155,12 @@ export async function runFreeSequence(env, nowMs = Date.now(), fetchImpl = fetch
     const gate = await freeGate(env);
     if (gate) { out.skipped = gate; return out; }
     const db = env.DB;
-    // 1. Email 0s waiting (switch was off, cap, Resend 429, or a failed try).
+    await closeStale(db, nowMs);
+    // 1. Email 0s waiting (switch was off, cap, Resend 429, a failed try, or a send cut off mid-way).
     const zeros = (await db.prepare(`SELECT email, word FROM free_sends WHERE day = 0 AND created_at >= ?
-      AND (status = 'queued' OR (status = 'failed' AND attempts < ${MAX_ATTEMPTS})) ORDER BY created_at LIMIT ${FREE_MAX_PER_RUN}`).bind(iso(nowMs - ZERO_MAX_AGE_MS)).all()).results || [];
+      AND (status = 'queued' OR (status = 'failed' AND attempts < ${MAX_ATTEMPTS})
+        OR (status = 'sending' AND attempts < ${MAX_ATTEMPTS} AND claimed_at < ? AND claimed_at >= ?)) ORDER BY created_at LIMIT ${FREE_MAX_PER_RUN}`)
+      .bind(iso(nowMs - ZERO_MAX_AGE_MS), iso(nowMs - STALE_SENDING_MS), iso(nowMs - RETRY_WINDOW_MS)).all()).results || [];
     for (const z of zeros) {
       const content = await loadFreeWord(db, z.word);
       if (!content) continue;
@@ -159,12 +182,12 @@ export async function runFreeSequence(env, nowMs = Date.now(), fetchImpl = fetch
       const owner = await db.prepare("SELECT slug FROM skool_leads WHERE email = ? AND slug LIKE 'free-%' ORDER BY at LIMIT 1").bind(lead.email).first();
       const word = String(owner?.slug || '').slice(FREE_PREFIX.length);
       if (!word) continue;
-      const rows = new Map(((await db.prepare('SELECT day, status, attempts, sent_at FROM free_sends WHERE email = ? AND word = ?').bind(lead.email, word).all()).results || []).map((r) => [r.day, r]));
+      const rows = new Map(((await db.prepare('SELECT day, status, attempts, sent_at, claimed_at FROM free_sends WHERE email = ? AND word = ?').bind(lead.email, word).all()).results || []).map((r) => [r.day, r]));
       let day = 1;
       while (day <= FREE_LAST_DAY && ['sent', 'skipped'].includes(rows.get(day)?.status)) day++;
       if (day > FREE_LAST_DAY) continue; // finished
       const row = rows.get(day);
-      if (row?.status === 'sending' || (row?.status === 'failed' && row.attempts >= MAX_ATTEMPTS)) continue;
+      if ((row?.status === 'sending' && !reclaimable(row, nowMs)) || (row?.status === 'failed' && row.attempts >= MAX_ATTEMPTS)) continue;
       const prev = rows.get(day - 1);
       if (prev?.status !== 'sent' || !prev.sent_at || vanDate(Date.parse(prev.sent_at)) >= today) continue; // not due yet
       if (await inOtherSeries(db, lead.email)) continue; // dedupe: the other series is still running; email 0 was theirs
