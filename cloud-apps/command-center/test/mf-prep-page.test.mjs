@@ -5,9 +5,8 @@ import assert from 'node:assert/strict';
 import { sqliteD1 } from './sqlited1.mjs';
 import * as b2b from '../src/b2b.js';
 import * as pages from '../src/b2b_pages.js';
-import { bookedRes, BOOKED_PAGE } from './mfsite.mjs';
 
-const mf = (env, path, init) => BOOKED_PAGE.test(path) ? bookedRes(env, path) : b2b.macframesSite(new Request(`https://macframes.io${path}`, init), env, undefined, new URL(`https://macframes.io${path}`));
+const mf = (env, path, init) => b2b.macframesSite(new Request(`https://macframes.io${path}`, init), env, undefined, new URL(`https://macframes.io${path}`));
 const txt = (h) => h.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 
 test('/prep and /prep/: 200, noindex, the one line, the /booked call prep video and the /booked footer + disclaimer', async () => {
@@ -22,10 +21,11 @@ test('/prep and /prep/: 200, noindex, the one line, the /booked call prep video 
     assert.match(h, /<meta name="robots" content="noindex, nofollow">/);
     assert.ok(t.includes(`<h1>${pages.PREP_LINE}</h1>`));
     assert.equal(pages.PREP_LINE, 'Watch this before our call: the agenda, how MacFrames works, and what to have ready.');
-    // the exact video the /booked page plays (bookedVslSrc), in the same player
+    // /prep plays the THANKS_VSL_URL prep video (bookedVslSrc); /booked has its own video since 2026-12-17
     const booked = await (await mf(env, '/booked')).text();
     const vid = (x) => (/<div class="vsl"><video src="([^"]+)"/.exec(x) || [])[1];
-    assert.ok(vid(h), 'video on /prep'); assert.equal(vid(h), vid(booked));
+    assert.ok(vid(h), 'video on /prep'); assert.equal(vid(h), 'https://macframes.io/media/prep-v1.mp4#t=0.1');
+    assert.equal(vid(booked), `${pages.BOOKED_VIDEO_SRC}#t=0.1`);
     assert.ok(h.includes('class="vsnd"'));
     const foot = (x) => x.slice(x.indexOf('<footer'));
     const fh = foot(h).slice(0, foot(h).indexOf('</footer>')); const fb = foot(booked).slice(0, foot(booked).indexOf('</footer>'));

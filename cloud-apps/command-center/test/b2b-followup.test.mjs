@@ -141,7 +141,7 @@ test('wording: Email 1 subject/body, Email 2 plain text, the texts; attendee tz,
   assert.match(e1.text, /^Hi Sarah,\n\nYour MacFrames Strategy Call with Jon Mac at 09:30am \(Los Angeles Time\) on Monday, December 14, 2026 is scheduled\./);
   for (const s of ['Your AI Content Machine Is One Call Away', 'This is NOT a coaching call.', "You've already passed our quick application.", 'Your 7-day launch plan.', 'with only 2 to 3 hours of your time in Month 1', 'Location: Google Meet video call: https://meet.google.com/abc-defg-hij', 'MacFrames by Jon Mac', 'Unsubscribe from notifications about this event']) assert.ok(e1.text.includes(s), s);
   for (const h of ['>Prepare for your call<', '>Join Google Meet<', '>Google<', '>Outlook<', '>Apple (.ics)<', '>Reschedule<', '>Cancel<', 'name="viewport"', 'max-width:600px']) assert.ok(e1.html.includes(h), h);
-  assert.ok(e1.html.includes('https://macframes.io/booked?lead=l_0000000000000001&amp;uid=u1&amp;start=2026-12-14T17%3A30%3A00.000Z'), 'prep page for this booking');
+  assert.ok(e1.html.includes('https://macframes.io/prep?lead=l_0000000000000001&amp;uid=u1&amp;start=2026-12-14T17%3A30%3A00.000Z'), 'prep page for this booking');
   assert.ok(e1.html.includes('https://app.cal.com/reschedule/u1') && e1.html.includes('https://app.cal.com/booking/u1?cancel=true'));
   assert.ok(e1.html.includes(`https://jonmac.ai/api/b2b/followup/u/${'a'.repeat(32)}`));
   const all = [e1.text, e1.html, email2(bk).text, emailMoved(bk).text].join('\n');

@@ -370,7 +370,7 @@ export function smsText(kind, lead, booking, persona, tz, origin = 'https://jonm
   const startMs = Date.parse(booking?.start || lead.call_at || '');
   const when = Number.isFinite(startMs) ? fmtLocal(startMs, tz) : 'your booked time';
   const tail = ' Reply STOP to opt out.';
-  if (kind === 'confirm_sms') return `Hi ${name}, this is ${persona}, Jon Mac's AI assistant. Your MacFrames strategy call is booked for ${when}. Prep: ${MF_SITE}/booked${tail}`;
+  if (kind === 'confirm_sms') return `Hi ${name}, this is ${persona}, Jon Mac's AI assistant. Your MacFrames strategy call is booked for ${when}. Prep: ${MF_SITE}/prep${tail}`;
   if (kind === 'sms_72h') return `Hi ${name}, ${persona} here (Jon Mac's AI assistant). Your MacFrames strategy call is on ${when}. See you there!${tail}`;
   if (kind === 'sms_24h') return `Hi ${name}, reminder: your MacFrames strategy call with Jon's team is tomorrow, ${when}.${tail}`;
   if (kind === 'sms_1h') return `Hi ${name}, your MacFrames strategy call starts in about 1 hour (${when}). Talk soon!${tail}`;
@@ -391,7 +391,7 @@ async function runJob(env, db, s, cfg, lead, booking, j, tz, origin, nowMs, seq 
       const when = Number.isFinite(Date.parse(booking.start || '')) ? fmtLocal(Date.parse(booking.start), tz) : 'the booked time';
       const name = String(lead.name || '').split(/\s+/)[0] || 'there';
       const res = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${m.key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: m.from, ...(m.replyTo ? { reply_to: m.replyTo } : {}), to: [lead.email], subject: 'Your MacFrames strategy call is booked', text: `Hi ${name},\n\nYour MacFrames strategy call with Jon's team is booked for ${when}.\n\nBefore the call, please watch the short pre-call video and skim the 1-page spec:\n${MF_SITE}/booked\n${MF_SITE}/spec\n\nJon Mac's team` }) });
+        body: JSON.stringify({ from: m.from, ...(m.replyTo ? { reply_to: m.replyTo } : {}), to: [lead.email], subject: 'Your MacFrames strategy call is booked', text: `Hi ${name},\n\nYour MacFrames strategy call with Jon's team is booked for ${when}.\n\nBefore the call, please watch the short pre-call video and skim the 1-page spec:\n${MF_SITE}/prep\n${MF_SITE}/spec\n\nJon Mac's team` }) });
       return insertJob(db, j, lead.id, bookingUid, res.ok ? 'sent' : 'failed', null, res.ok ? null : `resend ${res.status}`, nowIso);
     }
     if (j.channel !== 'phone') return insertJob(db, j, lead.id, bookingUid, 'skipped', null, 'texts go through the follow-up queue', nowIso); // never an assistant-scheduled text

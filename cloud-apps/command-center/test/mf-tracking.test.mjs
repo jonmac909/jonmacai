@@ -90,11 +90,9 @@ test('jonmac.ai/apply 301 hop is logged as a redirect row; /booked logs a booked
   assert.equal(r.headers.get('Location'), 'https://macframes.io/?utm_source=youtube&utm_campaign=v9');
   const v = rows(db, 'SELECT kind, host, path, source, utm_campaign FROM mf_visits');
   assert.deepEqual(v, [{ kind: 'redirect', host: 'jonmac.ai', path: '/apply', source: 'youtube', utm_campaign: 'v9' }]);
-  const b = await call('https://macframes.io/prep?booked=1&lead=l_0123456789abcdef', { db }); // /booked is a 302 here since 2026-12-16
+  const b = await call('https://macframes.io/booked?lead=l_0123456789abcdef', { db });
   assert.equal(b.status, 200);
   assert.equal(rows(db, "SELECT COUNT(*) AS n FROM mf_events WHERE name = 'booked_view'")[0].n, 1);
-  assert.equal((await call('https://macframes.io/booked?lead=l_0123456789abcdef', { db })).status, 302);
-  assert.equal(rows(db, "SELECT COUNT(*) AS n FROM mf_visits WHERE path LIKE '/booked%'")[0].n, 0, 'the /booked hop is not logged');
 });
 
 test('bots and team visits are stored flagged; the QC-bot user agent is a bot', async () => {

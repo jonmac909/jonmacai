@@ -322,7 +322,7 @@ export function links(bk) {
   if (!bk.lead_id) q.delete('lead');
   const outlook = new URLSearchParams({ path: '/calendar/action/compose', rru: 'addevent', subject: title, startdt: new Date(start).toISOString(), enddt: new Date(end).toISOString(), body: details, ...(bk.meet_url ? { location: bk.meet_url } : {}) });
   return {
-    prep: `${MF}/booked?${q.toString()}`,
+    prep: `${MF}/prep?${q.toString()}`,
     join: bk.meet_url || null,
     google: `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(title)}&dates=${z(start)}/${z(end)}&details=${encodeURIComponent(details)}${bk.meet_url ? `&location=${encodeURIComponent(bk.meet_url)}` : ''}`,
     outlook: `https://outlook.live.com/calendar/0/deeplink/compose?${outlook.toString()}`,

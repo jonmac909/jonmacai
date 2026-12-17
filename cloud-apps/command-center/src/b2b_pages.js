@@ -311,7 +311,7 @@ input[aria-invalid=true]{border-color:var(--err)}
 
 // Inline booking after the form (Jon 2026-12-10): the official Cal.com embed snippet in the #apply card, dark, brand blue,
 // prefilled from the booking URL's query (name, email, attendeePhoneNumber, notes, metadata[lead_id], UTMs). On
-// bookingSuccessful the visitor goes to macframes.io/prep?booked=1&lead=<id>. No linkReady within 15 s, a linkFailed event or the
+// bookingSuccessful the visitor goes to macframes.io/booked?lead=<id>. No linkReady within 15 s, a linkFailed event or the
 // script failing to load: a button opens the same prefilled link in a new tab. Non-Cal.com links (Calendly) get an iframe.
 // The calendar for every macframes.io booking (Jon 2026-12-13): Cal.com event type 8270130 "MacFrames Demo" (30 min,
 // Google Meet, 3-day rolling booking window). There is no fallback to the old 30 min event (8246369) any more: with few
@@ -319,7 +319,7 @@ input[aria-invalid=true]{border-color:var(--err)}
 export const DEMO_BOOKING_URL = 'https://cal.com/jon-mac-7tvk9z/macframes-demo';
 export const DEFAULT_BOOKING_URL = DEMO_BOOKING_URL;
 export const APP_NO_TIMES = "No times left this week, leave your email and we'll reach out.";
-export const BOOKED_URL = 'https://macframes.io/prep?booked=1'; // was /booked (now a 302 here, Jon 2026-12-16)
+export const BOOKED_URL = 'https://macframes.io/booked'; // the thank-you page again (Jon 2026-12-17; 12-16 to 12-17 it was /prep?booked=1)
 export const CAL_EMBED_SRC = 'https://app.cal.com/embed/embed.js';
 export const BOOK_JS = `
 var BOOK_DEFAULT=${JSON.stringify(DEFAULT_BOOKING_URL)};
@@ -328,12 +328,12 @@ window.mfBook=function(url,lead,opt){
  try{u=new URL(url)}catch(e){u=new URL(BOOK_DEFAULT)}
  fl.href=u.toString();
  function fallback(){if(ready||done)return;box.hidden=true;fb.hidden=false}
- // v2: the booking's start/end (ISO) and the meeting link, when the event has them, ride along to /prep?booked=1.
+ // v2: the booking's start/end (ISO) and the meeting link, when the event has them, ride along for display on /booked.
  function okT(s){return typeof s==='string'&&s.length<=40&&/^\\d{4}-\\d{2}-\\d{2}T/.test(s)&&!isNaN(Date.parse(s))}
  function booked(e){if(done)return;done=true;if(W.mfEv)W.mfEv('cal_booked');var d=(e&&e.detail&&e.detail.data)||{},b=d.booking||{},s=d.startTime||b.startTime||'',en=d.endTime||b.endTime||'',mt=d.videoCallUrl||(b.metadata&&b.metadata.videoCallUrl)||'',p=[];
   if(lead)p.push('lead='+encodeURIComponent(lead));if(okT(s))p.push('start='+encodeURIComponent(s));if(okT(en))p.push('end='+encodeURIComponent(en));
   if(typeof mt==='string'&&mt.length<=300&&/^https:\\/\\/[^\\s"'<>]+$/.test(mt))p.push('meet='+encodeURIComponent(mt));
-  W.location.href=${JSON.stringify(BOOKED_URL)}+(p.length?'&'+p.join('&'):'')}
+  W.location.href=${JSON.stringify(BOOKED_URL)}+(p.length?'?'+p.join('&'):'')}
  if(W.mfOnce)W.mfOnce('cal_shown');
  var ft=W.setTimeout(fallback,opt.timeout||15000);
  if(!/(^|\\.)cal\\.com$/.test(u.hostname)){var f=D.createElement('iframe'),eu=new URL(u.toString());if(/calendly\\.com$/.test(eu.hostname))eu.searchParams.set('embed_domain',W.location.hostname);
@@ -821,7 +821,7 @@ function appQuestion(q, i, paths) {
   return `<div class="aq" data-i="${i}" data-id="${q.id}" data-type="${q.type}" data-step="${q.step}"${i ? ' hidden' : ''}>${h}${body}</div>`;
 }
 // The modal (role=dialog) with every question pre-rendered; appClient shows one at a time. Endings: the Cal.com calendar
-// for the MacFrames Demo, event 8270130 (BOOK_JS mfBook, prefilled + metadata[lead_id], then macframes.io/prep?booked=1), the
+// for the MacFrames Demo, event 8270130 (BOOK_JS mfBook, prefilled + metadata[lead_id], then macframes.io/booked), the
 // "no times left" note when the Demo has no open time (the lead is saved as usual), or the not-a-fit screen.
 export function appModal(cfg = {}, paths = MF_PATHS) {
   const skool = esc(cfg.SKOOL_URL || 'https://www.skool.com/jonmac');
@@ -1575,6 +1575,7 @@ body{background:#000}
 .vc .vsnd.still{background:rgba(0,0,0,0.12)}.vc .vsnd.still .vsl-play{display:flex}
 .vc .vcap{margin:14px auto 0;font-size:14px;color:#A1A1AA}
 .vprep{margin:clamp(18px,2.6vw,26px) auto 0;text-align:center;color:#A1A1AA;font-size:15px;line-height:1.5}.vprep a{color:#93C5FD;font-weight:700;text-underline-offset:3px}
+.vprep a.btn{color:#fff;min-height:56px;max-width:560px;padding:14px 24px;border-radius:6px;text-transform:none;letter-spacing:0;font-size:16px;line-height:1.35;border-color:rgba(147,197,253,0.45);box-shadow:0 8px 24px rgba(37,99,235,0.28)}
 .ncard{margin:clamp(24px,4vw,40px) auto 0;padding:clamp(20px,3.4vw,40px);border:1px solid #2E2E33;background:linear-gradient(160deg,#151518 0%,#0A0A0C 60%,#0D1220 100%);text-align:left}
 .vc .ncard h2{font-size:clamp(30px,3.4vw,40px);line-height:1.15;margin:0 0 clamp(14px,2vw,22px);text-align:left}
 .nl{margin:0;padding:0 0 0 22px;color:#fff;font-weight:600;font-size:clamp(15px,1.5vw,17px);line-height:1.45}
@@ -1588,6 +1589,17 @@ body{background:#000}
 .vc-in{animation:vcUp .7s cubic-bezier(.2,.7,.2,1) both}#video.vc-in{animation-delay:.12s}#next.vc-in{animation-delay:.24s}
 @media(prefers-reduced-motion:reduce){.vc-in{animation:none}}
 `;
+
+// macframes.io/booked video (Jon 2026-12-17, the approved 5:16 thank-you video, R2 UPLOADS media/ via /media/<name>): a new
+// video gets a new file name (1-year immutable cache), so a swap is these two lines. Same muted preview + "Click for sound"
+// player as /prep (VSL_SOUND_JS). /prep keeps its own clip (THANKS_VSL_URL, /prep/video.mp4).
+export const BOOKED_VIDEO_SRC = '/media/booked-1215-v5.mp4';
+export const BOOKED_VIDEO_POSTER = '/media/booked-1215-v5.jpg';
+export const BOOKED_VIDEO_TITLE = 'A message from Jon';
+export const BOOKED_PREP_BTN = 'Before our call: watch the prep video and send Jon your questions';
+export function bookedVsl() {
+  return `<div class="vsl"><video src="${esc(BOOKED_VIDEO_SRC)}#t=0.1" poster="${esc(BOOKED_VIDEO_POSTER)}" muted playsinline preload="metadata" title="${esc(BOOKED_VIDEO_TITLE)}"></video><button type="button" class="vsnd" aria-label="Play Jon's video with sound">${soundBadge()}${BIG_PLAY}</button></div>`;
+}
 
 // view (src/b2b_followup.js bookedView): { sms: the lead gets Emily's texts, meet: the stored Meet link of the booking that
 // starts at ?start= }. Nothing else from the database reaches the page.
@@ -1608,8 +1620,7 @@ export function bookedPage(cfg, paths = APPLY_PATHS, view = {}) {
 </section>
 <section class="bs vc-in" id="video" aria-labelledby="vh">
 <h2 class="sh" id="vh">${esc(c.s1)}</h2>
-${thanksVsl(cfg.THANKS_VSL_URL)}
-<p class="cap vcap">${esc(c.s3prepSub)} <a href="/prep" data-prep="">macframes.io/prep</a>.</p>
+${bookedVsl()}
 </section>
 <section class="bs vc-in" id="next" aria-labelledby="nh"><div class="ncard">
 <h2 id="nh">${esc(c.next)}</h2>
@@ -1620,7 +1631,7 @@ ${thanksVsl(cfg.THANKS_VSL_URL)}
 <li>${esc(c.nextGuest)}</li>
 </ul>
 </div></section>
-<p class="vprep vc-in" id="prepCta"><a href="/prep#optional" data-prep="#optional">${esc(c.prepCta)}</a> ${esc(c.prepCtaSub)}</p>
+<p class="vprep vc-in" id="prepCta"><a class="btn" href="https://macframes.io/prep" data-prep="">${esc(BOOKED_PREP_BTN)}</a></p>
 </main>
 ${footer('by Jon Mac', mfLinks(paths, `<a href="https://macframes.io/">macframes.io</a> &middot; <a href="${paths.spec}">1-page spec</a> &middot; <a href="${skool}" rel="noopener">AI Video Lab</a>`), 'bkf', mfNote(paths))}`;
   return shell('Your demo is booked · MacFrames', body, { extraCss: BOOKED_CSS + VC_CSS, script: BOOKED_JS + MEDIA_JS + (isMf(paths) ? TRACK_JS : '') });

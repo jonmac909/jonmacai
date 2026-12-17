@@ -6,13 +6,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { sqliteD1 } from './sqlited1.mjs';
-import { b2bCall, bookedRes, BOOKED_PAGE } from './mfsite.mjs';
+import { b2bCall } from './mfsite.mjs';
 import { signSession, COOKIE } from '../src/auth.js';
 import * as pages from '../src/b2b_pages.js';
 import * as b2b from '../src/b2b.js';
 import * as dash from '../public/d3/js/b2b.js';
 
-const mf = (env, path, init) => BOOKED_PAGE.test(path) ? bookedRes(env, path) : b2b.macframesSite(new Request(`https://macframes.io${path}`, init), env, undefined, new URL(`https://macframes.io${path}`));
+const mf = (env, path, init) => b2b.macframesSite(new Request(`https://macframes.io${path}`, init), env, undefined, new URL(`https://macframes.io${path}`));
 let ipN = 0;
 const pc = (env, body, ip) => mf(env, '/api/b2b/precall', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip || `203.0.113.${(ipN++ % 200) + 1}` }, body: JSON.stringify(body) });
 const START = '2026-12-12T02:00:00.000Z'; // Friday Dec 11, 6:00 PM PST
@@ -103,13 +103,13 @@ test('planted: the Cal.com bookingSuccessful handler sends start/end/meet to /bo
   const h = calls.find((c) => c[0] === 'on' && c[1].action === 'bookingSuccessfulV2')[1].callback;
   h({ detail: { data: { startTime: START, endTime: '2026-12-12T02:30:00.000Z', videoCallUrl: 'https://app.cal.com/video/abc' } } });
   const u = new URL(W.location.href);
-  assert.equal(`${u.origin}${u.pathname}`, 'https://macframes.io/prep');
-  assert.deepEqual([...u.searchParams], [['booked', '1'], ['lead', 'l_0123456789abcdef'], ['start', START], ['end', '2026-12-12T02:30:00.000Z'], ['meet', 'https://app.cal.com/video/abc']]);
+  assert.equal(`${u.origin}${u.pathname}`, 'https://macframes.io/booked');
+  assert.deepEqual([...u.searchParams], [['lead', 'l_0123456789abcdef'], ['start', START], ['end', '2026-12-12T02:30:00.000Z'], ['meet', 'https://app.cal.com/video/abc']]);
   // a hostile or odd payload only ever yields ?lead=
   const W2 = { ...W, location: { href: '' } }; calls.length = 0;
   ctx.window.mfBook('https://cal.com/jon-mac-7tvk9z/jonmac', 'l_0123456789abcdef', { win: W2 });
   calls.find((c) => c[0] === 'on' && c[1].action === 'bookingSuccessful')[1].callback({ detail: { data: { startTime: 'soon<script>', videoCallUrl: 'javascript:alert(1)' } } });
-  assert.equal(W2.location.href, 'https://macframes.io/prep?booked=1&lead=l_0123456789abcdef');
+  assert.equal(W2.location.href, 'https://macframes.io/booked?lead=l_0123456789abcdef');
 });
 
 test('planted: grades save to D1 and show in /dash/b2b with their labels, escaped', async () => {
@@ -167,30 +167,31 @@ test('layout (cloned 2026-12-14): calendar, video, Next Steps card, prep link, f
   assert.match(mp4, /<button type="button" class="vsnd" aria-label="Play the call prep video with sound"><span class="snd" aria-hidden="true">.*Click for sound<\/span>/);
 });
 
-test('planted: a jonmac.ai/review/media THANKS_VSL_URL plays through macframes.io/booked/video.mp4 (only that video, ranges kept)', async () => {
+test('planted: a jonmac.ai/review/media THANKS_VSL_URL plays on /prep through macframes.io/prep/video.mp4 (only that video, ranges kept); /booked/video.mp4 is gone (2026-12-17)', async () => {
   const VSL = 'https://jonmac.ai/review/media/macframes-thanks-v1/video.mp4?v=video-mxi35o4tf129f9';
   const db = sqliteD1(); const seen = [];
   const REVIEW = { fetch: async (req) => { seen.push({ url: req.url, auth: req.headers.get('Authorization'), range: req.headers.get('Range'), method: req.method });
     return new Response(req.method === 'HEAD' ? null : 'MP4DATA', { status: 206, headers: { 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 0-6/1000', 'Content-Length': '7', 'Accept-Ranges': 'bytes', 'ETag': '"e1"', 'Set-Cookie': 'x=1' } }); } };
   const env = { DB: db, REVIEW, REVIEW_API_TOKEN: 'tok' };
   await db.prepare("INSERT INTO b2b_config (key, value, updated_at) VALUES ('THANKS_VSL_URL', ?, 'x')").bind(VSL).run();
-  const h = await (await mf(env, '/booked')).text();
-  assert.match(h, /<video src="https:\/\/macframes\.io\/booked\/video\.mp4\?v=video-mxi35o4tf129f9#t=0\.1"/);
-  const r = await mf(env, '/booked/video.mp4?v=video-mxi35o4tf129f9', { headers: { Range: 'bytes=0-6' } });
+  const h = await (await mf(env, '/prep')).text();
+  assert.match(h, /<video src="https:\/\/macframes\.io\/prep\/video\.mp4\?v=video-mxi35o4tf129f9#t=0\.1"/);
+  const r = await mf(env, '/prep/video.mp4?v=video-mxi35o4tf129f9', { headers: { Range: 'bytes=0-6' } });
   assert.equal(r.status, 206); assert.equal(await r.text(), 'MP4DATA');
   assert.equal(r.headers.get('Content-Type'), 'video/mp4'); assert.equal(r.headers.get('Content-Range'), 'bytes 0-6/1000'); assert.equal(r.headers.get('Accept-Ranges'), 'bytes');
   assert.equal(r.headers.get('Set-Cookie'), null, 'upstream cookies never pass through');
   assert.deepEqual(seen[0], { url: 'https://jonmac.ai/review/media/macframes-thanks-v1/video.mp4?v=video-mxi35o4tf129f9', auth: 'Bearer tok', range: 'bytes=0-6', method: 'GET' });
-  assert.equal((await mf(env, '/booked/video.mp4', { method: 'POST' })).status, 405);
+  assert.equal((await mf(env, '/prep/video.mp4', { method: 'POST' })).status, 405);
   // another slug can't be asked for: the path is fixed, the slug comes only from the saved setting
-  await mf(env, '/booked/video.mp4?slug=other&v=../../x'); assert.ok(seen.every((s) => s.url.startsWith('https://jonmac.ai/review/media/macframes-thanks-v1/video.mp4')));
+  await mf(env, '/prep/video.mp4?slug=other&v=../../x'); assert.ok(seen.every((s) => s.url.startsWith('https://jonmac.ai/review/media/macframes-thanks-v1/video.mp4')));
   // a non-review URL (or no binding) is not proxied, and the page keeps the URL as saved
   await db.prepare("UPDATE b2b_config SET value = 'https://example.com/prep.mp4' WHERE key = 'THANKS_VSL_URL'").run();
-  assert.equal((await mf(env, '/booked/video.mp4')).status, 404);
-  assert.match(await (await mf(env, '/booked')).text(), /<video src="https:\/\/example\.com\/prep\.mp4#t=0\.1"/);
+  assert.equal((await mf(env, '/prep/video.mp4')).status, 404);
+  assert.match(await (await mf(env, '/prep')).text(), /<video src="https:\/\/example\.com\/prep\.mp4#t=0\.1"/);
   await db.prepare('UPDATE b2b_config SET value = ? WHERE key = ?').bind(VSL, 'THANKS_VSL_URL').run();
-  assert.match(await (await mf({ DB: db }, '/booked')).text(), /<video src="https:\/\/jonmac\.ai\/review\/media\/macframes-thanks-v1\/video\.mp4\?v=video-mxi35o4tf129f9#t=0\.1"/);
-  assert.equal((await mf({ DB: db }, '/booked/video.mp4')).status, 404);
+  assert.match(await (await mf({ DB: db }, '/prep')).text(), /<video src="https:\/\/jonmac\.ai\/review\/media\/macframes-thanks-v1\/video\.mp4\?v=video-mxi35o4tf129f9#t=0\.1"/);
+  assert.equal((await mf({ DB: db }, '/prep/video.mp4')).status, 404);
+  assert.equal((await mf(env, '/booked/video.mp4', { headers: { Range: 'bytes=0-6' } })).status, 404, '/booked/video.mp4 no longer proxies');
 });
 
 test('planted: the page script survives the bundler (esbuild keepNames adds __name calls to bookedCal)', async () => {

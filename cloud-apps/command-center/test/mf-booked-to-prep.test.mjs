@@ -1,5 +1,4 @@
-// Planted (Jon 2026-12-16): one page after booking. macframes.io/booked 302s to /prep?booked=1 with every other query param;
-// /prep?booked=1 opens with a "Your demo is booked" strip (the /booked confirm step + calendar-invite lines) above the video,
+// Planted (Jon 2026-12-16): /prep?booked=1 opens with a "Your demo is booked" strip (the /booked confirm step + calendar-invite lines) above the video,
 // plain /prep is unchanged; the booked_view event moves with the page; the headings stay centered.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,27 +21,8 @@ const rows = (db, sql) => db.sqlite.prepare(sql).all().map((x) => ({ ...x }));
 const views = (db) => rows(db, "SELECT COUNT(*) AS n FROM mf_events WHERE name = 'booked_view'")[0].n;
 const inOrder = (h, order) => { const at = order.map((k) => h.indexOf(k)); return order.filter((k, i) => at[i] < 0 || (i && at[i] < at[i - 1])); };
 
-test('planted: /booked 302s to /prep?booked=1 keeping every other query param; no-store, noindex, not logged', async () => {
-  const db = sqliteD1();
-  const meet = 'meet=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij';
-  for (const [p, to] of [
-    ['/booked?name=Test&uid=x', '/prep?booked=1&name=Test&uid=x'],
-    ['/booked', '/prep?booked=1'],
-    ['/booked/', '/prep?booked=1'],
-    [`/booked/?lead=${LEAD}&start=2026-12-17T22%3A00%3A00.000Z&${meet}&utm_source=x`, `/prep?booked=1&lead=${LEAD}&start=2026-12-17T22%3A00%3A00.000Z&${meet}&utm_source=x`],
-    ['/booked?booked=0&x=1&booked', '/prep?booked=1&x=1'],
-  ]) {
-    const r = await call(`https://macframes.io${p}`, db);
-    assert.equal(r.status, 302, p); assert.equal(r.headers.get('Location'), `https://macframes.io${to}`, p);
-    assert.equal(r.headers.get('Cache-Control'), 'no-store', p); assert.match(r.headers.get('X-Robots-Tag') || '', /noindex/, p);
-  }
-  assert.equal((await call('https://macframes.io/booked?name=Test&uid=x', db, 'HEAD')).status, 302);
-  assert.equal((await call('https://macframes.io/booked', db, 'POST')).status, 405);
-  assert.equal(rows(db, 'SELECT COUNT(*) AS n FROM mf_visits')[0].n, 0, 'the hop is not a visit');
-  assert.equal(views(db), 0, 'the hop is not a booked_view');
-  assert.equal(pages.BOOKED_URL, 'https://macframes.io/prep?booked=1', 'the Cal.com finish goes straight to /prep?booked=1');
-});
-
+// 2026-12-17 (Jon): /booked is the thank-you page again (test/mf-booked-thankyou.test.mjs); /prep?booked=1 keeps working for
+// the links sent on 12-16/17, so the strip and booked_view tests below stay.
 test('planted: /prep?booked=1 has the "Your demo is booked" strip + the /booked calendar-invite lines above the video; plain /prep unchanged', async () => {
   const c = pages.BOOKED_COPY;
   const e = (s) => s.replace(/'/g, '&#39;');
@@ -67,8 +47,7 @@ test('planted: booked_view fires on /prep?booked=1 (value = the lead, path /prep
   assert.equal(views(db), 0, 'plain /prep is not a booked_view');
   assert.equal((await call(`https://macframes.io/prep?booked=1&lead=${LEAD}`, db)).status, 200);
   assert.deepEqual(rows(db, "SELECT name, value, path FROM mf_events WHERE name = 'booked_view'"), [{ name: 'booked_view', value: LEAD, path: '/prep' }]);
-  const hop = await call(`https://macframes.io/booked?lead=${LEAD}`, db); // an old /booked link: one hop, then the same event
-  assert.equal((await call(hop.headers.get('Location'), db)).status, 200);
+  assert.equal((await call(`https://macframes.io/booked?lead=${LEAD}`, db)).status, 200); // /booked is a page again (12-17), same event
   assert.equal(views(db), 2);
 });
 

@@ -91,13 +91,12 @@ test('a failed skool_words read still stores the click (a registered word is nev
 
 test('macframes.io paths stay as they were and are never a word', async () => {
   const db = sqliteD1();
-  const expect = [['/', 200], ['/booked', 302], ['/prep?booked=1', 200], ['/go', 200], ['/privacy', 200], ['/terms', 200], ['/spec', 200], ['/home', 200], ['/apply', 200], ['/apply/booked', 301], ['/api/mf/e', 405], ['/api/b2b/apply', null],
+  const expect = [['/', 200], ['/booked', 200], ['/go', 200], ['/privacy', 200], ['/terms', 200], ['/spec', 200], ['/home', 200], ['/apply', 200], ['/apply/booked', 301], ['/api/mf/e', 405], ['/api/b2b/apply', null],
     ['/Booked', 404], ['/API', 404], ['/media', 404], ['/favicon.ico', null], ['/robots.txt', null], ['/a/b', 404], ['/x', 404], ['/' + 'a'.repeat(60), 404]];
   for (const [p, st] of expect) {
     const r = await call(`https://macframes.io${p}`, { db });
     if (st != null) assert.equal(r.status, st, p);
-    if (p === '/booked') assert.equal(r.headers.get('Location'), 'https://macframes.io/prep?booked=1', '/booked is the /prep?booked=1 hop, not a word');
-    else assert.notEqual(r.status, 302, `${p} is no word link`);
+    assert.notEqual(r.status, 302, `${p} is no word link`);
   }
   assert.equal(clicks(db).length, 0, 'no click rows for site paths');
   // HEAD and POST on a word: no click, no redirect loop.

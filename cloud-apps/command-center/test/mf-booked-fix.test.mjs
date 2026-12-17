@@ -9,9 +9,8 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { sqliteD1 } from './sqlited1.mjs';
 import * as b2b from '../src/b2b.js';
-import { bookedRes, BOOKED_PAGE } from './mfsite.mjs';
 
-const mf = (path) => BOOKED_PAGE.test(path) ? bookedRes({ DB: sqliteD1() }, path) : b2b.macframesSite(new Request(`https://macframes.io${path}`), { DB: sqliteD1() }, undefined, new URL(`https://macframes.io${path}`));
+const mf = (path) => b2b.macframesSite(new Request(`https://macframes.io${path}`), { DB: sqliteD1() }, undefined, new URL(`https://macframes.io${path}`));
 const page = async (path) => (await mf(path)).text();
 const script = (h) => h.match(/<script>([\s\S]*)<\/script><\/body>/)[1];
 const LEAD = 'l_0123456789abcdef';
@@ -35,13 +34,13 @@ function run(html, search, anchors = []) {
   return { get, posts };
 }
 
-test('planted: /booked has no forms; one short prep link right after Next Steps (4 bullets), then the footer', async () => {
+test('planted: /booked has no forms; one prep button right after Next Steps (4 bullets), then the footer', async () => {
   const h = await page('/booked');
   for (const s of ['id="optional"', 'id="pf"', 'id="lf"', 'id="links"', 'name="q1"', 'type="radio"', 'Share your channels / content', 'Grade 4 areas']) assert.ok(!h.includes(s), `/booked has no ${s}`);
   const at = ['id="next"', '</ul>\n</div></section>', 'id="prepCta"', 'class="foot bkf"'].map((k) => h.indexOf(k));
   assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), JSON.stringify(at));
   assert.equal((h.slice(at[0], at[1]).match(/<li[ >]/g) || []).length, 4, 'Next Steps has 4 bullets like the reference');
-  assert.match(h, /<p class="vprep vc-in" id="prepCta"><a href="\/prep#optional" data-prep="#optional">Optional: help Jon prepare for your call<\/a> [^<]+<\/p>/);
+  assert.match(h, /<p class="vprep vc-in" id="prepCta"><a class="btn" href="https:\/\/macframes\.io\/prep" data-prep="">Before our call: watch the prep video and send Jon your questions<\/a><\/p>/); // 2026-12-17
   assert.doesNotMatch(h.slice(at[0], at[3]), /—/, 'no em dashes in Next Steps or the prep link');
 });
 
@@ -83,10 +82,8 @@ test('planted: /prep has the forms (same field names) after the video, wired to 
   assert.equal(typeof p.get('lf').on.submit, 'function', 'links form handler attached');
 });
 
-test('planted: /booked is a 302 to /prep?booked=1; /prep has visit tracking, 200 at /prep, /prep/ and /prep?booked=1', async () => {
-  const b = await b2b.macframesSite(new Request('https://macframes.io/booked'), { DB: sqliteD1() }, undefined, new URL('https://macframes.io/booked'));
-  assert.equal(b.status, 302); assert.equal(b.headers.get('Location'), 'https://macframes.io/prep?booked=1');
-  for (const p of ['/prep?booked=1', '/prep', '/prep/']) {
+test('planted: /booked and /prep both still have visit tracking; /prep is 200 at /prep and /prep/', async () => {
+  for (const p of ['/booked', '/prep', '/prep/']) {
     const r = await mf(p); assert.equal(r.status, 200, p);
     const h = await r.text(); assert.ok(h.includes("'/api/mf/e'"), `${p} tracking`); assert.doesNotThrow(() => new Function(script(h)), p);
   }

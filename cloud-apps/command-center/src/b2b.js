@@ -10,7 +10,7 @@ import { readSession, timingSafeEqualString } from './auth.js';
 import { isBotUA, CRAWLER_UA_RE, isPrefetch, hasTeamCookie, isTeamIp } from './trackfilter.js';
 import { readVid } from './trackv2.js';
 import { serveR2 } from './prooffiles.js';
-import { applyPage, prepPage, specPage, privacyPage, termsPage, goPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL, DEMO_BOOKING_URL, APP_QUESTIONS, APP_LABELS, APP_OFFER_MIN, APP_OFFER_MAX, appScore, GO_VARIANTS, GO_DEFAULT_VARIANT } from './b2b_pages.js';
+import { applyPage, bookedPage, prepPage, specPage, privacyPage, termsPage, goPage, demoPage, notFoundPage, CONSENT_VERSION, MF_PATHS, DEFAULT_BOOKING_URL, DEMO_BOOKING_URL, APP_QUESTIONS, APP_LABELS, APP_OFFER_MIN, APP_OFFER_MAX, appScore, GO_VARIANTS, GO_DEFAULT_VARIANT } from './b2b_pages.js';
 import { routeTelnyx, setterOnBooked, setterCancel, setterCrm, readSetter, setterWithScript, validTz, retryFailedCancels, CALCOM_EVENT_TYPE_DEMO, CALCOM_BOOKING_TYPES, setterCallsForCrm } from './telnyx_setter.js';
 import { smsOnCancelled, smsForCrm, smsSimulate } from './sms_flow.js';
 import { bookingFromCal, recordBooking, queueFollowups, followupCancelled, otherLiveBooking, isQuiet, runNow, BOOKING_INLINE, followupRoute, followupForCrm, retryFollowup, bookedView } from './b2b_followup.js';
@@ -1210,7 +1210,7 @@ export const MF_SITE = `https://${MF_HOST}`;
 export const MF_HOSTS = new Set([MF_HOST, `www.${MF_HOST}`]);
 // The root serves the /go page as variant d (Jon 2026-12-12, no redirect); the old homepage stays at /home (noindex, nothing
 // links to it) so it can be switched back fast.
-const MF_PAGES = new Map([['/', 'root'], ['/home', 'apply'], ['/home/', 'apply'], ['/go', 'go'], ['/go/', 'go'], ['/prep', 'prep'], ['/prep/', 'prep'], ['/spec', 'spec'], ['/spec/', 'spec'], ['/privacy', 'privacy'], ['/privacy/', 'privacy'], ['/terms', 'terms'], ['/terms/', 'terms'],
+const MF_PAGES = new Map([['/', 'root'], ['/home', 'apply'], ['/home/', 'apply'], ['/go', 'go'], ['/go/', 'go'], ['/booked', 'booked'], ['/booked/', 'booked'], ['/prep', 'prep'], ['/prep/', 'prep'], ['/spec', 'spec'], ['/spec/', 'spec'], ['/privacy', 'privacy'], ['/privacy/', 'privacy'], ['/terms', 'terms'], ['/terms/', 'terms'],
   ['/apply', 'vca'], ['/apply/', 'vca']]); // macframes.io/apply (card t_0e68bb7bbd204500, Jon 2026-12-14): src/mfapply.js
 // macframes.io/pay and /plan (card t_692944e3b6474469, Jon 12-12): 302 (not 301, so the target can change) to the Commas
 // checkouts, any case, trailing slash OK, the visitor's query string passed on as sent. Logged as an mf_visits 'redirect'
@@ -1230,26 +1230,19 @@ export function rawSearch(href) {
   const h = href.indexOf('#', q);
   return h < 0 ? href.slice(q) : href.slice(q, h);
 }
-// macframes.io/booked -> /prep?booked=1 (Jon 2026-12-16): one page after booking. Every other query param (lead, start, end,
-// meet, name, uid, UTMs) rides along as sent; a booked= already in the query is dropped. 302 and no-store, so it can be
-// undone. Not logged as a hop: the /prep?booked=1 visit logs booked_view (src/mftrack.js trackPage).
-export function bookedRedirect(request, q) {
-  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', 'X-Robots-Tag': NOINDEX } });
-  const rest = String(q || '').replace(/^\?/, '').split('&').filter((s) => s && !/^booked(=|$)/.test(s)).join('&');
-  return new Response(null, { status: 302, headers: { Location: `https://${MF_HOST}/prep?booked=1${rest ? `&${rest}` : ''}`, 'Cache-Control': 'no-store', 'X-Robots-Tag': NOINDEX } });
-}
 // 301 with a 1-hour cache, so a rollback is not stuck in browsers for good.
 export const moved = (to) => new Response(null, { status: 301, headers: { Location: to, 'Cache-Control': 'public, max-age=3600', 'X-Robots-Tag': NOINDEX } });
 
-// /booked Step 1 video (2026-12-10): jonmac.ai/review/media/* needs a review sign-in (401 for visitors, ERR_BLOCKED_BY_ORB in
-// the browser). When THANKS_VSL_URL is a review media video, the page plays macframes.io/booked/video.mp4 instead: this
+// /prep video (2026-12-10; own path /prep/video.mp4 since 2026-12-17, /booked plays its own R2 video, BOOKED_VIDEO_SRC):
+// jonmac.ai/review/media/* needs a review sign-in (401 for visitors, ERR_BLOCKED_BY_ORB in the browser). When THANKS_VSL_URL
+// is a review media video, /prep plays macframes.io/prep/video.mp4 instead: this
 // streams exactly that one configured video from the review Worker (REVIEW binding + REVIEW_API_TOKEN, byte ranges passed
 // through). Any other slug or path is not reachable here; without the binding the page keeps the URL as saved.
-export const BOOKED_VIDEO_PATH = '/booked/video.mp4';
+export const PREP_VIDEO_PATH = '/prep/video.mp4';
 export const REVIEW_MEDIA_RE = /^https:\/\/jonmac\.ai\/review\/media\/([a-z0-9-]{1,80})\/video\.mp4(?:\?v=([\w-]{1,80}))?$/i;
 export function bookedVslSrc(cfg, env) {
   const raw = String(cfg.THANKS_VSL_URL || '').trim(); const m = REVIEW_MEDIA_RE.exec(raw);
-  return m && env.REVIEW && env.REVIEW_API_TOKEN ? `https://${MF_HOST}${BOOKED_VIDEO_PATH}${m[2] ? `?v=${m[2]}` : ''}` : raw;
+  return m && env.REVIEW && env.REVIEW_API_TOKEN ? `https://${MF_HOST}${PREP_VIDEO_PATH}${m[2] ? `?v=${m[2]}` : ''}` : raw;
 }
 async function bookedVideo(request, env) {
   const base = { 'X-Robots-Tag': NOINDEX, 'X-Content-Type-Options': 'nosniff' };
@@ -1288,7 +1281,6 @@ export async function macframesSite(request, env, ctx, url) {
     const u = new URL(url); u.pathname = p.replace(/\/$/, '').toLowerCase(); // logged as /pay or /plan, whatever the case
     trackRedirect(request, env, ctx, u); return checkoutRedirect(to, q);
   } }
-  if (p === '/booked' || p === '/booked/') return bookedRedirect(request, q); // the post-booking page is /prep?booked=1 now
   if (isMfJoin(p)) return mfJoinRoute(request, env, p); // macframes.io/join* (src/mfjoin.js): six unlisted static pages
   const page = MF_PAGES.get(p);
   if (page) {
@@ -1304,14 +1296,15 @@ export async function macframesSite(request, env, ctx, url) {
       const variant = GO_DEFAULT_VARIANT;
       return trackPage(request, env, ctx, url, html(goPage(cfg, variant, MF_PATHS, '/')), page, { variant });
     }
-    const res = page === 'prep' ? html(prepPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS, url.searchParams.get('booked') === '1' ? { booked: true, sms: !!(await bookedView(env, url.searchParams.get('lead'), null).catch(() => ({}))).sms } : {})) : page === 'spec' ? html(specPage(MF_PATHS))
+    const res = page === 'booked' ? html(bookedPage(cfg, MF_PATHS, await bookedView(env, url.searchParams.get('lead'), url.searchParams.get('start')).catch(() => ({}))))
+      : page === 'prep' ? html(prepPage({ ...cfg, THANKS_VSL_URL: bookedVslSrc(cfg, env) }, MF_PATHS, url.searchParams.get('booked') === '1' ? { booked: true, sms: !!(await bookedView(env, url.searchParams.get('lead'), null).catch(() => ({}))).sms } : {})) : page === 'spec' ? html(specPage(MF_PATHS))
       : page === 'privacy' ? html(privacyPage(MF_PATHS)) : page === 'terms' ? html(termsPage(MF_PATHS)) : page === 'vca' ? html(vcaPage(cfg, MF_PATHS)) : html(applyPage(cfg, MF_PATHS));
     return trackPage(request, env, ctx, url, res, page);
   }
   { const a = await applyAsset(request, env, p); if (a) return a; }
   { const mm = MF_MEDIA_PATH.exec(p); if (mm) return serveR2(request, env, `media/${mm[1]}.${mm[2]}`, mm[2] === 'mp4' ? 'video/mp4' : 'image/jpeg', MF_MEDIA_HEADERS); }
-  if (p === BOOKED_VIDEO_PATH) {
-    try { return await bookedVideo(request, env); } catch (err) { console.error('booked video', String(err?.message || err).slice(0, 120)); return new Response('Not available', { status: 502, headers: { 'X-Robots-Tag': NOINDEX, 'X-Content-Type-Options': 'nosniff', 'Content-Type': 'text/plain; charset=utf-8' } }); }
+  if (p === PREP_VIDEO_PATH) {
+    try { return await bookedVideo(request, env); } catch (err) { console.error('prep video', String(err?.message || err).slice(0, 120)); return new Response('Not available', { status: 502, headers: { 'X-Robots-Tag': NOINDEX, 'X-Content-Type-Options': 'nosniff', 'Content-Type': 'text/plain; charset=utf-8' } }); }
   }
   if (p === '/api/b2b/apply') {
     try { return await applyApi(request, env, ctx); } catch (err) { console.error('b2b api /apply (macframes.io)', err.message); return json({ ok: false, error: 'server_error' }, 500); }

@@ -108,5 +108,5 @@ test('VSL_URL setting: hint text, saves any https link, read per request (no red
 
 test('/booked (cloned layout, 2026-12-14): the prep video is the "Watch this video" section; no Step 4 showcase videos', () => {
   const b = bookedPage({});
-  assert.equal((b.match(/class="vplay"/g) || []).length, 0); assert.doesNotMatch(b, /id="step-4"/); assert.match(b, /id="video"[\s\S]*data-vsl=/);
+  assert.equal((b.match(/class="vplay"/g) || []).length, 0); assert.doesNotMatch(b, /id="step-4"/); assert.match(b, /id="video"[\s\S]*class="vsl"/);
 });
