@@ -101,6 +101,12 @@ if ((git rev-parse HEAD).Trim() -ne (git rev-parse origin/main).Trim()) { throw 
 if (git status --porcelain) { throw 'Working tree not clean.' }
 npm test; if ($LASTEXITCODE) { throw 'tests failed' }
 # wrangler deploy replaces the route list with wrangler.jsonc's: every D1 word must be in it first, or its live links 404.
+# Words are registered live (words API) at any time, so one can land between merge and deploy: add their routes to this
+# checkout's wrangler.jsonc first (additive, never removes a route; the words API already made them live). Restored after.
+$wordRoutesOut = node scripts/word-routes.mjs --write; if ($LASTEXITCODE) { throw 'word-routes --write failed (could not read D1 words): not deploying' }
+Write-Host "$wordRoutesOut"
+$wordRoutesAdded = "$wordRoutesOut" -match 'word routes added'
+try {
 node scripts/word-routes.mjs --check; if ($LASTEXITCODE) { throw 'a registered word has no route in wrangler.jsonc: run node scripts/word-routes.mjs --write, commit, merge, then deploy' }
 $checkPy = 'D:\AgentTeam\tools\dash_version_check.py'
 if (-not (Get-Command python -ErrorAction SilentlyContinue) -or -not (Test-Path $checkPy)) { throw 'python or dash_version_check.py missing; not deploying' }
@@ -115,4 +121,9 @@ Invoke-WithDeployLock -Body {
   $wordPy = 'D:\AgentTeam\tools\word_routes.py'
   if ($Base -eq 'https://jonmac.ai' -and (Test-Path $wordPy)) { python -I $wordPy; if ($LASTEXITCODE) { Write-Warning 'word routes: some one-word links are not live (see line above)' } }
 }
-
+} finally {
+  if ($wordRoutesAdded) {
+    Write-Warning "this deploy run added word routes not yet on main ($wordRoutesOut): check them in with a PR (node scripts/word-routes.mjs --write)"
+    git checkout -q -- wrangler.jsonc
+  }
+}
