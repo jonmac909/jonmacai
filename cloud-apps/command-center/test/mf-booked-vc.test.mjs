@@ -29,11 +29,11 @@ test('planted: apex /booked (with or without slash and query) is the cloned MacF
     const r = await call(`https://macframes.io${p}`);
     assert.equal(r.status, 200, p);
     const h = await r.text();
-    const order = ['class="bk-top"', '<h1 id="bkh">Add this call to your calendar</h1>', 'id="calBtns"', '>Add to Google Calendar<', '>Add to iCal / Outlook<',
-      '<h2 class="sh" id="vh">Watch this video</h2>', 'class="vsl"', '<h2 id="nh">Next Steps</h2>', '<ul class="nl">', 'id="prepCta"', 'class="foot bkf"'];
+    const order = ['id="bkBar"', 'class="bk-top"', '<h1 class="bkh1" id="bkh">Your call with Jon is booked</h1>', 'class="vsl"', 'id="calBtns"', '>Add to Google Calendar<', '>Add to iCal / Outlook<',
+      'id="confirm"', 'id="prepBtn"', 'id="proof"', 'class="foot bkf"'];
     const at = order.map((k) => h.indexOf(k));
     assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), `${p}: ${order.filter((k, i) => at[i] < 0 || (i && at[i] < at[i - 1]))}`);
-    assert.doesNotMatch(h, /class="urgent"|class="arw"|class="mock"|<span class="sn">Step/, `${p}: old 3-step layout gone`);
+    assert.doesNotMatch(h, /class="urgent"|class="arw"|class="mock"|id="next"|id="prepCta"/, `${p}: old layouts gone`);
     assert.match(h, /font-family:Poly[^}]*poly-400\.woff2/, `${p}: Poly headings self-hosted`);
     assert.doesNotMatch(h, BANNED, `${p}: no reference brand, domain or tracker`);
     assert.match(h, /alt="MacFrames"/);
@@ -42,7 +42,7 @@ test('planted: apex /booked (with or without slash and query) is the cloned MacF
 
 test('planted: booking params and hooks kept (calendar buttons from ?start, prep links carry the params, visit tracking)', async () => {
   const h = await (await call(`https://macframes.io/booked${Q}`)).text();
-  for (const s of ['id="bkd"', 'id="bkWhen"', 'id="bkMeet"', 'id="calG"', 'id="calI"', 'id="calNone"', '<video src="/media/booked-1215-v5.mp4#t=0.1"', '<a class="btn" href="https://macframes.io/prep" data-prep="">']) assert.ok(h.includes(s), s);
+  for (const s of ['id="bkd"', 'id="bkWhen"', 'id="bkMeet"', 'id="calG"', 'id="calI"', 'id="calNone"', '<video src="/media/booked-1215-v5.mp4#t=0.1"', '<a class="btn bigb" id="prepBtn" href="https://macframes.io/prep" data-prep="">']) assert.ok(h.includes(s), s);
   const js = h.match(/<script>([\s\S]*?)<\/script>/)[1];
   for (const s of ["q.get('start')", 'macframes-demo.ics', 'a[data-prep]', "['lead','lead','lead_id','metadata[lead_id]']", "['start','start'],['meet','meet']"]) assert.ok(js.includes(s), s);
   assert.doesNotThrow(() => new Function(js));

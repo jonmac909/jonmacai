@@ -42,7 +42,7 @@ test('planted: headline from ?start= in the visitor time zone; fallback without 
   assert.equal(C.when(C.parse(START).start, 'America/Los_Angeles'), 'Friday, December 11 at 6:00 PM PST');
   for (const bad of [null, '', 'tomorrow', '2026-13-45T99:00:00Z', '<script>', '1999-01-01T00:00:00Z', '2026-12-12', `${START}${'0'.repeat(40)}`]) assert.equal(C.parse(bad), null, String(bad));
   const html = await (await mf({ DB: sqliteD1() }, '/booked')).text();
-  assert.ok(html.includes('<h1 id="bkh">Add this call to your calendar</h1>'), 'server headline');
+  assert.ok(html.includes('<h1 class="bkh1" id="bkh">Your call with Jon is booked</h1>'), 'server headline');
   // page script: with a valid start it fills the When box (textContent, never HTML), hides the generic line and shows the
   // calendar buttons in place of the "invite is in your email" line; the H1 stays as served
   const on = runPage(html, `?lead=l_0123456789abcdef&start=${encodeURIComponent(START)}&end=x`);
@@ -152,14 +152,14 @@ test('planted: rate limit still applies (11th post from one IP in an hour = 429)
   assert.equal((await pc(env, body, '192.0.2.77')).status, 429);
 });
 
-test('layout (cloned 2026-12-14): calendar, video, Next Steps card, prep link, footer; no prices, noindex, no Google images', async () => {
+test('layout (v2 2026-12-17): bar, H1, video, 3 steps, proof, disclaimer, footer; no prices, noindex, no Google images', async () => {
   const h = await (await mf({ DB: sqliteD1() }, '/booked')).text();
-  const order = ['class="vc-glow"', 'class="bk-top"', 'id="bkh"', 'id="calBtns"', 'id="bkd"', 'id="video"', 'id="next"', 'id="prepCta"', 'class="foot bkf"'];
+  const order = ['id="bkBar"', 'class="vc-glow"', 'class="bk-top"', 'id="bkh"', 'id="bkd"', 'id="video"', 'id="calBtns"', 'id="confirm"', 'id="prepBtn"', 'id="proof"', 'id="bkDis"', 'class="foot bkf"'];
   const at = order.map((s) => h.indexOf(s));
   assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), JSON.stringify(at));
   assert.doesNotMatch(h, /class="arw"|class="mock"|class="mk-/, 'no step arrows or Gmail drawing');
   assert.doesNotMatch(h, /google\.com\/[^"]*\.(png|svg|jpg)|gstatic/i);
-  assert.doesNotMatch(h, /Plan for 45|\$\s?\d/);
+  assert.doesNotMatch(h.replace('$500M+ generated', ''), /Plan for 45|\$\s?\d/);
   assert.match(h, /<meta name="robots" content="noindex, nofollow">/);
   assert.doesNotMatch(h, /data-theme-set=|class="thm"/, 'no footer theme switch (dark only)');
   const mp4 = pages.thanksVsl('https://jonmac.ai/review/media/macframes-thanks-v1/video.mp4?v=video-mxi35o4tf129f9');

@@ -268,10 +268,10 @@ test('/booked: the "reply YES" Next Step only for a lead who gets Emily\'s texts
   const { macframesSite } = await import('../src/b2b.js');
   const page = async (q) => (await macframesSite(new Request(`https://macframes.io/booked${q}`), env, undefined, new URL(`https://macframes.io/booked${q}`))).text();
   const h1 = await page(`?lead=${ca.id}&start=${encodeURIComponent(start)}`);
-  assert.match(h1, /<li id="nConfirm"><b>Your demo is booked, but not confirmed yet\.<\/b> Emily from Jon&#39;s team just texted you\. Reply YES/); assert.match(h1, /data-meet="https:\/\/meet\.google\.com\/abc-defg-hij"/);
+  assert.match(h1, /<span class="sn">Step 2<\/span>Reply YES to our text<\/h2><p>Emily from Jon&#39;s team texts you/); assert.match(h1, /data-meet="https:\/\/meet\.google\.com\/abc-defg-hij"/);
   const h2 = await page(`?lead=${us.id}`);
-  assert.match(h2, /<li id="nConfirm"><b>Check your email for your confirmation\.<\/b>/); assert.doesNotMatch(h2, /id="bkd" hidden data-meet/);
-  assert.match(bookedPage({}, undefined, {}), /Check your email for your confirmation/);
+  assert.match(h2, /<span class="sn">Step 2<\/span>Check your email<\/h2>/); assert.doesNotMatch(h2, /Reply YES to our text/); assert.doesNotMatch(h2, /id="bkd" hidden data-meet/);
+  assert.match(bookedPage({}, undefined, {}), /Your confirmation email has the time of your call/);
 });
 
 test('dashboard calls block and Track Confirmed / Not confirmed', () => {

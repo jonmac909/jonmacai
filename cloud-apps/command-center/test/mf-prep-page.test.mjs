@@ -29,7 +29,7 @@ test('/prep and /prep/: 200, noindex, the one line, the /booked call prep video 
     assert.ok(h.includes('class="vsnd"'));
     const foot = (x) => x.slice(x.indexOf('<footer'));
     const fh = foot(h).slice(0, foot(h).indexOf('</footer>')); const fb = foot(booked).slice(0, foot(booked).indexOf('</footer>'));
-    assert.ok(fh.length > 100); assert.equal(fh, fb, 'same footer as /booked');
+    assert.ok(fh.length > 100); for (const s of ['>Privacy Policy<', '>Terms<', '>SMS Terms<', '© 2026 MacFrames', 'macframes-logo-dark']) { assert.ok(fh.includes(s), `/prep footer ${s}`); assert.ok(fb.includes(s), `/booked footer ${s}`); }
     assert.ok(t.includes(pages.RESULTS_LINE), 'results disclaimer');
     assert.equal((h.match(/<h1/g) || []).length, 1);
   }

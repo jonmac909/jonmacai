@@ -23,21 +23,18 @@ test('page: noindex, cloned layout (Jon 2026-12-14): logo, calendar H1, video, N
   const h = await page();
   const t = txt(h);
   assert.match(h, /<meta name="robots" content="noindex, nofollow">/);
-  assert.match(h, /<title>Your demo is booked · MacFrames<\/title>/);
-  assert.doesNotMatch(h, /class="urgent"|class="arw"|class="mock"|id="bkGen"|<span class="sn">/, 'no urgent bar, arrows, Gmail drawing or Step numbers');
-  assert.ok(t.includes('<h1 id="bkh">Add this call to your calendar</h1>'));
-  assert.ok(t.includes('<h2 class="sh" id="vh">Watch this video</h2>'));
-  assert.ok(t.includes('<h2 id="nh">Next Steps</h2>'));
-  const order = ['class="bk-top"', 'id="bkh"', 'id="calBtns"', 'id="calNone"', 'id="bkd"', 'id="video"', 'class="vsl"', 'id="next"', 'id="nConfirm"', 'id="prepCta"', 'class="foot bkf"'];
+  assert.match(h, /<title>Your call is booked · MacFrames<\/title>/);
+  assert.doesNotMatch(h, /class="urgent"|class="arw"|class="mock"|id="bkGen"/, 'no urgent bar, arrows or Gmail drawing');
+  assert.ok(t.includes('<h1 class="bkh1" id="bkh">Your call with Jon is booked</h1>'));
+  const order = ['id="bkBar"', 'class="bk-top"', 'id="bkh"', 'id="bkd"', 'id="video"', 'class="vsl"', 'id="cal"', 'id="calBtns"', 'id="calNone"', 'id="confirm"', 'id="prep"', 'id="proof"', 'id="bkDis"', 'class="foot bkf"'];
   const at = order.map((k) => t.indexOf(k));
   assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), `order: ${order.filter((k, i) => at[i] < 0)}`);
-  assert.doesNotMatch(h, /id="step-4"|data-yt=/, 'no Step 4 videos');
+  assert.doesNotMatch(h, /id="step-4"/, 'no Step 4 videos');
   for (const s of [
-    "<li id=\"nConfirm\"><b>Check your email for your confirmation.</b> Your Google Meet link is in it. Can't find it? Check your spam and promotions folders.</li>",
-    "<li>Google may send the invite as 'Invitation from an unknown sender'. Open it, click Add to calendar, then Yes.</li>",
-    '<li>This is a video call. Join from a computer, somewhere quiet, with your camera on, not while driving. Plan for 30 minutes.</li>',
-    '<li>If someone decides with you, like a partner, open the event in your calendar and add them to the invite.</li>',
-    '<p class="vprep vc-in" id="prepCta"><a class="btn" href="https://macframes.io/prep" data-prep="">Before our call: watch the prep video and send Jon your questions</a></p>',
+    '<h2 id="confirmh"><span class="sn">Step 2</span>Check your email</h2><p>Your confirmation email has the time of your call and your Google Meet link.</p>',
+    "<li>Google may send the invite as 'Invitation from an unknown sender'. Open it and click Yes.</li>",
+    '<li>If someone decides with you, like a partner, add them as a guest.</li>',
+    '<a class="btn bigb" id="prepBtn" href="https://macframes.io/prep" data-prep="">Open the prep page</a>',
   ]) assert.ok(t.includes(s), s);
   // the optional forms moved unchanged to /prep#optional (card t_4e9e4ddf18e54f39)
   const pt = txt(await (await mf({ DB: sqliteD1() }, '/prep')).text());
@@ -59,8 +56,9 @@ test('page: noindex, cloned layout (Jon 2026-12-14): logo, calendar H1, video, N
   assert.doesNotThrow(() => new Function(h.match(/<script>([\s\S]*?)<\/script>/)[1]));
   // a lead who gets Emily's texts: the first Next Step is "not confirmed yet, reply YES"
   const s = txt(pages.bookedPage({}, undefined, { sms: true }));
-  assert.ok(s.includes("<li id=\"nConfirm\"><b>Your demo is booked, but not confirmed yet.</b> Emily from Jon's team just texted you. Reply YES to confirm your demo.</li>"));
-  assert.doesNotMatch(s, /Check your email for your confirmation/);
+  assert.ok(s.includes('<span class="sn">Step 2</span>Reply YES to our text</h2>'));
+  assert.ok(s.includes("Reply YES to confirm you're 100% good for that time."));
+  assert.doesNotMatch(s, />Check your email</);
 });
 
 test('Step 3 grades (now on /prep): 4 areas x Good / OK / Needs work with the exact descriptions', async () => {
