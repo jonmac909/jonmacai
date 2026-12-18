@@ -58,11 +58,20 @@ export function buildSql(items, nowMs = Date.now()) {
 }
 
 const where = (argv) => (argv.includes('--remote') ? '--remote' : '--local');
-const wrangler = (args) => spawnSync('npx', ['wrangler', 'd1', 'execute', 'command_center', ...args], { stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32', encoding: 'utf8' });
+// On win32 npx is npx.cmd, so it runs through cmd.exe (shell: true), and Node joins the args with plain spaces: any arg
+// with spaces or quotes (the --command SQL) must be quoted for cmd.exe or it splits into many args. Plain args stay as is.
+export const winQuote = (a) => (/^[\w.:=\\/-]+$/.test(a) ? a : `"${String(a).replace(/"/g, '""')}"`);
+// -> [cmd, args, options] for spawnSync. platform is injectable for tests.
+export function wranglerSpawn(args, platform = process.platform) {
+  const win = platform === 'win32';
+  const full = ['wrangler', 'd1', 'execute', 'command_center', ...args];
+  return ['npx', win ? full.map(winQuote) : full, { stdio: ['ignore', 'pipe', 'pipe'], shell: win, encoding: 'utf8' }];
+}
+const wrangler = (args, { spawn = spawnSync, platform = process.platform } = {}) => spawn(...wranglerSpawn(args, platform));
 // The words with a Skool word link in D1 (read only), or null if the read failed.
 export const ROUTED_SQL = 'SELECT word AS w FROM skool_words UNION SELECT slug AS w FROM skool_links';
-function readRouted(argv) {
-  const r = wrangler([where(argv), '--json', '--command', ROUTED_SQL]);
+export function readRouted(argv, deps) {
+  const r = wrangler([where(argv), '--json', '--command', ROUTED_SQL], deps);
   if (r.status !== 0) return null;
   try { return new Set(JSON.parse(r.stdout).flatMap((x) => x.results || []).map((x) => String(x.w).toLowerCase())); } catch { return null; }
 }
