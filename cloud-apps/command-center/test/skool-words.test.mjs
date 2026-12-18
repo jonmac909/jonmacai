@@ -586,3 +586,31 @@ test('planted (booked-1217): mac route checked in, 302 to Skool with platform UT
   }
   assert.equal(await clicks(e, 'macig'), 1, 'macig click');
 });
+
+test('planted (booked-1217): replace route checked in, 302 to Skool with platform UTMs, /replaced10 links and other /replace* paths unchanged', async () => {
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.ok(cfg.includes('"pattern": "jonmac.ai/replace*"'), 'replace* route in wrangler.jsonc, so a deploy keeps it');
+  assert.ok(cfg.includes('"pattern": "jonmac.ai/replaced10*"'), 'replaced10* route still checked in');
+  const pages = ['/replacement-guide'];
+  const e = env({ APEX: apex(pages) });
+  const look = async (p) => { const r = await go(e, p, { auth: null }); return `${r.status} ${r.headers.get('Location') || ''} ${r.status === 200 ? await r.text() : ''}`; };
+  // replaced10 is a slug link (D1 skool_links), live on its own jonmac.ai/replaced10* route.
+  await e.DB.prepare("INSERT INTO skool_links (slug, title, created_at, capture) VALUES ('replaced10', 'R', '2026-11-24T00:00:00Z', 0)").run();
+  const paths = ['/replaced10', '/replaced10x', '/replaced10ig', '/replaced10?fbclid=1'];
+  const before = {};
+  for (const p of paths) before[p] = await look(p);
+  assert.match(before['/replaced10'], /utm_campaign=replaced10\b/, 'replaced10 is its own link');
+  assert.equal((await reg(e, { word: 'replace', title: 'replace link' })).status, 201, 'replace registers (no overlap with replaced10)');
+  for (const p of paths) assert.equal(await look(p), before[p], `${p} routes the same after replace is a word`);
+  for (const p of pages) assert.equal(await look(p), '200  apex', `${p} still served by the main site`);
+  assert.match(await look('/replacenothere'), /^404 /, '/replacenothere still 404');
+  const platforms = { ig: 'instagram', '': 'youtube', tt: 'tiktok', fb: 'facebook' };
+  for (const [suffix, source] of Object.entries(platforms)) {
+    const r = await go(e, `/replace${suffix}`, { auth: null });
+    assert.equal(r.status, 302, 'replace' + suffix);
+    const u = new URL(r.headers.get('Location'));
+    assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/about', 'replace' + suffix);
+    assert.deepEqual(Object.fromEntries(u.searchParams), { utm_source: source, utm_medium: 'video', utm_campaign: 'replace' }, 'replace' + suffix);
+  }
+  assert.equal(await clicks(e, 'replaceig'), 1, 'replaceig click');
+});

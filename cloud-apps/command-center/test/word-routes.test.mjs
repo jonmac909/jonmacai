@@ -41,3 +41,19 @@ test('deploy.ps1 runs word-routes --check and throws on failure before Invoke-Wr
   const deploy = lines.findIndex((l) => /^\s*Invoke-WranglerDeploy\b/.test(l));
   assert.ok(deploy > check, 'Invoke-WranglerDeploy must come after the word-routes check');
 });
+
+// Root fix (booked-1217): words registered live between merge and deploy (graphics, mac, replace) blocked every deploy.
+// deploy.ps1 now runs --write first in its checkout (additive), aborts if that fails, then still runs --check, and restores the file.
+test('deploy.ps1 runs word-routes --write (throws on failure) before --check, and restores wrangler.jsonc after', () => {
+  const src = readFileSync(new URL('../scripts/deploy.ps1', import.meta.url), 'utf8');
+  const lines = src.split(/\r?\n/);
+  const at = (re) => lines.findIndex((l) => re.test(l));
+  const write = at(/^\s*\$\w+ = node scripts\/word-routes\.mjs --write;\s*if \(\$LASTEXITCODE\) \{ throw /);
+  const check = at(/^\s*node scripts\/word-routes\.mjs --check\b/);
+  const tests = at(/^\s*npm test\b/);
+  const deploy = at(/^\s*Invoke-WranglerDeploy\b/);
+  assert.ok(write >= 0, 'word-routes --write line (with throw) missing');
+  assert.ok(tests < write && write < check && check < deploy, 'order: npm test, --write, --check, deploy');
+  assert.match(src, /\} finally \{[\s\S]*git checkout -q -- wrangler\.jsonc[\s\S]*\}\s*$/, 'wrangler.jsonc restored in a finally at the end');
+  assert.doesNotMatch(src, /word-routes\.mjs --remove|git push|git commit/, 'deploy never removes routes or commits');
+});
