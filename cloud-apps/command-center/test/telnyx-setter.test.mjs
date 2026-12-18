@@ -1,7 +1,7 @@
 // Telnyx AI setter (src/telnyx_setter.js): signed webhooks, tool auth, consent/opt-out/toggle gates on every send,
 // 9am-7pm window, retry cap, cancel on cancel/reschedule, persona -> assistant update, test-call limits, no prices.
 // No real network: fetch is replaced by a stub that fails the test for any request it was not told to expect.
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, generateKeyPairSync, sign as edSign } from 'node:crypto';
 import { sqliteD1 } from './sqlited1.mjs';
@@ -413,28 +413,42 @@ test('review fixes: do_not_contact tool opts the caller out and cancels queued i
   assert.match(buildInstructions('Emily'), /use the do_not_contact tool/);
 });
 
-test('review fixes: booking texts need consent and no STOP, at queue time and at send time', async () => {
-  noNetwork();
-  const env = makeEnv();
-  const l1 = await addLead(env, { sms_consent_at: null });
-  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', l1.id, daysAhead(5), 'a1'));
-  assert.deepEqual([...new Set((await rows(env, 'SELECT channel FROM b2b_followup WHERE lead_id = ?', l1.id)).map((x) => x.channel))], ['email'], 'no consent: no text queued');
-  assert.equal((await rows(env, 'SELECT * FROM b2b_reminders')).length, 0);
-  const l2 = await addLead(env, { phone: '+16045550999' });
-  await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', l2.id, middayAhead(5), 'a2')); // daysAhead(5) at 13-15 UTC was 5-7 am for this lead: no SMS 4, so only 2 rows said 'opted out'
-  assert.ok((await rows(env, "SELECT * FROM b2b_followup WHERE lead_id = ? AND channel = 'sms'", l2.id)).length >= 3);
-  await env.DB.prepare("UPDATE b2b_leads SET sms_opt_out_at = 'x' WHERE id = ?").bind(l2.id).run();
-  await env.DB.prepare("UPDATE b2b_followup SET due_at = ? WHERE lead_id = ? AND status = 'queued'").bind(new Date(Date.now() - 1000).toISOString(), l2.id).run();
-  await setCfg(env, { ...READY, FOLLOWUP_SMS: '1' });
-  const { runFollowups } = await import('../src/b2b_followup.js');
-  await runFollowups(env, Date.now(), { horizonMs: 0 });
-  assert.equal(calls.length, 0, 'opted-out lead gets no text');
-  const sms = await rows(env, "SELECT status, error FROM b2b_followup WHERE lead_id = ? AND channel = 'sms'", l2.id);
-  assert.ok(sms.every((x) => x.status === 'skipped'), JSON.stringify(sms)); // SMS 1 and SMS 2 went at booking time, while texts were off
-  assert.equal(sms.filter((x) => x.error === 'sms funnel off').length, 2, JSON.stringify(sms)); // SMS 2 goes from the booking webhook ~15 s after SMS 1, not the cron
-  assert.ok(sms.filter((x) => x.error === 'opted out').length >= 2, JSON.stringify(sms)); // the texts still queued at the STOP (the nudge says 'sms 2 not sent')
-  assert.ok(sms.every((x) => ['sms funnel off', 'opted out', 'sms 2 not sent'].includes(x.error)), JSON.stringify(sms));
-});
+// The lead (America/Toronto) gets SMS 1 and 2 right away only 8 AM-9 PM their time, else at 9 AM (firstContactAt). The
+// clock is pinned to both cases: with the real clock this test failed every night 02:00-13:00 UTC (card t_98003e2521364688).
+for (const [label, hourUtc] of [['daytime (1 PM Toronto)', 18], ['night (2 AM Toronto)', 7]]) {
+  test(`review fixes: booking texts need consent and no STOP, at queue time and at send time, ${label}`, async () => {
+    const day = new Date(); day.setUTCHours(hourUtc, 0, 0, 0);
+    mock.timers.enable({ apis: ['Date'], now: day.getTime() });
+    try {
+      noNetwork();
+      const env = makeEnv();
+      const l1 = await addLead(env, { sms_consent_at: null });
+      await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', l1.id, daysAhead(5), 'a1'));
+      assert.deepEqual([...new Set((await rows(env, 'SELECT channel FROM b2b_followup WHERE lead_id = ?', l1.id)).map((x) => x.channel))], ['email'], 'no consent: no text queued');
+      assert.equal((await rows(env, 'SELECT * FROM b2b_reminders')).length, 0);
+      const l2 = await addLead(env, { phone: '+16045550999' });
+      await call(env, '/api/b2b/webhooks/calcom', calcom('BOOKING_CREATED', l2.id, middayAhead(5), 'a2')); // daysAhead(5) at 13-15 UTC was 5-7 am for this lead: no SMS 4, so only 2 rows said 'opted out'
+      assert.ok((await rows(env, "SELECT * FROM b2b_followup WHERE lead_id = ? AND channel = 'sms'", l2.id)).length >= 3);
+      const first = await rows(env, "SELECT status, error, due_at FROM b2b_followup WHERE lead_id = ? AND kind IN ('sms1', 'sms2')", l2.id);
+      assert.equal(first.length, 2, JSON.stringify(first));
+      if (hourUtc === 7) assert.ok(first.every((x) => x.status === 'queued' && Date.parse(x.due_at) > Date.now()), JSON.stringify(first)); // held to 9 AM their time
+      else assert.ok(first.every((x) => x.status === 'skipped' && x.error === 'sms funnel off'), JSON.stringify(first)); // tried at booking time, while texts were off
+      await env.DB.prepare("UPDATE b2b_leads SET sms_opt_out_at = 'x' WHERE id = ?").bind(l2.id).run();
+      await env.DB.prepare("UPDATE b2b_followup SET due_at = ? WHERE lead_id = ? AND status = 'queued'").bind(new Date(Date.now() - 1000).toISOString(), l2.id).run();
+      await setCfg(env, { ...READY, FOLLOWUP_SMS: '1' });
+      const { runFollowups } = await import('../src/b2b_followup.js');
+      await runFollowups(env, Date.now(), { horizonMs: 0 });
+      assert.equal(calls.length, 0, 'opted-out lead gets no text');
+      const sms = await rows(env, "SELECT kind, status, error FROM b2b_followup WHERE lead_id = ? AND channel = 'sms'", l2.id);
+      assert.ok(sms.every((x) => x.status === 'skipped'), JSON.stringify(sms));
+      const held = hourUtc === 7;
+      assert.equal(sms.filter((x) => x.error === 'sms funnel off').length, held ? 0 : 2, JSON.stringify(sms)); // SMS 2 goes from the booking webhook ~15 s after SMS 1, not the cron
+      assert.ok(sms.filter((x) => x.error === 'opted out').length >= (held ? 4 : 2), JSON.stringify(sms)); // the texts still queued at the STOP (the nudge says 'sms 2 not sent')
+      if (held) assert.ok(sms.filter((x) => ['sms1', 'sms2'].includes(x.kind)).every((x) => x.error === 'opted out'), JSON.stringify(sms));
+      assert.ok(sms.every((x) => ['sms funnel off', 'opted out', 'sms 2 not sent'].includes(x.error)), JSON.stringify(sms));
+    } finally { mock.timers.reset(); }
+  });
+}
 
 // 2026-12-10: inbound calls may book too (test/telnyx-inbound-book.test.mjs); any event type but the 30 min one is refused.
 test('review fixes: book_cal_call refuses a non-30-min event type; Calendly reschedule cancel does not wipe the new booking', async () => {
