@@ -68,7 +68,7 @@ test('popup (v2 batch 2, 2026-12-12): 10 questions in order with the exact wordi
   const opts = (id) => [...m.match(new RegExp(`data-id="${id}"[\\s\\S]*?</div></div>`))[0].matchAll(/<kbd aria-hidden="true">(\d)<\/kbd><span>([^<]+)<\/span>/g)].map((x) => x[2]);
   assert.deepEqual(opts('role'), ['I run a business or brand', 'I’m a creator with an audience', 'I run an agency or serve clients', 'I’m just getting started']);
   assert.match(m, /<h2 class="aqh" id="aq-role" tabindex="-1">What best describes you\?<\/h2><p class="aqhelp">MacFrames is for businesses already selling a product or service\.<\/p>/);
-  assert.deepEqual(opts('revenue'), ['Under $10K/mo', '$10K to $50K/mo', '$50K to $250K/mo', '$250K+/mo']);
+  assert.deepEqual(opts('revenue'), ['Under $10K/mo', '$10K to $25K/mo', '$25K to $100K/mo', '$100K+/mo']);
   assert.deepEqual(opts('position'), ['Owner or CEO', 'Co-founder or partner', 'Marketing or content lead', 'Other']);
   assert.deepEqual(opts('invest'), ['Yes, I have the budget ready', 'Yes, but I’d need to free up budget or use financing', 'No, not right now']);
   assert.deepEqual(opts('timeline'), ['This week', 'Within 30 days', '1 to 3 months', 'Just exploring']);

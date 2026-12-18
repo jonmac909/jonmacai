@@ -747,7 +747,9 @@ export const APP_QUESTIONS = [
   { id: 'name', step: 'q02_name', type: 'name', q: 'What’s your name?', help: 'So Jon’s team knows who they’re talking to.' },
   { id: 'email', step: 'q03_email', type: 'email', q: 'What’s the best email for your call details?' },
   { id: 'phone', step: 'q04_phone', type: 'phone', q: 'What’s your cell number?' },
-  { id: 'revenue', step: 'q05_revenue', type: 'single', q: 'What’s your business’s monthly revenue?', opts: [['under_10k', 'Under $10K/mo'], ['10k_50k', '$10K to $50K/mo'], ['50k_250k', '$50K to $250K/mo'], ['250k_plus', '$250K+/mo']] },
+  { id: 'revenue', step: 'q05_revenue', type: 'single', q: 'What’s your business’s monthly revenue?', opts: [['under_10k', 'Under $10K/mo'], ['10k_25k', '$10K to $25K/mo'], ['25k_100k', '$25K to $100K/mo'], ['100k_plus', '$100K+/mo']],
+    // Before 2026-12-17 (Jon): never shown again, still accepted from an old open tab, labelled and scored the same as then.
+    legacy: [['10k_50k', '$10K to $50K/mo'], ['50k_250k', '$50K to $250K/mo'], ['250k_plus', '$250K+/mo']] },
   { id: 'offer', step: 'q06_offer', type: 'line', q: 'What do you sell, and at what price?', help: 'One line is fine, for example: Coaching program, $3,000.', ph: 'What you sell, and the price' },
   { id: 'position', step: 'q07_position', type: 'single', q: 'What’s your role?', opts: [['owner', 'Owner or CEO'], ['cofounder', 'Co-founder or partner'], ['marketing', 'Marketing or content lead'], ['other', 'Other']] },
   { id: 'link', step: 'q08_link', type: 'text', q: 'Drop your main channel or website link', help: 'YouTube, Instagram, TikTok, or website. Jon’s team reviews it before your call.', ph: 'youtube.com/@yourchannel' },
@@ -760,7 +762,7 @@ export const APP_OLD_QUESTIONS = [
   { id: 'presence', q: 'How do you want to show up in your videos?', opts: [['clone', 'An AI clone of me'], ['own_clips', 'My own filmed clips'], ['faceless', 'Fully faceless'], ['not_sure', 'Not sure yet']] },
   { id: 'blocker', q: 'What’s the biggest thing holding your content back right now?', opts: [['no_time', 'No time to film or edit'], ['what_to_post', 'Not sure what to post'], ['no_views', 'My videos don’t get views'], ['no_leads', 'I get views, but no leads or sales'], ['team', 'My team or editor can’t keep up'], ['ai_tools', 'AI tools keep confusing me or hitting usage caps']] },
 ];
-export const APP_LABELS = Object.fromEntries([...APP_QUESTIONS, ...APP_OLD_QUESTIONS].filter((q) => q.opts).map((q) => [q.id, Object.fromEntries(q.opts)]));
+export const APP_LABELS = Object.fromEntries([...APP_QUESTIONS, ...APP_OLD_QUESTIONS].filter((q) => q.opts).map((q) => [q.id, Object.fromEntries([...q.opts, ...(q.legacy || [])])]));
 export const APP_OFFER_MIN = 3;
 export const APP_OFFER_MAX = 200;
 // Lead score, 0-100. Base (unchanged from v1, so old and new rows compare): revenue up to 40 + invest up to 35 +
@@ -768,7 +770,8 @@ export const APP_OFFER_MAX = 200;
 // content lead 0 (neutral), Other -3. The total is kept within 0-100. Unanswered parts add 0. Shown in the CRM and Form
 // replies; it never decides fit (only screens 1 and 9 do).
 export const APP_SCORE = {
-  revenue: { under_10k: 5, '10k_50k': 15, '50k_250k': 30, '250k_plus': 40 },
+  // Old keys (legacy, before 2026-12-17) keep their old points: 10k_50k 15, 50k_250k 30, 250k_plus 40.
+  revenue: { under_10k: 5, '10k_25k': 15, '25k_100k': 30, '100k_plus': 40, '10k_50k': 15, '50k_250k': 30, '250k_plus': 40 },
   invest: { ready: 35, free_up: 20, no: 0 },
   timeline: { this_week: 25, '30_days': 18, '1_3_months': 8, exploring: 0 },
 };
@@ -793,6 +796,9 @@ export const APP_LOADING_MS = 2000;
 export const APP_MAKE_IT = 'Please only book a time you can make.';
 export const APP_FALLBACK_CTA = 'Schedule Demo'; // the calendar fallback link matches the page button (variant d)
 export const APP_NOT_FIT ='MacFrames is built for businesses ready to install it now. The best place to start is AI Video Lab, Jon’s community.';
+// macframes.io/apply only (Jon 2026-12-17): the community is named AI Agents Lab there; the popup keeps APP_NOT_FIT.
+export const APP_NOT_FIT_APPLY = 'MacFrames is built for businesses ready to install it now. The best place to start is AI Agents Lab, Jon’s community.';
+export const APP_NOT_FIT_APPLY_CTA = 'Join AI Agents Lab';
 export const APP_TAKES = 'Takes about 1 minute';
 
 const ARR_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>';
