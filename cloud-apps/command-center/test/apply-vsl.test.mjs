@@ -106,7 +106,7 @@ test('VSL_URL setting: hint text, saves any https link, read per request (no red
   assert.match(applyPage({ VSL_URL: 'https://vimeo.com/123456789', VSL_YOUTUBE_ID: '' }), /player\.vimeo\.com\/video\/123456789/);
 });
 
-test('/booked (cloned layout, 2026-12-14): the prep video is the "Watch this video" section; no Step 4 showcase videos', () => {
+test('/booked (v2, 2026-12-17): Jon\'s video is the #video section; the proof strip has the 4 PROOF_VIDEOS players', () => {
   const b = bookedPage({});
-  assert.equal((b.match(/class="vplay"/g) || []).length, 0); assert.doesNotMatch(b, /id="step-4"/); assert.match(b, /id="video"[\s\S]*class="vsl"/);
+  assert.equal((b.match(/class="vplay"/g) || []).length, 4); assert.doesNotMatch(b, /id="step-4"/); assert.match(b, /id="video"[\s\S]*class="vsl"/);
 });

@@ -60,7 +60,7 @@ test('macframes.io/ serves the /go page (variant d, 200, no redirect, noindex); 
   assert.match(a, /\/apply\/brand\/macframes-logo-dark\.png/, 'logo');
   assert.match(a, /rel="icon"[^>]*macframes-icon-32\.png/, 'favicon');
   assert.match(a, /<a href="\/spec">1-page spec<\/a>/);
-  for (const [mfPath, oldPath, h1] of [['/booked', '/apply/booked', /Your demo is booked/], ['/spec', '/apply/spec', /1-page spec/]]) {
+  for (const [mfPath, oldPath, h1] of [['/booked', '/apply/booked', /Your call with Jon is booked/], ['/spec', '/apply/spec', /1-page spec/]]) {
     const r = await call(`https://macframes.io${mfPath}`);
     assert.equal(r.status, 200, mfPath);
     const t = await r.text();

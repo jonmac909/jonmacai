@@ -18,14 +18,15 @@ test('planted: /booked is the thank-you page (200, not a redirect) with the new 
     const r = await mf({ DB: sqliteD1() }, p, { redirect: 'manual' });
     assert.equal(r.status, 200, p); assert.equal(r.headers.get('Location'), null, p);
     const h = await r.text();
-    assert.match(h, /<title>Your demo is booked · MacFrames<\/title>/);
+    assert.match(h, /<title>Your call is booked · MacFrames<\/title>/);
     assert.equal(pages.BOOKED_VIDEO_SRC, '/media/booked-1215-v5.mp4');
     assert.ok(h.includes(`<video src="/media/booked-1215-v5.mp4#t=0.1" poster="/media/booked-1215-v5.jpg" muted playsinline`), 'new video, poster, playsinline');
     assert.ok(h.includes('class="vsnd"'), 'click for sound player kept');
     assert.doesNotMatch(h, /\/booked\/video\.mp4|Your 2-minute call prep video|Also at <a href="\/prep"/);
-    const cta = h.indexOf('id="prepCta"');
-    assert.ok(cta > h.indexOf('id="next"') && cta < h.indexOf('<footer'), 'prep button at the page bottom');
-    assert.ok(h.includes('<a class="btn" href="https://macframes.io/prep" data-prep="">Before our call: watch the prep video and send Jon your questions</a>'));
+    const cta = h.indexOf('id="prepBtn"');
+    assert.ok(cta > h.indexOf('id="confirm"') && cta < h.indexOf('<footer'), 'prep button in Step 3, after Step 2');
+    assert.ok(h.includes('<span class="sn">Step 3</span>Before our call, watch the prep video and send Jon your questions</h2>'));
+    assert.ok(h.includes('<a class="btn bigb" id="prepBtn" href="https://macframes.io/prep" data-prep="">Open the prep page</a>'));
   }
   // old links keep working
   const old = await mf({ DB: sqliteD1() }, '/prep?booked=1');

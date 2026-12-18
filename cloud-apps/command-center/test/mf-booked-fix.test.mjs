@@ -34,13 +34,12 @@ function run(html, search, anchors = []) {
   return { get, posts };
 }
 
-test('planted: /booked has no forms; one prep button right after Next Steps (4 bullets), then the footer', async () => {
+test('planted: /booked has no forms; the Step 3 prep button, then the proof strip, then the footer (v2 2026-12-17)', async () => {
   const h = await page('/booked');
   for (const s of ['id="optional"', 'id="pf"', 'id="lf"', 'id="links"', 'name="q1"', 'type="radio"', 'Share your channels / content', 'Grade 4 areas']) assert.ok(!h.includes(s), `/booked has no ${s}`);
-  const at = ['id="next"', '</ul>\n</div></section>', 'id="prepCta"', 'class="foot bkf"'].map((k) => h.indexOf(k));
+  const at = ['id="confirm"', 'id="prep"', 'id="prepBtn"', 'id="proof"', 'class="foot bkf"'].map((k) => h.indexOf(k));
   assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), JSON.stringify(at));
-  assert.equal((h.slice(at[0], at[1]).match(/<li[ >]/g) || []).length, 4, 'Next Steps has 4 bullets like the reference');
-  assert.match(h, /<p class="vprep vc-in" id="prepCta"><a class="btn" href="https:\/\/macframes\.io\/prep" data-prep="">Before our call: watch the prep video and send Jon your questions<\/a><\/p>/); // 2026-12-17
+  assert.ok(h.includes('<a class="btn bigb" id="prepBtn" href="https://macframes.io/prep" data-prep="">Open the prep page</a>'));
   assert.doesNotMatch(h.slice(at[0], at[3]), /—/, 'no em dashes in Next Steps or the prep link');
 });
 
