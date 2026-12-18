@@ -560,3 +560,29 @@ test('planted (booked-1217): graphics route checked in, 302 to Skool with platfo
     assert.equal(await clicks(e, `${word}ig`), 1, word + 'ig click');
   }
 });
+
+test('planted (booked-1217): mac route checked in, 302 to Skool with platform UTMs, /macframes and other /mac* paths unchanged', async () => {
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.ok(cfg.includes('"pattern": "jonmac.ai/mac*"'), 'mac* route in wrangler.jsonc, so a deploy keeps it');
+  assert.ok(cfg.includes('"pattern": "jonmac.ai/macframes*"'), 'macframes* route still checked in');
+  const pages = ['/macframes/guide', '/macbook-setup'];
+  const e = env({ APEX: apex(pages) });
+  const look = async (p) => { const r = await go(e, p, { auth: null }); return `${r.status} ${r.headers.get('Location') || ''} ${r.status === 200 ? await r.text() : ''}`; };
+  const paths = ['/macframes', '/macframes/', '/macframes?fbclid=1', '/macframesig', '/macframes/guide'];
+  const before = {};
+  for (const p of paths) before[p] = await look(p);
+  assert.equal((await reg(e, { word: 'mac', title: 'mac link' })).status, 201, 'mac registers (no overlap with macframes)');
+  for (const p of paths) assert.equal(await look(p), before[p], `${p} routes the same after mac is a word`);
+  // Other /mac* paths: the new mac* route sends them to this worker, which passes them to the main site (APEX) unchanged.
+  for (const p of pages) assert.equal(await look(p), '200  apex', `${p} still served by the main site`);
+  assert.match(await look('/macnothere'), /^404 /, '/macnothere still 404');
+  const platforms = { ig: 'instagram', '': 'youtube', tt: 'tiktok', fb: 'facebook' };
+  for (const [suffix, source] of Object.entries(platforms)) {
+    const r = await go(e, `/mac${suffix}`, { auth: null });
+    assert.equal(r.status, 302, 'mac' + suffix);
+    const u = new URL(r.headers.get('Location'));
+    assert.equal(u.origin + u.pathname, 'https://www.skool.com/jonmac/about', 'mac' + suffix);
+    assert.deepEqual(Object.fromEntries(u.searchParams), { utm_source: source, utm_medium: 'video', utm_campaign: 'mac' }, 'mac' + suffix);
+  }
+  assert.equal(await clicks(e, 'macig'), 1, 'macig click');
+});
