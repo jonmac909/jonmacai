@@ -42,7 +42,7 @@ async function noAutomation(env) {
 const sessRow = (env, id) => env.DB.prepare('SELECT * FROM mf_app_sessions WHERE id = ?').bind(id).first();
 
 test('score (v2): revenue + invest + timeline as before, plus a small role weight; 0-100; role never disqualifies', () => {
-  assert.deepEqual(APP_SCORE, { revenue: { under_10k: 5, '10k_50k': 15, '50k_250k': 30, '250k_plus': 40 }, invest: { ready: 35, free_up: 20, no: 0 }, timeline: { this_week: 25, '30_days': 18, '1_3_months': 8, exploring: 0 } });
+  assert.deepEqual(APP_SCORE, { revenue: { under_10k: 5, '10k_25k': 15, '25k_100k': 30, '100k_plus': 40, '10k_50k': 15, '50k_250k': 30, '250k_plus': 40 }, invest: { ready: 35, free_up: 20, no: 0 }, timeline: { this_week: 25, '30_days': 18, '1_3_months': 8, exploring: 0 } });
   assert.deepEqual(APP_ROLE_WEIGHT, { owner: 5, cofounder: 5, marketing: 0, other: -3 });
   assert.equal(appScore(ANSWERS), 88, '30 + 35 + 18 + owner 5');
   assert.equal(appScore({ ...ANSWERS, position: 'cofounder' }), 88, 'co-founder = owner');
