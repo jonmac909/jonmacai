@@ -703,6 +703,7 @@ export function todayOf(D, today, blockers) {
 const SOURCE_NAMES = {
   dispatch_live: ['Dispatcher live state', 'Dispatcher script'], claude_usage: ["Ana's Claude usage check", 'Ana'],
   gemini_usage: ['Gemini usage check', 'Developer / Ana'],
+  team_activity: ['Team activity audit', 'Developer / Ana'],
   morning_summary: ["Ana's morning summary", 'Ana'], calendar_today: ["Ana's calendar push", 'Ana'],
   ebook_sales: ['Ebook sales', 'Home Guide Press, Accounting'], daily_checklists: ['Daily checklists', 'Bots'],
   video_line: ['Video program board', 'Video program script'],

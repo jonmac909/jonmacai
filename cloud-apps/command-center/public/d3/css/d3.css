@@ -1572,3 +1572,33 @@ html[data-theme="dark"] body{background:#0b0b0c}
 .d3 .tkv2 .lptable .lpnone td{border-top:2px solid var(--line)}
 .d3 .tkv2 .lpsplit{white-space:normal}
 .d3 .tkv2 .lpnodata{border-bottom:1px dotted currentColor;cursor:help}
+/* Team activity page (card t_607e90c017a04cc8; js/activity.js): stats, stacked manual/routine/automation bars, bot and routine tables, gaps muted. */
+.d3 .tastats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.d3 .tastat{font-size:22px;color:var(--ink)}
+.d3 .tagap{font-style:italic;font-size:12px}
+.d3 .talegend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--ink2)}
+.d3 .talegend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.d3 .tadays{display:flex;flex-direction:column;gap:6px}
+.d3 .taday{display:grid;grid-template-columns:110px minmax(0,1fr) 44px;align-items:center;gap:8px;font-size:13px}
+.d3 .tanum{text-align:right;color:var(--ink2)}
+.d3 .tabar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--track);min-width:0}
+.d3 .tabar i{display:block;height:100%}
+.d3 .ta-man{background:var(--fill)}
+.d3 .ta-rou{background:var(--ok)}
+.d3 .ta-aut{background:var(--warn)}
+.d3 .ta-unc{background:var(--muted)}
+.d3 .tacard{overflow:hidden}
+.d3 .tablwrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.d3 .tatbl{width:100%;border-collapse:collapse;font-size:13px;min-width:600px}
+.d3 .tatbl th{text-align:left;font-size:12px;font-weight:500;color:var(--muted);padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.d3 .tatbl td{padding:8px 10px;border-top:1px solid var(--line);vertical-align:middle}
+.d3 .tatbl tbody tr:first-child td{border-top:0}
+.d3 .tatbl tr.taoff td{color:var(--muted)}
+.d3 .tabarcell{min-width:140px;width:30%}
+.d3 .tachips{display:flex;flex-wrap:wrap;gap:6px}
+.d3 .tachip{font-size:12px;padding:4px 8px;border:1px solid var(--line);border-radius:999px;background:var(--card2);overflow-wrap:anywhere}
+.d3 .tadet{border-top:1px solid var(--line);padding-top:8px}
+.d3 .tadet summary{cursor:pointer;font-weight:500}
+.d3 .tadet p{margin:6px 0;font-size:13px;overflow-wrap:anywhere}
+.d3 .tagaps{margin:0;padding-left:18px;font-size:13px}
+@media (max-width:480px){.d3 .taday{grid-template-columns:78px minmax(0,1fr) 36px;font-size:12px}.d3 .tastat{font-size:18px}.d3 .tastats{grid-template-columns:repeat(2,minmax(0,1fr))}}

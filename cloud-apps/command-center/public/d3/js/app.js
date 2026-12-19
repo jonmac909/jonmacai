@@ -25,12 +25,13 @@ import { renderTrack, trackRoute, trackKey, trackLoad, trackClick, trackChange, 
 import { renderEos, eosKeep, eosAfter } from './eos.js';
 import { renderMockup, mockLoad, mockState, mockClick, mockSubmit } from './track-mockup.js';
 import { renderGemini, feedStamp } from './gemini.js';
+import { renderActivity } from './activity.js';
 import { renderHome, homeClick, homeChange, homeInput, homeSubmit, homeKeep, homeAfter, homeHints, setColour, savedColours, nowOf } from './home.js';
 
 // Home is the Goals page (Jacqueline's handover): #goals and any unknown hash draw it.
 // Team, Blockers, Scripts and System were removed from the menu and the routes (Jon, 2026-11-16): their hashes now draw Home. Their data and APIs are untouched.
 // Expenses and P&L frame MoneyClaw's own pages (moneyclaw.js); Budget is drawn here (budget.js).
-const PAGES = { home: 'Goals', factory: 'Factory', track: 'Track', review: 'Review', hyper: 'Hyper', macframes: 'MacFrames', personal: 'Personal', money: 'Money', budget: 'Budget', expenses: 'Expenses', pnl: 'P&L', bluesky: 'Bluesky', gemini: 'Gemini', cards: 'Cards', eos: 'EOS' };
+const PAGES = { home: 'Goals', factory: 'Factory', track: 'Track', review: 'Review', hyper: 'Hyper', macframes: 'MacFrames', personal: 'Personal', money: 'Money', budget: 'Budget', expenses: 'Expenses', pnl: 'P&L', bluesky: 'Bluesky', gemini: 'Gemini', activity: 'Team activity', cards: 'Cards', eos: 'EOS' };
 PAGES['track-old'] = 'Track (old)'; // the old Track page (track-legacy.js), linked from Track v2
 PAGES.viralview = 'ViralView'; // the redesigned MacFrames UI preview at viralview.jonmac.ai, not in the menu (viralview.js)
 PAGES['track-mockup'] = 'Track mock-up'; // preview only, not in the menu (track-mockup.js, card t_b35664e7bb4f4dd5)
@@ -125,6 +126,10 @@ function render() {
     S.gemini = undefined;
     loadGemini().then(() => { if (page() === 'gemini') render(); });
   }
+  if (p === 'activity' && S.ui.lastPage !== 'activity' && !S.signedOut) { // Team activity (activity.js): each open reads GET /dashboard/api/v1/feeds/team_activity
+    S.activity = undefined;
+    loadActivity().then(() => { if (page() === 'activity') render(); });
+  }
   if (p !== 'money' && S.ui.lastPage === 'money') S.ui.dealSel = null; // leaving Money clears the picked deal's outline
   S.ui.lastPage = p;
   // The Factory page counts "updated N s ago" on the server's clock: its time at the last load plus the time since.
@@ -134,6 +139,7 @@ function render() {
     return;
   }
   if (p === 'gemini') { main.innerHTML = S.signedOut ? `${headerOnly(S.d2, 'Gemini')}${note}` : `${note}${renderGemini(S.d2, S.gemini, { refresh: S.ui.gmRefresh || {} })}`; return; }
+  if (p === 'activity') { main.innerHTML = S.signedOut ? `${headerOnly(S.d2, 'Team activity')}${note}` : `${note}${renderActivity(S.d2, S.activity)}`; return; }
   if (p === 'eos') { const keep = eosKeep(main); main.innerHTML = `${note}${renderEos(S.d2, S.eos, route()[1], Date.now())}`; eosAfter(main, keep); return; }
   if (p === 'track-old') { main.innerHTML = `${note}${renderOldTrack(S.oldTrack, oldTrackSub(location.hash), oldTrack?.track)}`; return; }
   if (p === 'track') { main.innerHTML = `${note}${renderTrack(S.track, trackRoute(location.hash), S.ui)}`; return; }
@@ -305,6 +311,15 @@ async function loadEos() {
     const r = await getJson('/dashboard/api/v1/eos');
     if (!r.signedOut) S.eos = r.body?.ok === false ? (S.eos || null) : r.body || null;
   } catch { if (!S.eos) S.eos = null; }
+}
+
+// Team activity page (GET /dashboard/api/v1/feeds/team_activity). A failed read keeps the last answer; with none the page says so.
+async function loadActivity() {
+  try {
+    const r = await getJson('/dashboard/api/v1/feeds/team_activity');
+    if (r.signedOut) S.signedOut = true;
+    else S.activity = r.body?.ok === false ? (S.activity || { error: r.body?.error || 'Could not read feed' }) : r.body || null;
+  } catch (err) { if (!S.activity) S.activity = { error: err.message }; }
 }
 
 // Gemini usage page (GET /dashboard/api/v1/feeds/gemini_usage). A failed read keeps the last answer; with none the page says so.

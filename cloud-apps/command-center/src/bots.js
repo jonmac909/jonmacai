@@ -1347,6 +1347,95 @@ export const FEEDS = {
       };
     },
   },
+  // Team activity audit (card t_607e90c017a04cc8; D:\AgentTeam\tools\team_activity.py): per bot and per Vancouver day,
+  // work split manual / routine / automation, plus routines, skills, tools, MCPs and card counts. A missing source is
+  // null with a gap reason, never 0. Counts only: no message text, card ids, urls or secrets. Lists are capped.
+  team_activity: {
+    writers: ['developer', 'ana'],
+    keepDays: 30,
+    parse: (b) => {
+      const cut = (v, n) => (v == null ? null : String(v).trim().slice(0, n) || null);
+      const obj = (v, k) => {
+        if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Bad(400, `${k} must be an object`);
+        return v;
+      };
+      const list = (v, max, k) => {
+        if (v == null) return [];
+        if (!Array.isArray(v) || v.length > max) throw new Bad(400, `${k} must be a list of at most ${max}`);
+        return v;
+      };
+      const count = (v, k) => {
+        if (v == null) return null; // a gap, not 0
+        if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 10000000) throw new Bad(400, `${k} must be a whole number of at least 0 or null`);
+        return v;
+      };
+      const ymd = (v, k) => {
+        if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Bad(400, `${k} must be a YYYY-MM-DD date`);
+        return v;
+      };
+      const KINDS = ['manualJon', 'manualTeam', 'routine', 'automation', 'unclassified', 'manual', 'auto', 'helpers', 'continued'];
+      const row = (r, k, withDate) => {
+        obj(r, k);
+        const out = withDate ? { date: ymd(r.date, `${k}.date`) } : {};
+        for (const n of KINDS) if (n in r) out[n] = count(r[n], `${k}.${n}`);
+        const gap = cut(r.gap, 300);
+        if (gap) out.gap = gap;
+        return out;
+      };
+      const days = (v, k) => list(v, 31, k).map((r, i) => row(r, `${k}[${i}]`, true));
+      const named = (v, max, k) => list(v, max, k).map((x, i) => {
+        obj(x, `${k}[${i}]`);
+        const name = cut(x.name, 160);
+        if (!name) throw new Bad(400, `${k}[${i}].name is required`);
+        const out = { name, n: count(x.n, `${k}[${i}].n`) };
+        const kind = cut(x.kind, 20);
+        if (kind) out.kind = kind;
+        return out;
+      });
+      const gaps = (v, k) => list(v, 30, k).map((g, i) => {
+        obj(g, `${k}[${i}]`);
+        return { what: cut(g.what, 40) || 'data', reason: cut(g.reason, 300) || 'no data' };
+      });
+      const w = obj(b.window, 'window');
+      const window = {
+        from: ymd(w.from, 'window.from'),
+        to: ymd(w.to, 'window.to'),
+        asOf: cut(w.asOf, 40),
+        tz: cut(w.tz, 40),
+        partialDay: w.partialDay == null ? null : ymd(w.partialDay, 'window.partialDay'),
+      };
+      const team = { days: days(obj(b.team, 'team').days, 'team.days') };
+      const seen = new Set();
+      const bots = list(b.bots, 40, 'bots').map((x, i) => {
+        const k = `bots[${i}]`;
+        obj(x, k);
+        const name = text(x, 'name', 80, true);
+        if (seen.has(name)) throw new Bad(400, `bots lists ${name} twice`);
+        seen.add(name);
+        const c = x.cards == null ? null : obj(x.cards, `${k}.cards`);
+        return {
+          name,
+          slug: cut(x.slug, 40),
+          model: cut(x.model, 80),
+          days: days(x.days, `${k}.days`),
+          totals: x.totals == null ? null : row(x.totals, `${k}.totals`, false),
+          routines: list(x.routines, 60, `${k}.routines`).map((r, j) => {
+            const rk = `${k}.routines[${j}]`;
+            obj(r, rk);
+            const out = { name: cut(r.name, 160) || '(no name)', schedule: cut(r.schedule, 80), active: r.active === true };
+            for (const n of ['runs', 'ok', 'failed', 'other', 'scheduled', 'script', 'webhookReceipts']) out[n] = count(r[n], `${rk}.${n}`);
+            return out;
+          }),
+          skills: named(x.skills, 40, `${k}.skills`),
+          tools: named(x.tools, 40, `${k}.tools`),
+          mcps: named(x.mcps, 40, `${k}.mcps`),
+          cards: c ? { count: count(c.count, `${k}.cards.count`), fromDashboard: count(c.fromDashboard, `${k}.cards.fromDashboard`), fromToolCalls: count(c.fromToolCalls, `${k}.cards.fromToolCalls`) } : null,
+          gaps: gaps(x.gaps, `${k}.gaps`),
+        };
+      });
+      return { window, team, bots, gaps: gaps(b.gaps, 'gaps') };
+    },
+  },
   ebook_sales: {
     writers: ['home-guide-press', 'accounting'],
     parse: (b) => {
