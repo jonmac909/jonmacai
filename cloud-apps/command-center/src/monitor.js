@@ -16,6 +16,9 @@ export const MACHINES = ['gpu1', 'gpu2'];
 export const QWEN_CMD_TTL_MS = 10 * 60 * 1000;
 export const QWEN_STATES = ['off', 'starting', 'on', 'stopping'];
 export const QWEN_ACTIONS = ['on', 'off'];
+// GPU1 switches (card t_958c1ccef5db415e): Muse Local works exactly like Qwen Local (same auth, pending window, ack).
+// GPU1's pusher refuses one On while the other model is on: one RTX 5090.
+export const SWITCHES = ['qwen', 'muse'];
 // Qwen on Jon's MacBook Pro (llama-server, LaunchAgent com.jonmac.warmind-llama). The page stores what Jon wants
 // (desired on/off). The Mac's switch script (~/warmind/qwen-switch.sh, every 10 s) reads it with its own device secret
 // MBP_QWEN_SECRET (never the GPU1 push secret), applies one of two fixed actions and reports what it sees (actual).
@@ -92,6 +95,7 @@ export function shapeSample(s) {
     loaded: scrub(s.loaded, 200),
     sampled_at: num(s.sampled_at),
     qwen: shapeQwen(s.qwen),
+    muse: shapeQwen(s.muse),
   };
 }
 
@@ -205,28 +209,33 @@ export class GpuMonitor {
     return this.latest[m];
   }
 
-  // The pending Qwen command, or null. An expired one is moved to 'qwen_expired' so the page can say so.
-  async qwenCmd(now) {
-    if (this.cmd === undefined) this.cmd = (await this.ctx.storage.get('qwen_cmd')) || null;
-    if (this.cmd && now - this.cmd.at > QWEN_CMD_TTL_MS) {
-      await this.ctx.storage.put('qwen_expired', this.cmd);
-      await this.ctx.storage.put('qwen_cmd', null);
-      this.cmd = null;
+  // The pending command of a GPU1 switch (qwen | muse), or null. An expired one is moved to '<k>_expired' so the page
+  // can say so. Qwen's stays in this.cmd (as before), Muse's in this.museCmd.
+  async swCmd(k, now) {
+    const slot = k === 'qwen' ? 'cmd' : `${k}Cmd`;
+    if (this[slot] === undefined) this[slot] = (await this.ctx.storage.get(`${k}_cmd`)) || null;
+    if (this[slot] && now - this[slot].at > QWEN_CMD_TTL_MS) {
+      await this.ctx.storage.put(`${k}_expired`, this[slot]);
+      await this.ctx.storage.put(`${k}_cmd`, null);
+      this[slot] = null;
     }
-    return this.cmd;
+    return this[slot];
   }
 
-  async setQwenCmd(cmd) {
-    await this.ctx.storage.put('qwen_cmd', cmd);
-    this.cmd = cmd;
+  async setSwCmd(k, cmd) {
+    await this.ctx.storage.put(`${k}_cmd`, cmd);
+    this[k === 'qwen' ? 'cmd' : `${k}Cmd`] = cmd;
   }
 
-  // What the page shows for the Qwen card: GPU1's reported state (unknown while GPU1 is not live), VRAM in GB,
+  qwenCmd(now) { return this.swCmd('qwen', now); }
+  setQwenCmd(cmd) { return this.setSwCmd('qwen', cmd); }
+
+  // What the page shows for a switch card: GPU1's reported state (unknown while GPU1 is not live), VRAM in GB,
   // the pending command and whether the last one expired.
-  async qwenView(gpu1, now) {
-    const pending = await this.qwenCmd(now);
-    const q = gpu1 && gpu1.state === 'live' ? gpu1.sample?.qwen : null;
-    const expired = !pending && !!(await this.ctx.storage.get('qwen_expired'));
+  async switchView(k, gpu1, now) {
+    const pending = await this.swCmd(k, now);
+    const q = gpu1 && gpu1.state === 'live' ? gpu1.sample?.[k] : null;
+    const expired = !pending && !!(await this.ctx.storage.get(`${k}_expired`));
     return {
       state: q ? q.state : 'unknown',
       vram_gb: q && num(q.vram) !== null ? Math.round(q.vram / 1e8) / 10 : null,
@@ -236,14 +245,17 @@ export class GpuMonitor {
     };
   }
 
+  qwenView(gpu1, now) { return this.switchView('qwen', gpu1, now); }
+
   async fetch(request) {
     const url = new URL(request.url);
     const now = Date.now();
-    if (url.pathname === '/qwen' && request.method === 'POST') {
+    const sw = url.pathname.slice(1);
+    if (SWITCHES.includes(sw) && request.method === 'POST') {
       const { action } = await request.json();
       const cmd = { id: crypto.randomUUID(), action, at: now };
-      await this.setQwenCmd(cmd);
-      await this.ctx.storage.put('qwen_expired', null);
+      await this.setSwCmd(sw, cmd);
+      await this.ctx.storage.put(`${sw}_expired`, null);
       return json({ ok: true, cmd: { id: cmd.id, action: cmd.action } });
     }
     if (url.pathname === '/mbp-qwen' && request.method === 'POST') {
@@ -274,21 +286,26 @@ export class GpuMonitor {
           this.persistedAt[m] = now; // only after the save worked, so a failed put is retried on the next push
         }
       }
-      let cmd = await this.qwenCmd(now);
-      const q = body.gpu1?.qwen;
-      // Done when acked, or when GPU1 reports the wanted end state in a push that arrived after the press.
-      if (cmd && q && (q.ack === cmd.id || (q.state === cmd.action && now >= cmd.at))) {
-        await this.setQwenCmd(null);
-        cmd = null;
+      const out = { ok: true };
+      for (const k of SWITCHES) {
+        let cmd = await this.swCmd(k, now);
+        const q = body.gpu1?.[k];
+        // Done when acked, or when GPU1 reports the wanted end state in a push that arrived after the press.
+        if (cmd && q && (q.ack === cmd.id || (q.state === cmd.action && now >= cmd.at))) {
+          await this.setSwCmd(k, null);
+          cmd = null;
+        }
+        out[`${k}_cmd`] = cmd ? cmdOut(cmd, now) : null;
       }
-      return json({ ok: true, qwen_cmd: cmd ? cmdOut(cmd, now) : null });
+      return json(out);
     }
     if (url.pathname === '/data' && request.method === 'GET') {
       const machines = {};
       for (const m of MACHINES) machines[m] = machineView(await this.entry(m), now);
       const qwen = await this.qwenView(machines.gpu1, now);
+      const muse = await this.switchView('muse', machines.gpu1, now);
       const mbp_qwen = mbpQwenView(await this.mbp(), now);
-      return json({ now: new Date(now).toISOString(), updated_text: `Updated ${kelownaTime(now).clock} (Kelowna)`, stale_after_s: STALE_MS / 1000, machines, qwen, mbp_qwen });
+      return json({ now: new Date(now).toISOString(), updated_text: `Updated ${kelownaTime(now).clock} (Kelowna)`, stale_after_s: STALE_MS / 1000, machines, qwen, muse, mbp_qwen });
     }
     return text('Not found', 404);
   }
@@ -323,9 +340,9 @@ async function data(request, env) {
   return stub(env).fetch(new Request('https://monitor/data'));
 }
 
-// The page's Qwen On/Off buttons: same dashboard session as the page and /api/data, plus a same-origin check.
+// The page's Qwen and Muse On/Off buttons: same dashboard session as the page and /api/data, plus a same-origin check.
 // The push secret never reaches the browser.
-async function qwen(request, env) {
+async function qwen(request, env, sw = 'qwen') {
   if (!(await readSession(request, env))) return text('Sign in', 401);
   if (request.method !== 'POST') return text('Method not allowed', 405);
   if (request.headers.get('Origin') !== new URL(request.url).origin) return text('Forbidden', 403);
@@ -333,7 +350,7 @@ async function qwen(request, env) {
   try { body = obj(JSON.parse(await request.text())); } catch { return text('Bad JSON', 400); }
   if (!QWEN_ACTIONS.includes(body.action)) return text('Unknown action', 400);
   if (!env.GPU_MONITOR) return text('Monitor is not set up', 503);
-  return stub(env).fetch(new Request('https://monitor/qwen', { method: 'POST', body: JSON.stringify({ action: body.action }) }));
+  return stub(env).fetch(new Request(`https://monitor/${sw}`, { method: 'POST', body: JSON.stringify({ action: body.action }) }));
 }
 
 // The page's MacBook Pro Qwen button: same session and same-origin check as the GPU1 switch. Only on/off is stored.
@@ -397,6 +414,7 @@ export async function handleMonitor(request, env, asset) {
   if (path === '/api/data') return data(request, env);
   if (path === '/api/status') return status(request, env);
   if (path === '/api/qwen') return qwen(request, env);
+  if (path === '/api/muse') return qwen(request, env, 'muse');
   if (path === '/api/mbp-qwen') return mbpDesired(request, env);
   if (path === '/api/mbp-qwen/device') return mbpDevice(request, env);
   if (request.method !== 'GET' && request.method !== 'HEAD') return text('Not found', 404);
