@@ -310,7 +310,7 @@ test('qwen: an old push without qwen still works; offline or silent GPU1 shows U
   const { env, instance } = makeEnv();
   const res = await call(env, '/monitor/api/push', pushInit({ gpu1: sample, gpu2: sample }));
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, qwen_cmd: null });
+  assert.deepEqual(await res.json(), { ok: true, qwen_cmd: null, muse_cmd: null });
   let d = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
   assert.equal(d.qwen.state, 'unknown');
   await call(env, '/monitor/api/push', pushInit({ gpu1: qsample({ state: 'on', vram_mb: 29000, ack: null }) }));
@@ -365,4 +365,58 @@ test('monitor page renders the Qwen switch first, above the GPU1 card', () => {
   assert.match(html, /qwenWrap\.replaceChildren\(qwenPanel\(/, 'Qwen panel renders into qwen-wrap');
   const call = html.match(/panels\.replaceChildren\(([^;]*)\);/);
   assert.ok(call && call[1].includes("'gpu1'") && !call[1].includes('qwenPanel('), 'GPU panels render without the Qwen panel appended after them');
+});
+
+// Muse Local switch (card t_958c1ccef5db415e): same auth, pending window and ack as Qwen's, its own command slot.
+const museInit = async (action, extra = {}) => ({ ...(await qwenInit(action, extra)) });
+const msample = (q, m) => ({ ...sample, sampled_at: Date.now() / 1000, qwen: q, muse: m });
+
+test('muse: POST /monitor/api/muse needs a session and same origin; bad actions refused', async () => {
+  const { env, store } = makeEnv();
+  const body = JSON.stringify({ action: 'on' });
+  assert.equal((await call(env, '/monitor/api/muse', { method: 'POST', body })).status, 401);
+  assert.equal((await call(env, '/monitor/api/muse', { method: 'POST', body, headers: { Authorization: `Bearer ${SECRET}` } })).status, 401);
+  assert.equal((await call(env, '/monitor/api/muse', await museInit('on', { Origin: 'https://evil.example' }))).status, 403);
+  assert.equal((await call(env, '/monitor/api/muse', { headers: { Cookie: await cookie() } })).status, 405);
+  for (const a of ['restart', '', null]) assert.equal((await call(env, '/monitor/api/muse', await museInit(a))).status, 400, String(a));
+  assert.equal(store.get('muse_cmd') ?? null, null);
+});
+
+test('planted muse round trip: own slot, push answers muse_cmd, ack clears it, Qwen untouched', async () => {
+  const { env, instance, store } = makeEnv();
+  const { cmd } = await (await call(env, '/monitor/api/muse', await museInit('on'))).json();
+  assert.equal(store.get('muse_cmd').id, cmd.id);
+  assert.equal(store.get('qwen_cmd') ?? null, null, 'a Muse press never becomes a Qwen command');
+  instance.museCmd.at = Date.now() - 7000;
+  let push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: msample({ state: 'off', vram: 0, note: '' }, { state: 'off', vram: 0, note: '' }) }))).json();
+  assert.deepEqual(push.muse_cmd, { id: cmd.id, want: 'on', action: 'on', age_s: 7 });
+  assert.equal(push.qwen_cmd, null);
+  // GPU1 refused (Qwen is on): ack with the note; the page shows it and the buttons free up.
+  const refused = "Can't turn on: Qwen is on. Turn Qwen off first.";
+  push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: msample({ state: 'on', vram: 29e9, note: 'Model loaded' }, { state: 'off', vram: 0, note: refused, ack: cmd.id }) }))).json();
+  assert.equal(push.muse_cmd, null, 'matching ack clears it');
+  const d = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
+  assert.deepEqual(d.muse, { state: 'off', vram_gb: 0, note: refused, pending: null, expired: false });
+  assert.equal(d.qwen.state, 'on');
+});
+
+test('muse: a press nobody acks expires after the same window as Qwen', async () => {
+  const { env, instance } = makeEnv();
+  await call(env, '/monitor/api/muse', await museInit('on'));
+  instance.museCmd.at = Date.now() - QWEN_CMD_TTL_MS - 1000;
+  const push = await (await call(env, '/monitor/api/push', pushInit({ gpu1: sample }))).json();
+  assert.equal(push.muse_cmd, null);
+  const d = await (await call(env, '/monitor/api/data', { headers: { Cookie: await cookie() } })).json();
+  assert.equal(d.muse.expired, true);
+  assert.equal(d.muse.state, 'unknown', 'an older pusher without muse shows Unknown');
+  assert.equal(d.qwen.expired, false);
+});
+
+test('muse page card sits next to Qwen with its own endpoint and confirm', () => {
+  const page = readFileSync(new URL('../public/monitor/index.html', import.meta.url), 'utf8');
+  assert.match(page, /Muse Local \(GPU1\)/);
+  assert.match(page, /fetch\('api\/muse'/);
+  assert.match(page, /confirm\('Stops Muse and frees its GPU1 VRAM'\)/);
+  assert.match(page, /qwenWrap\.replaceChildren\(qwenPanel\(d\.qwen[^;]*qwenPanel\(d\.muse \|\| \{ state: 'unknown' \}, 'muse'\), mbpNode\)/);
+  assert.equal(shapeSample({ muse: { state: 'starting', vram: 5, ack: 'a' } }).muse.state, 'starting');
 });

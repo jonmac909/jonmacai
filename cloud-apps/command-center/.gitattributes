@@ -1,1 +1,5 @@
 *.sh text eol=lf
+# Muse/Qwen monitor files stay LF (PR #621 review: a CRLF commit rewrote every line)
+src/monitor.js text eol=lf
+public/monitor/index.html text eol=lf
+test/monitor.test.mjs text eol=lf

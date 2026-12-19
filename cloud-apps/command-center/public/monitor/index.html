@@ -147,25 +147,30 @@ h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04
   // Qwen Local switch. State, VRAM and the pending command come from the worker; the buttons only send On/Off.
   const QSTATE = { off: 'Off', starting: 'Starting', on: 'On', stopping: 'Stopping', unknown: 'Unknown' };
   let sending = false;
-  async function sendQwen(action) {
-    if (action === 'off' && !confirm('Stops Qwen and frees ~29 GB VRAM')) return;
+  // Muse Local (card t_958c1ccef5db415e) is the same card; GPU1 refuses one On while the other model is on (note shows why).
+  const SW = {
+    qwen: { title: 'Qwen Local (GPU1)', name: 'Qwen', ask: () => confirm('Stops Qwen and frees ~29 GB VRAM'), post: (init) => fetch('api/qwen', init) },
+    muse: { title: 'Muse Local (GPU1)', name: 'Muse', ask: () => confirm('Stops Muse and frees its GPU1 VRAM'), post: (init) => fetch('api/muse', init) },
+  };
+  async function sendQwen(action, k = 'qwen') {
+    if (action === 'off' && !SW[k].ask()) return;
     sending = true;
     try {
-      const res = await fetch('api/qwen', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) });
+      const res = await SW[k].post({ method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) });
       if (res.status === 401) { location.reload(); return; }
       if (!res.ok) throw new Error('Monitor answered ' + res.status);
     } catch (e) {
-      err.textContent = 'Could not send the Qwen command: ' + e.message;
+      err.textContent = 'Could not send the ' + SW[k].name + ' command: ' + e.message;
       err.style.display = 'block';
     } finally {
       sending = false;
     }
   }
-  function qwenPanel(q) {
+  function qwenPanel(q, k = 'qwen') {
     const p = $('section', 'panel');
     const st = QSTATE[q.state] ? q.state : 'unknown';
     const head = $('div', 'ph');
-    head.append($('h2', null, 'Qwen Local (GPU1)'), $('span', 'pill ' + (st === 'on' ? 'ok' : st === 'unknown' ? 'wait' : st === 'off' ? 'off' : 'wait'), QSTATE[st]));
+    head.append($('h2', null, SW[k].title), $('span', 'pill ' + (st === 'on' ? 'ok' : st === 'unknown' ? 'wait' : st === 'off' ? 'off' : 'wait'), QSTATE[st]));
     p.append(head);
     const tiles = $('div', 'tiles');
     tiles.append(tile('State', QSTATE[st]), tile('VRAM held', n(q.vram_gb) ? q.vram_gb.toFixed(1) + ' GB' : '-'));
@@ -175,8 +180,8 @@ h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04
     const on = $('button', null, 'On'), off = $('button', null, 'Off');
     on.disabled = busy || st === 'on' || st === 'starting';
     off.disabled = busy || st === 'off' || st === 'stopping';
-    on.onclick = () => sendQwen('on');
-    off.onclick = () => sendQwen('off');
+    on.onclick = () => sendQwen('on', k);
+    off.onclick = () => sendQwen('off', k);
     b.append(on, off);
     p.append(b);
     if (q.note) p.append($('div', 'qnote', q.note));
@@ -236,7 +241,7 @@ h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04
       if (!res.ok) throw new Error('Monitor answered ' + res.status);
       const d = await res.json();
       mbpNode = mbpPanel(d.mbp_qwen || { state: 'waiting' });
-      qwenWrap.replaceChildren(qwenPanel(d.qwen || { state: 'unknown' }), mbpNode); // own row above GPU1: Jon finds both switches without scrolling on his phone
+      qwenWrap.replaceChildren(qwenPanel(d.qwen || { state: 'unknown' }), qwenPanel(d.muse || { state: 'unknown' }, 'muse'), mbpNode); // own row above GPU1: Jon finds both switches without scrolling on his phone
       panels.replaceChildren(...['gpu1', 'gpu2'].map((k) => panel(k, d.machines[k] || { state: 'waiting' })));
       panels.classList.remove('stale'); qwenWrap.classList.remove('stale');
       document.getElementById('updated').textContent = d.updated_text || '';
